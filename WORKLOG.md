@@ -1,5 +1,15 @@
 # Worklog
 
+## 2026-12-25 — Agent — Sign-in tokens stay with their provider; Google submission texts
+
+- For IMAP accounts signed in with a token, `AppSession` sent that token to `https://<mail domain>/.well-known/carddav` at sign-in and at every start. On a custom domain that is the owner's own web server. The lookup could not succeed: only Google and Microsoft accounts use a token, Brev never asks for CardDAV access, and neither `gmail.com` nor `outlook.com` answers there. It is removed with its helpers. Contacts come only from sources the user connects.
+- The review found a second path. For a Microsoft sign-in over IMAP, the address chose the mail servers. A Microsoft account can use an address at Gmail or iCloud, and the token then went there. `IMAPOAuthLoginFlow.discoveryProfile` now always returns Microsoft's servers for Microsoft.
+- The rule for later work is in `docs/design/providers.md`: never derive a host from the mail domain and send a mail token there.
+- `docs/google-oauth-casa-prep.md` now has the consent screen values, Google's rule for the support address and a paste-ready justification for each scope. Every statement in them was checked against the code, and the claims about which scope a method accepts against Google's reference pages.
+- The website texts that Google requires are in a separate change in `henrikogaard/brev-site`.
+- Verification on Linux (`devbox01`): searches for leftover references, `git diff --check`, and the privacy and telemetry scripts. Swift builds and tests, SwiftFormat and SwiftLint run in CI. The token request was found by reading the code and the old test, not by capturing traffic.
+- Next: Henrik fills in the consent screen, records the video and submits.
+
 ## 2026-12-24 — Agent — Ogard Labs AS is Brev's operator (#429)
 
 - Ogard Labs AS (Norwegian organisation number 938 990 948) is Brev's operator and data controller from 24 December 2026.
