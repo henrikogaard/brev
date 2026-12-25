@@ -43,39 +43,15 @@ extension MailWalkthroughUITests {
             note("BACK \(name)")
             app.navigationBars.buttons.firstMatch.tap()
         }
-        /// Opens a conversation as usual. Asks for a dump when the text takes long.
-        func normal(_ name: String) -> Bool {
-            guard open(name) else { return false }
-            var shown = appears("shown", within: 14)
-            if !shown {
-                make("dump-request", "late")
-                shown = appears("shown", within: 76)
-            }
+        /// Opens a conversation and waits for its text. `arm` names what goes wrong when the text is asked for.
+        /// The test tool can also hang meanwhile, so only the app's own log tells what happened.
+        func step(_ name: String, arm: String? = nil) -> Bool {
+            if let arm { make(arm) }
+            defer { clear("arm-launcher", "arm-threads") }
+            _ = open(name)
+            let shown = appears("shown", within: 75)
             note("TEXT \(name) shown=\(shown)")
-            back(name)
-            return true
-        }
-        /// Opens a conversation while iOS can't start any process, and then lets it.
-        func paused(_ name: String, leftEarly: Int) -> Bool {
-            clear("paused", "resumed")
-            make("pause")
-            defer { clear("pause") }
-            guard appears("paused", within: 10) else { note("NOT PAUSED \(name)"); return false }
-            for number in 0 ..< leftEarly {
-                guard open("\(name) left=\(number + 1)") else { return false }
-                back("\(name) left=\(number + 1)")
-            }
-            guard open(name) else { return false }
-            var shown = appears("shown", within: 12)
-            if !shown {
-                make("dump-request", leftEarly == 0 ? "single" : "crowd")
-                shown = appears("shown", within: 13)
-            }
-            note("WHILE PAUSED \(name) shown=\(shown)")
-            clear("pause")
-            guard appears("resumed", within: 10) else { note("NOT RESUMED \(name)"); return false }
-            if !shown { shown = appears("shown", within: 60) }
-            note("TEXT \(name) shown=\(shown)")
+            guard app.state == .runningForeground else { note("NOT RUNNING \(name)"); return false }
             back(name)
             return true
         }
@@ -88,7 +64,7 @@ extension MailWalkthroughUITests {
             // Something is wrong with the check itself. Do not use up the time.
             if round == first + 3, openings == 0 { note("GIVING UP"); break }
             round += 1
-            clear("pause", "paused", "resumed", "shown", "dump-request")
+            clear("pause", "paused", "shown", "dump-request", "arm-launcher", "arm-threads")
             launch(
                 language: "en",
                 size: round.isMultiple(of: 2) ? .accessibility3 : .standard,
@@ -97,21 +73,15 @@ extension MailWalkthroughUITests {
             note("LAUNCH \(round)")
             try? showMailboxes()
             try? openFolder(Labels().inbox)
-            // The first opening of launch 2 was slow in all four jobs without a load. It came after an audit.
-            if (round - 1) % 4 < 2 {
-                note("AUDIT")
-                try? capture("inbox")
-            }
-            let steps: [() -> Bool] = [
-                { normal("round=\(round) opening=1 kind=normal") },
-                { normal("round=\(round) opening=2 kind=normal") },
-                { paused("round=\(round) opening=3 kind=single", leftEarly: 0) },
-                { normal("round=\(round) opening=4 kind=normal") },
-                { paused("round=\(round) opening=5 kind=crowd", leftEarly: 3) },
-                { normal("round=\(round) opening=6 kind=normal") }
+            let steps: [(String, String?)] = [
+                ("normal", nil), ("threads", "arm-threads"), ("normal", nil), ("launcher", "arm-launcher"),
+                ("normal", nil), ("threads", "arm-threads"), ("normal", nil), ("launcher", "arm-launcher")
             ]
-            for step in steps {
-                guard step() else { break }
+            for (index, (kind, arm)) in steps.enumerated() {
+                // In every other launch iOS already can't start processes at the first opening.
+                let first = index == 0 && round.isMultiple(of: 2)
+                guard step("round=\(round) opening=\(index + 1) kind=\(first ? "launcher" : kind)", arm: first ? "arm-launcher" : arm)
+                else { break }
                 openings += 1
             }
             app.terminate()

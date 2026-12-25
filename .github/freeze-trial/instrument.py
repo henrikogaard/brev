@@ -41,6 +41,7 @@ for path in sorted(mail.rglob("*.swift")):
 print(f"{views} views report why they redraw")
 
 web = mail / "HTMLBodyWebView.swift"
+edit(web, "func load(", "cancelLoad()\n", "FreezeTrial.textRequested()\n            cancelLoad()\n")
 load = "navigation = webView.loadHTMLString(document, baseURL: nil)\n"
 edit(web, "func load(", load, load + '                FreezeTrial.note("TEXT LOADING")\n')
 edit(web, "private func present(_ webView: WKWebView) {", "painted = true\n", 'painted = true\n            FreezeTrial.note("TEXT PAINTED")\n')

@@ -43,6 +43,40 @@ public enum FreezeTrial {
         note("BLOCKED")
     }
 
+    /// The reader asks for its message text. When the test asked for it, the text now meets the state from the
+    /// process dumps, for 25 seconds: iOS can't start processes, or all Swift worker threads are taken.
+    static func textRequested() {
+        note("TEXT REQUESTED")
+        guard let folder = ProcessInfo.processInfo.environment["BREV_TRIAL_DIR"] else { return }
+        let files = FileManager.default
+        if (try? files.removeItem(atPath: folder + "/arm-launcher")) != nil {
+            _ = files.createFile(atPath: folder + "/pause", contents: nil)
+            var tries = 0
+            while access(folder + "/paused", F_OK) != 0, tries < 100 {
+                usleep(50000)
+                tries += 1
+            }
+            note(tries < 100 ? "LAUNCHER PAUSED" : "LAUNCHER NOT PAUSED")
+        }
+        if (try? files.removeItem(atPath: folder + "/arm-threads")) != nil {
+            let count = ProcessInfo.processInfo.activeProcessorCount * 2
+            let end = DispatchSemaphore(value: 0)
+            for _ in 0 ..< count {
+                Task.detached(priority: .userInitiated) { hold(end) }
+            }
+            note("THREADS HELD")
+            Thread.detachNewThread {
+                Thread.sleep(forTimeInterval: 10)
+                _ = FileManager.default.createFile(atPath: folder + "/dump-request", contents: Data("threads".utf8))
+                Thread.sleep(forTimeInterval: 15)
+                note("THREADS FREED")
+                for _ in 0 ..< count { end.signal() }
+            }
+        }
+    }
+
+    private static func hold(_ end: DispatchSemaphore) { end.wait() }
+
     /// How often the main run loop has come to rest. SwiftUI applies updates just before that.
     private nonisolated(unsafe) static var rests = 0
 

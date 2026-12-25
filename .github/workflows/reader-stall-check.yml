@@ -65,8 +65,8 @@ jobs:
           xcrun simctl bootstatus "$device" -b
           .github/freeze-trial/watch.sh "$folder" "$device" & watcher=$!
           # XCTest reports the app that the watcher stops as a crash, and can stop the test. The log decides.
-          limit=$((SECONDS + 22 * 60))
-          (sleep 1500; pkill -x xcodebuild; sleep 60; pkill -9 -x xcodebuild) & deadline=$!
+          limit=$((SECONDS + 16 * 60))
+          (sleep 1260; pkill -x xcodebuild; sleep 60; pkill -9 -x xcodebuild) & deadline=$!
           while (( limit - SECONDS > 240 )); do
             TEST_RUNNER_TRIAL_DIR="$folder" TEST_RUNNER_TRIAL_MINUTES=$(( (limit - SECONDS) / 60 )) \
               TEST_RUNNER_TRIAL_FIRST="$(grep -c 'TEST LAUNCH' "$folder/app.log")" \
