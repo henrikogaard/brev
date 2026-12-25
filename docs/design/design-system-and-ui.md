@@ -22,7 +22,7 @@ SwiftUI compares an environment value byte by byte until it has prepared the val
 
 - Share one object that stays the same for as long as its owner lives. `Equatable` is not enough. Keep the object in `@State` or in the session, and update the closure inside it. `ReaderCommandAction`, `ReaderAskAIAction`, `BrevWorkspace` and `AccountPermissionGrantAction` work this way.
 - `BrevTheme` is a struct around one shared object. Equal themes are the same object, also when they are built again.
-- `Binding(get:set:)` and `.constant` count as changed on every change in the environment, also when the value is the same. A view in the mail list or reader that takes such a binding and reads the environment stores it in `@StableBinding`.
+- `Binding(get:set:)` and `.constant` count as changed on every change in the environment, also when the value is the same. A view in the mail list or reader that takes such a binding and reads the environment stores it in `@StableBinding`. Keep `@Binding` for `$state`: it only counts as changed when the value does, and a parent that never reads the state passes no new value on.
 - `openWindow` counts as changed too until its type is prepared. Readers send `DetachedMessageCommand.openInNewWindow` to the window's root instead of reading it.
 - `EnvironmentIdentityTests` and `BrevThemeEnvironmentTests` check that a new pass with equal values redraws nothing. In such a test, put the reader inside a view without fields.
 

@@ -389,8 +389,9 @@ struct ReaderQuickReplyBar: View {
     #else
     @ScaledMetric(relativeTo: .body) private var sendGlyphSize: CGFloat = 14
     #endif
-    /// What the last failed send said; nil shows the general text.
-    @StableBinding private var failureMessage: String?
+    /// What the last failed send said; nil shows the general text. A plain binding: the
+    /// mail root keeps it as state it never reads, so nothing else brings a new value here.
+    @Binding private var failureMessage: String?
     @StableBinding private var draftText: String
     @State private var isSending = false
     @Environment(\.brevWorkspace) private var workspace
@@ -414,7 +415,7 @@ struct ReaderQuickReplyBar: View {
         self.onSend = onSend
         self.onExpand = onExpand
         self.isDisabled = isDisabled
-        _failureMessage = StableBinding(failureMessage)
+        _failureMessage = failureMessage
         _draftText = StableBinding(draft)
     }
 
