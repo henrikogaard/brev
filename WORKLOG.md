@@ -11919,5 +11919,6 @@ buttons, and package-aware localization.
   | After | free | 107 | 0 |
 
   Four runs with the queue blocked stopped early because XCTest got no more answers. In the two that logged it, the app's main thread kept answering for 16 and 21 minutes after the last tap. With the queue free, one run stopped early because XCTest could not quit the app.
+- iPad: in the iPad Pro 13-inch simulator (iOS 27.2), "Open in New Window" from a single message opened the same reader window before and after the change. The entry in the conversation menu sends the same command but was not pressed.
 - Rules for new code are in `docs/design/design-system-and-ui.md` under "Values in the SwiftUI Environment". Tests: `BrevThemeEnvironmentTests` and `EnvironmentIdentityTests`.
 - Open: the deadlock in Apple's async renderer from 2026-12-23 is a different failure and is not fixed. How often the freeze reaches a real iPhone is unknown. It needs a device that is busy at the moment a conversation opens.
