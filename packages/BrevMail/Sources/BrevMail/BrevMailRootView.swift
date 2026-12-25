@@ -3709,7 +3709,11 @@ public struct BrevMailRootView: View {
                 if let header = compactReaderHeader ?? navigation.selectedHeader {
                     compactReadingPaneDetailPane(fallbackHeader: header)
                 } else {
-                    Color.clear.brevMailPaneSurface(.content)
+                    Color.clear
+                        .brevMailPaneSurface(.content)
+                        .background {
+                            CompactReaderWebViewPrewarmer(recycler: readerWebViewRecycler)
+                        }
                 }
             }
         } else {
@@ -11879,6 +11883,29 @@ struct MailCompactListHeading: View {
         .frame(maxWidth: maxWidth)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Warms one shared reader `WKWebView` and its `WKContentRuleList`s while the
+/// iPhone inbox sits idle, isolated in a leaf view so `BrevMailRootView` reads
+/// no extra environment or preferences.
+private struct CompactReaderWebViewPrewarmer: View {
+    let recycler: ThreadWebViewStoreRecycler
+
+    @Environment(\.htmlBodyRenderTarget) private var renderTarget
+    @AppStorage(MailboxViewPreferenceKey.useRichRenderer) private var useRichRenderer = true
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onAppear {
+                guard renderTarget == .webView, useRichRenderer, recycler.trackedStoreCount == 0 else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) {
+                    guard renderTarget == .webView, useRichRenderer, recycler.trackedStoreCount == 0 else { return }
+                    recycler.prewarmSpare(minimumDetachedCount: 1)
+                }
+            }
     }
 }
 #endif

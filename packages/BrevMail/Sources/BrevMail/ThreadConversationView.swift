@@ -41,6 +41,7 @@ import UIKit
 final class ThreadWebViewStoreRecycler {
     private let capacity: Int
     private var reusableStores: [HTMLBodyWebViewStore] = []
+    private var pendingDetachStores: [HTMLBodyWebViewStore] = []
     private(set) var reuseHitCount = 0
 
     init(capacity: Int = ThreadConversationRenderPool.defaultWebViewStoreCapacity) {
@@ -48,11 +49,14 @@ final class ThreadWebViewStoreRecycler {
     }
 
     var reusableStoreCount: Int { reusableStores.count }
+    var trackedStoreCount: Int { reusableStores.count + pendingDetachStores.count }
 
     /// Checks out a store for exclusive ownership by one mounted, expanded card.
     func checkout() -> HTMLBodyWebViewStore {
+        promoteDetachedPendingStores()
         if let detachedIndex = reusableStores.firstIndex(where: { $0.isDetached }) {
             let store = reusableStores.remove(at: detachedIndex)
+            store.onDidDetach = nil
             store.prepareForReuse()
             reuseHitCount += 1
             return store
@@ -61,9 +65,42 @@ final class ThreadWebViewStoreRecycler {
     }
 
     /// Accepts a store only after its owning card has relinquished all
-    /// references to it (collapsed or disappeared). Never mutates mounted views.
+    /// references to it (collapsed or disappeared). If UIKit/AppKit still holds
+    /// the view in an outgoing transition superview, stops any in-flight load
+    /// and reclaims the warm renderer as soon as the transition detaches it.
     func returnDetachedStore(_ store: HTMLBodyWebViewStore) {
-        guard !reusableStores.contains(where: { $0 === store }) else { return }
+        guard !reusableStores.contains(where: { $0 === store }),
+              !pendingDetachStores.contains(where: { $0 === store }) else { return }
+        if store.isDetached {
+            store.onDidDetach = nil
+            store.prepareForReuse()
+            if store.isWebViewCreated, reusableStores.count < capacity {
+                reusableStores.append(store)
+            } else {
+                store.releaseWebView()
+            }
+            return
+        }
+        store.relinquishFromOwner()
+        pendingDetachStores.append(store)
+        store.onDidDetach = { [weak self, weak store] in
+            guard let self, let store else { return }
+            completePendingDetach(store)
+        }
+    }
+
+    private func promoteDetachedPendingStores() {
+        guard !pendingDetachStores.isEmpty else { return }
+        let detached = pendingDetachStores.filter(\.isDetached)
+        for store in detached {
+            completePendingDetach(store)
+        }
+    }
+
+    private func completePendingDetach(_ store: HTMLBodyWebViewStore) {
+        guard let index = pendingDetachStores.firstIndex(where: { $0 === store }) else { return }
+        pendingDetachStores.remove(at: index)
+        store.onDidDetach = nil
         guard store.isDetached else { return }
         store.prepareForReuse()
         if store.isWebViewCreated, reusableStores.count < capacity {
@@ -73,18 +110,18 @@ final class ThreadWebViewStoreRecycler {
         }
     }
 
-    /// Prewarms at least `minimumDetachedCount` detached `HTMLBodyWebViewStore`
-    /// instances so switching between single-message (`MessageDetailView`) and
-    /// thread (`ThreadConversationView`) readers always hits an already-warm
-    /// `WKWebView` even while the outgoing reader's store finishes dismantling.
+    /// Prewarms at least `minimumDetachedCount` warm `HTMLBodyWebViewStore`
+    /// instances so opening a reader hits an already-warm `WKWebView` without
+    /// spawning redundant helper processes when a warm store is already tracked.
     func prewarmSpare(minimumDetachedCount: Int = 1) {
+        promoteDetachedPendingStores()
         let target = min(capacity, max(0, minimumDetachedCount))
-        var detachedCount = reusableStores.reduce(0) { $0 + ($1.isDetached ? 1 : 0) }
-        while detachedCount < target, reusableStores.count < capacity {
+        var trackedWarmCount = reusableStores.reduce(0) { $0 + ($1.isDetached ? 1 : 0) } + pendingDetachStores.count
+        while trackedWarmCount < target, reusableStores.count < capacity {
             let store = HTMLBodyWebViewStore()
             store.prewarm()
             reusableStores.append(store)
-            detachedCount += 1
+            trackedWarmCount += 1
         }
     }
 }

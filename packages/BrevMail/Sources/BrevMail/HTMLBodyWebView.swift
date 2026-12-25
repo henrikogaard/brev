@@ -49,6 +49,12 @@ final class HTMLBodyWebViewStore: ObservableObject {
     /// Whether the underlying WebKit view is currently unmounted and safe to
     /// rebind to another card without colliding on a live superview.
     var isDetached: Bool { storedWebView?.superview == nil }
+    /// Notified once an outgoing transition container removes `storedWebView`
+    /// from its superview so `ThreadWebViewStoreRecycler` can reclaim warm
+    /// renderers after iOS navigation pop animations finish.
+    var onDidDetach: (() -> Void)? {
+        didSet { bindDetachCallback() }
+    }
 
     init() {}
 
@@ -74,7 +80,26 @@ final class HTMLBodyWebViewStore: ObservableObject {
         #endif
         Self.prepare(webView)
         storedWebView = webView
+        bindDetachCallback()
         return webView
+    }
+
+    private func bindDetachCallback() {
+        guard let storedWebView else { return }
+        let handler: (() -> Void)? = onDidDetach == nil ? nil : { [weak self] in
+            guard let self, isDetached else { return }
+            onDidDetach?()
+        }
+        #if canImport(AppKit)
+        (storedWebView as? ScrollForwardingWebView)?.onDidDetachFromSuperview = handler
+        #else
+        (storedWebView as? SelfSizingWebView)?.onDidDetachFromSuperview = handler
+        #endif
+    }
+
+    func notifyIfDetached() {
+        guard isDetached else { return }
+        onDidDetach?()
     }
 
     /// The navigation `prewarm()` started, so the mounted coordinator can
@@ -88,13 +113,8 @@ final class HTMLBodyWebViewStore: ObservableObject {
     func prewarm() {
         guard !isPrewarmed, !hasScheduledContentLoad else { return }
         isPrewarmed = true
+        HTMLBlocker.shared.precompileDefaultLists()
         prewarmNavigation = webView.loadHTMLString("<html><body></body></html>", baseURL: nil)
-        // Precompile both rule lists off the open path so neither default
-        // blocking nor HTTPS-only remote loading stalls the first paint.
-        Task {
-            _ = await HTMLBlocker.shared.list(for: .blockAllRemote)
-            _ = await HTMLBlocker.shared.list(for: .blockInsecureHTTPOnly)
-        }
     }
 
     /// Clears the tracked warm-up navigation once it completes.
@@ -105,6 +125,27 @@ final class HTMLBodyWebViewStore: ObservableObject {
     /// Prevents a late warm-up task from replacing real message content.
     func prepareForContentLoad() {
         hasScheduledContentLoad = true
+    }
+
+    /// Detaches delegate callbacks and cancels any still-loading navigation
+    /// immediately when an owning view disappears while keeping an already-painted
+    /// frame visible until UIKit's pop animation removes the view from its superview.
+    func relinquishFromOwner() {
+        hasScheduledContentLoad = false
+        prewarmNavigation = nil
+        if hasAllowedRemoteContentSession {
+            needsWebsiteDataReset = true
+        }
+        guard let storedWebView else { return }
+        storedWebView.navigationDelegate = nil
+        if storedWebView.isLoading {
+            storedWebView.stopLoading()
+        }
+        #if canImport(AppKit)
+        (storedWebView as? ScrollForwardingWebView)?.onLayoutWidthChange = nil
+        #else
+        (storedWebView as? SelfSizingWebView)?.onLayoutWidthChange = nil
+        #endif
     }
 
     /// Resets transient navigation hooks while keeping the warm `WKWebView`
@@ -137,6 +178,12 @@ final class HTMLBodyWebViewStore: ObservableObject {
     /// an already-mounted representable keeps its own reference and is
     /// unaffected.
     func releaseWebView() {
+        onDidDetach = nil
+        #if canImport(AppKit)
+        (storedWebView as? ScrollForwardingWebView)?.onDidDetachFromSuperview = nil
+        #else
+        (storedWebView as? SelfSizingWebView)?.onDidDetachFromSuperview = nil
+        #endif
         storedWebView = nil
         isPrewarmed = false
         hasScheduledContentLoad = false
@@ -196,7 +243,15 @@ final class HTMLBodyWebViewStore: ObservableObject {
 final class ScrollForwardingWebView: WKWebView {
     var forwardsScrollWheel = true
     var onLayoutWidthChange: ((CGFloat) -> Void)?
+    var onDidDetachFromSuperview: (() -> Void)?
     private var lastLayoutWidth: CGFloat = 0
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        if superview == nil {
+            onDidDetachFromSuperview?()
+        }
+    }
 
     override func layout() {
         super.layout()
@@ -225,7 +280,15 @@ final class ScrollForwardingWebView: WKWebView {
 #if canImport(UIKit)
 final class SelfSizingWebView: WKWebView {
     var onLayoutWidthChange: ((CGFloat) -> Void)?
+    var onDidDetachFromSuperview: (() -> Void)?
     private var lastLayoutWidth: CGFloat = 0
+
+    override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        if superview == nil {
+            onDidDetachFromSuperview?()
+        }
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -351,8 +414,10 @@ struct HTMLBodyWebView: View {
 
     @Environment(\.brevTheme) private var theme
     @Environment(\.htmlBodyRenderTarget) private var renderTarget
+    @Environment(\.htmlBodyRenderDeadlinePolicy) private var deadlinePolicy
     #if DEBUG
     @Environment(\.htmlBodyAllowsLoopbackHTTPForTesting) private var allowsLoopbackHTTPForTesting
+    @Environment(\.htmlBodyNavigationStallGateForTesting) private var navigationStallGateForTesting
     #endif
     @ScaledMetric(relativeTo: .body) private var scaledBodyMetric: CGFloat = 100
     @State private var measuredHeight: CGFloat = 200
@@ -362,6 +427,8 @@ struct HTMLBodyWebView: View {
     @State private var matchID = UUID()
     @State private var matches: Matches?
     @State private var failure: Document?
+    @State private var stalled: Document?
+    @State private var manualRetryRevision = 0
     @State private var recovered: (Document, String)?
     @State private var presented: Document?
     @State private var expanded = false
@@ -426,21 +493,48 @@ struct HTMLBodyWebView: View {
                 Text("Showing plain text because the formatted message couldn’t load.", bundle: .module)
                     .brevFont(.footnote)
                     .foregroundStyle(theme.textSecondary.color)
-                Button(String(localized: "Retry", bundle: .module)) { failure = nil }
+                Button(String(localized: "Retry", bundle: .module)) {
+                    retryFormatting()
+                }
             }
             let cached = fallbackText.flatMap { $0.isEmpty ? nil : $0 }
-            if let text = cached ?? (recovered?.0 == document ? recovered?.1 : nil) {
-                PlainReaderBody(text: text, revision: contentIdentity?.revision ?? 0, style: document.style)
-                    .onAppear(perform: onDidFinishRendering)
+            let immediateRecovered: String? = if cached == nil, recovered?.0 != document,
+                                                 html.utf8.count <= HTMLBodyDocument.synchronousPreparationByteLimit {
+                HTMLTextStripper.plainText(from: html)
+            } else {
+                nil
+            }
+            if let text = cached ?? (recovered?.0 == document ? recovered?.1 : nil) ?? immediateRecovered {
+                PlainReaderBody(
+                    text: text,
+                    revision: contentIdentity?.revision ?? 0,
+                    style: document.style,
+                    messageID: contentIdentity?.messageID
+                )
+                .onAppear(perform: onDidFinishRendering)
             } else {
                 BrevSkeletonText(lineCount: 6)
-                    .task(id: document) {
-                        let text = await HTMLBodyDocument.recoveredText(from: html)
-                        guard !Task.isCancelled else { return }
-                        recovered = (document, text)
+                    .onAppear {
+                        let sourceHTML = html
+                        DispatchQueue.global(qos: .userInitiated).async {
+                            let text = HTMLTextStripper.plainText(from: sourceHTML)
+                            DispatchQueue.main.async {
+                                recovered = (document, text)
+                            }
+                        }
                     }
             }
         }
+    }
+
+    private func retryFormatting() {
+        #if DEBUG
+        navigationStallGateForTesting?.discardDeferredCommits()
+        #endif
+        failure = nil
+        stalled = nil
+        presented = nil
+        manualRetryRevision &+= 1
     }
 
     private var targetBlockerMode: HTMLRemoteContentBlockerMode {
@@ -457,6 +551,7 @@ struct HTMLBodyWebView: View {
     @ViewBuilder
     private func rendered(_ document: Document) -> some View {
         let ready = presented == document
+        let isStalled = !ready && stalled == document
         let results = ready && matches?.document == document && matches?.query == findQuery ? matches : nil
         let active = target?.id == matchID ? target?.index : nil
         let webView = WebViewRepresentable(
@@ -467,6 +562,8 @@ struct HTMLBodyWebView: View {
             blockerMode: targetBlockerMode,
             stripTrackingPixels: stripTrackingPixels,
             style: document.style,
+            deadlinePolicy: deadlinePolicy,
+            manualRetryRevision: manualRetryRevision,
             measuredHeight: $measuredHeight,
             findQuery: findQuery,
             activeMatch: active,
@@ -477,6 +574,7 @@ struct HTMLBodyWebView: View {
             onOpenURL: onOpenURL,
             onDidFinishRendering: {
                 presented = document
+                stalled = nil
                 failure = nil
                 if measuredHeight > 0 {
                     onMeasuredHeightChange?(measuredHeight)
@@ -486,20 +584,35 @@ struct HTMLBodyWebView: View {
             onInterrupted: { exhausted in
                 presented = nil
                 matches = nil
-                if exhausted { failure = document }
-            }
+                if exhausted {
+                    stalled = nil
+                    failure = document
+                }
+            },
+            onStalled: {
+                if presented != document, failure != document {
+                    stalled = document
+                }
+            },
+            stallGateForTesting: {
+                #if DEBUG
+                return navigationStallGateForTesting
+                #else
+                return nil
+                #endif
+            }()
         )
         .onChange(of: measuredHeight) { _, newHeight in
             if ready, newHeight > 0 {
                 onMeasuredHeightChange?(newHeight)
             }
         }
-        .frame(height: ready ? measuredHeight : (initialMeasuredHeight ?? min(200, measuredHeight)))
+        .frame(height: ready ? measuredHeight : (isStalled ? 1 : (initialMeasuredHeight ?? min(200, measuredHeight))))
         .opacity(ready ? 1 : 0)
         .accessibilityHidden(!ready)
         .allowsHitTesting(ready)
         .overlay(alignment: .topLeading) {
-            if !ready {
+            if !ready, !isStalled {
                 BrevSkeletonText(lineCount: 6).padding(.vertical, BrevSpacing.sm)
             }
             #if os(macOS)
@@ -509,10 +622,13 @@ struct HTMLBodyWebView: View {
             }
             #endif
         }
-        .preference(key: ReaderMatchPreference.self, value: findQuery.isEmpty ? [] : [
+        .preference(key: ReaderMatchPreference.self, value: (isStalled || findQuery.isEmpty) ? [] : [
             ReaderMatchGroup(id: matchID, query: findQuery, count: results?.count)
         ])
-        if document.style.forcesOriginalLightCanvas {
+        if isStalled {
+            fallback(document)
+        }
+        if document.style.forcesOriginalLightCanvas, !isStalled {
             webView
                 .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
                 .overlay(
@@ -532,6 +648,242 @@ enum HTMLBodyRenderTarget: Sendable {
     case webView
     case staticSnapshot
 }
+
+/// Packed value-type configuration for `HTMLBodyRenderWatchdog` with zero
+/// struct padding gaps so SwiftUI's raw-byte environment comparison stays stable.
+struct HTMLBodyRenderDeadlinePolicy: Equatable, Sendable {
+    var autoReloadAfter: Double
+    var fallbackAfter: Double
+    var tickInterval: Double
+    /// Maximum active foreground time credited per timer tick (`Double.infinity` disables capping).
+    var maxSingleTickAdvance: Double
+
+    static let `default` = Self(
+        autoReloadAfter: 4.0,
+        fallbackAfter: 8.0,
+        tickInterval: 0.25,
+        maxSingleTickAdvance: 1.0
+    )
+}
+
+/// Main-queue watchdog that bounds unrendered WebKit loads using accumulated
+/// active-foreground uptime, independent of Swift's cooperative thread pool and
+/// paused automatically while the app is inactive or backgrounded.
+@MainActor
+final class HTMLBodyRenderWatchdog {
+    private let policy: HTMLBodyRenderDeadlinePolicy
+    private let now: () -> TimeInterval
+    private let isApplicationActive: @MainActor () -> Bool
+    private var dispatchTimer: DispatchSourceTimer?
+    private var runLoopTimer: Timer?
+    private var lifecycleObservers: [NSObjectProtocol] = []
+    private var lastTimestamp: TimeInterval = 0
+    private var wasActive = false
+    private var isRunning = false
+    private var onAutoReloadNeeded: (@MainActor () -> Void)?
+    private var onFallbackDeadline: (@MainActor () -> Void)?
+    private(set) var activeElapsed: TimeInterval = 0
+    private(set) var didTriggerAutoReload = false
+    private(set) var didTriggerFallback = false
+
+    init(
+        policy: HTMLBodyRenderDeadlinePolicy = .default,
+        now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        isApplicationActive: @escaping @MainActor () -> Bool = HTMLBodyRenderWatchdog.defaultIsApplicationActive
+    ) {
+        self.policy = policy
+        self.now = now
+        self.isApplicationActive = isApplicationActive
+    }
+
+    static func defaultIsApplicationActive() -> Bool {
+        #if canImport(UIKit)
+        let application = UIApplication.shared
+        guard !application.connectedScenes.isEmpty else { return true }
+        return application.applicationState == .active
+        #else
+        return true
+        #endif
+    }
+
+    func start(
+        onAutoReloadNeeded: @escaping @MainActor () -> Void,
+        onFallbackDeadline: @escaping @MainActor () -> Void
+    ) {
+        cancel()
+        isRunning = true
+        activeElapsed = 0
+        didTriggerAutoReload = false
+        didTriggerFallback = false
+        lastTimestamp = now()
+        wasActive = isApplicationActive()
+        self.onAutoReloadNeeded = onAutoReloadNeeded
+        self.onFallbackDeadline = onFallbackDeadline
+
+        #if canImport(UIKit)
+        let center = NotificationCenter.default
+        for name in [
+            UIApplication.willResignActiveNotification,
+            UIApplication.didEnterBackgroundNotification,
+            UIApplication.didBecomeActiveNotification
+        ] {
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.poll()
+                }
+            }
+            lifecycleObservers.append(token)
+        }
+        #endif
+
+        let interval = max(0.01, policy.tickInterval)
+        let source = DispatchSource.makeTimerSource(queue: .main)
+        source.schedule(
+            deadline: .now() + interval,
+            repeating: interval,
+            leeway: .milliseconds(max(5, Int((interval * 250).rounded())))
+        )
+        source.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                self?.poll()
+            }
+        }
+        dispatchTimer = source
+        source.resume()
+
+        let rlTimer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.poll()
+            }
+        }
+        rlTimer.tolerance = min(0.1, interval * 0.25)
+        RunLoop.main.add(rlTimer, forMode: .common)
+        runLoopTimer = rlTimer
+    }
+
+    func poll() {
+        guard isRunning else { return }
+        let current = now()
+        let active = isApplicationActive()
+        guard active else {
+            wasActive = false
+            lastTimestamp = current
+            return
+        }
+        guard wasActive else {
+            wasActive = true
+            lastTimestamp = current
+            return
+        }
+        var delta = max(0, current - lastTimestamp)
+        lastTimestamp = current
+        if policy.maxSingleTickAdvance.isFinite, policy.maxSingleTickAdvance > 0 {
+            delta = min(delta, policy.maxSingleTickAdvance)
+        }
+        activeElapsed += delta
+
+        if !didTriggerAutoReload, activeElapsed >= policy.autoReloadAfter {
+            didTriggerAutoReload = true
+            onAutoReloadNeeded?()
+        }
+        if isRunning, !didTriggerFallback, activeElapsed >= policy.fallbackAfter {
+            didTriggerFallback = true
+            stopTimerAndObservers()
+            isRunning = false
+            let callback = onFallbackDeadline
+            onAutoReloadNeeded = nil
+            onFallbackDeadline = nil
+            callback?()
+        }
+    }
+
+    func cancel() {
+        isRunning = false
+        stopTimerAndObservers()
+        onAutoReloadNeeded = nil
+        onFallbackDeadline = nil
+    }
+
+    private func stopTimerAndObservers() {
+        dispatchTimer?.setEventHandler {}
+        dispatchTimer?.cancel()
+        dispatchTimer = nil
+        runLoopTimer?.invalidate()
+        runLoopTimer = nil
+        if !lifecycleObservers.isEmpty {
+            let center = NotificationCenter.default
+            for observer in lifecycleObservers {
+                center.removeObserver(observer)
+            }
+            lifecycleObservers.removeAll()
+        }
+    }
+}
+
+private enum HTMLBodyRenderDeadlinePolicyKey: EnvironmentKey {
+    static let defaultValue: HTMLBodyRenderDeadlinePolicy = .default
+}
+
+extension EnvironmentValues {
+    var htmlBodyRenderDeadlinePolicy: HTMLBodyRenderDeadlinePolicy {
+        get { self[HTMLBodyRenderDeadlinePolicyKey.self] }
+        set { self[HTMLBodyRenderDeadlinePolicyKey.self] = newValue }
+    }
+}
+
+extension View {
+    func htmlBodyRenderDeadlinePolicy(_ policy: HTMLBodyRenderDeadlinePolicy) -> some View {
+        environment(\.htmlBodyRenderDeadlinePolicy, policy)
+    }
+}
+
+#if DEBUG
+@MainActor
+final class HTMLBodyNavigationStallGate {
+    var shouldStallCommits: Bool
+    private var deferredCallbacks: [() -> Void] = []
+
+    init(shouldStallCommits: Bool) {
+        self.shouldStallCommits = shouldStallCommits
+    }
+
+    func intercept(_ delivery: @escaping @MainActor () -> Void) -> Bool {
+        guard shouldStallCommits else { return false }
+        deferredCallbacks.append(delivery)
+        return true
+    }
+
+    func releaseDeferredCommits() {
+        shouldStallCommits = false
+        let pending = deferredCallbacks
+        deferredCallbacks.removeAll()
+        for callback in pending {
+            callback()
+        }
+    }
+
+    func discardDeferredCommits() {
+        deferredCallbacks.removeAll()
+    }
+}
+
+private enum HTMLBodyNavigationStallGateKey: EnvironmentKey {
+    static let defaultValue: HTMLBodyNavigationStallGate? = nil
+}
+
+extension EnvironmentValues {
+    var htmlBodyNavigationStallGateForTesting: HTMLBodyNavigationStallGate? {
+        get { self[HTMLBodyNavigationStallGateKey.self] }
+        set { self[HTMLBodyNavigationStallGateKey.self] = newValue }
+    }
+}
+
+extension View {
+    func htmlBodyNavigationStallGateForTesting(_ gate: HTMLBodyNavigationStallGate?) -> some View {
+        environment(\.htmlBodyNavigationStallGateForTesting, gate)
+    }
+}
+#endif
 
 private enum HTMLBodyRenderTargetKey: EnvironmentKey {
     static let defaultValue: HTMLBodyRenderTarget = .webView
@@ -597,6 +949,8 @@ private struct WebViewRepresentable {
     let blockerMode: HTMLRemoteContentBlockerMode
     let stripTrackingPixels: Bool
     let style: MessageBodyStyle
+    let deadlinePolicy: HTMLBodyRenderDeadlinePolicy
+    let manualRetryRevision: Int
     @Binding var measuredHeight: CGFloat
     let findQuery: String
     let activeMatch: Int?
@@ -606,12 +960,15 @@ private struct WebViewRepresentable {
     let onOpenURL: (URL) -> Void
     let onDidFinishRendering: () -> Void
     let onInterrupted: (Bool) -> Void
+    let onStalled: () -> Void
+    let stallGateForTesting: AnyObject?
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
     @MainActor
     fileprivate func configure(_ webView: WKWebView, coordinator: Coordinator) {
         coordinator.parent = self
+        coordinator.lastManualRetryRevision = manualRetryRevision
         webView.navigationDelegate = coordinator
         #if canImport(AppKit)
         (webView as? ScrollForwardingWebView)?.onLayoutWidthChange = { [weak coordinator, weak webView] _ in
@@ -637,7 +994,12 @@ private struct WebViewRepresentable {
     @MainActor
     fileprivate func update(_ webView: WKWebView, coordinator: Coordinator) {
         coordinator.parent = self
-        let needsReload = HTMLBodyReloadPolicy.shouldReload(
+        let manualRetryRequested = coordinator.lastManualRetryRevision != manualRetryRevision
+        if manualRetryRequested {
+            coordinator.lastManualRetryRevision = manualRetryRevision
+            webView.stopLoading()
+        }
+        let needsReload = manualRetryRequested || HTMLBodyReloadPolicy.shouldReload(
             hasLoadedContent: coordinator.hasLoadedContent,
             lastContentIdentity: coordinator.lastContentIdentity,
             contentIdentity: contentIdentity,
@@ -652,6 +1014,9 @@ private struct WebViewRepresentable {
             style: style
         )
         if coordinator.lastBlockerMode != blockerMode || needsReload {
+            if webView.navigationDelegate !== coordinator {
+                webView.navigationDelegate = coordinator
+            }
             coordinator.load(
                 into: webView,
                 html: html,
@@ -662,6 +1027,9 @@ private struct WebViewRepresentable {
                 style: style
             )
         } else {
+            if coordinator.lastDeadlinePolicy != deadlinePolicy {
+                coordinator.rearmWatchdogIfUnpainted(for: webView)
+            }
             coordinator.updateReaderTools(webView)
         }
     }
@@ -676,8 +1044,12 @@ extension WebViewRepresentable: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+        let store = coordinator.parent.store
         coordinator.cancelLoad()
         if webView.navigationDelegate === coordinator { webView.navigationDelegate = nil }
+        DispatchQueue.main.async {
+            store.notifyIfDetached()
+        }
     }
 
     func updateNSView(_ webView: WKWebView, context: Context) {
@@ -693,8 +1065,12 @@ extension WebViewRepresentable: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
+        let store = coordinator.parent.store
         coordinator.cancelLoad()
         if webView.navigationDelegate === coordinator { webView.navigationDelegate = nil }
+        DispatchQueue.main.async {
+            store.notifyIfDetached()
+        }
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
@@ -709,6 +1085,7 @@ extension WebViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate {
         var parent: WebViewRepresentable
         var hasLoadedContent = false
+        var lastManualRetryRevision = 0
         var lastContentIdentity: HTMLBodyContentIdentity?
         var lastHTMLUTF8Count: Int?
         var lastHTML: String?
@@ -716,14 +1093,17 @@ extension WebViewRepresentable {
         var lastBlockerMode: HTMLRemoteContentBlockerMode?
         var lastStripTrackingPixels: Bool?
         var lastStyle: MessageBodyStyle?
-        private var loadTask: Task<Void, Never>?
+        var lastDeadlinePolicy: HTMLBodyRenderDeadlinePolicy?
         private var loadGeneration = 0
         private var navigation: WKNavigation?
         private var recovery = HTMLBodyLoadRecoveryState()
+        private var renderWatchdog: HTMLBodyRenderWatchdog?
+        private var watchdogGeneration = 0
         private var measurementID = 0
         private var searchID = 0
         private var lastMatch: Int?
         private var pendingRemeasureWorkItem: DispatchWorkItem?
+        private var pendingPrepWorkItem: DispatchWorkItem?
         private var painted = false
         private var lastQuery = ""
         private var quoteOpen = false
@@ -732,15 +1112,23 @@ extension WebViewRepresentable {
             self.parent = parent
         }
 
-        func cancelLoad() {
+        @MainActor
+        func cancelLoad(preserveWatchdog: Bool = false) {
             loadGeneration &+= 1
             navigation = nil
             painted = false
-            loadTask?.cancel()
-            loadTask = nil
+            pendingPrepWorkItem?.cancel()
+            pendingPrepWorkItem = nil
             pendingRemeasureWorkItem?.cancel()
+            pendingRemeasureWorkItem = nil
+            if !preserveWatchdog {
+                watchdogGeneration &+= 1
+                renderWatchdog?.cancel()
+                renderWatchdog = nil
+            }
         }
 
+        @MainActor
         func load(
             into webView: WKWebView,
             html: String,
@@ -751,10 +1139,13 @@ extension WebViewRepresentable {
             style: MessageBodyStyle,
             resetRecovery: Bool = true
         ) {
-            cancelLoad()
+            cancelLoad(preserveWatchdog: !resetRecovery)
             let generation = loadGeneration
             if resetRecovery {
                 recovery.beginFreshLoad()
+                armRenderWatchdog(for: webView)
+            } else if renderWatchdog == nil {
+                armRenderWatchdog(for: webView)
             }
             lastQuery = ""
             lastMatch = nil
@@ -769,38 +1160,134 @@ extension WebViewRepresentable {
             lastBlockerMode = blockerMode
             lastStripTrackingPixels = stripTrackingPixels
             lastStyle = style
-            loadTask = Task { [weak self, weak webView] in
-                // Keep unencrypted http:// subresources blocked even when the
-                // user allows remote content, so remote assets load over HTTPS only.
-                let blocker = await HTMLBlocker.shared.list(for: blockerMode)
+            lastDeadlinePolicy = parent.deadlinePolicy
+
+            // Resolve the cached WKContentRuleList directly on `@MainActor`
+            // without hopping onto Swift's cooperative thread pool.
+            HTMLBlocker.shared.resolveList(for: blockerMode) { [weak self, weak webView] blocker in
+                guard let self, let webView, loadGeneration == generation,
+                      webView.navigationDelegate === self else { return }
                 let plan = HTMLBodyLoadPlan.resolve(
                     allowRemoteContent: allowRemoteContent,
                     blockerAvailable: blocker != nil
                 )
-                guard !Task.isCancelled else { return }
-                let document = await Self.prepareDocument(
-                    html,
-                    plan: plan,
-                    style: style,
-                    stripTrackingPixels: stripTrackingPixels
-                )
-                guard !Task.isCancelled, let document, let self, loadGeneration == generation,
-                      let webView, webView.navigationDelegate === self else { return }
-                if HTMLBodyWebsiteDataResetPolicy.shouldClearWebsiteData(
-                    hasAllowedRemoteContentSession: parent.store.hasAllowedRemoteContentSession,
-                    needsWebsiteDataReset: parent.store.needsWebsiteDataReset,
-                    previousMessageID: parent.store.lastLoadedMessageID,
-                    nextMessageID: contentIdentity?.messageID
-                ) {
-                    await webView.configuration.websiteDataStore.removeData(
-                        ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
-                        modifiedSince: .distantPast
+                if html.utf8.count <= HTMLBodyDocument.synchronousPreparationByteLimit {
+                    let document = Self.prepareDocumentSynchronously(
+                        html,
+                        plan: plan,
+                        style: style,
+                        stripTrackingPixels: stripTrackingPixels
                     )
-                    guard !Task.isCancelled, loadGeneration == generation,
-                          webView.navigationDelegate === self else { return }
-                    parent.store.hasAllowedRemoteContentSession = false
-                    parent.store.needsWebsiteDataReset = false
+                    commitPreparedDocument(
+                        document,
+                        into: webView,
+                        generation: generation,
+                        contentIdentity: contentIdentity,
+                        allowRemoteContent: allowRemoteContent,
+                        blockerMode: blockerMode,
+                        blocker: blocker
+                    )
+                } else {
+                    var item: DispatchWorkItem?
+                    let work = DispatchWorkItem { [weak self, weak webView] in
+                        guard item?.isCancelled != true else { return }
+                        let document = Self.prepareDocumentSynchronously(
+                            html,
+                            plan: plan,
+                            style: style,
+                            stripTrackingPixels: stripTrackingPixels
+                        )
+                        DispatchQueue.main.async { [weak self, weak webView] in
+                            guard let self, let webView, loadGeneration == generation,
+                                  webView.navigationDelegate === self else { return }
+                            pendingPrepWorkItem = nil
+                            commitPreparedDocument(
+                                document,
+                                into: webView,
+                                generation: generation,
+                                contentIdentity: contentIdentity,
+                                allowRemoteContent: allowRemoteContent,
+                                blockerMode: blockerMode,
+                                blocker: blocker
+                            )
+                        }
+                    }
+                    item = work
+                    pendingPrepWorkItem = work
+                    DispatchQueue.global(qos: .userInitiated).async(execute: work)
                 }
+            }
+        }
+
+        @MainActor
+        func rearmWatchdogIfUnpainted(for webView: WKWebView) {
+            lastDeadlinePolicy = parent.deadlinePolicy
+            guard !painted else { return }
+            renderWatchdog?.cancel()
+            renderWatchdog = nil
+            armRenderWatchdog(for: webView)
+        }
+
+        @MainActor
+        private func armRenderWatchdog(for webView: WKWebView) {
+            watchdogGeneration &+= 1
+            let token = watchdogGeneration
+            let watchdog = HTMLBodyRenderWatchdog(policy: parent.deadlinePolicy)
+            renderWatchdog = watchdog
+            watchdog.start(
+                onAutoReloadNeeded: { [weak self, weak webView] in
+                    guard let self, let webView, watchdogGeneration == token,
+                          webView.navigationDelegate === self, !self.painted else { return }
+                    // Only restart automatically when WebKit is no longer actively
+                    // loading, so a slow cold WebContent launch is not reset mid-flight.
+                    if !webView.isLoading, navigation != nil, !recovery.hasRetried {
+                        load(
+                            into: webView,
+                            html: parent.html,
+                            contentIdentity: parent.contentIdentity,
+                            allowRemoteContent: parent.allowRemoteContent,
+                            blockerMode: parent.blockerMode,
+                            stripTrackingPixels: parent.stripTrackingPixels,
+                            style: parent.style,
+                            resetRecovery: false
+                        )
+                    }
+                },
+                onFallbackDeadline: { [weak self, weak webView] in
+                    guard let self, let webView, watchdogGeneration == token,
+                          webView.navigationDelegate === self, !self.painted else { return }
+                    renderWatchdog = nil
+                    parent.onStalled()
+                    if !webView.isLoading, !recovery.hasRetried {
+                        load(
+                            into: webView,
+                            html: parent.html,
+                            contentIdentity: parent.contentIdentity,
+                            allowRemoteContent: parent.allowRemoteContent,
+                            blockerMode: parent.blockerMode,
+                            stripTrackingPixels: parent.stripTrackingPixels,
+                            style: parent.style,
+                            resetRecovery: false
+                        )
+                    }
+                }
+            )
+        }
+
+        @MainActor
+        private func commitPreparedDocument(
+            _ document: String,
+            into webView: WKWebView,
+            generation: Int,
+            contentIdentity: HTMLBodyContentIdentity?,
+            allowRemoteContent: Bool,
+            blockerMode: HTMLRemoteContentBlockerMode,
+            blocker: WKContentRuleList?
+        ) {
+            guard loadGeneration == generation, webView.navigationDelegate === self else { return }
+            let startNavigation: @MainActor () -> Void = { [weak self, weak webView] in
+                guard let self, let webView, loadGeneration == generation,
+                      webView.navigationDelegate === self else { return }
                 parent.store.lastLoadedMessageID = contentIdentity?.messageID
                 if allowRemoteContent {
                     parent.store.hasAllowedRemoteContentSession = true
@@ -820,15 +1307,37 @@ extension WebViewRepresentable {
                     applyRecovery(recovery.handleLoadNilNavigation(), to: webView)
                 }
             }
+
+            if HTMLBodyWebsiteDataResetPolicy.shouldClearWebsiteData(
+                hasAllowedRemoteContentSession: parent.store.hasAllowedRemoteContentSession,
+                needsWebsiteDataReset: parent.store.needsWebsiteDataReset,
+                previousMessageID: parent.store.lastLoadedMessageID,
+                nextMessageID: contentIdentity?.messageID
+            ) {
+                webView.configuration.websiteDataStore.removeData(
+                    ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
+                    modifiedSince: .distantPast
+                ) { [weak self, weak webView] in
+                    MainActor.assumeIsolated {
+                        guard let self, let webView, self.loadGeneration == generation,
+                              webView.navigationDelegate === self else { return }
+                        self.parent.store.hasAllowedRemoteContentSession = false
+                        self.parent.store.needsWebsiteDataReset = false
+                        startNavigation()
+                    }
+                }
+            } else {
+                startNavigation()
+            }
         }
 
-        // An asynchronous nonisolated function executes the CPU work outside WebKit's main actor.
-        private nonisolated static func prepareDocument(
-            _ html: String, plan: HTMLBodyLoadPlan, style: MessageBodyStyle, stripTrackingPixels: Bool
-        ) async -> String? {
-            guard !Task.isCancelled else { return nil }
+        private nonisolated static func prepareDocumentSynchronously(
+            _ html: String,
+            plan: HTMLBodyLoadPlan,
+            style: MessageBodyStyle,
+            stripTrackingPixels: Bool
+        ) -> String {
             let body = plan.renderedBodyHTML(originalHTML: html, stripTrackingPixels: stripTrackingPixels)
-            guard !Task.isCancelled else { return nil }
             return HTMLBodyDocument.wrap(body, style: style)
         }
 
@@ -914,6 +1423,15 @@ extension WebViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            #if DEBUG
+            if let gate = parent.stallGateForTesting as? HTMLBodyNavigationStallGate,
+               gate.intercept({ [weak self, weak webView] in
+                   guard let self, let webView else { return }
+                   self.webView(webView, didCommit: navigation)
+               }) {
+                return
+            }
+            #endif
             guard let navigation, navigation === self.navigation else { return }
             recovery.markNavigationStarted()
             guard parent.allowRemoteContent else { return }
@@ -934,6 +1452,15 @@ extension WebViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            #if DEBUG
+            if let gate = parent.stallGateForTesting as? HTMLBodyNavigationStallGate,
+               gate.intercept({ [weak self, weak webView] in
+                   guard let self, let webView else { return }
+                   self.webView(webView, didFinish: navigation)
+               }) {
+                return
+            }
+            #endif
             // A warm-up navigation can still be in flight when this delegate
             // attaches (the prewarm `.task` races the real load). Its empty
             // document must not count as the body finishing — reporting now
@@ -952,6 +1479,8 @@ extension WebViewRepresentable {
 
         private func present(_ webView: WKWebView) {
             painted = true
+            renderWatchdog?.cancel()
+            renderWatchdog = nil
             recovery.markPainted()
             parent.expanded = false
             parent.hasQuote = false
@@ -1020,11 +1549,11 @@ extension WebViewRepresentable {
             // initial frame and left a large empty area in the message card.
             webView.evaluateJavaScript(
                 "document.body.scrollHeight"
-            ) { [weak self] result, _ in
+            ) { [weak self, weak webView] result, _ in
                 guard let height = result as? CGFloat, height > 0 else { return }
-                Task { @MainActor in
-                    guard let self, generation == self.loadGeneration, measurement == self.measurementID,
-                          webView.navigationDelegate === self else { return }
+                MainActor.assumeIsolated {
+                    guard let self, let webView, generation == self.loadGeneration,
+                          measurement == self.measurementID, webView.navigationDelegate === self else { return }
                     self.parent.measuredHeight = min(max(height, 80), Self.maxContentHeight)
                     #if canImport(AppKit)
                     // Same self-size-cap rule as iOS below: the outer scroll
@@ -1245,6 +1774,10 @@ enum HTMLBodyLoadPlan: Equatable {
 }
 
 enum HTMLBodyDocument {
+    /// HTML payloads up to 64 KiB wrap and extract plain text directly on `@MainActor`
+    /// (<0.5 ms) so normal mail opens never stall behind Swift's cooperative pool.
+    static let synchronousPreparationByteLimit = 65536
+
     /// Extract text once off the UI thread when no plain MIME part was saved.
     nonisolated static func recoveredText(from html: String) async -> String {
         HTMLTextStripper.plainText(from: html)
@@ -1586,26 +2119,55 @@ enum HTMLRemoteContentBlockerMode: Hashable, Sendable {
 }
 
 /// Lazy-compiled `WKContentRuleList` cache for reader subresource enforcement.
-/// Re-used across web views to avoid recompilation on every message open.
-private actor HTMLBlocker {
+/// Managed on `@MainActor` using WebKit's main-thread callback API so rule-list
+/// compilation and cache hits never hop onto Swift's cooperative thread pool.
+@MainActor
+private final class HTMLBlocker {
     static let shared = HTMLBlocker()
 
     private var cached: [HTMLRemoteContentBlockerMode: WKContentRuleList] = [:]
+    private var pendingCompletions: [HTMLRemoteContentBlockerMode: [(WKContentRuleList?) -> Void]] = [:]
 
-    func list(for mode: HTMLRemoteContentBlockerMode = .blockAllRemote) async -> WKContentRuleList? {
-        if let compiled = cached[mode] { return compiled }
-        let list = await MainActor.run { () -> WKContentRuleListStore? in
-            WKContentRuleListStore.default()
+    func precompileDefaultLists() {
+        resolveList(for: .blockAllRemote) { _ in }
+        resolveList(for: .blockInsecureHTTPOnly) { _ in }
+    }
+
+    func resolveList(
+        for mode: HTMLRemoteContentBlockerMode = .blockAllRemote,
+        completion: @escaping @MainActor (WKContentRuleList?) -> Void
+    ) {
+        if let compiled = cached[mode] {
+            completion(compiled)
+            return
         }
-        guard let store = list else { return nil }
-        let compiled = try? await store.compileContentRuleList(
+        if pendingCompletions[mode] != nil {
+            pendingCompletions[mode]?.append(completion)
+            return
+        }
+        guard let store = WKContentRuleListStore.default() else {
+            completion(nil)
+            return
+        }
+        pendingCompletions[mode] = [completion]
+        store.compileContentRuleList(
             forIdentifier: mode.identifier,
             encodedContentRuleList: mode.encodedContentRuleList
-        )
-        if let compiled {
-            cached[mode] = compiled
+        ) { [weak self] compiled, _ in
+            MainActor.assumeIsolated {
+                guard let self else {
+                    completion(compiled)
+                    return
+                }
+                if let compiled {
+                    self.cached[mode] = compiled
+                }
+                let waiters = self.pendingCompletions.removeValue(forKey: mode) ?? []
+                for waiter in waiters {
+                    waiter(compiled)
+                }
+            }
         }
-        return compiled
     }
 }
 

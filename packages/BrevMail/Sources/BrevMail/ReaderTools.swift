@@ -529,14 +529,19 @@ struct PlainReaderBody: View {
         let revision: Int
     }
 
+    /// Normal-sized plain-text bodies and stalled-HTML fallbacks segment directly
+    /// on the main actor (<0.5 ms up to 64 KiB) so fallback rendering never blocks
+    /// behind a saturated Swift cooperative thread pool.
+    static let synchronousSegmentationByteLimit = 65536
+
     @State private var prepared: (Request, PlainReaderCache.Prepared)?
 
     var body: some View {
-        // Small previews can paint right away. Large input never gets split,
-        // trimmed or joined on the main thread during a view update.
+        // Normal bodies paint right away. Very large payloads segment off the
+        // main thread instead of splitting during a view update.
         let request = Request(text: text, revision: revision)
         Group {
-            if text.utf8.count <= 4096 {
+            if text.utf8.count <= Self.synchronousSegmentationByteLimit {
                 let parts = cache.resolve(text, revision: revision)
                 segments(parts, foldedIndex: cache.foldedIndex)
             } else if let prepared, prepared.0 == request {

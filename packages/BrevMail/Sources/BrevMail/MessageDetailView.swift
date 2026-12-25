@@ -152,6 +152,7 @@ public struct MessageDetailView: View {
     private let bodyRenderer = BodyRenderer()
 
     @Environment(\.readerWebViewStoreRecycler) private var sharedWebViewStoreRecycler
+    @Environment(\.htmlBodyRenderTarget) private var htmlBodyRenderTarget
     @StateObject private var fallbackHtmlWebViewStore = HTMLBodyWebViewStore()
     @State private var recycledHtmlWebViewStore: HTMLBodyWebViewStore?
     private var activeHtmlWebViewStore: HTMLBodyWebViewStore {
@@ -501,10 +502,12 @@ public struct MessageDetailView: View {
             if recycledHtmlWebViewStore == nil, let recycler = sharedWebViewStoreRecycler {
                 let store = recycler.checkout()
                 recycledHtmlWebViewStore = store
-                if usesRichHTMLBodyRenderer {
-                    store.prewarm()
-                    recycler.prewarmSpare(minimumDetachedCount: 1)
-                }
+            }
+            // Prewarm only when sitting idle as the split-view placeholder; when
+            // `header != nil`, `HTMLBodyWebView` is about to load the real message
+            // document directly and must not compete with extra cold WebKit launches.
+            if header == nil, usesRichHTMLBodyRenderer, htmlBodyRenderTarget == .webView {
+                activeHtmlWebViewStore.prewarm()
             }
         }
         .onDisappear {
@@ -517,16 +520,6 @@ public struct MessageDetailView: View {
                 } else {
                     store.releaseWebView()
                 }
-            }
-        }
-        .task {
-            // This view sits in the detail column from launch on macOS /
-            // iPadOS, so its web view can warm before the first open rather
-            // than at it — leaving only document load + paint on the
-            // measured `ui.body.visible` path.
-            if usesRichHTMLBodyRenderer {
-                activeHtmlWebViewStore.prewarm()
-                sharedWebViewStoreRecycler?.prewarmSpare(minimumDetachedCount: 1)
             }
         }
     }
