@@ -31,11 +31,13 @@ public enum FreezeTrial {
     private static func block() {
         // SwiftUI prepares its types on this queue. Loops that came first and do not end keep it waiting.
         // At the lowest priority they hold their place in the queue, but give way to the rest of the system.
+        // Without that they also slow down everything else in the simulator, as in the first rounds.
+        let low = ProcessInfo.processInfo.environment["BREV_TRIAL_LOOPS"] == "low"
         for _ in 0 ..< ProcessInfo.processInfo.activeProcessorCount * 2 {
             DispatchQueue.global(qos: .utility).async {
-                setpriority(PRIO_DARWIN_THREAD, 0, PRIO_DARWIN_BG)
+                if low { setpriority(PRIO_DARWIN_THREAD, 0, PRIO_DARWIN_BG) }
                 while stop.pointee == 0 {}
-                setpriority(PRIO_DARWIN_THREAD, 0, 0)
+                if low { setpriority(PRIO_DARWIN_THREAD, 0, 0) }
             }
         }
         note("BLOCKED")
@@ -77,13 +79,19 @@ public enum FreezeTrial {
         freopen(folder + "/app.log", "a", stdout)
         setvbuf(stdout, nil, _IOLBF, 0)
         note("START pid=\(getpid())")
-        if ProcessInfo.processInfo.environment["BREV_TRIAL_STARVE"] == "launch" { block() }
+        let mode = ProcessInfo.processInfo.environment["BREV_TRIAL_STARVE"]
+        if mode == "launch" { block() }
         let observer = CFRunLoopObserverCreateWithHandler(
             nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0
         ) { _, _ in rests += 1 }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
         Thread.detachNewThread {
+            var waiting = mode == "later"
             while stop.pointee == 0 {
+                if waiting, access(folder + "/block", F_OK) == 0 {
+                    waiting = false
+                    block()
+                }
                 if access(folder + "/release", F_OK) == 0 {
                     stop.pointee = 1
                     note("RELEASED")

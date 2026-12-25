@@ -18,7 +18,7 @@ limited() {
   kill -9 "$job" 2> /dev/null
   return 1
 }
-picture() { limited 8 xcrun simctl io "$device" screenshot "$folder/$1.png" || say "no picture $1"; }
+picture() { limited 20 xcrun simctl io "$device" screenshot "$folder/$1.png" || say "no picture $1"; }
 last_line() { tail -1 "$folder/events.log"; }
 app() { tail -c 3000000 "$folder/app.log" | grep -aE ' START pid=| ALIVE pid=' | tail -1 | sed -E 's/.* pid=([0-9]+).*/\1/'; }
 # Waits some seconds. Succeeds as soon as the test has gone on.

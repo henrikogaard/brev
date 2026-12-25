@@ -15,19 +15,21 @@ permissions:
 
 jobs:
   trial:
-    name: ${{ matrix.code }} ${{ matrix.load }} ${{ matrix.part }}
+    name: ${{ matrix.code }} ${{ matrix.load }} ${{ matrix.loops }} ${{ matrix.part }}
     runs-on: xcode-27
-    timeout-minutes: 55
+    timeout-minutes: 65
     strategy:
       fail-fast: false
       matrix:
         include:
-          # Shows that the block works: the old code must freeze.
-          - { code: before, load: launch, part: 1, minutes: 12 }
-          - { code: after, load: launch, part: 1, minutes: 28 }
-          - { code: after, load: launch, part: 2, minutes: 28 }
-          - { code: before, load: none, part: 1, minutes: 28 }
-          - { code: after, load: none, part: 1, minutes: 28 }
+          # The load that stalled before, with a recorder this time.
+          - { code: after, load: launch, loops: plain, part: 1 }
+          - { code: after, load: launch, loops: plain, part: 2 }
+          # The same steps without slowing down the rest of the simulator.
+          - { code: after, load: launch, loops: low, part: 1 }
+          # Old and new code under the same load. It starts after the first opening, where the old code would freeze.
+          - { code: before, load: later, loops: plain, part: 1 }
+          - { code: after, load: later, loops: plain, part: 1 }
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -67,10 +69,10 @@ jobs:
           xcodebuild build-for-testing "${options[@]}" > "$folder/build.log" 2>&1 || { tail -80 "$folder/build.log"; exit 1; }
           xcrun simctl bootstatus "$device" -b
           .github/freeze-trial/watch.sh "$folder" "$device" & watcher=$!
-          export TEST_RUNNER_TRIAL_STARVE="${{ matrix.load }}"
+          export TEST_RUNNER_TRIAL_STARVE="${{ matrix.load }}" TEST_RUNNER_TRIAL_LOOPS="${{ matrix.loops }}"
           # XCTest reports the app that the watcher stops as a crash, and can stop the test. The log decides.
-          limit=$((SECONDS + ${{ matrix.minutes }} * 60))
-          (sleep $((${{ matrix.minutes }} * 60 + 180)); pkill -x xcodebuild; sleep 60; pkill -9 -x xcodebuild) & deadline=$!
+          limit=$((SECONDS + 34 * 60))
+          (sleep 2220; pkill -x xcodebuild; sleep 60; pkill -9 -x xcodebuild) & deadline=$!
           while (( limit - SECONDS > 150 )); do
             TEST_RUNNER_TRIAL_DIR="$folder" TEST_RUNNER_TRIAL_MINUTES=$(( (limit - SECONDS) / 60 )) \
               TEST_RUNNER_TRIAL_FIRST="$(grep -c 'TEST LAUNCH' "$folder/app.log")" \
@@ -85,7 +87,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: stall-${{ matrix.code }}-${{ matrix.load }}-${{ matrix.part }}
+          name: early-${{ matrix.code }}-${{ matrix.load }}-${{ matrix.loops }}-${{ matrix.part }}
           retention-days: 3
           path: |
             ${{ runner.temp }}/trial
