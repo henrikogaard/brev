@@ -51,6 +51,23 @@ struct EnvironmentIdentityTests {
         #expect(first.route.section == .calendar)
     }
 
+    @Test("closing a window lets go of its workspace")
+    func workspaceIsReleased() throws {
+        let model = PassModel()
+        weak var workspace: BrevWorkspace?
+        try autoreleasepool {
+            let window = host(WorkspaceWriter(model: model, session: Self.session()))
+            redraw(window, model)
+            workspace = try #require(model.workspace)
+            model.workspace = nil
+        }
+        let limit = Date().addingTimeInterval(3)
+        while workspace != nil, Date() < limit {
+            autoreleasepool { _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
+        }
+        #expect(workspace == nil)
+    }
+
     @Test("a binding with closures follows its value and ignores the rest of the environment")
     func stableBinding() {
         let model = PassModel()
