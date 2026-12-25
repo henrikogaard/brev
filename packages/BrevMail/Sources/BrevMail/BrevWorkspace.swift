@@ -72,10 +72,26 @@ final class BrevWorkspaceRoute {
 
 /// Selection is owned by the main window. Auxiliary readers and standalone windows
 /// have no switcher and keep their own toolbar and keyboard handling.
-struct BrevWorkspace {
+///
+/// The window keeps one object. As a struct with closures it counted as changed
+/// whenever anything in the environment changed, and every reader of it redrew.
+/// Only on the Mac, while a docked reply or an editor is open, the mail root shares a
+/// stand-in that is made anew each time.
+@MainActor
+final class BrevWorkspace {
     let route: BrevWorkspaceRoute
-    var selection: Binding<BrevSection>
-    let organizer: @MainActor (BrevSection) -> AnyView
+    let selection: Binding<BrevSection>
+    fileprivate(set) var organizer: @MainActor (BrevSection) -> AnyView
+
+    init(
+        route: BrevWorkspaceRoute,
+        selection: Binding<BrevSection>,
+        organizer: @escaping @MainActor (BrevSection) -> AnyView
+    ) {
+        self.route = route
+        self.selection = selection
+        self.organizer = organizer
+    }
 
     func open(_ section: BrevSection) {
         guard selection.wrappedValue != section else { return }
@@ -138,7 +154,7 @@ private struct BrevWorkspaceHost: ViewModifier {
     let tasks: TasksBrowsingModel
     @Binding var pendingLink: PIMDeepLink?
     let onOpenSettings: (SettingsSection) -> Void
-    @State private var route = BrevWorkspaceRoute()
+    @State private var workspace: BrevWorkspace
     @State private var editors: BrevWorkspaceOrganizerEditors
 
     @MainActor
@@ -157,16 +173,23 @@ private struct BrevWorkspaceHost: ViewModifier {
         _pendingLink = pendingLink
         self.onOpenSettings = onOpenSettings
         _editors = State(initialValue: BrevWorkspaceOrganizerEditors(session: session))
+        let route = BrevWorkspaceRoute()
+        _workspace = State(initialValue: BrevWorkspace(
+            route: route,
+            selection: Binding(get: { route.section }, set: { route.open($0) }),
+            organizer: { _ in AnyView(EmptyView()) }
+        ))
     }
 
+    private var route: BrevWorkspaceRoute { workspace.route }
+
     func body(content: Content) -> some View {
-        content
-            .environment(
-                \.brevWorkspace,
-                BrevWorkspace(route: route, selection: Binding(get: { route.section }, set: { route.open($0) })) { section in
-                    AnyView(organizer(section))
-                }
-            )
+        let screens = BrevWorkspaceOrganizerScreens(
+            calendar: calendar, contacts: contacts, tasks: tasks, editors: editors, onOpenSettings: onOpenSettings
+        )
+        workspace.organizer = { AnyView(screens.screen(for: $0)) }
+        return content
+            .environment(\.brevWorkspace, workspace)
             .onChange(of: route.isEditing ? nil : pendingLink, initial: true) { _, link in
                 guard let link else { return }
                 pendingLink = nil
@@ -180,9 +203,21 @@ private struct BrevWorkspaceHost: ViewModifier {
                 }
             }
     }
+}
+
+/// Builds the organizers for `BrevWorkspace.organizer`. Kept apart from the host, because
+/// the host holds the workspace: a closure with the host in it would keep both alive after
+/// the window has closed.
+@MainActor
+private struct BrevWorkspaceOrganizerScreens {
+    let calendar: CalendarBrowsingModel
+    let contacts: ContactsBrowsingModel
+    let tasks: TasksBrowsingModel
+    let editors: BrevWorkspaceOrganizerEditors
+    let onOpenSettings: (SettingsSection) -> Void
 
     @ViewBuilder
-    private func organizer(_ section: BrevSection) -> some View {
+    func screen(for section: BrevSection) -> some View {
         switch section {
         case .calendar:
             CalendarRootView(

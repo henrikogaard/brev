@@ -30,8 +30,11 @@ struct MailHostedControl {
         true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
     )
 
-    static func element(in window: NSWindow, containing text: String, role: NSAccessibility.Role? = nil) async throws -> Self {
-        try await element(containing: text, role: role) {
+    /// Finds a control in a window, waiting up to `limit` for it to appear.
+    static func element(
+        in window: NSWindow, containing text: String, role: NSAccessibility.Role? = nil, within limit: Duration = .seconds(5)
+    ) async throws -> Self {
+        try await element(containing: text, role: role, within: limit) {
             window.layoutIfNeeded()
             return window.contentView
         }
@@ -46,10 +49,10 @@ struct MailHostedControl {
     }
 
     private static func element(
-        containing text: String, role: NSAccessibility.Role?, in laidOutView: () -> NSView?
+        containing text: String, role: NSAccessibility.Role?, within limit: Duration = .seconds(5), in laidOutView: () -> NSView?
     ) async throws -> Self {
         _ = enableAccessibility
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + limit
         var match: Self?
         while true {
             match = find(in: laidOutView(), containing: text, role: role)

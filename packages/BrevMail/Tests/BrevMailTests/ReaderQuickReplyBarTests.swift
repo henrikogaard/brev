@@ -98,4 +98,46 @@ struct ReaderQuickReplyBarTests {
         #expect(host.sizeThatFits(in: CGSize(width: 390, height: 80)).height >= 56)
         #endif
     }
+
+    #if os(macOS)
+    @Test("a failed quick reply shows what went wrong, not only that it failed")
+    @MainActor
+    func failureExplanation() async throws {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 160), styleMask: [.titled], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = NSHostingView(rootView: FailingReplyOwner().brevTheme(.brevMonoLight))
+
+        let send = try await MailHostedControl.element(in: window, containing: "Send reply", role: .button)
+        try #require(send.press())
+        // The undo countdown runs first. On a busy machine each of its seconds can take several.
+        _ = try await MailHostedControl.element(in: window, containing: FailingReplyOwner.explanation, within: .seconds(60))
+    }
+    #endif
 }
+
+#if os(macOS)
+/// Keeps the explanation as the mail root does: it passes the binding on and never reads it.
+private struct FailingReplyOwner: View {
+    static let explanation = "The mailbox is over its quota."
+
+    @State private var failureMessage: String?
+    @State private var draft = "On my way"
+
+    var body: some View {
+        ReaderQuickReplyBar(
+            recipientName: "Ada",
+            onSend: { _ in
+                failureMessage = Self.explanation
+                return false
+            },
+            onExpand: { _ in },
+            isDisabled: false,
+            failureMessage: $failureMessage,
+            draft: $draft
+        )
+    }
+}
+#endif

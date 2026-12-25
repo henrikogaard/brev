@@ -70,9 +70,7 @@ private struct BrevRootAppearanceModifier: ViewModifier {
             .environment(\.brevTheme, theme)
             .environment(\.composeContactLookup, session.composeContactLookup)
             .environment(\.pimEditingAccess, session.pimEditingAccess)
-            .environment(\.accountPermissionGrant, AccountPermissionGrantAction { [session] accountID, kind in
-                try await session.grantAccountPermission(accountID: accountID, kind: kind)
-            })
+            .environment(\.accountPermissionGrant, session.accountPermissionGrant)
             .preferredColorScheme(followsSystem ? nil : theme.mode.colorScheme)
             .tint(theme.accent.color)
             .task(id: colorScheme) {

@@ -570,8 +570,8 @@ public struct BrevMailRootView: View {
     // its pane alive and use the existing secondary windows until it closes.
     private var mailWorkspace: BrevWorkspace? {
         #if os(macOS)
-        if var protected = workspace, navigation.inlineReply != nil || protected.route.isEditing {
-            protected.selection = Binding(get: { .mail }, set: { section in
+        if let workspace, navigation.inlineReply != nil || workspace.route.isEditing {
+            let selection = Binding<BrevSection>(get: { .mail }, set: { section in
                 switch section {
                 case .calendar: externalCalendar?()
                 case .contacts: externalContacts?()
@@ -579,7 +579,7 @@ public struct BrevMailRootView: View {
                 case .mail: break
                 }
             })
-            return protected
+            return BrevWorkspace(route: workspace.route, selection: selection, organizer: workspace.organizer)
         }
         #endif
         return workspace
@@ -2956,7 +2956,7 @@ public struct BrevMailRootView: View {
         #if os(iOS)
             // The phone reader has no coverage bar: its overflow menu carries the
             // related-mail actions and a footnote reports loading/failure.
-            .environment(\.readerAskAIAction, ReaderAskAIAction { isMailContextSheetPresented = true })
+            .readerAskAIAction { isMailContextSheetPresented = true }
         #endif
             .onChange(of: conversationAnchorKey(fallbackHeader: fallbackHeader), initial: true) { _, _ in
                 relatedConversation.updateAnchor(
@@ -4792,7 +4792,7 @@ public struct BrevMailRootView: View {
     /// compose, where it replaced the in-pane filter strip.
     private var mailboxFilterToolbarControl: some View {
         MailboxFilterMenu(
-            activeFilter: Binding(
+            activeFilter: StableBinding(Binding(
                 get: { navigation.mailboxFilter },
                 set: { newValue in
                     // The VIP quick filter only matches when the query carries
@@ -4802,8 +4802,8 @@ public struct BrevMailRootView: View {
                     resolved.vipEmails = Set(cachedVIPSenderEmails.map { $0.lowercased() })
                     navigation.mailboxFilter = resolved
                 }
-            ),
-            sortOrder: mailboxSortOrderBinding,
+            )),
+            sortOrder: StableBinding(mailboxSortOrderBinding),
             lockedFilters: selectedSmartView?.query.activeFilters ?? [],
             openHome: toolbarPlatform == .iOS && !navigation.hasActiveSearch ? { navigation.selectHome() } : nil
         )

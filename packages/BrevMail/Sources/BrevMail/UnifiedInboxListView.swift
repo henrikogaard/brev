@@ -70,7 +70,7 @@ struct UnifiedInboxListView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
     @Bindable private var navigation: MailNavigationState
-    @Binding private var localMessageWorkflowState: LocalMessageWorkflowState
+    @StableBinding private var localMessageWorkflowState: LocalMessageWorkflowState
     private let backends: [any MailBackend]
     private let currentBackendsProvider: (@MainActor () -> [any MailBackend])?
     private let currentWorkflowStateProvider: (@MainActor () -> LocalMessageWorkflowState)?
@@ -237,7 +237,7 @@ struct UnifiedInboxListView: View {
         triageStore: OnDeviceThreadTriageStore? = nil
     ) {
         self.navigation = navigation
-        _localMessageWorkflowState = localMessageWorkflowState
+        _localMessageWorkflowState = StableBinding(localMessageWorkflowState)
         self.currentWorkflowStateProvider = currentWorkflowStateProvider
         self.backends = backends
         self.sourceSections = sourceSections

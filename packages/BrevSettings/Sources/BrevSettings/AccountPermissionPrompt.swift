@@ -16,7 +16,10 @@ import SwiftUI
 /// Runs an account's incremental-consent flow so a feature that needs an
 /// additional permission can work. The host app injects it into the SwiftUI
 /// environment; views never learn which provider is asking.
-public struct AccountPermissionGrantAction: Sendable {
+///
+/// An object, so the host can keep one for its lifetime. A new closure in the
+/// environment on each pass would redraw every view that reads it.
+public final class AccountPermissionGrantAction: Sendable {
     private let run: @MainActor @Sendable (BrevAccount.ID, AccountPermissionRequiredError.Kind) async throws -> Void
 
     /// Creates the action from the host's consent flow.

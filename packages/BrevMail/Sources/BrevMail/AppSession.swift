@@ -441,6 +441,13 @@ public final class AppSession {
     /// Composer-only cache lookup for mail providers without a contact service.
     let composeContactLookup: PIMContactLookupAdapter?
 
+    /// The one consent action that the windows of this session share.
+    @ObservationIgnored
+    private(set) lazy var accountPermissionGrant = AccountPermissionGrantAction { [weak self] accountID, kind in
+        guard let self else { throw CancellationError() }
+        try await grantAccountPermission(accountID: accountID, kind: kind)
+    }
+
     /// Owns task sync and the cached task set per tasks source
     /// (ADR-0072 #12). Nil in sessions built without PIM support.
     public let pimTaskSyncService: PIMTaskSyncService?

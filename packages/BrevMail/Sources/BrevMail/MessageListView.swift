@@ -57,7 +57,7 @@ public struct MessageListView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
     @Bindable private var navigation: MailNavigationState
-    @Binding private var localMessageWorkflowState: LocalMessageWorkflowState
+    @StableBinding private var localMessageWorkflowState: LocalMessageWorkflowState
     private let backend: any MailBackend
     private let currentBackendsProvider: (@MainActor () -> [any MailBackend])?
     private let currentWorkflowStateProvider: (@MainActor () -> LocalMessageWorkflowState)?
@@ -319,7 +319,7 @@ public struct MessageListView: View {
         triageStore: OnDeviceThreadTriageStore? = nil
     ) {
         self.navigation = navigation
-        _localMessageWorkflowState = localMessageWorkflowState
+        _localMessageWorkflowState = StableBinding(localMessageWorkflowState)
         self.backend = backend
         self.sourceID = sourceID
         self.canFileLocally = canFileLocally
@@ -5229,8 +5229,8 @@ enum MailboxFilterSymbol {
 
 struct MailboxFilterMenu: View {
     @Environment(\.brevTheme) private var theme
-    @Binding var activeFilter: MailboxFilterQuery
-    @Binding var sortOrder: MailboxSortOrder
+    @StableBinding var activeFilter: MailboxFilterQuery
+    @StableBinding var sortOrder: MailboxSortOrder
     var lockedFilters: Set<MailboxQuickFilter> = []
     var openHome: (() -> Void)?
     private let visibleFilters = MailboxQuickFilterPresentation.primaryFilters
