@@ -11907,18 +11907,22 @@ buttons, and package-aware localization.
 - Cause: SwiftUI redraws a view when a value in its environment has changed. It can only use a type's `==` after a background task has prepared that type. Until then it compares raw bytes, and equal values that were built again count as changed. On a busy device the background task waits. The compact iPhone layout replaces the environment on every pass, the views that read those values asked for a new pass, and the main thread never got out.
 - Fix:
   - `BrevTheme`, `BrevWorkspace`, `ReaderAskAIAction` and `AccountPermissionGrantAction` are now one object each, so an unchanged value is also the same bytes. The public API and saved form of `BrevTheme` are unchanged.
-  - A view that takes a closure-based `Binding` redraws on every environment change. `@StableBinding` stops that in the mail list, the unified inbox, the filter menu and the quick reply.
+  - A view that takes a closure-based `Binding` redraws on every environment change. `@StableBinding` stops that in the mail list, the unified inbox, the filter menu and the quick reply's draft. The quick reply's error text keeps a plain `@Binding`: it comes from `$state` that no parent reads, and with `@StableBinding` the reason a reply failed was lost.
+  - `BrevWorkspace` builds the organizers without holding its own host. As one object it would otherwise keep itself, and the calendar, contacts and tasks editing models, in memory after its window closed.
   - The readers no longer read `\.openWindow`. "Open in New Window" on iPad goes to the window's root, as on Mac.
 - This replaces the note from 2026-10-09 that an always-equal `ReaderAskAIAction` is enough. It only works once SwiftUI has prepared the type.
 - Evidence: a temporary workflow (removed again) opened a conversation over and over in the iOS 27.2 simulator. To copy the worst case, it blocked the background queue that SwiftUI prepares types on.
 
-  | Code | Background queue | Openings | Frozen |
+  First openings after a launch, which is where it froze:
+
+  | Code | Background queue | First openings | Frozen |
   | --- | --- | --- | --- |
   | Before | blocked | 16 | 16 |
-  | After | blocked | 74 | 0 |
-  | After | free | 107 | 0 |
+  | After | blocked | 37 | 0 |
+  | Before | free | 15 | 0, but one redrew the list 128 times in 9 seconds |
+  | After | free | 54 | 0 |
 
-  Four runs with the queue blocked stopped early because XCTest got no more answers. In the two that logged it, the app's main thread kept answering for 16 and 21 minutes after the last tap. With the queue free, one run stopped early because XCTest could not quit the app.
+  Four blocked runs with the fix stalled on a second opening instead. In the two that logged it, the main thread kept answering for 16 and 21 minutes, but the message text was never logged as shown. The block starved the whole simulator, not only that queue. Follow-up in PR #532.
 - iPad: in the iPad Pro 13-inch simulator (iOS 27.2), "Open in New Window" from a single message opened the same reader window before and after the change. The entry in the conversation menu sends the same command but was not pressed.
-- Rules for new code are in `docs/design/design-system-and-ui.md` under "Values in the SwiftUI Environment". Tests: `BrevThemeEnvironmentTests` and `EnvironmentIdentityTests`.
+- Rules for new code are in `docs/design/design-system-and-ui.md` under "Values in the SwiftUI Environment". Tests: `BrevThemeEnvironmentTests`, `EnvironmentIdentityTests` and `ReaderQuickReplyBarTests`.
 - Open: the deadlock in Apple's async renderer from 2026-12-23 is a different failure and is not fixed. How often the freeze reaches a real iPhone is unknown. It needs a device that is busy at the moment a conversation opens.
