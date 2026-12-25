@@ -182,7 +182,10 @@ private struct BrevWorkspaceHost: ViewModifier {
     private var route: BrevWorkspaceRoute { workspace.route }
 
     func body(content: Content) -> some View {
-        workspace.organizer = { section in AnyView(organizer(section)) }
+        let screens = BrevWorkspaceOrganizerScreens(
+            calendar: calendar, contacts: contacts, tasks: tasks, editors: editors, onOpenSettings: onOpenSettings
+        )
+        workspace.organizer = { AnyView(screens.screen(for: $0)) }
         return content
             .environment(\.brevWorkspace, workspace)
             .onChange(of: route.isEditing ? nil : pendingLink, initial: true) { _, link in
@@ -198,9 +201,21 @@ private struct BrevWorkspaceHost: ViewModifier {
                 }
             }
     }
+}
+
+/// Builds the organizers for `BrevWorkspace.organizer`. Kept apart from the host, because
+/// the host holds the workspace: a closure with the host in it would keep both alive after
+/// the window has closed.
+@MainActor
+private struct BrevWorkspaceOrganizerScreens {
+    let calendar: CalendarBrowsingModel
+    let contacts: ContactsBrowsingModel
+    let tasks: TasksBrowsingModel
+    let editors: BrevWorkspaceOrganizerEditors
+    let onOpenSettings: (SettingsSection) -> Void
 
     @ViewBuilder
-    private func organizer(_ section: BrevSection) -> some View {
+    func screen(for section: BrevSection) -> some View {
         switch section {
         case .calendar:
             CalendarRootView(
