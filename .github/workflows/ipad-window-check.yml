@@ -1,0 +1,75 @@
+# Temporary: checks "Open in New Window" on iPad. Removed before this branch is reviewed.
+name: iPad window check
+
+on:
+  push:
+    branches: [fix/iphone-conversation-freeze]
+
+concurrency:
+  group: freeze-trial
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  window:
+    name: iPad ${{ matrix.code }}
+    runs-on: xcode-27
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        code: [after, before]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install mise
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2.4.4
+        with:
+          install: true
+          cache: true
+
+      - name: Select Xcode 27.2
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app
+
+      - name: Put back the code from before the fix
+        if: ${{ matrix.code == 'before' }}
+        run: |
+          git fetch --depth 1 origin b6aac0f493bb3b3ecf247469468015aa411b26b3
+          git restore --source FETCH_HEAD -- packages/BrevMail/Sources packages/BrevSettings/Sources packages/BrevThemes/Sources
+
+      - name: Add the test
+        run: cat .github/freeze-trial/window-test.swift >> apps/iOSUITests/MailWalkthroughUITests.swift
+
+      - name: Tuist install
+        uses: ./.github/actions/tuist-install
+
+      - name: Tuist generate
+        run: mise exec -- tuist generate --no-open
+
+      - name: Open messages in a new window
+        run: |
+          folder="$RUNNER_TEMP/trial"
+          mkdir -p "$folder"
+          read -r runtime type < <(xcrun simctl list runtimes --json | jq -r '
+            [.runtimes[] | select(.platform == "iOS" and .version == "27.2" and .isAvailable) | .identifier as $runtime
+              | .supportedDeviceTypes[] | select(.name | startswith("iPad Pro 13")) | "\($runtime) \(.identifier)"] | last // empty')
+          device="$(xcrun simctl create "Trial iPad" "$type" "$runtime")"
+          options=(-workspace Brev.xcworkspace -scheme BrevIOSUITests -destination "platform=iOS Simulator,id=$device" -skipMacroValidation)
+          xcodebuild build-for-testing "${options[@]}" > "$folder/build.log" 2>&1 || { tail -80 "$folder/build.log"; exit 1; }
+          xcrun simctl bootstatus "$device" -b
+          (sleep 720; pkill -x xcodebuild) & deadline=$!
+          TEST_RUNNER_TRIAL_DIR="$folder" xcodebuild test-without-building "${options[@]}" -parallel-testing-enabled NO \
+            -only-testing:BrevIOSUITests/MailWalkthroughUITests/testOpenInNewWindow > "$folder/test.log" 2>&1 || true
+          kill "$deadline" || true
+          cat "$folder/window.log" || tail -40 "$folder/test.log"
+
+      - name: Upload the pictures
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ipad-window-${{ matrix.code }}
+          retention-days: 3
+          path: ${{ runner.temp }}/trial
