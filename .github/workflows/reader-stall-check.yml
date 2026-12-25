@@ -1,0 +1,97 @@
+# Temporary: compares a stall on repeated openings before and after the freeze fix.
+# Removed before this branch is reviewed.
+name: Reader stall check
+
+on:
+  push:
+    branches: [fix/iphone-conversation-freeze-bindings]
+
+concurrency:
+  group: reader-stall-check
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  trial:
+    name: ${{ matrix.code }} ${{ matrix.load }} ${{ matrix.part }}
+    runs-on: xcode-27
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Shows that the block works: the old code must freeze.
+          - { code: before, load: launch, part: 1, minutes: 12 }
+          - { code: after, load: launch, part: 1, minutes: 28 }
+          - { code: after, load: launch, part: 2, minutes: 28 }
+          - { code: before, load: none, part: 1, minutes: 28 }
+          - { code: after, load: none, part: 1, minutes: 28 }
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install mise
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2.4.4
+        with:
+          install: true
+          cache: true
+
+      - name: Select Xcode 27.2
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app
+
+      - name: Put back the code from before the fix
+        if: ${{ matrix.code == 'before' }}
+        run: |
+          git fetch --depth 1 origin b6aac0f493bb3b3ecf247469468015aa411b26b3
+          git restore --source FETCH_HEAD -- packages/BrevMail/Sources packages/BrevSettings/Sources packages/BrevThemes/Sources
+
+      - name: Add the logging
+        run: python3 .github/freeze-trial/instrument.py
+
+      - name: Tuist install
+        uses: ./.github/actions/tuist-install
+
+      - name: Tuist generate
+        run: mise exec -- tuist generate --no-open
+
+      - name: Open conversations again and again
+        run: |
+          folder="$RUNNER_TEMP/trial"
+          mkdir -p "$folder"
+          touch "$folder/app.log" "$folder/events.log"
+          destination="$(.github/snapshots/create-iphone.sh 27.2)"
+          device="${destination##*id=}"
+          options=(-workspace Brev.xcworkspace -scheme BrevIOSUITests -destination "$destination" -skipMacroValidation)
+          xcodebuild build-for-testing "${options[@]}" > "$folder/build.log" 2>&1 || { tail -80 "$folder/build.log"; exit 1; }
+          xcrun simctl bootstatus "$device" -b
+          .github/freeze-trial/watch.sh "$folder" "$device" & watcher=$!
+          export TEST_RUNNER_TRIAL_STARVE="${{ matrix.load }}"
+          # XCTest reports the app that the watcher stops as a crash, and can stop the test. The log decides.
+          limit=$((SECONDS + ${{ matrix.minutes }} * 60))
+          (sleep $((${{ matrix.minutes }} * 60 + 180)); pkill -x xcodebuild; sleep 60; pkill -9 -x xcodebuild) & deadline=$!
+          while (( limit - SECONDS > 150 )); do
+            TEST_RUNNER_TRIAL_DIR="$folder" TEST_RUNNER_TRIAL_MINUTES=$(( (limit - SECONDS) / 60 )) \
+              TEST_RUNNER_TRIAL_FIRST="$(grep -c 'TEST LAUNCH' "$folder/app.log")" \
+              xcodebuild test-without-building "${options[@]}" -parallel-testing-enabled NO \
+              -only-testing:BrevIOSUITests/MailWalkthroughUITests/testFreezeTrial >> "$folder/test.log" 2>&1 || true
+          done
+          kill "$deadline" || true
+          kill "$watcher" || true
+          cat "$folder/events.log" "$folder/outside.log" | cut -c1-160 || true
+
+      - name: Upload the log
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: stall-${{ matrix.code }}-${{ matrix.load }}-${{ matrix.part }}
+          retention-days: 3
+          path: |
+            ${{ runner.temp }}/trial
+            !${{ runner.temp }}/trial/build.log
+
+      - name: Stop the simulator
+        if: ${{ always() }}
+        timeout-minutes: 2
+        run: xcrun simctl shutdown all || true

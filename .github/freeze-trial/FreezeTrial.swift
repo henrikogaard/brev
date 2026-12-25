@@ -1,13 +1,75 @@
-// Temporary: only used by the Freeze trial workflow. Removed before review.
+// Temporary: only used by the Reader stall check workflow. Removed before review.
 import Foundation
 import SwiftUI
+import UIKit
+import WebKit
 
-/// Writes what SwiftUI re-evaluates to a file and reports when the main thread stops answering.
-enum FreezeTrial {
-    static let started: Void = start()
+/// Writes what SwiftUI re-evaluates to a file, blocks SwiftUI's background queue on request and
+/// reports every three seconds what the main thread, the push animation and the web views are doing.
+public enum FreezeTrial {
+    private static let started: Void = start()
+    private nonisolated(unsafe) static let stop: UnsafeMutablePointer<Int32> = {
+        let flag = UnsafeMutablePointer<Int32>.allocate(capacity: 1)
+        flag.initialize(to: 0)
+        return flag
+    }()
+
+    /// Called first in the app, before SwiftUI has prepared anything.
+    public static func begin() { started }
 
     static func note(_ text: String) {
         print(String(format: "%.3f ", Date().timeIntervalSince1970) + text)
+    }
+
+    /// The message text is on its way to the screen. The test waits for this file.
+    static func textShown() {
+        note("TEXT SHOWN")
+        guard let folder = ProcessInfo.processInfo.environment["BREV_TRIAL_DIR"] else { return }
+        _ = FileManager.default.createFile(atPath: folder + "/shown", contents: nil)
+    }
+
+    private static func block() {
+        // SwiftUI prepares its types on this queue. Loops that came first and do not end keep it waiting.
+        // At the lowest priority they hold their place in the queue, but give way to the rest of the system.
+        for _ in 0 ..< ProcessInfo.processInfo.activeProcessorCount * 2 {
+            DispatchQueue.global(qos: .utility).async {
+                setpriority(PRIO_DARWIN_THREAD, 0, PRIO_DARWIN_BG)
+                while stop.pointee == 0 {}
+                setpriority(PRIO_DARWIN_THREAD, 0, 0)
+            }
+        }
+        note("BLOCKED")
+    }
+
+    /// How often the main run loop has come to rest. SwiftUI applies updates just before that.
+    private nonisolated(unsafe) static var rests = 0
+
+    @MainActor
+    private static func screen() -> String {
+        var webViews: [String] = []
+        var moving = false
+        func walk(_ view: UIView, _ alpha: CGFloat) {
+            let alpha = view.isHidden ? 0 : alpha * view.alpha
+            if let web = view as? WKWebView {
+                webViews.append(String(
+                    format: "loading=%d progress=%.2f %.0fx%.0f alpha=%.2f",
+                    web.isLoading ? 1 : 0, web.estimatedProgress, web.bounds.width, web.bounds.height, alpha
+                ))
+            }
+            view.subviews.forEach { walk($0, alpha) }
+        }
+        func walk(_ controller: UIViewController) {
+            if controller.transitionCoordinator != nil { moving = true }
+            controller.children.forEach(walk)
+            if let presented = controller.presentedViewController { walk(presented) }
+        }
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            for window in scene.windows {
+                walk(window, 1)
+                window.rootViewController.map(walk)
+            }
+        }
+        return "rests=\(rests) mode=\(RunLoop.main.currentMode?.rawValue ?? "none") moving=\(moving) web=\(webViews)"
     }
 
     private static func start() {
@@ -15,25 +77,35 @@ enum FreezeTrial {
         freopen(folder + "/app.log", "a", stdout)
         setvbuf(stdout, nil, _IOLBF, 0)
         note("START pid=\(getpid())")
-        if ProcessInfo.processInfo.environment["BREV_TRIAL_STARVE"] == "1" {
-            // SwiftUI prepares its types on this queue. Blocks that never end keep it waiting for good,
-            // which is the worst a busy iPhone can do for a while.
-            for _ in 0 ..< ProcessInfo.processInfo.activeProcessorCount * 2 {
-                DispatchQueue.global(qos: .utility).async { while true {} }
+        if ProcessInfo.processInfo.environment["BREV_TRIAL_STARVE"] == "launch" { block() }
+        let observer = CFRunLoopObserverCreateWithHandler(
+            nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0
+        ) { _, _ in rests += 1 }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        Thread.detachNewThread {
+            while stop.pointee == 0 {
+                if access(folder + "/release", F_OK) == 0 {
+                    stop.pointee = 1
+                    note("RELEASED")
+                }
+                Thread.sleep(forTimeInterval: 0.5)
             }
         }
         Thread.detachNewThread {
             while true {
                 let sent = Date()
                 let answered = DispatchSemaphore(value: 0)
-                DispatchQueue.main.async { answered.signal() }
+                DispatchQueue.main.async {
+                    note("ALIVE pid=\(getpid()) \(screen())")
+                    answered.signal()
+                }
                 if answered.wait(timeout: .now() + 20) == .timedOut {
                     note("FROZEN pid=\(getpid())")
                     _ = FileManager.default.createFile(atPath: folder + "/frozen-\(getpid())", contents: nil)
                     if answered.wait(timeout: .now() + 90) == .timedOut { kill(getpid(), SIGKILL) }
                     note("RECOVERED after \(Int(Date().timeIntervalSince(sent))) s")
                 }
-                Thread.sleep(forTimeInterval: 1)
+                Thread.sleep(forTimeInterval: 3)
             }
         }
     }

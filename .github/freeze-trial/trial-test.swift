@@ -1,47 +1,69 @@
 
-// Temporary: only used by the Freeze trial workflow. Removed before review.
+// Temporary: only used by the Reader stall check workflow. Removed before review.
 extension MailWalkthroughUITests {
     func testFreezeTrial() throws {
         let environment = ProcessInfo.processInfo.environment
         let folder = try XCTUnwrap(environment["TRIAL_DIR"])
+        let mode = environment["TRIAL_STARVE"] ?? "none"
         let end = Date().addingTimeInterval(60 * (Double(environment["TRIAL_MINUTES"] ?? "") ?? 20))
         func note(_ text: String) {
             let line = String(format: "%.3f TEST ", Date().timeIntervalSince1970) + text + "\n"
-            guard let file = FileHandle(forWritingAtPath: folder + "/app.log") else { return }
-            file.seekToEndOfFile()
-            file.write(Data(line.utf8))
-            try? file.close()
+            for name in ["app.log", "events.log"] {
+                guard let file = FileHandle(forWritingAtPath: folder + "/" + name) else { continue }
+                file.seekToEndOfFile()
+                file.write(Data(line.utf8))
+                try? file.close()
+            }
         }
 
-        var round = 0
+        // A run that stopped early is started again and goes on where it was.
+        let first = Int(environment["TRIAL_FIRST"] ?? "") ?? 0
+        var round = first
         var openings = 0
         while Date() < end {
-            // Something is wrong with the trial itself. Do not use up the time.
-            if round == 3, openings == 0 { note("GIVING UP"); break }
+            // Something is wrong with the check itself. Do not use up the time.
+            if round == first + 3, openings == 0 { note("GIVING UP"); break }
             round += 1
-            let norwegian = round.isMultiple(of: 2)
-            // Four launches with the audits of the walkthrough, then four as a person would do it.
-            let audits = (round - 1) % 8 < 4
-            let labels = norwegian ? Labels.norwegian : Labels()
+            for name in ["release", "shown"] { try? FileManager.default.removeItem(atPath: folder + "/" + name) }
             launch(
-                language: norwegian ? "nb" : "en",
-                size: (round - 1) % 4 < 2 ? .standard : .accessibility3,
-                environment: ["BREV_TRIAL_DIR": folder, "BREV_TRIAL_STARVE": environment["TRIAL_STARVE"] ?? "0"]
+                language: "en",
+                size: round.isMultiple(of: 2) ? .accessibility3 : .standard,
+                environment: ["BREV_TRIAL_DIR": folder, "BREV_TRIAL_STARVE": mode]
             )
-            note("LAUNCH \(round) audits=\(audits)")
+            note("LAUNCH \(round)")
             try? showMailboxes()
-            if audits { try? capture("mailboxes") }
-            try? openFolder(labels.inbox)
-            for opening in 1 ... 2 {
+            try? openFolder(Labels().inbox)
+            // Most known stalls came in launches with the accessibility audit.
+            let audits = (round - 1) % 4 < 2
+            for opening in 1 ... 6 {
                 guard row(containing: Self.threadSubject).waitForExistence(timeout: 20) else { note("NO ROW"); break }
-                if audits { try? capture("inbox") }
-                note("TAP round=\(round) opening=\(opening) audits=\(audits)")
+                if audits, opening <= 2 {
+                    note("AUDIT")
+                    try? capture("inbox")
+                }
+                let name = "round=\(round) opening=\(opening) audits=\(audits)"
+                try? FileManager.default.removeItem(atPath: folder + "/shown")
+                note("TAP \(name)")
                 openMessage(containing: Self.threadSubject)
                 let opened = row(containing: Self.threadSubject).waitForNonExistence(timeout: 15)
                 let running = app.state == .runningForeground
-                note("RESULT round=\(round) opening=\(opening) audits=\(audits) opened=\(opened) running=\(running)")
+                note("RESULT \(name) opened=\(opened) running=\(running)")
                 openings += 1
-                guard opened, running, opening == 1 else { break }
+                // The outside recorder steps in when an opening stalls. Such a launch is over.
+                guard opened, running, !FileManager.default.fileExists(atPath: folder + "/release") else { break }
+                let start = Date()
+                var shown = false
+                while !shown, Date().timeIntervalSince(start) < 20 {
+                    usleep(200_000)
+                    shown = FileManager.default.fileExists(atPath: folder + "/shown")
+                }
+                note("TEXT \(name) shown=\(shown)")
+                sleep(1)
+                if !shown || (round <= first + 2 && opening <= 2) {
+                    try? XCUIScreen.main.screenshot().pngRepresentation
+                        .write(to: URL(fileURLWithPath: folder + "/\(shown ? "ok" : "notext")-\(round)-\(opening).png"))
+                }
+                note("BACK \(name)")
                 app.navigationBars.buttons.firstMatch.tap()
             }
             app.terminate()

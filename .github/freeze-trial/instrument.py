@@ -1,4 +1,4 @@
-"""Temporary: logs which values make SwiftUI redraw. Only used by the Freeze trial workflow."""
+"""Temporary: logs which values make SwiftUI redraw. Only used by the Reader stall check workflow."""
 import pathlib
 import re
 import shutil
@@ -40,9 +40,12 @@ for path in sorted(mail.rglob("*.swift")):
         path.write_text("".join(out) + text[last:])
 print(f"{views} views report why they redraw")
 
-modifier = "func body(content: Content) -> some View {\n"
-edit(mail / "RootAppearance.swift", "struct BrevRootAppearanceModifier: ViewModifier {", modifier, modifier
-     + "        let _ = FreezeTrial.started\n")
+web = mail / "HTMLBodyWebView.swift"
+load = "navigation = webView.loadHTMLString(document, baseURL: nil)\n"
+edit(web, "func load(", load, load + '                FreezeTrial.note("TEXT LOADING")\n')
+edit(web, "private func present(_ webView: WKWebView) {", "painted = true\n", 'painted = true\n            FreezeTrial.note("TEXT PAINTED")\n')
+edit(web, "onDidFinishRendering: {\n                presented = document", "presented = document\n", "presented = document\n                FreezeTrial.textShown()\n")
+edit(pathlib.Path("apps/iOS/Sources/BrevApp.swift"), "struct BrevApp: App {", "    init() {\n", "    init() {\n        FreezeTrial.begin()\n")
 shutil.copy(here / "FreezeTrial.swift", mail / "FreezeTrial.swift")
 test = pathlib.Path("apps/iOSUITests/MailWalkthroughUITests.swift")
 # A frozen app fails steps. The trial goes on with the next launch.
