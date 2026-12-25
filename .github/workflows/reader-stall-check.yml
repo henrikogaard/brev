@@ -17,19 +17,14 @@ jobs:
   trial:
     name: ${{ matrix.code }} ${{ matrix.load }} ${{ matrix.loops }} ${{ matrix.part }}
     runs-on: xcode-27
-    timeout-minutes: 65
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
         include:
-          # The load that stalled before, with a recorder this time.
-          - { code: after, load: launch, loops: plain, part: 1 }
-          - { code: after, load: launch, loops: plain, part: 2 }
-          # The same steps without slowing down the rest of the simulator.
-          - { code: after, load: launch, loops: low, part: 1 }
-          # Old and new code under the same load. It starts after the first opening, where the old code would freeze.
-          - { code: before, load: later, loops: plain, part: 1 }
-          - { code: after, load: later, loops: plain, part: 1 }
+          # No load. Pauses the launcher of WebKit's helper processes, the link that hung in both dumps.
+          - { code: before, load: pause, loops: none, part: 1 }
+          - { code: after, load: pause, loops: none, part: 1 }
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -69,11 +64,10 @@ jobs:
           xcodebuild build-for-testing "${options[@]}" > "$folder/build.log" 2>&1 || { tail -80 "$folder/build.log"; exit 1; }
           xcrun simctl bootstatus "$device" -b
           .github/freeze-trial/watch.sh "$folder" "$device" & watcher=$!
-          export TEST_RUNNER_TRIAL_STARVE="${{ matrix.load }}" TEST_RUNNER_TRIAL_LOOPS="${{ matrix.loops }}"
           # XCTest reports the app that the watcher stops as a crash, and can stop the test. The log decides.
-          limit=$((SECONDS + 34 * 60))
-          (sleep 2220; pkill -x xcodebuild; sleep 60; pkill -9 -x xcodebuild) & deadline=$!
-          while (( limit - SECONDS > 150 )); do
+          limit=$((SECONDS + 22 * 60))
+          (sleep 1500; pkill -x xcodebuild; sleep 60; pkill -9 -x xcodebuild) & deadline=$!
+          while (( limit - SECONDS > 240 )); do
             TEST_RUNNER_TRIAL_DIR="$folder" TEST_RUNNER_TRIAL_MINUTES=$(( (limit - SECONDS) / 60 )) \
               TEST_RUNNER_TRIAL_FIRST="$(grep -c 'TEST LAUNCH' "$folder/app.log")" \
               xcodebuild test-without-building "${options[@]}" -parallel-testing-enabled NO \

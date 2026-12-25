@@ -4,8 +4,8 @@ extension MailWalkthroughUITests {
     func testFreezeTrial() throws {
         let environment = ProcessInfo.processInfo.environment
         let folder = try XCTUnwrap(environment["TRIAL_DIR"])
-        let mode = environment["TRIAL_STARVE"] ?? "none"
         let end = Date().addingTimeInterval(60 * (Double(environment["TRIAL_MINUTES"] ?? "") ?? 20))
+        let files = FileManager.default
         func note(_ text: String) {
             let line = String(format: "%.3f TEST ", Date().timeIntervalSince1970) + text + "\n"
             for name in ["app.log", "events.log"] {
@@ -14,6 +14,70 @@ extension MailWalkthroughUITests {
                 file.write(Data(line.utf8))
                 try? file.close()
             }
+        }
+        func make(_ name: String, _ text: String = "") {
+            _ = files.createFile(atPath: folder + "/" + name, contents: Data(text.utf8))
+        }
+        func clear(_ names: String...) {
+            for name in names { try? files.removeItem(atPath: folder + "/" + name) }
+        }
+        func appears(_ name: String, within seconds: Double) -> Bool {
+            let start = Date()
+            while !files.fileExists(atPath: folder + "/" + name) {
+                if Date().timeIntervalSince(start) > seconds { return false }
+                usleep(100_000)
+            }
+            return true
+        }
+        func open(_ name: String) -> Bool {
+            guard row(containing: Self.threadSubject).waitForExistence(timeout: 20) else { note("NO ROW \(name)"); return false }
+            clear("shown")
+            note("TAP \(name)")
+            openMessage(containing: Self.threadSubject)
+            let opened = row(containing: Self.threadSubject).waitForNonExistence(timeout: 15)
+            let running = app.state == .runningForeground
+            note("RESULT \(name) opened=\(opened) running=\(running)")
+            return opened && running
+        }
+        func back(_ name: String) {
+            note("BACK \(name)")
+            app.navigationBars.buttons.firstMatch.tap()
+        }
+        /// Opens a conversation as usual. Asks for a dump when the text takes long.
+        func normal(_ name: String) -> Bool {
+            guard open(name) else { return false }
+            var shown = appears("shown", within: 14)
+            if !shown {
+                make("dump-request", "late")
+                shown = appears("shown", within: 76)
+            }
+            note("TEXT \(name) shown=\(shown)")
+            back(name)
+            return true
+        }
+        /// Opens a conversation while iOS can't start any process, and then lets it.
+        func paused(_ name: String, leftEarly: Int) -> Bool {
+            clear("paused", "resumed")
+            make("pause")
+            defer { clear("pause") }
+            guard appears("paused", within: 10) else { note("NOT PAUSED \(name)"); return false }
+            for number in 0 ..< leftEarly {
+                guard open("\(name) left=\(number + 1)") else { return false }
+                back("\(name) left=\(number + 1)")
+            }
+            guard open(name) else { return false }
+            var shown = appears("shown", within: 12)
+            if !shown {
+                make("dump-request", leftEarly == 0 ? "single" : "crowd")
+                shown = appears("shown", within: 13)
+            }
+            note("WHILE PAUSED \(name) shown=\(shown)")
+            clear("pause")
+            guard appears("resumed", within: 10) else { note("NOT RESUMED \(name)"); return false }
+            if !shown { shown = appears("shown", within: 60) }
+            note("TEXT \(name) shown=\(shown)")
+            back(name)
+            return true
         }
 
         // A run that stopped early is started again and goes on where it was.
@@ -24,63 +88,31 @@ extension MailWalkthroughUITests {
             // Something is wrong with the check itself. Do not use up the time.
             if round == first + 3, openings == 0 { note("GIVING UP"); break }
             round += 1
-            for name in ["block", "release", "shown"] { try? FileManager.default.removeItem(atPath: folder + "/" + name) }
+            clear("pause", "paused", "resumed", "shown", "dump-request")
             launch(
                 language: "en",
                 size: round.isMultiple(of: 2) ? .accessibility3 : .standard,
-                environment: [
-                    "BREV_TRIAL_DIR": folder,
-                    "BREV_TRIAL_STARVE": mode,
-                    "BREV_TRIAL_LOOPS": environment["TRIAL_LOOPS"] ?? "plain"
-                ]
+                environment: ["BREV_TRIAL_DIR": folder, "BREV_TRIAL_STARVE": "none"]
             )
             note("LAUNCH \(round)")
             try? showMailboxes()
             try? openFolder(Labels().inbox)
-            // Most known stalls came in launches with the accessibility audit.
-            let audits = (round - 1) % 4 < 2
-            for opening in 1 ... 8 {
-                guard row(containing: Self.threadSubject).waitForExistence(timeout: 20) else { note("NO ROW"); break }
-                if audits, opening <= 2 {
-                    note("AUDIT")
-                    try? capture("inbox")
-                }
-                if mode == "later", opening == 2 {
-                    // The old code freezes on the first opening under a block. From here on both versions carry the same load.
-                    _ = FileManager.default.createFile(atPath: folder + "/block", contents: nil)
-                    sleep(2)
-                }
-                // Every other time, go back before the message text has loaded and see how the next opening goes.
-                let early = opening.isMultiple(of: 2) == (mode == "later")
-                let name = "round=\(round) opening=\(opening) audits=\(audits) early=\(early)"
-                try? FileManager.default.removeItem(atPath: folder + "/shown")
-                note("TAP \(name)")
-                openMessage(containing: Self.threadSubject)
-                let opened = row(containing: Self.threadSubject).waitForNonExistence(timeout: 15)
-                let running = app.state == .runningForeground
-                note("RESULT \(name) opened=\(opened) running=\(running)")
+            // The first opening of launch 2 was slow in all four jobs without a load. It came after an audit.
+            if (round - 1) % 4 < 2 {
+                note("AUDIT")
+                try? capture("inbox")
+            }
+            let steps: [() -> Bool] = [
+                { normal("round=\(round) opening=1 kind=normal") },
+                { normal("round=\(round) opening=2 kind=normal") },
+                { paused("round=\(round) opening=3 kind=single", leftEarly: 0) },
+                { normal("round=\(round) opening=4 kind=normal") },
+                { paused("round=\(round) opening=5 kind=crowd", leftEarly: 3) },
+                { normal("round=\(round) opening=6 kind=normal") }
+            ]
+            for step in steps {
+                guard step() else { break }
                 openings += 1
-                // The outside recorder steps in when an opening stalls. Such a launch is over.
-                guard opened, running, !FileManager.default.fileExists(atPath: folder + "/release") else { break }
-                if early {
-                    note("BACK \(name)")
-                    app.navigationBars.buttons.firstMatch.tap()
-                    continue
-                }
-                let start = Date()
-                var shown = false
-                while !shown, Date().timeIntervalSince(start) < 20 {
-                    usleep(200_000)
-                    shown = FileManager.default.fileExists(atPath: folder + "/shown")
-                }
-                note("TEXT \(name) shown=\(shown)")
-                sleep(1)
-                if !shown || (round <= first + 2 && opening <= 2) {
-                    try? XCUIScreen.main.screenshot().pngRepresentation
-                        .write(to: URL(fileURLWithPath: folder + "/\(shown ? "ok" : "notext")-\(round)-\(opening).png"))
-                }
-                note("BACK \(name)")
-                app.navigationBars.buttons.firstMatch.tap()
             }
             app.terminate()
         }
