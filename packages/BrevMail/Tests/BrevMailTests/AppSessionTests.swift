@@ -1583,60 +1583,46 @@ struct AppSessionTests {
         #expect(await accountStore.current == current)
     }
 
-    @Test("CardDAV contact sync starts only when OAuth bearer token is available")
-    func cardDAVContactSyncStartsOnlyWhenOAuthBearerTokenIsAvailable() async {
-        let passwordAccount = BrevAccount(
-            id: "imap-smtp:password@example.org",
-            displayName: "Password",
-            emailAddress: "password@example.org"
-        )
-        let oauthAccount = BrevAccount(
+    @Test("an account signed in with a token gets no address book lookup on its mail domain")
+    func tokenAccountGetsNoAddressBookLookupOnItsMailDomain() async {
+        let account = BrevAccount(
             id: "imap-smtp:oauth@example.org",
             displayName: "OAuth",
             emailAddress: "oauth@example.org"
         )
-        let passwordBackend = CardDAVSyncSupportingBackend(
-            account: passwordAccount,
-            bearerToken: nil
+        // The mail servers belong to the provider that issued the token. The mail domain does not.
+        let backend = IMAPSMTPBackend(
+            account: account,
+            configuration: IMAPAccountConfiguration(
+                accountID: account.id,
+                emailAddress: account.emailAddress,
+                displayName: account.displayName,
+                incoming: MailServerSettings(
+                    kind: .imap, host: "imap.gmail.com", port: 993, tlsMode: .implicit, authentication: .xoauth2
+                ),
+                outgoing: MailServerSettings(
+                    kind: .smtp, host: "smtp.gmail.com", port: 465, tlsMode: .implicit, authentication: .xoauth2
+                ),
+                credentialID: account.id
+            ),
+            credential: MailAccountCredential(
+                incomingUsername: account.emailAddress,
+                outgoingUsername: account.emailAddress,
+                secret: "synthetic-token",
+                authentication: .xoauth2
+            ),
+            listFolders: { _, _ in [] }
         )
-        let oauthBackend = CardDAVSyncSupportingBackend(
-            account: oauthAccount,
-            bearerToken: "oauth-token"
-        )
-        let accountStore = InMemoryAccountStore(
-            accounts: [passwordAccount, oauthAccount],
-            current: oauthAccount
-        )
-        var syncStarts: [(email: String, host: String?, token: String)] = []
         let session = AppSession(
-            accountStore: accountStore,
+            accountStore: InMemoryAccountStore(accounts: [account], current: account),
             tokenStore: InMemoryTokenStore(),
-            restoreCoordinator: { account in
-                if account.id == passwordAccount.id {
-                    return AppSession.LoginResult(backend: passwordBackend, account: passwordAccount)
-                }
-                if account.id == oauthAccount.id {
-                    return AppSession.LoginResult(backend: oauthBackend, account: oauthAccount)
-                }
-                return nil
-            },
-            cardDAVContactSyncStarter: { _, configuration, token in
-                syncStarts.append((
-                    email: configuration.email,
-                    host: configuration.principalURL.host,
-                    token: token
-                ))
-            }
+            restoreCoordinator: { _ in AppSession.LoginResult(backend: backend, account: account) }
         )
 
         await session.restoreAllAccounts()
 
-        #expect(syncStarts.count == 1)
-        #expect(syncStarts.first?.email == "oauth@example.org")
-        #expect(syncStarts.first?.host == "example.org")
-        #expect(syncStarts.first?.token == "oauth-token")
-        #expect(!passwordBackend.contactLookupProviderWasSet)
-        #expect(oauthBackend.contactLookupProviderWasSet)
+        #expect(session.backend?.account == account)
+        #expect(backend.contactLookupProvider == nil)
     }
 
     @Test("restoreAllAccounts shows an error when restore returns no backend")
@@ -2813,28 +2799,6 @@ private class DisconnectTrackingBackend: MailBackend, @unchecked Sendable {
 
     func subscribeToChanges() -> AsyncStream<MailEvent> {
         AsyncStream { $0.finish() }
-    }
-}
-
-private final class CardDAVSyncSupportingBackend: DisconnectTrackingBackend, CardDAVContactSyncSupporting, @unchecked Sendable {
-    private let bearerToken: String?
-    private(set) var contactLookupProviderWasSet = false
-
-    init(account: BrevAccount, bearerToken: String?) {
-        self.bearerToken = bearerToken
-        super.init(account: account)
-    }
-
-    var emailAddressForCardDAV: String {
-        account.emailAddress
-    }
-
-    var bearerTokenForCardDAV: String? {
-        bearerToken
-    }
-
-    func setContactLookupProvider(_: (any ContactLookupProviding)?) {
-        contactLookupProviderWasSet = true
     }
 }
 

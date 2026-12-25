@@ -28,16 +28,18 @@ struct IMAPOAuthLoginFlowTests {
         #expect(profile?.outgoing?.host == "smtp.gmail.com")
     }
 
-    @Test("Microsoft selects Outlook settings instead of Gmail settings")
-    func microsoftSelectsMicrosoftProfile() {
+    @Test(
+        "Microsoft selects Outlook settings, also for an address at another provider",
+        arguments: ["person@outlook.com", "person@example.edu", "person@gmail.com", "person@icloud.com"]
+    )
+    func microsoftSelectsMicrosoftProfile(emailAddress: String) {
         let profile = IMAPOAuthLoginFlow.discoveryProfile(
             for: .microsoft,
-            emailAddress: "person@outlook.com"
+            emailAddress: emailAddress
         )
 
         #expect(profile?.incoming?.host == "outlook.office365.com")
         #expect(profile?.outgoing?.host == "smtp.office365.com")
-        #expect(profile?.incoming?.host != "imap.gmail.com")
     }
 
     @Test("Google OAuth provisioning preserves the verified result for a native connector")
