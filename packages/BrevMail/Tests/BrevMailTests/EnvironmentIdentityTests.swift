@@ -14,6 +14,7 @@
 import AppKit
 import BrevBackend
 @testable import BrevMail
+import BrevSettings
 import SwiftUI
 import Testing
 
@@ -83,10 +84,19 @@ struct EnvironmentIdentityTests {
         #expect(model.filters == ["all", "unread"])
     }
 
-    @Test("a session shares one permission action")
-    func permissionGrant() {
+    @Test("the root shares one permission action, so a new pass does not redraw its readers")
+    func permissionGrant() throws {
+        let suite = "EnvironmentIdentityTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = PassModel()
         let session = Self.session()
-        #expect(session.accountPermissionGrant === session.accountPermissionGrant)
+        let host = host(PermissionWriter(model: model, session: session, defaults: defaults))
+        #expect(model.permission === session.accountPermissionGrant)
+
+        redraw(host, model)
+        #expect(model.permission === session.accountPermissionGrant)
+        #expect(model.readerPasses == 1)
     }
 
     private func host(_ root: some View) -> NSView {
@@ -128,6 +138,7 @@ private final class PassModel {
     @ObservationIgnored var readerPasses = 0
     @ObservationIgnored var askAI: ReaderAskAIAction?
     @ObservationIgnored var workspace: BrevWorkspace?
+    @ObservationIgnored var permission: AccountPermissionGrantAction?
     @ObservationIgnored var performed: [Int] = []
 }
 
@@ -155,6 +166,36 @@ private struct AskAIReader: View {
     var body: some View {
         let _ = model.readerPasses += 1
         let _ = model.askAI = action
+        Color.clear
+    }
+}
+
+private struct PermissionWriter: View {
+    let model: PassModel
+    let session: AppSession
+    let defaults: UserDefaults
+
+    var body: some View {
+        let _ = model.pass
+        let _ = model.writerPasses += 1
+        PermissionPane()
+            .brevRootAppearance(session: session, defaults: defaults)
+            .environment(model)
+    }
+}
+
+/// Has no input, so only the environment can redraw what is inside.
+private struct PermissionPane: View {
+    var body: some View { PermissionReader() }
+}
+
+private struct PermissionReader: View {
+    @Environment(\.accountPermissionGrant) private var grant
+    @Environment(PassModel.self) private var model
+
+    var body: some View {
+        let _ = model.readerPasses += 1
+        let _ = model.permission = grant
         Color.clear
     }
 }

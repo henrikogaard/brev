@@ -75,6 +75,8 @@ final class BrevWorkspaceRoute {
 ///
 /// The window keeps one object. As a struct with closures it counted as changed
 /// whenever anything in the environment changed, and every reader of it redrew.
+/// Only on the Mac, while a docked reply or an editor is open, the mail root shares a
+/// stand-in that is made anew each time.
 @MainActor
 final class BrevWorkspace {
     let route: BrevWorkspaceRoute

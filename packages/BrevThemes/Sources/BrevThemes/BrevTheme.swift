@@ -187,6 +187,7 @@ private extension BrevTheme {
 
         private static let known = OSAllocatedUnfairLock(initialState: [Tokens: Storage]())
         /// Previewing custom accents creates many themes. The ones in use stay alive without this list.
+        /// After the list has been emptied, a theme that is built again counts as changed once.
         private static let limit = 64
 
         private init(_ tokens: Tokens) {
