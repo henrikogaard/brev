@@ -64,7 +64,7 @@ extension MailWalkthroughUITests {
             // Something is wrong with the check itself. Do not use up the time.
             if round == first + 3, openings == 0 { note("GIVING UP"); break }
             round += 1
-            clear("pause", "paused", "shown", "dump-request", "arm-launcher", "arm-threads")
+            clear("pause", "paused", "shown", "arm-launcher", "arm-threads")
             launch(
                 language: "en",
                 size: round.isMultiple(of: 2) ? .accessibility3 : .standard,

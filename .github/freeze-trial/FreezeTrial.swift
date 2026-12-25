@@ -66,9 +66,7 @@ public enum FreezeTrial {
             }
             note("THREADS HELD")
             Thread.detachNewThread {
-                Thread.sleep(forTimeInterval: 10)
-                _ = FileManager.default.createFile(atPath: folder + "/dump-request", contents: Data("threads".utf8))
-                Thread.sleep(forTimeInterval: 15)
+                Thread.sleep(forTimeInterval: 25)
                 note("THREADS FREED")
                 for _ in 0 ..< count { end.signal() }
             }

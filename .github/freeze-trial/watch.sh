@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # Temporary: only used by the Reader stall check workflow. Pauses the simulator's process launcher when the
-# app asks for it, so that iOS can't start WebKit's helper processes, and takes process dumps.
-# Usage: watch.sh <folder> <device>
+# app asks for it, so that iOS can't start WebKit's helper processes.
+# Usage: watch.sh <folder>
 set -u
-folder="$1" device="$2" launcher="" since=0 dumped=false
+folder="$1" launcher="" since=0
 say() { echo "$(perl -MTime::HiRes=time -e 'printf "%.1f", time') $*" >> "$folder/outside.log"; }
-app() { tail -c 3000000 "$folder/app.log" | grep -aE ' START pid=| ALIVE pid=' | tail -1 | sed -E 's/.* pid=([0-9]+).*/\1/'; }
 resume() {
   # shellcheck disable=SC2086 # One word per process.
   sudo kill -CONT $launcher
@@ -22,7 +21,7 @@ while sleep 0.2; do
     launcher="$(pgrep -x launchd_sim | tr '\n' ' ')"
     # shellcheck disable=SC2086
     if [[ -n "$launcher" ]] && sudo kill -STOP $launcher; then
-      since=$SECONDS dumped=false
+      since=$SECONDS
       say "PAUSED $launcher"
       touch "$folder/paused"
     else
@@ -31,24 +30,15 @@ while sleep 0.2; do
     fi
   fi
   if [[ -n "$launcher" ]]; then
-    if ((SECONDS - since >= 10)) && ! $dumped; then
-      dumped=true
-      printf launcher > "$folder/dump-request"
-    fi
     ((SECONDS - since < 25)) || resume "25 s"
   fi
 
-  if [[ -e "$folder/dump-request" ]]; then
-    kind="$(cat "$folder/dump-request")"
-    rm -f "$folder/dump-request"
-    number=1
-    while [[ -e "$folder/dump-$kind-$number.txt" ]]; do number=$((number + 1)); done
-    if ((number <= 2)); then
-      pid="$(app)"
-      say "DUMP $kind $number pid=$pid $(tail -1 "$folder/events.log")"
-      touch "$folder/dump-$kind-$number.txt"
-      sudo spindump "$pid" 2 10 -o "$folder/dump-$kind-$number.txt" > /dev/null 2>&1 &
-      xcrun simctl io "$device" screenshot "$folder/$kind-$number.png" > /dev/null 2>&1 &
-    fi
-  fi
+  # A frozen app ends its launch. While processes can't start, wait for them instead.
+  for file in "$folder"/frozen-*; do
+    [[ -e "$file" && -z "$launcher" ]] || continue
+    pid="${file##*-}"
+    rm -f "$file"
+    say "FROZEN pid=$pid"
+    kill -9 "$pid"
+  done
 done

@@ -54,6 +54,7 @@ jobs:
         run: mise exec -- tuist generate --no-open
 
       - name: Open conversations again and again
+        timeout-minutes: 38
         run: |
           folder="$RUNNER_TEMP/trial"
           mkdir -p "$folder"
@@ -63,7 +64,7 @@ jobs:
           options=(-workspace Brev.xcworkspace -scheme BrevIOSUITests -destination "$destination" -skipMacroValidation)
           xcodebuild build-for-testing "${options[@]}" > "$folder/build.log" 2>&1 || { tail -80 "$folder/build.log"; exit 1; }
           xcrun simctl bootstatus "$device" -b
-          .github/freeze-trial/watch.sh "$folder" "$device" & watcher=$!
+          .github/freeze-trial/watch.sh "$folder" & watcher=$!
           # XCTest reports the app that the watcher stops as a crash, and can stop the test. The log decides.
           limit=$((SECONDS + 16 * 60))
           (sleep 1260; pkill -x xcodebuild; sleep 60; pkill -9 -x xcodebuild) & deadline=$!
