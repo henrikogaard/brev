@@ -16,7 +16,7 @@ jobs:
   window:
     name: iPad ${{ matrix.code }}
     runs-on: xcode-27
-    timeout-minutes: 40
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
@@ -60,7 +60,7 @@ jobs:
           options=(-workspace Brev.xcworkspace -scheme BrevIOSUITests -destination "platform=iOS Simulator,id=$device" -skipMacroValidation)
           xcodebuild build-for-testing "${options[@]}" > "$folder/build.log" 2>&1 || { tail -80 "$folder/build.log"; exit 1; }
           xcrun simctl bootstatus "$device" -b
-          (sleep 720; pkill -x xcodebuild) & deadline=$!
+          (sleep 1500; pkill -x xcodebuild) & deadline=$!
           TEST_RUNNER_TRIAL_DIR="$folder" xcodebuild test-without-building "${options[@]}" -parallel-testing-enabled NO \
             -only-testing:BrevIOSUITests/MailWalkthroughUITests/testOpenInNewWindow > "$folder/test.log" 2>&1 || true
           kill "$deadline" || true

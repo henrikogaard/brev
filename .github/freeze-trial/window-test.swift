@@ -18,18 +18,22 @@ extension MailWalkthroughUITests {
             continueAfterFailure = true
             sleep(5)
             let entry = row(containing: subject)
-            for _ in 0 ..< 5 where !entry.waitForExistence(timeout: 5) || !entry.isHittable { app.swipeUp(velocity: .slow) }
+            _ = entry.waitForExistence(timeout: 30)
             guard entry.exists else { note("\(name): NO ROW"); picture("\(name)-0-no-row"); continue }
-            openMessage(containing: subject)
-            sleep(4)
+            // The row starts underneath the sidebar. Tap the part to the right of it.
+            entry.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.8)).tap()
+            let menus = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'More message actions'"))
+            _ = menus.firstMatch.waitForExistence(timeout: 30)
+            sleep(2)
             picture("\(name)-1-reader")
-            let more = app.buttons.matching(NSPredicate(format: "label == 'More message actions'")).allElementsBoundByIndex
+            let more = menus.allElementsBoundByIndex
             note("\(name): \(more.count) menus, \(app.windows.count) windows")
             var opened = false
             for menu in more where menu.isHittable && !opened {
                 menu.tap()
                 sleep(1)
                 let item = app.buttons["Open in New Window"].firstMatch
+                _ = item.waitForExistence(timeout: 5)
                 picture("\(name)-2-menu")
                 if item.exists, item.isHittable {
                     item.tap()
