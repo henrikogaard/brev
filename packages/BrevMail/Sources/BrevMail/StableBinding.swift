@@ -19,6 +19,7 @@ import SwiftUI
 /// that asks for a new layout, which changes the environment again without end.
 /// SwiftUI doesn't look inside this wrapper. The view follows the value through its
 /// parent, which reads it when it makes the binding.
+/// Do not use it for `$state`: a parent that never reads the state brings no new value.
 @propertyWrapper
 struct StableBinding<Value> {
     let projectedValue: Binding<Value>
