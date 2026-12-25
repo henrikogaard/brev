@@ -17,8 +17,8 @@ import Foundation
 import Testing
 
 /// Compose autocomplete over the shared PIM contact cache (#10):
-/// every contacts source is searched, results carry the source's
-/// display name for provenance, and the fallback provider still runs.
+/// every contacts source is searched, and results carry the source's
+/// display name for provenance.
 @Suite("PIMContactLookupAdapter")
 struct PIMContactLookupAdapterTests {
     private actor SourceStore: PIMSourceStore {
@@ -103,19 +103,10 @@ struct PIMContactLookupAdapterTests {
         ) async throws {}
     }
 
-    private final class FallbackLookup: ContactLookupProviding,
-        @unchecked Sendable {
-        private(set) var queries: [ContactLookupQuery] = []
-        var results: [ContactLookupResult] = []
-        var offline = false
-
-        func contacts(
-            matching query: ContactLookupQuery
-        ) async throws -> [ContactLookupResult] {
-            queries.append(query)
-            if offline { throw URLError(.notConnectedToInternet) }
-            return results
-        }
+    private actor InMemoryTokenStore: TokenStore {
+        func token(for accountID: String) -> Token? { nil }
+        func setToken(_ token: Token, for accountID: String) {}
+        func clearToken(for accountID: String) {}
     }
 
     private static let mailSourceID = MailSourceID(
@@ -148,11 +139,10 @@ struct PIMContactLookupAdapterTests {
         )
     }
 
-    private func makeAdapter(
+    private func makeServices(
         sources: [PIMSource],
-        contacts: [PIMSource.ID: [PIMContact]],
-        fallback: FallbackLookup? = nil
-    ) async throws -> PIMContactLookupAdapter {
+        contacts: [PIMSource.ID: [PIMContact]]
+    ) async throws -> (coordinator: PIMSourceCoordinator, syncService: PIMContactSyncService) {
         let sourceStore = SourceStore()
         for source in sources {
             try await sourceStore.save(source)
@@ -173,21 +163,74 @@ struct PIMContactLookupAdapterTests {
             cursorStore: CursorStore(),
             credentials: CredentialStore()
         )
+        return (coordinator, syncService)
+    }
+
+    private func makeAdapter(
+        sources: [PIMSource],
+        contacts: [PIMSource.ID: [PIMContact]]
+    ) async throws -> PIMContactLookupAdapter {
+        let services = try await makeServices(sources: sources, contacts: contacts)
         return PIMContactLookupAdapter(
-            coordinator: coordinator,
-            syncService: syncService,
-            fallback: fallback
+            coordinator: services.coordinator,
+            syncService: services.syncService
         )
     }
 
-    @Test("offline fallback cannot hide a matching local contact")
-    func offlineSuggestions() async throws {
-        let fallback = FallbackLookup()
-        fallback.offline = true
+    @Test("a restored IMAP account searches the shared contact cache")
+    @MainActor
+    func restoredIMAPAccountSearchesTheCache() async throws {
+        let services = try await makeServices(
+            sources: [source(id: "g1", name: "Google Contacts")],
+            contacts: ["g1": [contact(sourceID: "g1", key: "a", name: "Ada", emails: ["ada@example.org"])]]
+        )
+        let account = BrevAccount(
+            id: Self.mailSourceID.accountID, displayName: "User", emailAddress: "me@example.org"
+        )
+        let backend = IMAPSMTPBackend(
+            account: account,
+            configuration: IMAPAccountConfiguration(
+                accountID: account.id,
+                emailAddress: account.emailAddress,
+                displayName: account.displayName,
+                incoming: MailServerSettings(
+                    kind: .imap, host: "imap.example.org", port: 993, tlsMode: .implicit, authentication: .password
+                ),
+                outgoing: MailServerSettings(
+                    kind: .smtp, host: "smtp.example.org", port: 465, tlsMode: .implicit, authentication: .password
+                ),
+                credentialID: account.id
+            ),
+            credential: MailAccountCredential(
+                incomingUsername: account.emailAddress,
+                outgoingUsername: account.emailAddress,
+                secret: "unused",
+                authentication: .password
+            ),
+            listFolders: { _, _ in [] }
+        )
+        let session = AppSession(
+            accountStore: InMemoryAccountStore(accounts: [account], current: account),
+            tokenStore: InMemoryTokenStore(),
+            restoreCoordinator: { _ in AppSession.LoginResult(backend: backend, account: account) },
+            pimSourceCoordinator: services.coordinator,
+            pimContactSyncService: services.syncService
+        )
+
+        await session.restoreAllAccounts()
+
+        let provider = try #require(backend.contactLookupProvider)
+        let matches = try await provider.contacts(
+            matching: ContactLookupQuery(text: "Ada", sourceID: Self.mailSourceID)
+        )
+        #expect(matches.map(\.email) == ["ada@example.org"])
+    }
+
+    @Test("compose finds a local contact for a Gmail account, and none in the demo")
+    func composeSuggestions() async throws {
         let adapter = try await makeAdapter(
             sources: [source(id: "g1", name: "Google Contacts")],
-            contacts: ["g1": [contact(sourceID: "g1", key: "a", name: "Ada", emails: ["ada@example.org"])]],
-            fallback: fallback
+            contacts: ["g1": [contact(sourceID: "g1", key: "a", name: "Ada", emails: ["ada@example.org"])]]
         )
         func backend(_ identifier: String) -> BoundedHeaderTrackingBackend {
             let account = BrevAccount(id: Self.mailSourceID.accountID, displayName: "User",
@@ -270,41 +313,5 @@ struct PIMContactLookupAdapterTests {
             )
         )
         #expect(results.isEmpty)
-    }
-
-    @Test("the fallback provider still runs and appends its results")
-    func fallbackAppends() async throws {
-        let fallback = FallbackLookup()
-        fallback.results = [
-            ContactLookupResult(
-                id: "legacy-1",
-                displayName: "Legacy Ada",
-                email: "ada@legacy.example",
-                sourceID: Self.mailSourceID
-            )
-        ]
-        let adapter = try await makeAdapter(
-            sources: [source(id: "g1", name: "Google Contacts")],
-            contacts: [
-                "g1": [
-                    contact(
-                        sourceID: "g1",
-                        key: "people/c1",
-                        name: "Ada Lovelace",
-                        emails: ["ada@example.org"]
-                    )
-                ]
-            ],
-            fallback: fallback
-        )
-        let results = try await adapter.contacts(
-            matching: ContactLookupQuery(
-                text: "ada",
-                sourceID: Self.mailSourceID
-            )
-        )
-        #expect(fallback.queries.count == 1)
-        #expect(results.count == 2)
-        #expect(results.last?.email == "ada@legacy.example")
     }
 }

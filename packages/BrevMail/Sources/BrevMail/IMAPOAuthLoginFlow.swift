@@ -140,8 +140,9 @@ public enum IMAPOAuthLoginFlow {
         case .google:
             return MailAccountAutodiscovery.googleProfile(forEmailAddress: emailAddress)
         case .microsoft:
-            return MailAccountAutodiscovery.profile(forEmailAddress: emailAddress)
-                ?? MailAccountAutodiscovery.profile(forEmailAddress: "user@outlook.com")
+            // A Microsoft account can use an address at another provider, such as gmail.com. The token must
+            // still go to Microsoft's servers, so the address never decides them.
+            return MailAccountAutodiscovery.profile(forEmailAddress: "user@outlook.com")
         }
     }
 }

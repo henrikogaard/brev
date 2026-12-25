@@ -457,14 +457,16 @@ including the Limited Use requirements. In particular:
   tasks, and Drive attachment features visible in Brev.
 - **No transfer or sale:** Google user data is never sent to Ogard Labs AS, never
   sold or rented, and never transferred to third parties except as directly
-  initiated by you (for example, sending selected text to an optional AI
-  provider you explicitly configured, or exposing already-cached mail to a
-  local MCP/ACP agent you explicitly enabled on your Mac).
+  initiated by you (for example, sending message text, calendar events or
+  tasks to an optional AI provider you explicitly configured, or exposing
+  already-cached mail, calendar events or tasks to a local MCP/ACP agent you
+  explicitly enabled on your Mac).
 - **No advertising:** Google user data is never used or transferred for serving
   advertisements, retargeting, or profiling.
 - **No generalized AI/ML model training:** Google user data is never used to
   develop, improve, or train generalized or foundational artificial
-  intelligence or machine learning models.
+  intelligence or machine learning models. Google Workspace APIs are not used
+  to develop, improve, or train non-personalized AI or ML models.
 - **No human reading:** Brev operates without a mail backend server; Ogard Labs AS
   never receives or reads your Google account data.
 
@@ -646,17 +648,12 @@ surface in local-only mode where Brev offers a choice.
 
 ### Contacts sync (CardDAV)
 
-If enabled: for OAuth-based accounts with a built-in CardDAV profile,
-Brev can start a CardDAV contacts sync after you add or restore the
-account. This provides fallback address suggestions. Brev sends the
-account bearer token and a CardDAV `REPORT` query to the provider
-principal URL. Separately connected CardDAV sources follow the
-Calendar, contacts, and tasks source settings below.
+Adding a mail account never starts a contacts sync. Brev contacts a
+CardDAV server only after you connect it as a contacts source, with the
+address and credentials you enter for that source. The Calendar,
+contacts, and tasks source settings below apply.
 
-**How to disable:** Don't add an OAuth account with a built-in CardDAV
-profile, don't configure a CardDAV source, or remove the account/source.
-Signing in to IMAP with a password or app password alone does not
-enable CardDAV sync.
+**How to disable:** Don't connect a CardDAV source, or remove it.
 
 ### Calendar invite responses (CalDAV)
 
@@ -1447,4 +1444,4 @@ notes. The current version of this document lives at
 
 **Data controller:** Ogard Labs AS (Norwegian organisation number 938 990 948).
 **Contact:** `privacy@brevmail.eu`.
-**Last updated:** 24 December 2026.
+**Last updated:** 25 December 2026.

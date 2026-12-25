@@ -66,6 +66,7 @@ the label.
 
 - **macOS (`Desktop app` client):** Uses an ephemeral random-port loopback HTTP listener (`127.0.0.1`) with PKCE and `state` verification, plus `ASWebAuthenticationSession` / system browser handoff. Client credentials are injected at build time via Xcode build settings (never hardcoded secrets in git).
 - **iOS (`iOS` native client):** Uses Google's reversed client ID custom URL scheme callback with PKCE and `state` verification.
+- **Token destinations:** A mail sign-in token goes only to hosts of the provider that issued it. Never derive a host from the account's mail domain and send the token there: on a custom domain, that server belongs to someone else. Contacts, calendars and tasks need a source the user has connected.
 - **Incremental scopes:** Mail sign-in requests minimal mail + OpenID identity scopes first; Google Calendar, Contacts, Tasks, and Drive (`drive.file`) request incremental consent only when the user enables those features. Gmail settings (`gmail.settings.basic`) is requested only when the user first saves an auto-reply or server rule or blocks a sender; the scope must also be enabled on the OAuth consent screen of the Google Cloud project.
 
 ## Server-Side Filters (ManageSieve — Shipped, Opt-In)

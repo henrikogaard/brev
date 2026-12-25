@@ -21,26 +21,19 @@ extension EnvironmentValues {
 
 /// Bridges the shared PIM contact cache (ADR-0072) to the
 /// ContactLookupProviding protocol so compose autocomplete queries
-/// every synced contacts source — Google and CardDAV — instead of the
-/// legacy per-backend CardDAV lookup (#10).
+/// every synced contacts source — Google and CardDAV (#10).
 ///
 /// Reads the local cache only; the adapter never contacts a provider.
-/// A caller-supplied fallback provider keeps the legacy CardDAV
-/// addressbook-query path alive for sessions whose PIM sources are not
-/// synced yet.
 public final class PIMContactLookupAdapter: ContactLookupProviding {
     private let coordinator: PIMSourceCoordinator
     private let syncService: PIMContactSyncService
-    private let fallback: (any ContactLookupProviding)?
 
     public init(
         coordinator: PIMSourceCoordinator,
-        syncService: PIMContactSyncService,
-        fallback: (any ContactLookupProviding)? = nil
+        syncService: PIMContactSyncService
     ) {
         self.coordinator = coordinator
         self.syncService = syncService
-        self.fallback = fallback
     }
 
     public func contacts(
@@ -67,14 +60,6 @@ public final class PIMContactLookupAdapter: ContactLookupProviding {
                         )
                     )
                 }
-            }
-        }
-        if let fallback {
-            do {
-                results += try await fallback.contacts(matching: query)
-            } catch {
-                try Task.checkCancellation()
-                if results.isEmpty { throw error }
             }
         }
         return results

@@ -268,8 +268,6 @@ public final class AppSession {
         @MainActor (BrevAccount.ID, PIMSourceKind, _ write: Bool) async throws -> Void
     public typealias RestoreCoordinator = @MainActor (BrevAccount) async throws -> LoginResult?
     public typealias DemoLoginCoordinator = @MainActor () async throws -> LoginResult
-    public typealias CardDAVContactSyncStarter =
-        @MainActor (ContactsSyncCoordinator, CardDAVConfiguration, String) -> Void
 
     /// Called when the user signs out: lets the host clear any
     /// non-Brev-owned state (revoke tokens server-side, etc).
@@ -295,7 +293,6 @@ public final class AppSession {
     private let demoLoginCoordinator: DemoLoginCoordinator?
     private let googlePIMEnablementCoordinator: GooglePIMEnablementCoordinator?
     private let googleMailSettingsEnablementCoordinator: (@MainActor (BrevAccount.ID) async throws -> Void)?
-    private let cardDAVContactSyncStarter: CardDAVContactSyncStarter
     private let signOutCoordinator: SignOutCoordinator
     private let providerAccessRevocationCheck: ProviderAccessRevocationCheck
     private let accountDataCleanup: AccountDataCleanup
@@ -534,14 +531,6 @@ public final class AppSession {
         imapAccountDiscoveryCoordinator: IMAPAccountDiscoveryCoordinator? = nil,
         restoreCoordinator: RestoreCoordinator? = nil,
         demoLoginCoordinator: DemoLoginCoordinator? = nil,
-        cardDAVContactSyncStarter: @escaping CardDAVContactSyncStarter = { coordinator, configuration, token in
-            Task {
-                try? await coordinator.sync(
-                    configuration: configuration,
-                    credential: .bearer(token: token)
-                )
-            }
-        },
         signOutCoordinator: @escaping SignOutCoordinator = { _ in },
         providerAccessRevocationCheck: @escaping ProviderAccessRevocationCheck = { _ in false },
         accountDataCleanup: @escaping AccountDataCleanup = { _ in },
@@ -616,7 +605,6 @@ public final class AppSession {
         self.imapAccountDiscoveryCoordinator = imapAccountDiscoveryCoordinator
         self.restoreCoordinator = restoreCoordinator
         self.demoLoginCoordinator = demoLoginCoordinator
-        self.cardDAVContactSyncStarter = cardDAVContactSyncStarter
         self.signOutCoordinator = signOutCoordinator
         self.providerAccessRevocationCheck = providerAccessRevocationCheck
         self.accountDataCleanup = accountDataCleanup
@@ -2799,7 +2787,7 @@ public final class AppSession {
         canRetrySessionRestore = false
         accountRestoreErrors[result.account.id] = nil
         if authFailedAccount?.id == result.account.id { authFailedAccount = nil }
-        injectCardDAVContactSync(result.backend)
+        installContactLookup(on: result.backend)
         #if os(macOS)
         syncSignInCodeArrivalSubscriptions()
         #endif
@@ -2812,42 +2800,16 @@ public final class AppSession {
         ContactsAccessPolicy.restoreAfterDemoMailbox()
     }
 
-    private func injectCardDAVContactSync(_ backend: any MailBackend) {
-        // #10: the shared PIM contact cache is the primary autocomplete
-        // source for every backend; the legacy CardDAV REPORT lookup
-        // stays as the fallback for sessions whose PIM sources are not
-        // synced yet.
-        let syncable = backend as? (any CardDAVContactSyncSupporting)
-        var fallback: (any ContactLookupProviding)?
-        if let syncable,
-           let carddavConfig = CalDAVDiscovery
-           .discover(for: syncable.emailAddressForCardDAV).carddav,
-           let token = syncable.bearerTokenForCardDAV {
-            let coordinator = ContactsSyncCoordinator()
-            fallback = CardDAVContactLookupAdapter(coordinator: coordinator)
-            cardDAVContactSyncStarter(coordinator, carddavConfig, token)
-        }
-        let provider: (any ContactLookupProviding)?
-        if let pimCoordinator = pimSourceCoordinator,
-           let pimContacts = pimContactSyncService {
-            provider = PIMContactLookupAdapter(
-                coordinator: pimCoordinator,
-                syncService: pimContacts,
-                fallback: fallback
-            )
-        } else {
-            provider = fallback
-        }
-        guard let provider else { return }
-        // CardDAV-capable backends document the setter on that
-        // protocol; calling through it keeps the witness on the
-        // concrete backend when MailBackend conformance is inherited
-        // without an override.
-        if let syncable {
-            syncable.setContactLookupProvider(provider)
-        } else {
-            backend.setContactLookupProvider(provider)
-        }
+    /// Gives the account the shared, local contact cache for address suggestions.
+    ///
+    /// Contacts reach that cache only through a source the user has connected. A mail sign-in token must
+    /// never be used to look for an address book on the mail domain: that server may not belong to the
+    /// provider that issued the token.
+    private func installContactLookup(on backend: any MailBackend) {
+        guard let pimSourceCoordinator, let pimContactSyncService else { return }
+        backend.setContactLookupProvider(
+            PIMContactLookupAdapter(coordinator: pimSourceCoordinator, syncService: pimContactSyncService)
+        )
     }
 
     private func storedAccountIDs() async -> Set<BrevAccount.ID> {

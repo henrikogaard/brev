@@ -42,121 +42,12 @@ public struct CalDAVConfiguration: Sendable, Hashable, Codable {
     }
 }
 
-// MARK: - CardDAV configuration
-
-/// Connection parameters for a CardDAV contacts server.
-public struct CardDAVConfiguration: Sendable, Hashable, Codable {
-    public enum AuthMode: String, Sendable, Hashable, Codable {
-        case oauth2
-        case httpBasicLocalOnly
-    }
-
-    public var principalURL: URL
-    public var authMode: AuthMode
-    public var email: String
-
-    public init(principalURL: URL, authMode: AuthMode = .oauth2, email: String) {
-        self.principalURL = principalURL
-        self.authMode = authMode
-        self.email = email
-    }
-}
-
 // MARK: - Discovery
 
 public enum CalDAVDiscoveryMethod: String, Sendable, Hashable, Codable {
     case wellKnown = "well-known"
     case srv
     case manual
-}
-
-/// Discovers CalDAV and CardDAV server endpoints for a mail domain.
-///
-/// Uses the well-known URI scheme (RFC 6764) as the primary path.
-/// Full SRV probing requires network access and is deferred to a live
-/// implementation that injects `URLSession`.
-public struct CalDAVDiscovery: Sendable {
-    public typealias DiscoveryMethod = CalDAVDiscoveryMethod
-
-    private static func isValidDomain(_ domain: String) -> Bool {
-        guard !domain.isEmpty, domain.utf8.count <= 253 else { return false }
-
-        var labels = domain.split(separator: ".", omittingEmptySubsequences: false)
-        if labels.last?.isEmpty == true {
-            labels.removeLast()
-        }
-        guard !labels.isEmpty else { return false }
-
-        return labels.allSatisfy { label in
-            guard !label.isEmpty, label.utf8.count <= 63,
-                  let first = label.first, let last = label.last,
-                  first.isLetter || first.isNumber,
-                  last.isLetter || last.isNumber
-            else {
-                return false
-            }
-            return label.unicodeScalars.allSatisfy {
-                CharacterSet.alphanumerics.contains($0) || $0 == "-"
-            }
-        }
-    }
-
-    private static func endpointURL(for domain: String, path: String) -> URL? {
-        guard isValidDomain(domain) else { return nil }
-        var components = URLComponents()
-        components.scheme = "https"
-        components.host = domain
-        components.path = path
-        return components.url
-    }
-
-    /// The result of a CalDAV/CardDAV discovery attempt.
-    public struct Result: Sendable {
-        public let caldav: CalDAVConfiguration?
-        public let carddav: CardDAVConfiguration?
-        public let discoveryMethod: DiscoveryMethod
-    }
-
-    /// Synchronously returns the discovery result for a mail domain.
-    ///
-    /// Uses provider-neutral well-known URL construction for valid domains.
-    public static func discover(for emailAddress: String) -> Result {
-        guard let atIndex = emailAddress.firstIndex(of: "@") else {
-            return Result(caldav: nil, carddav: nil, discoveryMethod: .manual)
-        }
-        let domain = String(emailAddress[emailAddress.index(after: atIndex)...]).lowercased()
-        guard isValidDomain(domain) else {
-            return Result(caldav: nil, carddav: nil, discoveryMethod: .manual)
-        }
-
-        // Well-known URL construction (RFC 6764).
-        guard
-            let caldavURL = endpointURL(for: domain, path: "/.well-known/caldav"),
-            let carddavURL = endpointURL(for: domain, path: "/.well-known/carddav")
-        else {
-            return Result(caldav: nil, carddav: nil, discoveryMethod: .manual)
-        }
-        return Result(
-            caldav: CalDAVConfiguration(principalURL: caldavURL, email: emailAddress),
-            carddav: CardDAVConfiguration(principalURL: carddavURL, email: emailAddress),
-            discoveryMethod: .wellKnown
-        )
-    }
-
-    /// Constructs well-known CalDAV probe URLs for a domain.
-    ///
-    /// Returns the set of URLs that should be probed in order of
-    /// preference. The caller is responsible for making the HTTP
-    /// requests and following redirects.
-    public static func probeURLs(for domain: String) -> [URL] {
-        let d = domain.lowercased()
-        guard isValidDomain(d) else { return [] }
-        return [
-            endpointURL(for: d, path: "/.well-known/caldav"),
-            endpointURL(for: "caldav.\(d)", path: "/.well-known/caldav"),
-            endpointURL(for: d, path: "/caldav/")
-        ].compactMap { $0 }
-    }
 }
 
 // MARK: - CalDAV capabilities

@@ -67,26 +67,152 @@ the verification YouTube video:
   scope-addition pass later (Google's FAQ confirms adding scopes later requires
   scope justification + video, *not* a second CASA assessment in the same year).
 
+### Paste-ready scope justifications
+
+Google asks for a justification of every sensitive and restricted scope. The
+texts below are written for that form. Change them when the code changes. Google
+states no character limit, so check the form; each text is under 900 characters.
+
+**`https://mail.google.com/`**
+
+> Brev is an email client for macOS and iOS. We request this scope at every
+> Google sign-in, starting when the user adds a Gmail account. Brev uses it to
+> sync, read, search, label, draft and send mail. It also deletes mail
+> permanently: when the user confirms Empty Trash or Delete Junk Mail, or
+> deletes messages already in Trash, Brev calls users.messages.batchDelete or
+> users.messages.delete. gmail.modify does not allow this. IMAP and SMTP with
+> OAuth also need this scope. Brev uses IMAP for optional instant push
+> (read-only IDLE, off by default), and IMAP and SMTP if the user chooses that
+> sign-in after the Gmail API sign-in fails. Brev syncs mail directly between
+> the device and Google, with no Brev server. Message text goes to an AI
+> provider or a local AI agent only if the user sets that up and uses it.
+> Apple Handoff can pass an open draft to the user's other Apple devices.
+
+**`gmail.settings.basic`**
+
+> Brev lets Gmail users manage their auto-reply and mail filters and block a
+> sender. We first request this scope when the user saves or turns off an
+> auto-reply, saves or deletes a Gmail filter, or chooses Block Sender, and
+> only after they confirm a prompt in the app. Later Google sign-ins to add
+> another permission repeat it. Brev calls users.settings.updateVacation and
+> users.settings.filters.create or delete. Block Sender creates a filter that
+> moves new mail from that address to Trash. A filter can also forward mail,
+> but only to an address the user enters. No narrower scope works: Google
+> accepts only gmail.settings.basic for updating the vacation responder and
+> creating filters. The settings go directly between the user's device and
+> Google. We have no server that receives them.
+
+**`calendar.readonly`**
+
+> Brev has a calendar view. We first request this scope when the user connects
+> Google Calendar and picks read-only access or editing. Later Google sign-ins
+> to add another permission repeat it. Brev uses calendarList.list to show the
+> user's calendars and events.list to show events, and keeps a copy on the
+> device for offline use. We request it in both cases, because calendar.events
+> does not give access to calendarList.list. calendar.events.readonly alone
+> cannot list the user's calendars, and calendar.freebusy shows only busy
+> times, not titles, places or guests. Brev reads calendar data directly from
+> Google to the user's device. We have no server that receives it. Event
+> details go to an AI provider, or to a local AI agent on the Mac, only if the
+> user sets that up and uses it.
+
+**`calendar.events`**
+
+> We first request this scope when the user connects Google Calendar with
+> editing, or turns on editing later. Connecting read-only does not add it.
+> Later Google sign-ins to add another permission repeat access already
+> granted. Brev creates, changes, moves and deletes events in the user's
+> Google calendars, including guests, reminders and Google Meet links. Google
+> notifies the guests. Read-only scopes cannot save changes.
+> calendar.events.owned is for calendars the user owns, so editing a shared
+> calendar where the user has write access would stop working. We do not
+> request the full calendar scope, because Brev does not change calendars or
+> sharing. Changes go directly from the device to Google. We have no server
+> that receives them. If the user moves an event to a calendar at another
+> provider, Brev sends it there.
+
+**`contacts.readonly`**
+
+> Brev shows the user's Google Contacts and suggests recipients when they
+> write an email. We first request this scope when the user connects Google
+> Contacts and picks read-only access or editing. Later Google sign-ins to add
+> another permission repeat it. Brev reads contacts with
+> people.connections.list and groups with contactGroups.list and keeps a copy
+> on the device for offline use. Google accepts only contacts or
+> contacts.readonly for these methods, and contacts.readonly is the narrower
+> one. With read-only access, users see their contacts in Brev without giving
+> Brev permission to change them. Brev reads contact data directly from Google
+> to the user's device. We have no server that receives it.
+
+**`contacts`**
+
+> We first request this scope when the user connects Google Contacts with
+> editing, or turns on editing later. Connecting read-only adds
+> contacts.readonly, not this scope. Later Google sign-ins to add another
+> permission repeat access already granted. Brev creates, updates and deletes
+> contacts, changes which groups a contact is in, and sets or removes a
+> contact photo, when the user does so in the app. contacts.readonly cannot
+> save changes, and Google accepts only the contacts scope for creating a
+> contact. Changes go directly from the user's device to Google. We have no
+> server that receives them.
+
+**`tasks.readonly`**
+
+> Brev shows the user's Google Tasks. We first request this scope when the
+> user connects Google Tasks and picks read-only access or editing. Later
+> Google sign-ins to add another permission repeat it. Brev reads the task
+> lists and tasks and keeps a copy on the device for offline use. For reading
+> tasks Google accepts only tasks or tasks.readonly, and tasks.readonly is the
+> narrower one. With read-only access, users see their tasks without giving
+> Brev permission to change them. Brev reads task data directly from Google to
+> the user's device. We have no server that receives it. Task details go to an
+> AI provider, or to a local AI agent on the Mac, only if the user sets that
+> up and uses it.
+
+**`tasks`**
+
+> We first request this scope when the user connects Google Tasks with
+> editing, or turns on editing later. Connecting read-only adds
+> tasks.readonly, not this scope. Later Google sign-ins to add another
+> permission repeat access already granted. Brev creates, edits, completes and
+> deletes tasks, and moves a task to another list, in the user's Google task
+> lists. tasks.readonly cannot save changes, and Google accepts only the tasks
+> scope for creating a task. Changes go directly from the user's device to
+> Google. We have no server that receives them.
+
+A reviewer may suggest `calendar.calendarlist.readonly` with
+`calendar.events.readonly` instead of `calendar.readonly`. Google's reference
+pages say that they cover the two calls Brev makes to read calendars. Moving to them needs
+a code change and a new consent from users who have already connected a calendar.
+
 ---
 
 ## 2. Brand Verification & Privacy Policy Requirements
 
 Check every item before clicking **Submit for Verification** in GCP Console:
 
-- [ ] **Operator name settled:** The consent screen, homepage, terms and privacy
-      policy name the same operator. Settle a planned change of operator first.
-      Google requires brand verification again when the app name, logo, homepage
-      link or privacy policy link changes, and may review other changes to the
-      project.
+- [x] **Operator name settled:** The homepage, terms and privacy policy name
+      Ogard Labs AS. The consent screen has no field for a company name; it
+      shows the app name `Brev`. Google requires brand verification again when
+      the app name, logo, homepage link or privacy policy link changes, and may
+      review other changes to the project.
+- [ ] **Support and contact addresses:** The user support email is shown to
+      everyone who signs in. Google accepts only the address of the signed-in
+      account or a Google Group that account manages, so an alias such as
+      `privacy@brevmail.eu` can't be selected. The developer contact is free text
+      and receives Google's notices about the review.
 - [ ] **Homepage (`https://brevmail.eu`):** Publicly accessible without login,
       accurately describes Brev (macOS/iOS mail, calendar, contacts, tasks),
-      and links prominently to `https://brevmail.eu/privacy`.
+      says why Brev asks for Google user data
+      ([Google's rule](https://support.google.com/cloud/answer/13807376)), and
+      links prominently to `https://brevmail.eu/privacy`.
 - [ ] **Privacy Policy (`https://brevmail.eu/privacy`):**
   - Hosted on the same verified domain (`brevmail.eu`) and matches the exact URL
     entered on the OAuth consent screen.
   - Updated to match current `PRIVACY.md` (including the **Google API Services
     User Data Policy / Limited Use** section, explicit AI/ML non-training
-    clause, exact scopes table, and `oauth2.googleapis.com/revoke` account
+    clause with Google's word "non-personalized"
+    ([Google's rule](https://support.google.com/cloud/answer/13806988)), exact scopes table, and `oauth2.googleapis.com/revoke` account
     removal disclosure).
 - [ ] **Google Sign-in branding:** Any button initiating Google sign-in uses
       the official `GoogleMark` asset and follows Google's Sign-In branding
@@ -104,7 +230,9 @@ Google requires the consent flow in English, the client ID visible in the
 browser address bar and every requested scope in use. Brev has separate OAuth
 clients for macOS and iOS, and Google asks to see how data is accessed on
 **each** client. Record the steps below on macOS, then repeat steps 1 to 3 on
-iPhone and show the iOS client ID:
+iPhone and show the iOS client ID. Each later consent screen repeats the scopes
+the account has already granted, so say in the video which one is new. The app
+calls the spam command **Delete Junk Mail**:
 
 1. **App identity & login launch (0:00–0:20):** Open Brev (macOS), open Add
    Account → Sign in with Google.
@@ -179,7 +307,7 @@ other local-only native mail clients).
 
 1. **Check the public pages:**
    - The first version is live: brev #519 and brev-site #5, merged 23 December 2026.
-   - Settle the operator name first (Section 2). The homepage must name the operator too.
+   - The homepage paragraph about Google access must be live before you press **Verify branding**.
    - Verify live endpoints return HTTP 200 with TLS 1.2/1.3 only and security headers:
      - `https://brevmail.eu/`
      - `https://brevmail.eu/privacy`

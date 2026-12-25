@@ -84,7 +84,7 @@ public protocol CachedInboxUIDProviding: BackendExtensionService {
 public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, MutationApplying, CachedMessageHeaderProviding,
     BoundedCachedHeaderProviding, CachedInboxUIDProviding,
     SyncHealthReporting, SyncConflictReviewing, SyncConflictManaging, SyncHealthRepairing, MailboxBackgroundRefreshing,
-    OutboxManaging, ScheduledSendEditing, ProgressiveMailSearching, CardDAVContactSyncSupporting, MessageLabelManaging,
+    OutboxManaging, ScheduledSendEditing, ProgressiveMailSearching, MessageLabelManaging,
     CachedConversationProviding, RelatedConversationLoading, LocalDraftAttachmentProviding, @unchecked Sendable {
     private static let bodyFetchLogger = Logger(
         subsystem: "eu.brevmail.brev",
@@ -4174,16 +4174,6 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
 
     public func discardAllMutations() async {
         try? await offlineMutationQueue?.removeAll()
-    }
-
-    // MARK: CardDAVContactSyncSupporting
-
-    public var emailAddressForCardDAV: String {
-        account.emailAddress
-    }
-
-    public var bearerTokenForCardDAV: String? {
-        credential.authentication == .xoauth2 ? credential.secret : nil
     }
 
     public func retrySync(for sourceID: MailSourceID) async throws {

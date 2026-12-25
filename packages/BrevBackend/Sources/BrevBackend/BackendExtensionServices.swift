@@ -332,18 +332,6 @@ public protocol ScheduledSendEditing: ScheduledSendManaging {
     func retryReviewedScheduledSend(id: String, for date: Date) async throws
 }
 
-/// Exposes the minimum account information needed to configure a CardDAV contact
-/// sync. Implemented by backends that carry OAuth2 credentials and have a known
-/// principal email address.
-public protocol CardDAVContactSyncSupporting: AnyObject, Sendable {
-    /// The account email address used to derive the CardDAV principal URL.
-    var emailAddressForCardDAV: String { get }
-    /// The current OAuth2 bearer token, or `nil` for non-OAuth accounts.
-    var bearerTokenForCardDAV: String? { get }
-    /// Injects the synced contact lookup provider once CardDAV is ready.
-    func setContactLookupProvider(_ provider: (any ContactLookupProviding)?)
-}
-
 /// Takes over the drafts and files that only the previous session of an account holds.
 ///
 /// Signing in again puts a new backend in place of the old one. A backend that keeps staged drafts on
