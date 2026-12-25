@@ -11900,3 +11900,24 @@ buttons, and package-aware localization.
 - Handoff:
   - The wide toolbar references (`wide`, `wide-dark`) come from the hosted runner, which has Reduce Transparency on. macOS then seems to draw no layer of its own behind the buttons, so expect these two to fail on a Mac where the setting is off. The buttons are in the same places. The toolbar comparison is too coarse to notice one missing button.
   - Some light Settings references are outdated but pass because of the tolerance, for example `compose-light` ("Off" instead of "5 seconds").
+
+## 2026-12-25 — Agent — Stop the iPhone app from freezing when a conversation opens
+
+- Goal: find and fix the most common failure in the iPhone walkthrough, "The reader does not open". It froze 10 of 75 openings on hosted runners.
+- Cause: SwiftUI redraws a view when a value in its environment has changed. It can only use a type's `==` after a background task has prepared that type. Until then it compares raw bytes, and equal values that were built again count as changed. On a busy device the background task waits. The compact iPhone layout replaces the environment on every pass, the views that read those values asked for a new pass, and the main thread never got out.
+- Fix:
+  - `BrevTheme`, `BrevWorkspace`, `ReaderAskAIAction` and `AccountPermissionGrantAction` are now one object each, so an unchanged value is also the same bytes. The public API and saved form of `BrevTheme` are unchanged.
+  - A view that takes a closure-based `Binding` redraws on every environment change. `@StableBinding` stops that in the mail list, the unified inbox, the filter menu and the quick reply.
+  - The readers no longer read `\.openWindow`. "Open in New Window" on iPad goes to the window's root, as on Mac.
+- This replaces the note from 2026-10-09 that an always-equal `ReaderAskAIAction` is enough. It only works once SwiftUI has prepared the type.
+- Evidence: a temporary workflow (removed again) opened a conversation over and over in the iOS 27.2 simulator. To copy the worst case, it blocked the background queue that SwiftUI prepares types on.
+
+  | Code | Background queue | Openings | Frozen |
+  | --- | --- | --- | --- |
+  | Before | blocked | 16 | 16 |
+  | After | blocked | 74 | 0 |
+  | After | free | 107 | 0 |
+
+  Four runs with the queue blocked stopped early because XCTest got no more answers. In the two that logged it, the app's main thread kept answering for 16 and 21 minutes after the last tap. With the queue free, one run stopped early because XCTest could not quit the app.
+- Rules for new code are in `docs/design/design-system-and-ui.md` under "Values in the SwiftUI Environment". Tests: `BrevThemeEnvironmentTests` and `EnvironmentIdentityTests`.
+- Open: the deadlock in Apple's async renderer from 2026-12-23 is a different failure and is not fixed. How often the freeze reaches a real iPhone is unknown. It needs a device that is busy at the moment a conversation opens.

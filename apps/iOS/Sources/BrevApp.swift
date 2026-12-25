@@ -494,7 +494,7 @@ struct BrevApp: App {
         }
 
         // iPad detached reader window — opened via openWindow(value:) in
-        // MessageDetailView when the user taps "Open in New Window" on a
+        // BrevMailRootView when the user taps "Open in New Window" on a
         // regular-width iPad scene (ADR-0033).
         WindowGroup(for: DetachedReaderWindowPayload.self) { $payload in
             if let payload {
