@@ -111,10 +111,9 @@ struct ReaderQuickReplyBarTests {
         window.contentView = NSHostingView(rootView: FailingReplyOwner().brevTheme(.brevMonoLight))
 
         let send = try await MailHostedControl.element(in: window, containing: "Send reply", role: .button)
-        _ = send.press()
-        // The undo countdown runs before the reply is sent.
-        try await Task.sleep(for: .seconds(ComposeUndoSendPolicy.delaySeconds()))
-        _ = try await MailHostedControl.element(in: window, containing: FailingReplyOwner.explanation)
+        try #require(send.press())
+        // The undo countdown runs first. On a busy machine each of its seconds can take several.
+        _ = try await MailHostedControl.element(in: window, containing: FailingReplyOwner.explanation, within: .seconds(60))
     }
     #endif
 }
