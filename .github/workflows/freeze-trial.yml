@@ -23,10 +23,10 @@ jobs:
       matrix:
         include:
           - { code: before, load: starved, part: 1 }
+          - { code: before, load: starved, part: 2 }
           - { code: after, load: starved, part: 1 }
           - { code: after, load: starved, part: 2 }
           - { code: after, load: normal, part: 1 }
-          - { code: after, load: normal, part: 2 }
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -67,21 +67,27 @@ jobs:
           xcrun simctl bootstatus "$device" -b
           .github/freeze-trial/watch.sh "$folder" & watcher=$!
           if [[ "${{ matrix.load }}" == starved ]]; then export TEST_RUNNER_TRIAL_STARVE=1; fi
-          # XCTest reports the app that the watcher stops as a crash. The log decides.
-          TEST_RUNNER_TRIAL_DIR="$folder" TEST_RUNNER_TRIAL_MINUTES=25 \
-            xcodebuild test-without-building "${options[@]}" -parallel-testing-enabled NO \
-            -only-testing:BrevIOSUITests/MailWalkthroughUITests/testFreezeTrial > "$folder/test.log" 2>&1 || true
+          # XCTest reports the app that the watcher stops as a crash, and can stop the test. The log decides.
+          limit=$((SECONDS + 28 * 60))
+          (sleep 1860; pkill -x xcodebuild) & deadline=$!
+          while (( limit - SECONDS > 150 )); do
+            TEST_RUNNER_TRIAL_DIR="$folder" TEST_RUNNER_TRIAL_MINUTES=$(( (limit - SECONDS) / 60 )) \
+              TEST_RUNNER_TRIAL_FIRST="$(grep -c 'TEST LAUNCH' "$folder/app.log")" \
+              xcodebuild test-without-building "${options[@]}" -parallel-testing-enabled NO \
+              -only-testing:BrevIOSUITests/MailWalkthroughUITests/testFreezeTrial >> "$folder/test.log" 2>&1 || true
+          done
+          kill "$deadline" || true
           kill "$watcher"
           grep -E "TEST|FROZEN|RECOVERED" "$folder/app.log" | cut -c1-160
           echo "openings: $(grep -c 'TEST TAP' "$folder/app.log"), frozen: $(grep -c FROZEN "$folder/app.log")"
 
       - name: Upload the log
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: freeze-trial-${{ matrix.code }}-${{ matrix.load }}-${{ matrix.part }}
           retention-days: 3
           path: |
             ${{ runner.temp }}/trial/app.log
-            ${{ runner.temp }}/trial/sample-*.txt
+            ${{ runner.temp }}/trial/dump-*.txt
             ${{ runner.temp }}/trial/test.log

@@ -13,11 +13,13 @@ extension MailWalkthroughUITests {
             try? file.close()
         }
 
-        var round = 0
+        // A run that stopped early is started again and goes on where it was.
+        let first = Int(environment["TRIAL_FIRST"] ?? "") ?? 0
+        var round = first
         var openings = 0
         while Date() < end {
             // Something is wrong with the trial itself. Do not use up the time.
-            if round == 3, openings == 0 { note("GIVING UP"); break }
+            if round == first + 3, openings == 0 { note("GIVING UP"); break }
             round += 1
             let norwegian = round.isMultiple(of: 2)
             // Four launches with the audits of the walkthrough, then four as a person would do it.

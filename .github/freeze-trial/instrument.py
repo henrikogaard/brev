@@ -40,9 +40,7 @@ for path in sorted(mail.rglob("*.swift")):
         path.write_text("".join(out) + text[last:])
 print(f"{views} views report why they redraw")
 
-modifier = "func body(content: Content) -> some View {\n"
-edit(mail / "RootAppearance.swift", "struct BrevRootAppearanceModifier: ViewModifier {", modifier, modifier
-     + "        let _ = FreezeTrial.started\n")
+edit(pathlib.Path("apps/iOS/Sources/BrevApp.swift"), "struct BrevApp: App {", "    init() {\n", "    init() {\n        FreezeTrial.begin()\n")
 shutil.copy(here / "FreezeTrial.swift", mail / "FreezeTrial.swift")
 test = pathlib.Path("apps/iOSUITests/MailWalkthroughUITests.swift")
 # A frozen app fails steps. The trial goes on with the next launch.
