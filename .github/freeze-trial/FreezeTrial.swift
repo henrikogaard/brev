@@ -36,7 +36,8 @@ public enum FreezeTrial {
                     if answered.wait(timeout: .now() + 90) == .timedOut { kill(getpid(), SIGKILL) }
                     note("RECOVERED after \(Int(Date().timeIntervalSince(sent))) s")
                 }
-                Thread.sleep(forTimeInterval: 1)
+                note("ALIVE pid=\(getpid())")
+                Thread.sleep(forTimeInterval: 3)
             }
         }
     }

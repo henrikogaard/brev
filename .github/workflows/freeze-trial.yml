@@ -22,11 +22,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { code: before, load: starved, part: 1 }
-          - { code: before, load: starved, part: 2 }
           - { code: after, load: starved, part: 1 }
           - { code: after, load: starved, part: 2 }
+          - { code: after, load: starved, part: 3 }
           - { code: after, load: normal, part: 1 }
+          - { code: before, load: normal, part: 1 }
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -69,7 +69,7 @@ jobs:
           if [[ "${{ matrix.load }}" == starved ]]; then export TEST_RUNNER_TRIAL_STARVE=1; fi
           # XCTest reports the app that the watcher stops as a crash, and can stop the test. The log decides.
           limit=$((SECONDS + 28 * 60))
-          (sleep 1860; pkill -x xcodebuild) & deadline=$!
+          (sleep 1860; pkill -x xcodebuild; sleep 60; pkill -9 -x xcodebuild) & deadline=$!
           while (( limit - SECONDS > 150 )); do
             TEST_RUNNER_TRIAL_DIR="$folder" TEST_RUNNER_TRIAL_MINUTES=$(( (limit - SECONDS) / 60 )) \
               TEST_RUNNER_TRIAL_FIRST="$(grep -c 'TEST LAUNCH' "$folder/app.log")" \
@@ -79,6 +79,7 @@ jobs:
           kill "$deadline" || true
           kill "$watcher"
           grep -E "TEST|FROZEN|RECOVERED" "$folder/app.log" | cut -c1-160
+          cat "$folder/outside.log" || true
           echo "openings: $(grep -c 'TEST TAP' "$folder/app.log"), frozen: $(grep -c FROZEN "$folder/app.log")"
 
       - name: Upload the log
@@ -90,4 +91,5 @@ jobs:
           path: |
             ${{ runner.temp }}/trial/app.log
             ${{ runner.temp }}/trial/dump-*.txt
+            ${{ runner.temp }}/trial/outside.log
             ${{ runner.temp }}/trial/test.log
