@@ -514,12 +514,14 @@ struct HTMLBodyWebView: View {
                 .onAppear(perform: onDidFinishRendering)
             } else {
                 BrevSkeletonText(lineCount: 6)
-                    .onAppear {
+                    .onChange(of: document, initial: true) { _, targetDocument in
                         let sourceHTML = html
                         DispatchQueue.global(qos: .userInitiated).async {
                             let text = HTMLTextStripper.plainText(from: sourceHTML)
                             DispatchQueue.main.async {
-                                recovered = (document, text)
+                                if recovered?.0 != targetDocument {
+                                    recovered = (targetDocument, text)
+                                }
                             }
                         }
                     }
@@ -628,7 +630,7 @@ struct HTMLBodyWebView: View {
         if isStalled {
             fallback(document)
         }
-        if document.style.forcesOriginalLightCanvas, !isStalled {
+        if document.style.forcesOriginalLightCanvas {
             webView
                 .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
                 .overlay(

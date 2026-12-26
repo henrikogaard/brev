@@ -576,5 +576,65 @@ struct HTMLBodyStallRecoveryTests {
         )
         _ = try await MailHostedControl.element(in: window, containing: "Distinct Bravo Plaintext", within: .seconds(3))
     }
+
+    @MainActor
+    @Test("forced original light canvas keeps the mounted WebView alive across stall fallback for late upgrade")
+    func forcedOriginalLightCanvasUpgradesLateWebKitCompletionWithoutDismantling() async throws {
+        let store = HTMLBodyWebViewStore()
+        let stallGate = HTMLBodyNavigationStallGate(shouldStallCommits: true)
+        let fastPolicy = HTMLBodyRenderDeadlinePolicy(
+            autoReloadAfter: 0.05,
+            fallbackAfter: 0.12,
+            tickInterval: 0.02,
+            maxSingleTickAdvance: 1.0
+        )
+        let history = Array(repeating: "Original light canvas quote line.", count: 24).joined(separator: "<br>")
+        let html = "<p>Original light canvas HTML</p><blockquote type='cite'>\(history)</blockquote>"
+
+        let reader = HTMLBodyWebView(
+            store: store,
+            html: html,
+            contentIdentity: HTMLBodyContentIdentity(messageID: "light-canvas-1", revision: 1, utf8Count: html.utf8.count),
+            allowRemoteContent: false,
+            stripTrackingPixels: true,
+            fontFamily: .system,
+            textSize: .medium,
+            renderingMode: .original,
+            onOpenURL: { _ in },
+            fallbackText: "Original canvas plain fallback"
+        )
+        .brevTheme(.brevMonoDark)
+        .htmlBodyRenderDeadlinePolicy(fastPolicy)
+        .htmlBodyNavigationStallGateForTesting(stallGate)
+
+        let host = NSHostingView(rootView: reader)
+        let window = NSWindow(
+            contentRect: CGRect(x: -4000, y: 0, width: 480, height: 320),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.close() }
+
+        _ = try await MailHostedControl.element(
+            in: window,
+            containing: "Original canvas plain fallback",
+            within: .seconds(3)
+        )
+        // The WebView must remain mounted in its superview across the stall
+        // fallback even when `forcesOriginalLightCanvas` is true.
+        #expect(!store.isDetached)
+
+        stallGate.releaseDeferredCommits()
+        _ = try await MailHostedControl.element(
+            in: window,
+            containing: "Show quoted text",
+            role: .button,
+            within: .seconds(5)
+        )
+    }
     #endif
 }

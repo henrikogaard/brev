@@ -96,11 +96,10 @@ struct ComposeDismissAttemptObserver: UIViewControllerRepresentable {
 
         private func schedulePresentationSettledCheck() {
             guard hasAppeared, !hasNotifiedPresentationSettled else { return }
-            if let coordinator = activeTransitionCoordinator {
-                coordinator.animate(alongsideTransition: nil) { [weak self] context in
-                    guard !context.isCancelled else { return }
-                    self?.schedulePresentationSettledCheck()
-                }
+            if let coordinator = activeTransitionCoordinator,
+               coordinator.animate(alongsideTransition: nil, completion: { [weak self] _ in
+                   self?.schedulePresentationSettledCheck()
+               }) {
                 return
             }
             // Hop one main-queue turn past `viewDidAppear` so UIKit's final

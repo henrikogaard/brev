@@ -332,6 +332,11 @@ final class PlainReaderCache {
         return Prepared(parts: parts, foldedIndex: parts.indices.last.flatMap { folds(parts, at: $0) ? $0 : nil })
     }
 
+    nonisolated static func prepareSynchronously(_ text: String) -> Prepared {
+        let parts = PlainBodyQuoteSegmentation.segments(of: text, checkingCancellation: false)
+        return Prepared(parts: parts, foldedIndex: parts.indices.last.flatMap { folds(parts, at: $0) ? $0 : nil })
+    }
+
     static func folds(_ parts: [PlainBodyQuoteSegment], at index: Int) -> Bool {
         guard index > 0, index == parts.count - 1, case .quote(let quote) = parts[index],
               parts[..<index].contains(where: { part in
@@ -548,9 +553,15 @@ struct PlainReaderBody: View {
                 segments(prepared.1.parts, foldedIndex: prepared.1.foldedIndex)
             } else {
                 BrevSkeletonText(lineCount: 6)
-                    .task(id: request) {
-                        guard let result = await PlainReaderCache.prepare(text), !Task.isCancelled else { return }
-                        prepared = (request, result)
+                    .onChange(of: request, initial: true) { _, targetRequest in
+                        DispatchQueue.global(qos: .userInitiated).async {
+                            let result = PlainReaderCache.prepareSynchronously(targetRequest.text)
+                            DispatchQueue.main.async {
+                                if prepared?.0 != targetRequest {
+                                    prepared = (targetRequest, result)
+                                }
+                            }
+                        }
                     }
             }
         }
