@@ -181,9 +181,9 @@ jobs:
             # concurrent AppSession demo tests cannot leak global state into it.
             test_args+=(--skip 'BrevMailTests\.ContactsAccessPolicyTests')
             # Hosted WebKit navigation, Find, search bars, keyboard navigation,
-            # editor dialogs, mailbox callbacks and transient Copy confirmations
-            # need the main actor to service their deadlines.
-            main_actor_suites='BrevMailTests\.(CalendarEditingModelTests/EditorDialogTests|HTMLBodyDocumentTests|MacListSearchBarTests|MessageBodyStyleTests|MailConcurrentWorkTests|SignInCodeArrivalControllerTests|SignInCodePanelTests|UnifiedInboxKeyboardNavHostedTests)'
+            # editor dialogs, mailbox callbacks, expanded thread cards and transient
+            # Copy confirmations need the main actor to service their deadlines.
+            main_actor_suites='BrevMailTests\.(CalendarEditingModelTests/EditorDialogTests|HTMLBodyDocumentTests|MacListSearchBarTests|MessageBodyStyleTests|MailConcurrentWorkTests|SignInCodeArrivalControllerTests|SignInCodePanelTests|ThreadMessageBodyPresentationTests/(textBeforeInvite|retryAfterTimeout)|UnifiedInboxKeyboardNavHostedTests)'
             test_args+=(--skip "$main_actor_suites")
           fi
           if (( $(sw_vers -productVersion | cut -d. -f1) < 26 )); then
