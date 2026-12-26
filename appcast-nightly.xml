@@ -1,11 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Brev Nightly changelog</title><link>https://henrikogaard.github.io/brev/</link><description>Brev update feed</description><language>en</language><item><title>0.3.0-nightly.20261224</title><pubDate>Fri, 25 Dec 2026 00:25:02 GMT</pubDate><sparkle:version>2026122423</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261224</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description><![CDATA[<pre>Nightly build of main at b6aac0f493bb3b3ecf247469468015aa411b26b3.
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Brev Nightly changelog</title><link>https://henrikogaard.github.io/brev/</link><description>Brev update feed</description><language>en</language><item><title>0.3.0-nightly.20261225</title><pubDate>Sat, 26 Dec 2026 00:12:43 GMT</pubDate><sparkle:version>2026122523</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261225</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description><![CDATA[<pre>Nightly build of main at 7e03559d5a5364a508dbd3173cb04a4c94d85b9f.
+
+- fix(accounts): send sign-in tokens only to the provider that issued them (#533) (7e03559d)
+- fix: stop the iPhone app from freezing when a conversation opens (#532) (ddc23c6e)</pre>]]></description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261225.dmg" length="48981140" type="application/octet-stream" sparkle:edSignature="x8U+wRnDJx2MW/pfNkBiS+66RBAICXOJhecqmZGvKI8mDAeHvn5XT2MFZKs/3nSN5R1+M938C8E4uNeNCJWWDQ==" /></item><item><title>0.3.0-nightly.20261224</title><pubDate>Fri, 25 Dec 2026 00:25:02 GMT</pubDate><sparkle:version>2026122423</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261224</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at b6aac0f493bb3b3ecf247469468015aa411b26b3.
 
 - docs(privacy): name Ogard Labs AS as operator from 24 December 2026 (#429) (b6aac0f4)
 - fix: correct older Gmail labels after a restart of sync and find quoted phrases on IMAP (#531) (6a4bd1f0)
 - fix: warn before a Google sign-out affects other devices and respect the Contacts photo setting (#530) (54b047b2)
 - fix(ci): compare macOS snapshots on macOS 27 and pin test settings (#528) (f4d899fe)
-- fix(gmail): recover from long histories and starts without a network (#529) (b86798f0)</pre>]]></description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261224.dmg" length="50284684" type="application/octet-stream" sparkle:edSignature="K4MA7MDGBCH3KW0Z+eI5J9A6+ihYZxNeZCiIL73TsnOP6qNSj9bFat4q6BQrQBRNwpOAPA1W7yaIP78yR8ppAg==" /></item><item><title>0.3.0-nightly.20261223</title><pubDate>Thu, 24 Dec 2026 00:26:36 GMT</pubDate><sparkle:version>2026122323</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261223</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at d040bb9a2f14d419f7ed91fb224ee3e0b511b209.
+- fix(gmail): recover from long histories and starts without a network (#529) (b86798f0)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261224.dmg" length="50284684" type="application/octet-stream" sparkle:edSignature="K4MA7MDGBCH3KW0Z+eI5J9A6+ihYZxNeZCiIL73TsnOP6qNSj9bFat4q6BQrQBRNwpOAPA1W7yaIP78yR8ppAg==" /></item><item><title>0.3.0-nightly.20261223</title><pubDate>Thu, 24 Dec 2026 00:26:36 GMT</pubDate><sparkle:version>2026122323</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261223</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at d040bb9a2f14d419f7ed91fb224ee3e0b511b209.
 
 - fix: prevent duplicate sends, wrong senders and silent calendar changes (#527) (d040bb9a)
 - fix(gmail): prevent HTTP 429 bursts, retry transient limits, and suspend iOS background loops (#520) (fc11cc9b)
@@ -272,40 +275,4 @@
 - fix(ui): keep the workspace switcher and organizer panes steady across modes (15e80c33)
 - fix(ui): align organizer details and improve calendar legibility at compact widths (3d2b6652)
 - fix(ui): keep workspace navigation steady and fit organizer panes to the window (2b0be0b8)
-- fix(scripts): match the running app when the launch matrix gets a relative path (f7bd403a)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261215.dmg" length="46697751" type="application/octet-stream" sparkle:edSignature="GrCVudKcj2D5A9jyZbSvswdr88fuzPiWB0eROHroFkw/0kioOaSVpFtR+CQKGjeMc8VO3u93sxa/2ARNYJR/BA==" /></item><item><title>0.3.0-nightly.20261214</title><pubDate>Mon, 14 Dec 2026 21:09:57 GMT</pubDate><sparkle:version>2026121420</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261214</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 2bfadc6f08e030caf6c379c13250f20d90c88b99.
-
-- Merge pull request #451 from henrikogaard/fix/acp-reconnect-sigpipe (2bfadc6f)
-- test(ios): drive Duo fold transitions through a single window observation (3bab8d18)
-- chore: reconcile bridge reconnect coverage with main after #454 (a30b4932)
-- Merge pull request #454 from henrikogaard/feature/ios-inbox-detail (69f077d0)
-- test(perf): give cold Time Profiler starts a shared four-minute deadline (b4885418)
-- test(mail): verify reader height protection with fixed-height content (42aadfcd)
-- Merge pull request #456 from henrikogaard/feat/gmail-settings-api (022eab3a)
-- Merge pull request #455 from henrikogaard/feat/gmail-labels-sync-smime (f2cf0c54)
-- test(ai): handle writes to disconnected bridge peers without SIGPIPE (4ebefd8c)
-- test(crypto): stabilize P-256 identity generation for in-memory import (7c9f7481)
-- docs: keep workspace and inbox alert changelog entries together (c1ea37b6)
-- fix(gmail): map a rule's move to All Mail onto archive (de93fca4)
-- fix(gmail): address review findings for Block Sender and filter saves (758b025d)
-- docs(gmail): document auto-reply, filters, Block Sender and the settings scope (a4bcb077)
-- refactor(gmail): advertise write-client capabilities in one place (895684fc)
-- feat(gmail): auto-reply, filters and Block Sender via Gmail settings (0d8e43d5)
-- fix(gmail): refresh Trash/Spam server counts after emptying (5bf048e3)
-- fix(gmail): address review findings for labels, scheduled S/MIME and categories (f11c2780)
-- docs(gmail): document labels, batching, S/MIME and category signals (232900a4)
-- chore(gmail): update S/MIME capability comments and format scheduling test (b04795ea)
-- fix(gmail): run one more scheduled delivery pass for requests that join a running pass (b8e23700)
-- perf(gmail): fetch message details through Gmail batch requests (61f6447d)
-- feat(inbox): use Gmail inbox categories in People/Updates (cd60a289)
-- feat(gmail): manage labels and empty Trash/Spam from the sidebar (7209d33c)
-- fix(gmail): keep Bcc recipients on raw and scheduled sends (78142f1e)
-- feat(gmail): send S/MIME signed and encrypted mail (ef8650ed)
-- Merge pull request #453 from henrikogaard/fix/new-mail-alerts-inbox-only (87280ca4)
-- fix: keep workspace navigation clear of the fold and support older iOS SDKs (6c858885)
-- feat: bring calendar, contacts and tasks into mail and streamline the iPhone inbox (0b14e231)
-- fix(notifications): gate the background drop-down panel on unread Inbox arrivals (baebe555)
-- fix(notifications): alert only for unread Inbox arrivals (638df67f)
-- Merge pull request #452 from henrikogaard/feature/ios-adaptive-polish (595adebd)
-- fix(ios): align mailbox, reader and settings layouts across iPhone and iPad (e70a2b17)
-- fix(macos): preserve local agent routes during bridge activation (78e17d3d)
-- test(ai): handle broken pipes when replacing the simulated ACP bridge (bd515b34)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261214.dmg" length="46367745" type="application/octet-stream" sparkle:edSignature="aM4o2VwU33APYe3ErlIqJzG71nHlCkazTKhNLE1P8Ey84cGt8kvpPk/kzvmqWXSANY34YDiy/rflwF9wJIIaAw==" /></item></channel></rss>
+- fix(scripts): match the running app when the launch matrix gets a relative path (f7bd403a)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261215.dmg" length="46697751" type="application/octet-stream" sparkle:edSignature="GrCVudKcj2D5A9jyZbSvswdr88fuzPiWB0eROHroFkw/0kioOaSVpFtR+CQKGjeMc8VO3u93sxa/2ARNYJR/BA==" /></item></channel></rss>
