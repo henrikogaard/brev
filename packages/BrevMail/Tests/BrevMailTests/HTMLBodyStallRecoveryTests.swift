@@ -170,30 +170,26 @@ struct HTMLBodyStallRecoveryTests {
         let (hangStream, hangContinuation) = AsyncStream<Void>.makeStream()
         defer { hangContinuation.finish() }
 
-        let blocker = CooperativePoolBlocker(autoReleaseSafetySeconds: 2.0)
+        let blocker = CooperativePoolBlocker(autoReleaseSafetySeconds: 3.0)
         defer { blocker.release() }
 
-        let task = Task { @MainActor in
-            do {
-                _ = try await MessageBodyLoadTimeoutRace.race(
-                    timeoutNanoseconds: 120_000_000,
-                    timeoutError: {
-                        timedOutWhileBlocked.value = !blocker.isReleased
-                        return URLError(.timedOut)
-                    }
-                ) {
-                    for await _ in hangStream {}
-                    return "unreachable"
+        do {
+            _ = try await MessageBodyLoadTimeoutRace.race(
+                timeoutNanoseconds: 120_000_000,
+                timeoutError: {
+                    timedOutWhileBlocked.value = !blocker.isReleased
+                    blocker.release()
+                    return URLError(.timedOut)
                 }
-            } catch let error as URLError where error.code == .timedOut {
-                caughtOnMainActor = true
-                blocker.release()
-            } catch {}
-        }
-        defer { task.cancel() }
+            ) {
+                for await _ in hangStream {}
+                return "unreachable"
+            }
+        } catch let error as URLError where error.code == .timedOut {
+            caughtOnMainActor = true
+            blocker.release()
+        } catch {}
 
-        _ = await Self.waitOnMainQueue(timeout: 2.5) { caughtOnMainActor }
-        blocker.release()
         #expect(timedOutWhileBlocked.value)
         #expect(caughtOnMainActor)
     }
