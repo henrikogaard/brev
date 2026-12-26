@@ -13,6 +13,7 @@
 import BrevBackend
 import BrevDesign
 import BrevThemes
+import os
 import SwiftUI
 import WebKit
 
@@ -52,6 +53,9 @@ final class HTMLBodyWebViewStore: ObservableObject {
     #if DEBUG
     /// Counts `Coordinator.load` invocations in tests to verify bounded retries.
     var loadInvocationCountForTesting = 0
+    /// Weak handle to the most recent `> 64 KiB` preparation work item so tests
+    /// can assert it deallocates without a self-retain cycle.
+    weak var lastAsyncPrepWorkItemForTesting: DispatchWorkItem?
     #endif
     /// Notified once an outgoing transition container removes `storedWebView`
     /// from its superview so `ThreadWebViewStoreRecycler` can reclaim warm
@@ -1130,7 +1134,7 @@ extension WebViewRepresentable {
         private var searchID = 0
         private var lastMatch: Int?
         private var pendingRemeasureWorkItem: DispatchWorkItem?
-        private var pendingPrepWorkItem: DispatchWorkItem?
+        private var pendingPrepWork: (item: DispatchWorkItem, cancelled: OSAllocatedUnfairLock<Bool>)?
         private var painted = false
         private var lastQuery = ""
         private var quoteOpen = false
@@ -1144,8 +1148,11 @@ extension WebViewRepresentable {
             loadGeneration &+= 1
             navigation = nil
             painted = false
-            pendingPrepWorkItem?.cancel()
-            pendingPrepWorkItem = nil
+            if let pendingPrepWork {
+                pendingPrepWork.cancelled.withLock { $0 = true }
+                pendingPrepWork.item.cancel()
+                self.pendingPrepWork = nil
+            }
             pendingRemeasureWorkItem?.cancel()
             pendingRemeasureWorkItem = nil
             if !preserveWatchdog {
@@ -1220,19 +1227,21 @@ extension WebViewRepresentable {
                         blocker: blocker
                     )
                 } else {
-                    var item: DispatchWorkItem?
+                    let cancelled = OSAllocatedUnfairLock(initialState: false)
                     let work = DispatchWorkItem { [weak self, weak webView] in
-                        guard item?.isCancelled != true else { return }
+                        guard !cancelled.withLock({ $0 }) else { return }
                         let document = Self.prepareDocumentSynchronously(
                             html,
                             plan: plan,
                             style: style,
                             stripTrackingPixels: stripTrackingPixels
                         )
+                        guard !cancelled.withLock({ $0 }) else { return }
                         DispatchQueue.main.async { [weak self, weak webView] in
-                            guard let self, let webView, loadGeneration == generation,
+                            guard !cancelled.withLock({ $0 }),
+                                  let self, let webView, loadGeneration == generation,
                                   webView.navigationDelegate === self else { return }
-                            pendingPrepWorkItem = nil
+                            pendingPrepWork = nil
                             commitPreparedDocument(
                                 document,
                                 into: webView,
@@ -1244,8 +1253,10 @@ extension WebViewRepresentable {
                             )
                         }
                     }
-                    item = work
-                    pendingPrepWorkItem = work
+                    #if DEBUG
+                    parent.store.lastAsyncPrepWorkItemForTesting = work
+                    #endif
+                    pendingPrepWork = (work, cancelled)
                     DispatchQueue.global(qos: .userInitiated).async(execute: work)
                 }
             }

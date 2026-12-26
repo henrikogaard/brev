@@ -419,108 +419,127 @@ public struct MessageDetailView: View {
         #endif
     }
 
-    private var readerObservedContent: some View {
-        Group {
-            if let header {
-                if showsWindowActionBar {
-                    VStack(spacing: 0) {
-                        windowActionBar(for: header)
-                        messageContent(for: header)
-                        #if os(macOS)
-                        detachedReplyButton(for: header)
-                        #endif
-                    }
-                } else {
+    @ViewBuilder
+    private var readerStageBody: some View {
+        if let header {
+            if showsWindowActionBar {
+                VStack(spacing: 0) {
+                    windowActionBar(for: header)
                     messageContent(for: header)
+                    #if os(macOS)
+                    detachedReplyButton(for: header)
+                    #endif
                 }
             } else {
-                placeholder
+                messageContent(for: header)
             }
+        } else {
+            placeholder
         }
-        .task(id: reloadKey) { [reloadKey] in
-            guard !Task.isCancelled, reloadKey == self.reloadKey else { return }
-            await reload()
-        }
-        .onAppear {
-            syncRemoteContentPolicyFromDefaults()
-            followUpSettingsRevision &+= 1
-            offlineRetentionRevision &+= 1
-            syncSignInCodeSettingsFromDefaults()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .brevFollowUpDidChange)
-            .receive(on: DispatchQueue.main)) { _ in
-                followUpSettingsRevision &+= 1
-        }
-        .onReceive(NotificationCenter.default.publisher(for: MessageOfflineRetentionOverrideStore.didChangeNotification)
-            .receive(on: DispatchQueue.main)) { _ in
-                offlineRetentionRevision &+= 1
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .brevSignInCodeSettingsDidChange)
-            .receive(on: DispatchQueue.main)) { _ in
-                syncSignInCodeSettingsFromDefaults()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: RemoteContentPolicy.didChangeNotification)
-            .receive(on: DispatchQueue.main)) { _ in
+    }
+
+    private var readerLifecycleContent: some View {
+        readerStageBody
+            .task(id: reloadKey) { [reloadKey] in
+                guard !Task.isCancelled, reloadKey == self.reloadKey else { return }
+                await reload()
+            }
+            .onAppear {
                 syncRemoteContentPolicyFromDefaults()
-        }
-        .onChange(of: stripTrackingPixels) { _, _ in
-            refreshRenderedHTMLForCurrentTrackingPreference()
-        }
-        .onChange(of: useRichRenderer) { _, _ in
-            refreshRenderedHTMLForCurrentTrackingPreference()
-        }
-        .onChange(of: allowRemoteContentDefault) { _, _ in
-            refreshRenderedHTMLForCurrentTrackingPreference()
-        }
-        .onChange(of: allowRemoteContentForTrustedSenders) { _, _ in
-            refreshRenderedHTMLForCurrentTrackingPreference()
-        }
-        .onChange(of: trustedSenderEvaluator) { _, _ in
-            refreshRenderedHTMLForCurrentTrackingPreference()
-        }
-        .onChange(of: MessageReloadReadiness.canResume(
-            isBlocked: isWorkBlocked, hasPendingReload: needsReloadAfterWorkUnblocks
-        )) { _, ready in
-            guard ready else { return }
-            needsReloadAfterWorkUnblocks = false
-            reloadAttempt &+= 1
-        }
-        .onChange(of: header?.id) { _, _ in
-            resetHTMLRenderingModeOverride()
-        }
+                followUpSettingsRevision &+= 1
+                offlineRetentionRevision &+= 1
+                syncSignInCodeSettingsFromDefaults()
+                checkoutAndPrewarmWebViewStoreIfIdle()
+            }
+            .onDisappear {
+                releaseRecycledWebViewStoreOnDisappear()
+            }
         #if os(macOS)
-        .modifier(ReaderSingleKeyShortcutModifier { key in
-            key.performInReader(navigation: navigation, header: header, sourceID: sourceID) { action, target in
-                guard readerCommandAction != nil, readerMenuPresentation(for: target).action(action)?.isEnabled == true,
-                      !isReaderActionBlocked(action) else { return false }
-                performReaderMenuAction(action, for: target)
-                return true
-            }
-        })
-        #endif
-        .onAppear {
-            if recycledHtmlWebViewStore == nil, let recycler = sharedWebViewStoreRecycler {
-                let store = recycler.checkout()
-                recycledHtmlWebViewStore = store
-            }
-            // Prewarm only when sitting idle as the split-view placeholder; when
-            // `header != nil`, `HTMLBodyWebView` is about to load the real message
-            // document directly and must not compete with extra cold WebKit launches.
-            if header == nil, usesRichHTMLBodyRenderer, htmlBodyRenderTarget == .webView {
-                activeHtmlWebViewStore.prewarm()
-            }
-        }
-        .onDisappear {
-            if let store = recycledHtmlWebViewStore {
-                recycledHtmlWebViewStore = nil
-                if let recycler = sharedWebViewStoreRecycler {
-                    DispatchQueue.main.async {
-                        recycler.returnDetachedStore(store)
-                    }
-                } else {
-                    store.releaseWebView()
+            .modifier(ReaderSingleKeyShortcutModifier { key in
+                key.performInReader(navigation: navigation, header: header, sourceID: sourceID) { action, target in
+                    guard readerCommandAction != nil, readerMenuPresentation(for: target).action(action)?.isEnabled == true,
+                          !isReaderActionBlocked(action) else { return false }
+                    performReaderMenuAction(action, for: target)
+                    return true
                 }
+            })
+        #endif
+    }
+
+    private var readerNotificationObservedContent: some View {
+        readerLifecycleContent
+            .onReceive(NotificationCenter.default.publisher(for: .brevFollowUpDidChange)
+                .receive(on: DispatchQueue.main)) { _ in
+                    followUpSettingsRevision &+= 1
             }
+            .onReceive(NotificationCenter.default.publisher(for: MessageOfflineRetentionOverrideStore.didChangeNotification)
+                .receive(on: DispatchQueue.main)) { _ in
+                    offlineRetentionRevision &+= 1
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .brevSignInCodeSettingsDidChange)
+                .receive(on: DispatchQueue.main)) { _ in
+                    syncSignInCodeSettingsFromDefaults()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: RemoteContentPolicy.didChangeNotification)
+                .receive(on: DispatchQueue.main)) { _ in
+                    syncRemoteContentPolicyFromDefaults()
+            }
+    }
+
+    private var readerPreferenceObservedContent: some View {
+        readerNotificationObservedContent
+            .onChange(of: stripTrackingPixels) { _, _ in
+                refreshRenderedHTMLForCurrentTrackingPreference()
+            }
+            .onChange(of: useRichRenderer) { _, _ in
+                refreshRenderedHTMLForCurrentTrackingPreference()
+            }
+            .onChange(of: allowRemoteContentDefault) { _, _ in
+                refreshRenderedHTMLForCurrentTrackingPreference()
+            }
+            .onChange(of: allowRemoteContentForTrustedSenders) { _, _ in
+                refreshRenderedHTMLForCurrentTrackingPreference()
+            }
+    }
+
+    private var readerObservedContent: some View {
+        readerPreferenceObservedContent
+            .onChange(of: trustedSenderEvaluator) { _, _ in
+                refreshRenderedHTMLForCurrentTrackingPreference()
+            }
+            .onChange(of: MessageReloadReadiness.canResume(
+                isBlocked: isWorkBlocked, hasPendingReload: needsReloadAfterWorkUnblocks
+            )) { _, ready in
+                guard ready else { return }
+                needsReloadAfterWorkUnblocks = false
+                reloadAttempt &+= 1
+            }
+            .onChange(of: header?.id) { _, _ in
+                resetHTMLRenderingModeOverride()
+            }
+    }
+
+    private func checkoutAndPrewarmWebViewStoreIfIdle() {
+        if recycledHtmlWebViewStore == nil, let recycler = sharedWebViewStoreRecycler {
+            recycledHtmlWebViewStore = recycler.checkout()
+        }
+        // Prewarm only when sitting idle as the split-view placeholder; when
+        // `header != nil`, `HTMLBodyWebView` is about to load the real message
+        // document directly and must not compete with extra cold WebKit launches.
+        if header == nil, usesRichHTMLBodyRenderer, htmlBodyRenderTarget == .webView {
+            activeHtmlWebViewStore.prewarm()
+        }
+    }
+
+    private func releaseRecycledWebViewStoreOnDisappear() {
+        guard let store = recycledHtmlWebViewStore else { return }
+        recycledHtmlWebViewStore = nil
+        if let recycler = sharedWebViewStoreRecycler {
+            DispatchQueue.main.async {
+                recycler.returnDetachedStore(store)
+            }
+        } else {
+            store.releaseWebView()
         }
     }
 

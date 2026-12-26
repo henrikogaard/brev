@@ -689,5 +689,62 @@ struct HTMLBodyStallRecoveryTests {
         await Self.sleepOnMainQueue(0.45)
         #expect(store.loadInvocationCountForTesting == loadsAtFallback)
     }
+
+    @MainActor
+    @Test("large (>64 KiB) HTML preparation work items release without retaining captured payloads")
+    func largeHTMLPreparationWorkItemReleasesAfterCompletionAndCancellation() async throws {
+        let store = HTMLBodyWebViewStore()
+        let padding = String(repeating: "x", count: 70000)
+        let firstLargeHTML = "<p>Large payload one \(padding)</p>"
+        let secondLargeHTML = "<p>Large payload two \(padding)</p>"
+
+        func makeReader(id: String, html: String) -> some View {
+            HTMLBodyWebView(
+                store: store,
+                html: html,
+                contentIdentity: HTMLBodyContentIdentity(
+                    messageID: id,
+                    revision: 1,
+                    utf8Count: html.utf8.count
+                ),
+                allowRemoteContent: false,
+                stripTrackingPixels: true,
+                fontFamily: .system,
+                textSize: .medium,
+                renderingMode: .dark,
+                onOpenURL: { _ in }
+            )
+        }
+
+        let host = NSHostingView(rootView: makeReader(id: "large-1", html: firstLargeHTML))
+        let window = NSWindow(
+            contentRect: CGRect(x: -4000, y: 0, width: 480, height: 280),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.close() }
+
+        // Immediately switch to a second >64 KiB document to exercise cancellation
+        // of the first async work item, then let the second complete.
+        await Self.sleepOnMainQueue(0.01)
+        weak var firstWorkItem = store.lastAsyncPrepWorkItemForTesting
+        host.rootView = makeReader(id: "large-2", html: secondLargeHTML)
+
+        let deadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < deadline {
+            if firstWorkItem == nil, store.lastAsyncPrepWorkItemForTesting == nil, store.loadInvocationCountForTesting >= 2 {
+                break
+            }
+            await Self.sleepOnMainQueue(0.05)
+        }
+
+        #expect(store.loadInvocationCountForTesting >= 2)
+        #expect(firstWorkItem == nil)
+        #expect(store.lastAsyncPrepWorkItemForTesting == nil)
+    }
     #endif
 }
