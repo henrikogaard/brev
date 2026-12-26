@@ -60,7 +60,7 @@ public final class MailNavigationState {
         /// Local follow-up reminder picker for a message.
         case followUp(header: MessageHeader, sourceID: MailSourceID?)
         /// Move-to quick chooser for the given message IDs.
-        case moveTo(messageIDs: [String], sourceID: MailSourceID?, currentFolderID: Folder.ID?)
+        case moveTo(messageIDs: [String], sourceID: MailSourceID?, currentFolderID: Folder.ID?, sender: String? = nil)
         /// Copy-to quick chooser for the given message IDs.
         case copyTo(messageIDs: [String], sourceID: MailSourceID?, currentFolderID: Folder.ID?)
         /// Local-folder destination chooser for a Copy to Local Folder run.
@@ -81,7 +81,12 @@ public final class MailNavigationState {
     /// The currently selected account/mailbox source. Folder and
     /// message identifiers are only unique within this scope.
     public var selectedSourceID: MailSourceID? {
-        didSet { if oldValue != selectedSourceID { restoredSelectionHeader = nil } }
+        didSet {
+            if oldValue != selectedSourceID {
+                restoredSelectionHeader = nil
+                translation.target = nil
+            }
+        }
     }
 
     /// The currently selected folder, or `nil` while folders load.
@@ -101,11 +106,15 @@ public final class MailNavigationState {
                 if isFindingInMessage { isFindingInMessage = false }
             }
             readerSelectionRevision &+= 1
-            if oldValue != selectedMessageID { restoredSelectionHeader = nil }
+            if oldValue != selectedMessageID {
+                restoredSelectionHeader = nil
+                translation.target = nil
+            }
             syncSelectedHeader()
         }
     }
 
+    let translation = ReaderTranslationSelection()
     var isReadingFocused = false
     var isFindingInMessage = false
 
@@ -1425,14 +1434,16 @@ public final class MailNavigationState {
     public func presentReply(
         to header: MessageHeader,
         sourceID: MailSourceID? = nil,
-        prefillBodyText: String? = nil
+        prefillBodyText: String? = nil,
+        quickReplyAlias: ServerAlias? = nil,
+        quickReplyRecipients: [String] = []
     ) {
         guard canPresentCompose else { return }
         composeReplyTo = header
         composeReplyMode = .sender
         composeForwardOf = nil
         composeSourceID = sourceID
-        composePrefill = prefillBodyText.flatMap { $0.isEmpty ? nil : ComposePrefill(bodyText: $0) }
+        composePrefill = .quickReply(text: prefillBodyText, alias: quickReplyAlias, recipients: quickReplyRecipients)
         composeDraft = nil
         presentCompose()
     }
@@ -1487,7 +1498,9 @@ public final class MailNavigationState {
         to header: MessageHeader,
         sourceID: MailSourceID?,
         quotedMessageSourceID: MailSourceID? = nil,
-        prefillBodyText: String?
+        prefillBodyText: String?,
+        quickReplyAlias: ServerAlias? = nil,
+        quickReplyRecipients: [String] = []
     ) {
         guard canPresentCompose else { return }
         composePresentationID += 1
@@ -1495,7 +1508,7 @@ public final class MailNavigationState {
             replyTo: header,
             sourceID: sourceID,
             quotedMessageSourceID: quotedMessageSourceID ?? sourceID,
-            prefill: prefillBodyText.flatMap { $0.isEmpty ? nil : ComposePrefill(bodyText: $0) },
+            prefill: .quickReply(text: prefillBodyText, alias: quickReplyAlias, recipients: quickReplyRecipients),
             presentationID: composePresentationID
         )
     }

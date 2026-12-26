@@ -447,6 +447,7 @@ public struct ThreadConversationView: View {
                                     sourceID: sourceID,
                                     showsAvatar: showsAvatars,
                                     showsPerCardDisplayMenu: showsPerCardDisplayMenu,
+                                    translation: navigation.translation,
                                     isWorkBlocked: isWorkBlocked,
                                     dateTextOverride: dateTextProvider?(header),
                                     initialRenderedBody: preloadedBodies[header.id],
@@ -598,6 +599,12 @@ public struct ThreadConversationView: View {
                     animate(.easeInOut(duration: 0.15)) {
                         expandedMessageIDs = defaultID.map { [$0] } ?? []
                     }
+                }
+                .onChange(of: navigation.translation.target) { _, target in
+                    guard let target, let header = visibleHeaders.first(where: { $0.id == target.message }),
+                          target == .init(header, sourceID: sourceID, accountID: backend.account.id) else { return }
+                    expandedMessageIDs.insert(header.id)
+                    scrollToMessage(header.id, in: proxy)
                 }
                 .onChange(of: navigation.selectedMessageID) { _, _ in
                     guard let expandedID = ThreadConversationExpansionPolicy.expandedID(
@@ -834,6 +841,10 @@ public struct ThreadConversationView: View {
         for header: MessageHeader,
         includePrintExportAndWindow: Bool = true
     ) -> some View {
+        CopyMessageLinkButton(header: header, accountID: backend.account.id, sourceID: sourceID)
+        TranslateMessageButton(
+            selection: navigation.translation, target: .init(header, sourceID: sourceID, accountID: backend.account.id)
+        )
         let menu = cardMenuPresentation(
             for: header,
             includePrintExportAndWindow: includePrintExportAndWindow

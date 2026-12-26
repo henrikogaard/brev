@@ -333,6 +333,7 @@ public struct SettingsPersistenceStore: Equatable {
     /// Removes local account state together with its recipient history.
     @MainActor
     public func removeAccountScopedState(accountID: String) {
+        saveData(nil, forKey: SenderMoveRule.storageKey(accountID))
         RecentRecipientStore(defaults: defaults).removeAccount(accountID)
         RelatedConversationConsentStore(defaults: defaults).revokeConsent(accountID: accountID)
         BackgroundIndexingProgressStore(defaults: defaults).clear(accountID: accountID)

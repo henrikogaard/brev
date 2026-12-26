@@ -11,8 +11,7 @@
  */
 
 #if os(macOS)
-import BrevDesign
-import BrevThemes
+import BrevBackend
 import SwiftUI
 
 /// Immutable snapshot of the background-mail status shown in the menu bar
@@ -24,6 +23,10 @@ public struct BackgroundMailStatusPresentation: Equatable, Sendable {
     public var lastFailureSummary: String?
     public var isRefreshing: Bool
     public var isManualSchedule: Bool
+    var timeLocale: Locale = .autoupdatingCurrent
+    var showsCounts = true
+    var inboxes: [BackgroundMailMenu.Inbox] = []
+    var meetings: [BackgroundMailMeeting] = []
 
     public init(
         unreadCount: Int = 0,
@@ -42,12 +45,15 @@ public struct BackgroundMailStatusPresentation: Equatable, Sendable {
     @MainActor
     public init(coordinator: BackgroundMailCoordinator) {
         self.init(
-            unreadCount: coordinator.unreadCount,
+            unreadCount: coordinator.menuUnreadCount,
             lastSuccessfulRefresh: coordinator.lastSuccessfulRefresh,
             lastFailureSummary: coordinator.lastFailureSummary,
             isRefreshing: coordinator.isRefreshing,
             isManualSchedule: coordinator.isManualSchedule
         )
+        showsCounts = coordinator.menu.showsCounts
+        inboxes = coordinator.menu.inboxes
+        meetings = coordinator.menu.meetings
     }
 
     /// Single status line: in-flight check wins, then failures, then the
@@ -66,7 +72,7 @@ public struct BackgroundMailStatusPresentation: Equatable, Sendable {
             )
         }
         if let lastSuccessfulRefresh {
-            let time = lastSuccessfulRefresh.formatted(.dateTime.hour().minute())
+            let time = lastSuccessfulRefresh.formatted(.dateTime.hour().minute().locale(timeLocale))
             return String(localized: "Last checked \(time)", bundle: .module)
         }
         return String(localized: "Not checked yet", bundle: .module)
@@ -81,18 +87,25 @@ public struct BackgroundMailStatusPresentation: Equatable, Sendable {
 /// Menu content for the macOS menu-bar extra (ADR-0075). Actions are
 /// closures so the view stays platform- and app-agnostic.
 public struct BackgroundMailStatusView: View {
+    @Environment(\.openURL) private var openURL
     private let presentation: BackgroundMailStatusPresentation
+    private let onOpenInbox: ((MailSourceID) -> Void)?
+    private let onNewMessage: ((MailSourceID?) -> Void)?
     private let onCheckNow: () -> Void
     private let onOpenBrev: () -> Void
     private let onQuitBrev: () -> Void
 
     public init(
         presentation: BackgroundMailStatusPresentation,
+        onOpenInbox: ((MailSourceID) -> Void)? = nil,
+        onNewMessage: ((MailSourceID?) -> Void)? = nil,
         onCheckNow: @escaping () -> Void,
         onOpenBrev: @escaping () -> Void,
         onQuitBrev: @escaping () -> Void
     ) {
         self.presentation = presentation
+        self.onOpenInbox = onOpenInbox
+        self.onNewMessage = onNewMessage
         self.onCheckNow = onCheckNow
         self.onOpenBrev = onOpenBrev
         self.onQuitBrev = onQuitBrev
@@ -100,8 +113,53 @@ public struct BackgroundMailStatusView: View {
 
     public var body: some View {
         Text(presentation.statusLine)
-        Text(presentation.unreadLine)
+        if presentation.showsCounts {
+            Text(presentation.unreadLine)
+        }
+        if let onOpenInbox, !presentation.inboxes.isEmpty {
+            Divider()
+            ForEach(presentation.inboxes) { inbox in
+                Button {
+                    onOpenInbox(inbox.id)
+                } label: {
+                    if let unread = inbox.unread {
+                        let count = String(localized: "\(unread) unread", bundle: .module)
+                        Text(verbatim: "\(inbox.address) · \(count)")
+                    } else {
+                        Text(verbatim: inbox.address)
+                    }
+                }
+            }
+        }
+        if !presentation.meetings.isEmpty {
+            Divider()
+            ForEach(presentation.meetings) { meeting in
+                let time = meeting.start.formatted(.dateTime.hour().minute().locale(presentation.timeLocale))
+                let title = String(meeting.title.prefix(42))
+                if let shortcut = meeting.join {
+                    Button {
+                        guard shortcut.isAvailable(at: .now) else { return }
+                        openURL(shortcut.url)
+                    } label: {
+                        let join = String(localized: "Join \(title) on \(shortcut.host)", bundle: .module)
+                        Text(verbatim: "\(time) · \(join)")
+                    }
+                } else {
+                    Text(verbatim: "\(time) · \(title)")
+                }
+            }
+        }
         Divider()
+        if let onNewMessage {
+            Button(String(localized: "New Message", bundle: .module)) { onNewMessage(nil) }
+            if presentation.inboxes.count > 1 {
+                Menu(String(localized: "New Message From", bundle: .module)) {
+                    ForEach(presentation.inboxes) { inbox in
+                        Button { onNewMessage(inbox.id) } label: { Text(verbatim: inbox.address) }
+                    }
+                }
+            }
+        }
         Button(String(localized: "Check now", bundle: .module), action: onCheckNow)
         Button(String(localized: "Open Brev", bundle: .module), action: onOpenBrev)
         Divider()

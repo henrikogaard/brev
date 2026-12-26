@@ -23,6 +23,8 @@ with `TEST_RUNNER_` so they reach the test process; compare again without them.
 
 ## Compared on iOS 27.2
 
+The December 26 mail shortcuts pass uses Xcode 27.2 and the iPhone 17 simulator on iOS 27.2 in English (US). These fixed-width fixtures cover the From address and account color in Quick Reply, a translated subject and body, the Join action on Home and the typed time field in Schedule Send and Create Meeting. The translation fixture uses sample text and requires no language download.
+
 The Home pass uses Xcode 27.2 and the iPhone 17 Pro simulator on iOS 27.2 in English (US). Check the new Home row above Favorites, including large text and the iPad sidebar. On this runtime the compact setup block sits four points higher in the native list. Two captures matched, and correcting for that offset left the block pixel-identical. The dock and toolbar stay fixed.
 
 The December 17 inbox pass uses Xcode 27.2 (27B52), iPhone 17 Pro with iOS 27.2, English (US). Check the result rows under the sender refinements, the 320 pt Small and Compact list, both profile forms, account headings, unboxed counts and the selected Settings category. The dark split fixture keeps the title and picker on the detail background.
@@ -33,7 +35,10 @@ The December 15 workspace pass uses Xcode 27.2 and iOS 27.2 on the iPhone 17 Pro
 
 | Test | Reference | Verification |
 | --- | --- | --- |
-| `PhoneMailboxSnapshotTests/home(dark:)` | `PhoneMailboxSnapshotTests/home-dark.*.png` | Graphite and Paper at 340 pt with a meeting, a task, an unread reply and shortcuts to Ask Brev and Inbox. |
+| `CompactReaderSnapshotTests/quickReplyBar(dark:)` | `CompactReaderSnapshotTests/quickReplyBar-dark.quick-reply-*.png` | The sender address, color dot, Expand and Send fit the light and dark 390 pt reader. |
+| `CompactReaderSnapshotTests/translatedMessage()` | `CompactReaderSnapshotTests/translatedMessage.translated.png` | The translated subject and wrapping body fit at 340 pt. |
+| `NativeUtilitySheetsSnapshotTests/createMeeting()` | `NativeUtilitySheetsSnapshotTests/createMeeting.meeting-light.png` | The typed time appears above both date pickers. |
+| `PhoneMailboxSnapshotTests/home(dark:)` | `PhoneMailboxSnapshotTests/home-dark.*.png` | Graphite and Paper at 340 pt with a Join button and meeting host, a task, an unread reply and shortcuts to Ask Brev and Inbox. |
 | `PhoneMailboxSnapshotTests/compactAccessibilityHeading(size:)` | `PhoneMailboxSnapshotTests/compactAccessibilityHeading-size.nb-{ax3,ax5}.png` | Xcode 27.2, iOS 27.2, 390×140 pt inline `NavigationStack` toolbar in Graphite dark mode at `AX3` and `AX5` (`nb_NO`): verifies `MailCompactListHeading` keeps Norwegian `Innboks` and `11 uleste` visible without truncation or UIKit `.principal` dropping beside leading/trailing controls (#281). |
 | `PhoneMailboxSnapshotTests/askBrev()` | `PhoneMailboxSnapshotTests/askBrev.graphite.png` | The mailbox, provider, four prompt shortcuts and composer fit a narrow phone. |
 | `PhoneMailboxSnapshotTests/liveSearchResults(dark:)` | `PhoneMailboxSnapshotTests/liveSearchResults-dark.*.png` | Graphite and Paper show two messages below one row of filters. |
@@ -68,7 +73,7 @@ The December 15 workspace pass uses Xcode 27.2 and iOS 27.2 on the iPhone 17 Pro
 | `ComposeViewSnapshotTests/emptyCompose()` | `ComposeViewSnapshotTests/emptyCompose.empty-compose.png` | #53: Close/mode/Send above, Attach/More below; empty fields and sender preserved. |
 | `ComposeViewSnapshotTests/longRecipientAddress()` | `ComposeViewSnapshotTests/longRecipientAddress.long-recipient-compose.png` | #281. Xcode 27.2, iOS 27.2, iPhone 18 Pro Max, English (US), fixed 390 × 844 pt. The chip truncates in the middle and keeps the domain suffix and remove button visible. |
 | `ComposeViewSnapshotTests/replyCompose()` | `ComposeViewSnapshotTests/replyCompose.reply-compose.png` | #53: same toolbar changes; recipient chip, subject, sender and quoted body preserved. |
-| `ComposeNativeSheetsSnapshotTests` | `ComposeNativeSheetsSnapshotTests/*.png` (8 references) | iOS compose slice: Insert Link (new, existing link), Schedule Send (quick picks, custom date; calendar and locale pinned to UTC / en_US), Templates (populated, empty), Drive sheet chrome at phone width, Cc/Bcc rows. Rendered in a real `UIWindow`. |
+| `ComposeNativeSheetsSnapshotTests` | `ComposeNativeSheetsSnapshotTests/*.png` (8 references) | iOS compose slice: Insert Link (new, existing link), Schedule Send (quick picks, typed time and custom date, calendar and locale pinned to UTC / en_US), Templates (populated, empty), Drive sheet chrome at phone width, Cc/Bcc rows. Rendered in a real `UIWindow`. |
 | `MessageDetailViewSnapshotTests/noSelectionPlaceholder()` | `MessageDetailViewSnapshotTests/noSelectionPlaceholder.no-selection.png` | #53: reviewed theme contrast refresh; envelope and no-selection copy preserved. |
 | `MessageDetailViewSnapshotTests/headerPresentRendersSubjectAndSender()` | `MessageDetailViewSnapshotTests/headerPresentRendersSubjectAndSender.header-present.png` | #53: reviewed secondary-text contrast and body sizing; subject, sender, recipients, date and snippet preserved. |
 | `PhoneMessageListSnapshotTests` | `PhoneMessageListSnapshotTests/*.png` (7 references) | iOS list slice: unread and read rows (light, dark), compact All Inboxes row, selection circles (ticked/unticked), row at accessibility 5, plain date heading next to the collapsible one, system empty state. Reviewed: accent dot only on unread, semibold sender only on unread, no account line on the compact row. |

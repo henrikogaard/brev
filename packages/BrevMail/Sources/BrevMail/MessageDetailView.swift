@@ -166,6 +166,8 @@ public struct MessageDetailView: View {
     @State private var signInCodeSettingsRevision = 0
     @State private var bodyHTMLAnalysis = ReaderHTMLAnalysis(nil)
     @State private var reloadAttempt = 0
+    @State private var detachedTranslation = ReaderTranslationSelection()
+    private var translation: ReaderTranslationSelection { navigation?.translation ?? detachedTranslation }
     @State private var messageBodyRevision = 0
     @State private var renderMemo = MessageDetailRenderMemo()
     @State private var messageBody: MessageBody?
@@ -954,7 +956,7 @@ public struct MessageDetailView: View {
 
                     bodyLoadFallbackNoticeBanner
 
-                    bodyContent(for: header)
+                    displayedBody(for: header)
                         .frame(minHeight: isLoading ? 144 : nil, alignment: .topLeading)
                         .transaction { transaction in
                             if reduceMotion { transaction.disablesAnimations = true }
@@ -1254,6 +1256,10 @@ public struct MessageDetailView: View {
 
     @ViewBuilder
     private func readerMenuButtons(for header: MessageHeader) -> some View {
+        CopyMessageLinkButton(header: header, accountID: backend.account.id, sourceID: sourceID)
+        TranslateMessageButton(
+            selection: translation, target: .init(header, sourceID: sourceID, accountID: backend.account.id)
+        )
         let menu = readerMenuPresentation(for: header)
         ForEach(menu.sections.indices, id: \.self) { sectionIndex in
             if sectionIndex > 0 {
@@ -2376,6 +2382,19 @@ public struct MessageDetailView: View {
         }
     }
     #endif
+
+    @ViewBuilder
+    private func displayedBody(for header: MessageHeader) -> some View {
+        let target = ReaderTranslationSelection.Target(header, sourceID: sourceID, accountID: backend.account.id)
+        if #available(macOS 15, iOS 18, *), translation.target == target, let body = activeMessageBody(for: header) {
+            ReaderTranslation(subject: header.subject, plainText: body.plainText, html: body.html) {
+                translation.target = nil
+            }
+            .id(messageBodyRevision)
+        } else {
+            bodyContent(for: header)
+        }
+    }
 
     @ViewBuilder
     private func bodyContent(for header: MessageHeader) -> some View {

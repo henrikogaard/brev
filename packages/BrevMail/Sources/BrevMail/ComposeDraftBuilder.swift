@@ -21,6 +21,18 @@ public struct ComposePrefill: Equatable, Sendable {
     public var subject: String
     public var bodyText: String
     public var attachmentFileURLs: [URL]
+    /// Only an in-app reply can supply these resolved addresses. An external
+    /// link's To field must never override a reply's recipients.
+    var quickReplyAlias: ServerAlias?
+    var quickReplyRecipients: [String]?
+
+    static func quickReply(text: String?, alias: ServerAlias?, recipients: [String] = []) -> ComposePrefill? {
+        guard text?.isEmpty == false || alias != nil || !recipients.isEmpty else { return nil }
+        var prefill = ComposePrefill(bodyText: text ?? "")
+        prefill.quickReplyAlias = alias
+        prefill.quickReplyRecipients = recipients.isEmpty ? nil : recipients
+        return prefill
+    }
 
     public init(
         to: [String] = [],

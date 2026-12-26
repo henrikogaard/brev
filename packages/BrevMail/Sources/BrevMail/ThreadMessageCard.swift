@@ -104,6 +104,7 @@ struct ThreadMessageCard: View {
     let sourceID: MailSourceID?
     let showsAvatar: Bool
     let showsPerCardDisplayMenu: Bool
+    let translation: ReaderTranslationSelection?
     let isWorkBlocked: Bool
     let dateTextOverride: String?
     /// Whether the reader still shows the conversation of this card.
@@ -177,6 +178,7 @@ struct ThreadMessageCard: View {
         sourceID: MailSourceID?,
         showsAvatar: Bool = true,
         showsPerCardDisplayMenu: Bool = true,
+        translation: ReaderTranslationSelection? = nil,
         isWorkBlocked: Bool = false,
         dateTextOverride: String? = nil,
         initialRenderedBody: RenderedBody? = nil,
@@ -194,6 +196,7 @@ struct ThreadMessageCard: View {
         self.sourceID = sourceID
         self.showsAvatar = showsAvatar
         self.showsPerCardDisplayMenu = showsPerCardDisplayMenu
+        self.translation = translation
         self.isWorkBlocked = isWorkBlocked
         self.dateTextOverride = dateTextOverride
         self.isInReader = isInReader
@@ -579,7 +582,15 @@ struct ThreadMessageCard: View {
             securitySummary
             SenderWarningBanner(header: header, authenticationResults: renderedBody?.authenticationResults)
             inviteContent
-            bodyContent
+            if #available(macOS 15, iOS 18, *), let translation, let renderedBody,
+               translation.target == .init(header, sourceID: sourceID, accountID: backend.account.id) {
+                ReaderTranslation(subject: header.subject, plainText: renderedBody.plainText, html: renderedBody.html) {
+                    translation.target = nil
+                }
+                .id(renderedBodyRevision)
+            } else {
+                bodyContent
+            }
             attachmentsContent
         }
     }

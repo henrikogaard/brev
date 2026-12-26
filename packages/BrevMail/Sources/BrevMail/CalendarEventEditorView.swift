@@ -37,6 +37,7 @@ public struct CalendarEventEditorView: View {
     let onSaved: () async -> Void
 
     @State private var draft: CalendarEventDraft
+    @State private var phrase = SchedulePhrase()
     /// The cached event being edited, when editing — drives the
     /// recurring-scope prompt and stays fixed for the sheet's life.
     private let editedEvent: PIMEvent?
@@ -224,6 +225,11 @@ public struct CalendarEventEditorView: View {
 
     private var schedulingSection: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            if !draft.isEditing, !draft.isAllDay {
+                SchedulePhraseField(phrase: $phrase) { date in
+                    draft.applySuggestedStart(date)
+                }
+            }
             DatePicker(
                 String(localized: "Starts", bundle: .module),
                 selection: Binding(get: { draft.start }, set: { date in
@@ -244,6 +250,8 @@ public struct CalendarEventEditorView: View {
             )
         }
         .environment(\.timeZone, draft.isAllDay ? .gmt : timeZone)
+        .onChange(of: draft.start) { phrase = SchedulePhrase() }
+        .onChange(of: draft.isAllDay) { phrase = SchedulePhrase() }
     }
 
     private var timeZoneField: some View {
@@ -771,7 +779,7 @@ public struct CalendarEventEditorView: View {
             ) {
                 requestSave()
             }
-            .disabled(!draft.isValid || editing.isSaving)
+            .disabled(!draft.isValid || editing.isSaving || phrase.isPending)
         }
     }
 

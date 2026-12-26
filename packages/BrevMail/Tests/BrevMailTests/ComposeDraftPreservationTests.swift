@@ -351,6 +351,33 @@ struct ComposeDraftPreservationTests {
 
     private static let teamSender = ServerAlias(id: "id-2", email: "team@example.invalid", displayName: "Team")
 
+    @Test("expanding Quick Reply keeps the shown alias when the account has a different default")
+    func expandedQuickReplyAlias() async throws {
+        let primary = ServerAlias(id: "id-1", email: "sender@example.invalid")
+        let backend = NormalizingDraftSaveBackend(
+            backing: MockBackend(), behavior: .normal, senders: ComposeSenderList([primary, Self.teamSender])
+        )
+        let message = MessageHeader(
+            id: "list", threadID: "thread", folderID: "inbox",
+            from: Correspondent(email: "bounce@example.invalid"),
+            replyTo: [Correspondent(email: Self.teamSender.email), Correspondent(email: "bob@example.invalid")],
+            to: [Correspondent(email: Self.teamSender.email)],
+            subject: "Dinner", snippet: "Can you come?", date: .distantPast
+        )
+        let harness = try Harness(
+            backend: backend, prefill: .quickReply(text: "Yes", alias: Self.teamSender, recipients: ["bob@example.invalid"]),
+            replyingTo: message
+        )
+        defer { harness.dispose() }
+        await settle(harness)
+        let mounted = try #require(harness.mounted)
+        #expect(mounted.currentFromEmail == Self.teamSender.email)
+        #expect(mounted.currentDraft().identityID == Self.teamSender.id)
+        #expect(mounted.currentDraft().to.map(\.email) == ["bob@example.invalid"])
+        await mounted.send(bypassingSendGuard: true)
+        #expect(harness.acceptedSends.map(\.0.identityID) == [Self.teamSender.id])
+    }
+
     @Test("a message goes out from the address under From when the account can't use its own", arguments: [false, true])
     func sendsFromUsableAddress(isReply: Bool) async throws {
         let backend = NormalizingDraftSaveBackend(

@@ -1876,6 +1876,7 @@ public struct MessageListView: View {
     /// Category, label and plugin entries that follow the standard actions.
     @ViewBuilder
     private func contextMenuExtras(for header: MessageHeader) -> some View {
+        CopyMessageLinkButton(header: header, accountID: sourceID?.accountID ?? backend.account.id, sourceID: sourceID)
         if let sourceID {
             Divider()
             if showsPeopleUpdatesBar {
@@ -2168,7 +2169,8 @@ public struct MessageListView: View {
                 navigation.presentedSheet = .moveTo(
                     messageIDs: [header.id],
                     sourceID: sourceID,
-                    currentFolderID: folder?.id
+                    currentFolderID: folder?.id,
+                    sender: header.from.email
                 )
             } label: {
                 Label(presentation.title, systemImage: presentation.symbolName)
@@ -3326,7 +3328,20 @@ public struct MessageListView: View {
         let interval = MailUIPerformanceDiagnostics.beginInterval("Message List Reload")
         defer { MailUIPerformanceDiagnostics.endInterval(interval) }
         do {
-            let page = try await messages(in: folder, pageToken: nil)
+            var page = try await messages(in: folder, pageToken: nil)
+            guard canApplyFolderLoadResponse(request) else {
+                restartFolderLoadIfSupersededBySourceRevision(request)
+                return
+            }
+            if let sourceID {
+                let filed = try await SenderMoveRuntime.filePage(
+                    page, token: nil, inbox: folder, folders: allFolders, sourceID: sourceID, backend: backend
+                )
+                page = filed.page
+                if let error = filed.error, canApplyFolderLoadResponse(request) {
+                    mutationErrorStatus = MessageListPresentation.mutationErrorStatus(for: error)
+                }
+            }
             guard canApplyFolderLoadResponse(request) else {
                 restartFolderLoadIfSupersededBySourceRevision(request)
                 return
@@ -3596,7 +3611,15 @@ public struct MessageListView: View {
             ) { cursor in
                 let page = try await messages(in: folder, pageToken: cursor)
                 guard canApplyPageResponse(request) else { throw CancellationError() }
-                return page
+                guard let sourceID else { return page }
+                let filed = try await SenderMoveRuntime.filePage(
+                    page, token: cursor, inbox: folder, folders: allFolders, sourceID: sourceID, backend: backend
+                )
+                guard canApplyPageResponse(request) else { throw CancellationError() }
+                if let error = filed.error {
+                    mutationErrorStatus = MessageListPresentation.mutationErrorStatus(for: error)
+                }
+                return filed.page
             }
             guard canApplyPageResponse(request) else { return }
             let previousHeaders = headers

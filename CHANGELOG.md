@@ -22,6 +22,15 @@ All notable changes to Brev are documented here.
 - **A redesigned Mac, iPhone and iPad app** with 45 themes, colored accounts and mailboxes, folder icons you can choose, and layouts for unfolded iPhone Duo.
 - **A more capable assistant.** Ask about a mailbox, prepare for a meeting or clean up after a sender. It asks before it changes anything. You choose the AI provider, and AI features stay off until you turn them on.
 
+### Mail shortcuts
+
+- Quick Reply shows the sending address and its account color. Choose the address to review or change it in the composer.
+- Choose **Copy Message Link** to put a link to one email in your notes or task manager. Open it on a device with that mailbox in Brev.
+- On Mac, check unread counts and upcoming appointments, open an inbox or start a message from a specific account in the menu bar. Home and the Mac menu offer **Join** from five minutes before a supported meeting until it ends.
+- Move a message to a folder and choose whether to move future mail from the same sender. Stop these moves in Settings → Rules → Local rules.
+- **Translate Message** shows a translated subject and message on your device. Choose **Show Original** to switch back. Requires macOS 15 or iOS 18 or later and a supported language pair.
+- In Snooze, Send Later or a new event, type a time such as “Friday 3pm” or “i morgen kl 10”. Check the preview and choose **Use time** before confirming.
+
 ### Drafts and sending
 
 - Closing a compose or message window, closing the main window or quitting now saves unsaved changes as a draft, including replies written under a message. On Mac, a compose window stays open if the draft can't be saved, so you can try again.

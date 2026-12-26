@@ -26,6 +26,7 @@ struct TodayPageView: View {
     #endif
     @Environment(\.brevTheme) private var theme
     @Environment(\.locale) private var locale
+    @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -545,14 +546,67 @@ struct TodayPageView: View {
         .help(label)
     }
 
-    private func upcomingEvents(in schedule: ProactiveScheduleBriefing) -> [ProactiveScheduleItem] {
+    private func upcomingEvents(in schedule: ProactiveScheduleBriefing, at date: Date) -> [ProactiveScheduleItem] {
+        let remaining = schedule.todayEvents.filter { $0.isAllDay || $0.end > date }
+        let joinable = remaining.filter { $0.meeting?.isAvailable(at: date) == true }
         #if os(iOS)
-        // The first timed event should stay visible even on a day with multiple all-day entries.
-        if onOpenCalendar != nil, let next = schedule.todayEvents.first(where: { !$0.isAllDay }) ?? schedule.todayEvents.first {
-            return [next]
+        // Prefer a call the user can join even when another event is still in progress.
+        if onOpenCalendar != nil {
+            if !joinable.isEmpty { return Array(joinable.prefix(4)) }
+            if let next = remaining.first(where: { !$0.isAllDay }) ?? remaining.first { return [next] }
         }
         #endif
-        return Array(schedule.todayEvents.prefix(4))
+        let ids = Set(joinable.map(\.id))
+        return Array((joinable + remaining.filter { !ids.contains($0.id) }).prefix(4))
+    }
+
+    private func eventRows(_ schedule: ProactiveScheduleBriefing, at date: Date) -> some View {
+        ForEach(upcomingEvents(in: schedule, at: date)) { item in
+            let meeting = item.meeting.flatMap { $0.isAvailable(at: date) ? $0 : nil }
+            HStack(spacing: BrevSpacing.sm) {
+                Capsule()
+                    .fill(item.hasConflict ? theme.warning.color : theme.accent.color)
+                    .frame(width: 3)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: item.title)
+                        .brevFont(.callout)
+                        .fontWeight(.medium)
+                        .foregroundStyle(theme.textPrimary.color)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                    Text(verbatim: [eventTimeLabel(item), meeting?.host ?? item.location ?? item.calendarName]
+                        .filter { !$0.isEmpty }.joined(separator: " · "))
+                        .brevFont(.caption)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                        .monospacedDigit()
+                }
+                Spacer(minLength: BrevSpacing.xs)
+                if let meeting {
+                    Button {
+                        guard meeting.isAvailable(at: usesFixedClock ? now : .now) else { return }
+                        openURL(meeting.url)
+                    } label: {
+                        Label(String(localized: "Join", bundle: .module), systemImage: "video")
+                            .brevFont(.callout)
+                            .foregroundStyle(theme.accent.color)
+                            .frame(minHeight: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .accessibilityLabel(Text("Join \(item.title) on \(meeting.host)", bundle: .module))
+                    .help(meeting.host)
+                }
+                if item.hasConflict {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.warning.color)
+                        .accessibilityLabel(Text("Scheduling conflict", bundle: .module))
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(minHeight: 44)
+        }
     }
 
     private func scheduleCard(_ schedule: ProactiveScheduleBriefing) -> some View {
@@ -656,35 +710,12 @@ struct TodayPageView: View {
 
             if !schedule.todayEvents.isEmpty {
                 VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                    ForEach(upcomingEvents(in: schedule)) { item in
-                        HStack(spacing: BrevSpacing.sm) {
-                            Capsule()
-                                .fill(item.hasConflict ? theme.warning.color : theme.accent.color)
-                                .frame(width: 3)
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(verbatim: item.title)
-                                    .brevFont(.callout)
-                                    .fontWeight(.medium)
-                                    .foregroundStyle(theme.textPrimary.color)
-                                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                                Text(verbatim: [eventTimeLabel(item), item.location ?? item.calendarName]
-                                    .filter { !$0.isEmpty }.joined(separator: " · "))
-                                    .brevFont(.caption)
-                                    .foregroundStyle(theme.textSecondary.color)
-                                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                                    .monospacedDigit()
-                            }
-                            Spacer(minLength: BrevSpacing.xs)
-                            if item.hasConflict {
-                                Image(systemName: "exclamationmark.circle.fill")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(theme.warning.color)
-                                    .accessibilityLabel(Text("Scheduling conflict", bundle: .module))
-                            }
+                    if usesFixedClock {
+                        eventRows(schedule, at: now)
+                    } else {
+                        TimelineView(.periodic(from: .now, by: 30)) { context in
+                            eventRows(schedule, at: context.date)
                         }
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(minHeight: 44)
                     }
                 }
             }

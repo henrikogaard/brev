@@ -100,6 +100,26 @@ struct ReaderQuickReplyBarTests {
     }
 
     #if os(macOS)
+    @Test("the displayed From address opens the composer without losing the reply")
+    @MainActor
+    func senderButtonExpandsReply() async throws {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 160), styleMask: [.titled], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        var expanded: String?
+        let view = ReaderQuickReplyBar(
+            recipientName: "Ada", fromAddress: "team@example.org", accountCategory: .red,
+            onSend: { _ in false }, onExpand: { expanded = $0 }, isDisabled: false,
+            draft: .constant("Yes, Tuesday.")
+        )
+        window.contentView = NSHostingView(rootView: view.brevTheme(.brevMonoLight))
+        let button = try await MailHostedControl.element(in: window, containing: "team@example.org", role: .button)
+        try #require(button.press())
+        #expect(expanded == "Yes, Tuesday.")
+    }
+
     @Test("a failed quick reply shows what went wrong, not only that it failed")
     @MainActor
     func failureExplanation() async throws {

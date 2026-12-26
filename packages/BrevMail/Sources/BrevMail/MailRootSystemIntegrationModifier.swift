@@ -39,6 +39,15 @@ struct MailActivityComposeRoute: Equatable, Sendable {
 
 /// Pure routing decisions for Spotlight search continuations and Apple Handoff activities.
 enum MailActivityRoutingPolicy {
+    /// Startup can publish an unrelated account before the linked mailbox and its folders arrive.
+    static func isSourceLoaded(for route: NotificationMailRoute, in sections: [MailSourceSection]) -> Bool {
+        sections.contains { section in
+            section.account.id == route.accountID
+                && (route.sourceID == nil || section.id == route.sourceID)
+                && section.folders.contains { $0.id == route.folderID }
+        }
+    }
+
     /// Resolves a Spotlight or Handoff view-message target only when the referenced account
     /// exists locally and belongs to a currently visible source section.
     static func resolveMessageRoute(
@@ -46,7 +55,8 @@ enum MailActivityRoutingPolicy {
         folderID: Folder.ID,
         messageID: MessageHeader.ID,
         availableAccountIDs: Set<BrevAccount.ID>,
-        visibleSections: [MailSourceSection]
+        visibleSections: [MailSourceSection],
+        sourceID: MailSourceID? = nil
     ) -> MailActivityMessageRoute? {
         guard availableAccountIDs.contains(accountID),
               !folderID.isEmpty,
@@ -55,6 +65,12 @@ enum MailActivityRoutingPolicy {
             return nil
         }
 
+        if let sourceID {
+            guard sourceID.accountID == accountID,
+                  visibleSections.contains(where: { $0.id == sourceID && $0.folders.contains { $0.id == folderID } })
+            else { return nil }
+            return MailActivityMessageRoute(sourceID: sourceID, folderID: folderID, messageID: messageID)
+        }
         let matchingSection = visibleSections.first { section in
             section.account.id == accountID
                 && section.folders.contains { $0.id == folderID }
