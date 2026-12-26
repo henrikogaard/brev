@@ -244,6 +244,38 @@ struct MailRootReplyTarget {
     let routing: ComposeReplyAccountRouting
     let senderEmail: String
     let recipients: [String]
+    /// The provider's sending identity, pinned with the text of the reply.
+    var senderAlias: ServerAlias?
+
+    var fromAddress: String {
+        senderAlias?.email ?? senderEmail
+    }
+
+    /// A save, account refresh or alias change must never substitute another
+    /// sender for the address shown before the undo countdown began.
+    func canSend(_ draft: Draft, with senders: QuickReplySenders) -> Bool {
+        let ownAliases = senders.aliasAddresses
+        guard draft.identityID == senderAlias?.id,
+              draft.to.allSatisfy({ !ownAliases.contains($0.email.lowercased()) }) else { return false }
+        guard let senderAlias else { return senders.fallback == nil }
+        return (senders.aliases + [senders.fallback].compactMap { $0 }).contains {
+            $0.id == senderAlias.id && $0.email.caseInsensitiveCompare(senderAlias.email) == .orderedSame
+        }
+    }
+
+    /// Use the same recipients the reader resolved, including a mixed
+    /// Reply-To list with the account's own addresses removed.
+    func draft(
+        id: String, userText: String, signatureBody: String?, securityMode: OutboundMessageSecurityMode
+    ) -> Draft? {
+        let text = userText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !recipients.isEmpty else { return nil }
+        return ComposeDraftBuilder.draft(
+            id: id, identityID: senderAlias?.id, replyingTo: header, forwardingFrom: nil,
+            to: recipients, cc: [], bcc: [], subject: ComposeReplyFormatter.subject(for: header.subject),
+            bodyText: text, signatureBody: signatureBody, securityMode: securityMode
+        )
+    }
 
     /// Both the text binding and the footer's pending Send/Undo state must
     /// change together. Provider IDs are only unique inside one mailbox.
@@ -258,11 +290,31 @@ struct MailRootReplyTarget {
     }
 }
 
+extension QuickReplySenders {
+    /// The fallback can be a separate sender, for example a provider's primary address.
+    var aliasAddresses: Set<String> {
+        Set((aliases.map(\.email) + [fallback?.email].compactMap { $0 }).map {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        })
+    }
+}
+
+extension MailBackend {
+    /// SMTP uses its selected mailbox. Other transports explicitly opt into
+    /// Quick Reply with their locally known, authorized sender addresses.
+    var quickReplySenders: QuickReplySenders? {
+        if capabilities.contains(.smtpOAuth) { return QuickReplySenders() }
+        guard capabilities.contains(.providerAPI) else { return nil }
+        return extensionService(QuickReplySenders.self)
+    }
+}
+
 struct MailRootQuickReplyPolicy {
     let sections: [MailSourceSection]
     let owner: MailSourceID?
     let defaultSourceID: MailSourceID?
     let accountEmail: String
+    var ownAliases: Set<String> = []
 
     /// An explicit selection must never fall through to another participant.
     func target(
@@ -279,12 +331,18 @@ struct MailRootQuickReplyPolicy {
     }
 
     func reply(to header: MessageHeader, mode: ComposeReplyMode = .sender) -> MailRootReplyTarget? {
+        // Exclude outbound messages before choosing the newest one. Reply-To
+        // can name a different address even on mail sent by our own alias.
+        if mode == .sender, ownAliases.contains(header.from.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) {
+            return nil
+        }
         let routing = ComposeReplyAccountRouting.resolve(
             replyingTo: header, in: sections, messageOwnerSourceID: owner, defaultSourceID: defaultSourceID
         )
         // Compose excludes the actual From mailbox, which can differ from its account's primary address.
         let sender = sections.first { $0.id == routing.sendingSourceID }?.mailbox.email ?? accountEmail
         let recipients = ComposeReplyResolver.recipients(for: header, mode: mode, accountEmail: sender)
+            .filter { mode != .sender || !ownAliases.contains($0.lowercased()) }
         guard !recipients.isEmpty, recipients.allSatisfy(RecipientAddressValidator.isLikelyEmailAddress) else {
             return nil
         }

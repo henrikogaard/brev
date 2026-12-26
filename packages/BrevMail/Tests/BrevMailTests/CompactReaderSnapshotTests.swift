@@ -90,17 +90,19 @@ struct CompactReaderSnapshotTests {
         let theme = dark ? BrevTheme.brevMonoDark : BrevTheme.brevMonoLight
         let view = ReaderQuickReplyBar(
             recipientName: "Sigrid Moen",
+            fromAddress: "team@example.org",
+            accountCategory: .red,
             onSend: { _ in true },
             onExpand: { _ in },
             isDisabled: false
         )
-        .frame(width: 390, height: 70)
+        .frame(width: 390, height: 120)
         .background(theme.bgPrimary.color)
         .brevTheme(theme)
         .environment(\.colorScheme, dark ? .dark : .light)
         assertSnapshot(
-            of: host(view, width: 390, height: 70, dark: dark),
-            as: .image(size: CGSize(width: 390, height: 70), traits: .init(displayScale: 2)),
+            of: host(view, width: 390, height: 120, dark: dark),
+            as: .image(size: CGSize(width: 390, height: 120), traits: .init(displayScale: 2)),
             named: dark ? "quick-reply-dark" : "quick-reply-light",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -120,6 +122,23 @@ struct CompactReaderSnapshotTests {
             of: host(view, width: 390, height: 90, dark: false),
             as: .image(size: CGSize(width: 390, height: 90), traits: .init(displayScale: 2)),
             named: "undo-toast",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
+
+    @Test("Translated subject and body fit a narrow reader")
+    func translatedMessage() {
+        let view = TranslatedMessageText(
+            text: ReaderTranslationText(subject: "Friday’s meeting", body: "The meeting starts at three. See you then!")
+        )
+        .padding()
+        .frame(width: 340, height: 144)
+        .background(BrevTheme.brevPaper.bgPrimary.color)
+        .brevTheme(.brevPaper)
+        assertSnapshot(
+            of: host(view, width: 340, height: 144, dark: false),
+            as: .image(size: CGSize(width: 340, height: 144), traits: .init(displayScale: 2)),
+            named: "translated",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }

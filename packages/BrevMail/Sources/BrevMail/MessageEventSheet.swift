@@ -17,6 +17,7 @@ import SwiftUI
 struct MessageEventSheet: View {
     @Environment(\.brevTheme) private var theme
     @State private var draft: MessageEventDraft
+    @State private var phrase = SchedulePhrase()
     @State private var isCreating = false
     @State private var statusMessage: String?
     @State private var errorMessage: String?
@@ -42,6 +43,15 @@ struct MessageEventSheet: View {
         #endif
     }
 
+    private var timeField: some View {
+        SchedulePhraseField(phrase: $phrase) { date in
+            let duration = draft.endDate.timeIntervalSince(draft.startDate)
+            draft.startDate = date
+            draft.endDate = date.addingTimeInterval(duration > 0 ? duration : 3600)
+        }
+        .onChange(of: draft.startDate) { phrase = SchedulePhrase() }
+    }
+
     #if os(iOS)
     /// iOS: a standard form sheet with Cancel / Create in the navigation bar.
     private var nativeBody: some View {
@@ -55,6 +65,7 @@ struct MessageEventSheet: View {
                 .brevSheetRow()
 
                 Section {
+                    timeField
                     DatePicker(
                         String(localized: "Starts", bundle: .module),
                         selection: $draft.startDate,
@@ -127,7 +138,7 @@ struct MessageEventSheet: View {
                     } label: {
                         Text(isCreating ? LocalizedStringKey("Creating...") : LocalizedStringKey("Create"), bundle: .module)
                     }
-                    .disabled(isCreating || !draft.isCreateEnabled)
+                    .disabled(isCreating || !draft.isCreateEnabled || phrase.isPending)
                 }
             }
         }
@@ -187,6 +198,7 @@ struct MessageEventSheet: View {
                 }
 
                 fieldGroup("Starts") {
+                    timeField
                     DatePicker(
                         String(localized: "Starts", bundle: .module),
                         selection: $draft.startDate,
@@ -252,7 +264,7 @@ struct MessageEventSheet: View {
                 Task { await createEvent() }
             }
             .keyboardShortcut(.defaultAction)
-            .disabled(isCreating || !draft.isCreateEnabled)
+            .disabled(isCreating || !draft.isCreateEnabled || phrase.isPending)
         }
         .padding(BrevSpacing.md)
     }

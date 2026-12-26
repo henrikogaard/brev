@@ -55,6 +55,42 @@ struct ComposeLaterSnapshotTests {
         )
     }
 
+    @Test("A typed time previews its date, while an invalid time leaves the picker available")
+    func typedTimePreview() {
+        let theme = BrevTheme.brevMonoLight
+        let now = Date(timeIntervalSince1970: 1_779_960_600)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        let size = CGSize(width: 372, height: 184)
+        let view = VStack(alignment: .leading, spacing: BrevSpacing.md) {
+            ForEach(["Friday 3pm", "i morgen kl 25"], id: \.self) { text in
+                SchedulePhraseField(
+                    phrase: .constant(SchedulePhrase(text, now: now, calendar: calendar)),
+                    now: { now },
+                    onApply: { _ in }
+                )
+            }
+        }
+        .padding(BrevSpacing.md)
+        .frame(width: size.width, height: size.height)
+        .background(theme.bgPrimary.color)
+        .brevTheme(theme)
+        .environment(\.locale, Locale(identifier: "en_US"))
+        .environment(\.colorScheme, .light)
+        .environment(\.calendar, calendar)
+        .environment(\.timeZone, calendar.timeZone)
+        let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: .aqua)
+        host.view.frame = CGRect(origin: .zero, size: size)
+        host.view.layoutSubtreeIfNeeded()
+        assertSnapshot(
+            of: host,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: size),
+            named: "typed-time",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
+
     private func stateRow(isScheduled: Bool, isEnabled: Bool, theme: BrevTheme) -> some View {
         HStack(spacing: BrevSpacing.sm) {
             Image(systemName: "paperplane.fill")

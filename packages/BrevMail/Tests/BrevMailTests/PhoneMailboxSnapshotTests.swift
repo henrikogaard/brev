@@ -65,9 +65,7 @@ struct PhoneMailboxSnapshotTests {
                                    date: now.addingTimeInterval(-900), isRead: false)
         let schedule = ProactiveScheduleBriefing(
             todayEvents: [
-                ProactiveScheduleItem(id: "1", eventID: "1", calendarName: "Studio", title: "Design review",
-                                      start: now.addingTimeInterval(1800), end: now.addingTimeInterval(3600),
-                                      isAllDay: false, location: "Meeting room 2", hasConflict: false)
+                snapshotMeeting(title: "Design review", start: now.addingTimeInterval(300), end: now.addingTimeInterval(3600))
             ],
             conflicts: [],
             dueTasks: [ProactiveTaskItem(id: "1", title: "Send the proofs", listName: "Work", due: now, isOverdue: false)]

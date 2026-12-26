@@ -59,6 +59,31 @@ These calls are off until you enable the relevant setting, connect a
 source, or choose the described action. Each section explains its own
 trigger and control.
 
+### Message links, translation and filing
+
+**Copy Message Link** puts account, mailbox, folder and message identifiers
+on the system clipboard. Those identifiers may include addresses or folder
+names. The link contains no message text, attachments or sign-in credentials.
+Anyone you share it with can see the identifiers. Opening the link requires
+access to the mailbox in Brev.
+
+**Translate Message** uses Apple's on-device Translation framework for
+the subject and body text. Brev keeps the translation in the reader and
+does not send mail to an AI service. If a language is missing, the system
+may ask to download it from Apple. You can decline.
+
+**Also move future mail** stores the sender address, mailbox and destination
+folder identifiers, folder name and creation time in device preferences.
+The rule uses the same provider operations as a manual move. Stop a rule
+under Settings → Rules → Local rules. These rules stay out of iCloud
+preference sync and Brev settings backups.
+
+**Join** opens a meeting link in your browser or meeting app only when you
+choose it. The meeting provider can receive the meeting identifier, any
+access information in the link and normal connection details. Brev uses
+cached event data to show the shortcut without contacting the meeting host.
+Typed times are interpreted on your device.
+
 ### Manual GitHub release check
 
 If you choose **Check now** in Settings -> About & Updates -> Updates, Brev

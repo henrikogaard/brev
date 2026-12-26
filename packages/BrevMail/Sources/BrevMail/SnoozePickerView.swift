@@ -38,6 +38,7 @@ struct SnoozePickerView: View {
     private let calendar: Calendar
 
     @State private var customDate: Date
+    @State private var phrase = SchedulePhrase()
     #if os(macOS)
     @State private var isCustomExpanded = false
     #else
@@ -66,6 +67,22 @@ struct SnoozePickerView: View {
         self.onConfirm = onConfirm
         self.onCancel = onCancel
         _customDate = State(initialValue: now.addingTimeInterval(3 * 3600))
+    }
+
+    private var timeField: some View {
+        SchedulePhraseField(phrase: $phrase) { customDate = $0 }
+            .environment(\.calendar, calendar)
+            .environment(\.timeZone, calendar.timeZone)
+            .onChange(of: customDate) { phrase = SchedulePhrase() }
+    }
+
+    private var canConfirmCustomDate: Bool {
+        !phrase.isPending && SnoozeSchedule.isValidCustomWake(customDate, now: Date())
+    }
+
+    private func confirmCustomDate() {
+        guard canConfirmCustomDate else { return }
+        onConfirm(customDate)
     }
 
     var body: some View {
@@ -219,6 +236,8 @@ extension SnoozePickerView {
     private var customDateScreen: some View {
         List {
             Section {
+                timeField
+                    .listRowBackground(theme.bgSecondary.color)
                 DatePicker(
                     String(localized: "Date", bundle: .module),
                     selection: $customDate,
@@ -250,13 +269,13 @@ extension SnoozePickerView {
         .toolbarBackground(theme.bgPrimary.color, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button(String(localized: "snooze.action", bundle: .module)) {
-                    onConfirm(customDate)
-                }
-                .fontWeight(.semibold)
-                .disabled(!SnoozeSchedule.isValidCustomWake(customDate, now: now))
+                Button(String(localized: "snooze.action", bundle: .module), action: confirmCustomDate)
+                    .fontWeight(.semibold)
+                    .disabled(!canConfirmCustomDate)
             }
         }
+        .environment(\.calendar, calendar)
+        .environment(\.timeZone, calendar.timeZone)
         .onAppear { detent = .large }
         .onDisappear { detent = dynamicTypeSize.isAccessibilitySize ? .large : .medium }
     }
@@ -363,6 +382,8 @@ extension SnoozePickerView {
         )
 
         if isCustomExpanded {
+            timeField
+                .padding(.horizontal, BrevSpacing.md)
             DatePicker(
                 String(localized: "Wake at", bundle: .module),
                 selection: $customDate,
@@ -370,14 +391,15 @@ extension SnoozePickerView {
                 displayedComponents: [.date, .hourAndMinute]
             )
             .datePickerStyle(.compact)
+            .environment(\.calendar, calendar)
+            .environment(\.timeZone, calendar.timeZone)
             .padding(BrevSpacing.md)
 
-            BrevButton("Snooze Until Selected Time", style: .primary, bundle: .module) {
-                onConfirm(customDate)
-            }
-            .keyboardShortcut(.defaultAction)
-            .padding(.horizontal, BrevSpacing.md)
-            .padding(.bottom, BrevSpacing.md)
+            BrevButton("Snooze Until Selected Time", style: .primary, bundle: .module, action: confirmCustomDate)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!canConfirmCustomDate)
+                .padding(.horizontal, BrevSpacing.md)
+                .padding(.bottom, BrevSpacing.md)
         }
     }
 }

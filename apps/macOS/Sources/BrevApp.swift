@@ -347,18 +347,7 @@ struct BrevApp: App {
                 if !IsolatedMockConfiguration.isRequested() {
                     session.startSleepWakeLifecycle()
                 }
-                session.openMainWindowForPanelReply = {
-                    // A WindowGroup's openWindow always creates another window;
-                    // prefer surfacing an existing main window over a duplicate.
-                    if let existing = NSApp.windows.first(where: {
-                        $0.identifier?.rawValue.hasPrefix(BrevWindowID.main) == true && $0.isVisible
-                    }) {
-                        existing.makeKeyAndOrderFront(nil)
-                    } else {
-                        openWindow(id: BrevWindowID.main)
-                    }
-                    NSApp.activate()
-                }
+                session.openMainWindowForPanelReply = showMailWindow
                 session.syncBackgroundPanelSubscriptions()
                 session.syncSignInCodeArrivalSubscriptions()
                 BrevMacOSAppDelegate.currentSession = session
@@ -572,38 +561,50 @@ struct BrevApp: App {
         .windowResizability(.contentSize)
 
         // ADR-0075: the visible proof that background checking is active.
-        MenuBarExtra(
-            "Brev",
-            systemImage: "envelope",
-            isInserted: $backgroundMailInserted
-        ) {
+        MenuBarExtra(isInserted: $backgroundMailInserted) {
             BackgroundMailStatusView(
-                presentation: BackgroundMailStatusPresentation(
-                    coordinator: session.backgroundMail
-                ),
+                presentation: BackgroundMailStatusPresentation(coordinator: session.backgroundMail),
+                onOpenInbox: { source in
+                    session.backgroundMail.requestInbox(source)
+                    showMailWindow()
+                },
+                onNewMessage: session.visibleBackends.isEmpty ? nil : { source in
+                    session.backgroundMail.requestNewMessage(from: source)
+                    showMailWindow()
+                },
                 onCheckNow: {
                     Task { await session.backgroundMail.refreshNow() }
                 },
-                onOpenBrev: {
-                    // A WindowGroup's openWindow always creates another window;
-                    // prefer surfacing an existing main window over a duplicate.
-                    if let existing = NSApp.windows.first(where: {
-                        $0.identifier?.rawValue.hasPrefix(BrevWindowID.main) == true && $0.isVisible
-                    }) {
-                        existing.makeKeyAndOrderFront(nil)
-                    } else {
-                        openWindow(id: BrevWindowID.main)
-                    }
-                    NSApp.activate()
-                },
+                onOpenBrev: showMailWindow,
                 onQuitBrev: {
                     // Goes through `applicationShouldTerminate`, keeping the
                     // scheduled-send warning and the bounded cache flush.
                     NSApp.terminate(nil)
                 }
             )
+            .environment(\.openURL, browserOpenURLAction)
+        } label: {
+            let unread = session.backgroundMail.menuUnreadCount
+            Image(systemName: "envelope")
+                .accessibilityLabel("Brev")
+            if unread > 0 {
+                Text(verbatim: String(unread))
+            }
         }
         .menuBarExtraStyle(.menu)
+    }
+
+    /// Reuse an existing mail window, including a minimized one.
+    private func showMailWindow() {
+        if let existing = NSApp.orderedWindows.first(where: {
+            $0.identifier?.rawValue.hasPrefix(BrevWindowID.main) == true && ($0.isVisible || $0.isMiniaturized)
+        }) {
+            if existing.isMiniaturized { existing.deminiaturize(nil) }
+            existing.makeKeyAndOrderFront(nil)
+        } else {
+            openWindow(id: BrevWindowID.main)
+        }
+        NSApp.activate()
     }
 
     /// Mirrors `notifications.backgroundMailEnabled` into the menu-bar item

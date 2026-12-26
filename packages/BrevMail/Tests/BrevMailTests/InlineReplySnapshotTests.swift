@@ -26,6 +26,39 @@ import Testing
 @Suite("Inline reply snapshots")
 @MainActor
 struct InlineReplySnapshotTests {
+    @Test("Quick Reply shows the sending address and account colour", arguments: [false, true])
+    func quickReplySender(dark: Bool) {
+        let theme = dark ? BrevTheme.brevMonoDark : .brevMonoLight
+        let size = CGSize(width: 480, height: 104)
+        let view = ReaderQuickReplyBar(
+            recipientName: "Maya", fromAddress: "team@example.org", accountCategory: .red,
+            onSend: { _ in true }, onExpand: { _ in }, isDisabled: false,
+            draft: .constant("See you Tuesday.")
+        )
+        .frame(width: size.width, height: size.height)
+        .background(theme.bgPrimary.color)
+        .brevTheme(theme)
+        .environment(\.colorScheme, theme.mode.colorScheme)
+        // Offscreen snapshots have no desktop to sample for native glass.
+        .environment(\._accessibilityReduceTransparency, true)
+        let host = NSHostingController(rootView: view)
+        let window = NSWindow(
+            contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentViewController = host
+        defer { window.contentViewController = nil; window.close() }
+        host.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        host.view.frame = CGRect(origin: .zero, size: size)
+        window.layoutIfNeeded()
+        host.view.layoutSubtreeIfNeeded()
+        assertSnapshot(
+            of: organizerImage(of: host, size: size), as: .image(precision: 0.99, perceptualPrecision: 0.98),
+            named: dark ? "dark" : "light",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
+
     @Test("docked reply across light and dark themes", arguments: [
         "brevMonoLight", "brevMonoDark", "solarizedLight", "solarizedDark", "gruvboxLight", "gruvboxDark",
     ])

@@ -18,6 +18,22 @@ import Foundation
 /// or `BackendFeature` support state.
 public protocol BackendExtensionService: Sendable {}
 
+/// A provider's cached sending identities for the reader. Only expose this
+/// service when the account supports saving and sending a reply. Reading it
+/// must never cause a network request.
+public struct QuickReplySenders: BackendExtensionService {
+    /// Addresses the provider has authorized for automatic sender selection.
+    public let aliases: [ServerAlias]
+    /// Required when the account cannot send from its own address.
+    public let fallback: ServerAlias?
+
+    /// Creates a snapshot of the available identities for this account.
+    public init(aliases: [ServerAlias] = [], fallback: ServerAlias? = nil) {
+        self.aliases = aliases
+        self.fallback = fallback
+    }
+}
+
 /// Auto-reply fields a provider stores, so the UI hides the ones it would drop.
 public struct AutoReplyFeatures: OptionSet, Sendable, Hashable {
     public let rawValue: Int

@@ -12,6 +12,7 @@
 
 #if os(macOS)
 import AppKit
+import BrevBackend
 @testable import BrevMail
 import BrevThemes
 import Foundation
@@ -75,12 +76,69 @@ struct BackgroundMailStatusViewSnapshotTests {
         )
     }
 
+    @Test("Visible accounts, an imminent call and a later appointment", arguments: ["light", "dark"])
+    func shortcuts(mode: String) {
+        let sections = ["studio", "home"].enumerated().map { index, name in
+            let address = "\(name)@example.org"
+            return MailSourceSection(
+                id: MailSourceID(accountID: name, mailboxID: "main"),
+                account: BrevAccount(id: name, displayName: "Alex", emailAddress: address),
+                mailbox: Mailbox(id: "main", email: address, displayName: "Alex"),
+                folders: [Folder(id: "inbox", name: "Inbox", role: .inbox, unreadCount: index + 1)]
+            )
+        }
+        let coordinator = BackgroundMailCoordinator()
+        coordinator.menu.update(sections: sections, settings: .defaults, allowsCalendar: false)
+        var status = BackgroundMailStatusPresentation(coordinator: coordinator)
+        status.lastSuccessfulRefresh = Self.lastCheck
+        let standup = snapshotMeeting(title: "Standup", start: Self.lastCheck.addingTimeInterval(300),
+                                      end: Self.lastCheck.addingTimeInterval(1200))
+        status.meetings = [
+            BackgroundMailMeeting(id: standup.id, title: standup.title, start: standup.start,
+                                  end: standup.end, join: standup.meeting),
+            BackgroundMailMeeting(id: "lunch", title: "Team lunch", start: Self.lastCheck.addingTimeInterval(14400),
+                                  end: Self.lastCheck.addingTimeInterval(18000), join: nil)
+        ]
+        assertStatus(presentation: status, named: "shortcuts-\(mode)", mode: mode)
+    }
+
     private func assertStatus(
         presentation: BackgroundMailStatusPresentation,
         named name: String,
         mode: String
     ) {
         let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
+        // The original status references use a 24-hour clock. Keep host preferences
+        // from turning 08:00 into 8:00 AM on a different build machine.
+        var presentation = presentation
+        presentation.timeLocale = Locale(identifier: "en_GB")
+        if !presentation.inboxes.isEmpty {
+            let size = CGSize(width: 400, height: 390)
+            let content = VStack(alignment: .leading, spacing: 8) {
+                BackgroundMailStatusView(
+                    presentation: presentation, onOpenInbox: { _ in }, onNewMessage: { _ in },
+                    onCheckNow: {}, onOpenBrev: {}, onQuitBrev: {}
+                )
+            }
+            .padding(16)
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
+            .background(theme.bgPrimary.color)
+            .brevTheme(theme)
+            .environment(\.locale, Locale(identifier: "en_US"))
+            .environment(\.colorScheme, theme.mode.colorScheme)
+            let host = NSHostingController(rootView: content)
+            host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
+            host.view.frame = CGRect(origin: .zero, size: size)
+            host.view.needsLayout = true
+            host.view.layoutSubtreeIfNeeded()
+            assertSnapshot(
+                of: organizerImage(of: host, size: size),
+                as: .image(precision: 0.99, perceptualPrecision: 0.98),
+                named: name,
+                record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+            )
+            return
+        }
         let view = BackgroundMailStatusView(
             presentation: presentation,
             onCheckNow: {},

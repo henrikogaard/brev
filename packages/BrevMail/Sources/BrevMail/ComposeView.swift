@@ -752,6 +752,12 @@ public struct ComposeView: View {
         // it with another draft's recipients or import its files into recovery.
         let recoveredDraft = prefill?.isEmpty == false ? nil : recoveredDraft
         self.recoveredDraft = recoveredDraft
+        // Preserve the sender shown by the bar immediately, including opaque
+        // provider IDs, without touching an existing or recovered draft.
+        if replyingTo != nil, existingDraft == nil, recoveredDraft == nil, let alias = prefill?.quickReplyAlias {
+            _aliases = State(initialValue: [alias])
+            _selectedAliasID = State(initialValue: alias.id)
+        }
         self.existingDraftIsServerSourced = existingDraftIsServerSourced
         self.memoryStore = memoryStore
         _restoredDraft = State(initialValue: existingDraft)
@@ -781,7 +787,7 @@ public struct ComposeView: View {
         self.onAcceptedSend = onAcceptedSend
         let initialBodyText: String
         if let replyingTo {
-            _to = State(initialValue: ComposeReplyResolver.recipients(
+            _to = State(initialValue: prefill?.quickReplyRecipients ?? ComposeReplyResolver.recipients(
                 for: replyingTo,
                 mode: replyMode,
                 accountEmail: from.email
@@ -4970,7 +4976,13 @@ public struct ComposeView: View {
 
     /// The email address the composer is currently sending as.
     var currentFromEmail: String {
-        ComposeSenderIdentity.address(
+        // If a provider drops a previously known opaque ID, keep showing
+        // the address that Send will require until a new sender is chosen.
+        if let alias = prefill?.quickReplyAlias, alias.id == senderAliasID,
+           !aliases.contains(where: { $0.id == alias.id }) {
+            return alias.email
+        }
+        return ComposeSenderIdentity.address(
             selectedAliasID: senderAliasID, aliases: aliases, accountAddress: selectedSenderOption.email
         )
     }

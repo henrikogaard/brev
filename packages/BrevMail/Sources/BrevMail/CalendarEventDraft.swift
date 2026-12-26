@@ -235,6 +235,15 @@ public struct CalendarEventDraft: Sendable, Hashable {
         isAllDay = enabled
     }
 
+    /// Move a timed proposal without losing the duration or any message prefill.
+    mutating func applySuggestedStart(_ date: Date) {
+        guard !isEditing, !isAllDay else { return }
+        let duration = end.timeIntervalSince(start)
+        start = date
+        end = date.addingTimeInterval(duration > 0 ? duration : 3600)
+        if repeatEnd == .never { repeatUntil = date }
+    }
+
     /// Whether the required fields hold: a title and a sane range.
     public var isValid: Bool {
         !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
