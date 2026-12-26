@@ -951,22 +951,32 @@ struct ThreadMessageCard: View {
     private func bodyWithReaderTimeout(for messageID: String) async throws -> MessageBody {
         // Expansion fetches share the conversation's permit budget so
         // "Expand All" cannot fan out into N parallel backend reads.
-        // The timeout wraps the permit wait too: a queued waiter whose
-        // permits are held by stalled loads must still fail over instead of
-        // pinning the card at "Loading message…" forever (#51).
-        try await MessageBodyLoadTimeoutRace.race(
-            timeoutNanoseconds: Self.bodyLoadTimeoutNanoseconds,
-            timeoutError: { ThreadMessageBodyLoadTimeoutError() }
-        ) {
-            try await renderPool.withBodyLoadPermit {
-                try await MessageBodyLoadTimeoutRace.load(
-                    messageID: messageID,
-                    sourceID: sourceID,
-                    backend: backend,
-                    timeoutNanoseconds: Self.bodyLoadTimeoutNanoseconds,
-                    timeoutError: { ThreadMessageBodyLoadTimeoutError() }
-                )
+        // A single main-queue-backed timeout wraps both the permit wait and
+        // the backend read without spawning nested detached timeout tasks (#51).
+        let interval = MailUIPerformanceDiagnostics.beginInterval("Message Body Backend Fetch")
+        defer { MailUIPerformanceDiagnostics.endInterval(interval) }
+        do {
+            let body = try await MessageBodyLoadTimeoutRace.race(
+                timeoutNanoseconds: Self.bodyLoadTimeoutNanoseconds,
+                timeoutError: { ThreadMessageBodyLoadTimeoutError() }
+            ) {
+                try await renderPool.withBodyLoadPermit {
+                    if let sourceID {
+                        return try await backend.body(for: messageID, sourceID: sourceID)
+                    }
+                    return try await backend.body(for: messageID)
+                }
             }
+            MailUIPerformanceDiagnostics.logBodyFetchFinished(
+                durationMilliseconds: MailUIPerformanceDiagnostics.durationMilliseconds(since: interval.startedAt)
+            )
+            return body
+        } catch {
+            MailUIPerformanceDiagnostics.logBodyFetchFailed(
+                error: error,
+                durationMilliseconds: MailUIPerformanceDiagnostics.durationMilliseconds(since: interval.startedAt)
+            )
+            throw error
         }
     }
 

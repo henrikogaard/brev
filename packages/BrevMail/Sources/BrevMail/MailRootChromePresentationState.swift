@@ -29,6 +29,17 @@ final class MailRootStatusBannerState {
     private(set) var retryAvailableAt: Date?
     private(set) var syncProgress: MailSyncProgress?
     private(set) var heldSends: HeldScheduledSendNotice?
+    private(set) var accountName: String?
+    private(set) var placesRetryInSidebar = false
+
+    func setPresentationContext(accountName: String?, placesRetryInSidebar: Bool) {
+        if self.accountName != accountName {
+            self.accountName = accountName
+        }
+        if self.placesRetryInSidebar != placesRetryInSidebar {
+            self.placesRetryInSidebar = placesRetryInSidebar
+        }
+    }
 
     func setRootStatus(_ status: MailRootStatus?) {
         guard rootStatus != status else { return }
@@ -161,20 +172,114 @@ final class MailRootWatchdogStateBox {
     }
 }
 
+/// Stable reference holder for top status-rail callbacks.
+///
+/// Kept as a single per-window object in `@Environment` (like `ReaderAskAIAction`)
+/// rather than passing rebuilt closures into `MailRootTopChromeStatusRail`.
+/// Before SwiftUI finishes preparing type metadata on `.utility`, raw-byte view
+/// comparison treats rebuilt closures on an `@Environment`-reading child inside
+/// `.safeAreaInset(edge: .top)` as changed on every layout pass, spinning the
+/// compact `NavigationStack` main thread at launch.
+@MainActor
+final class MailRootStatusBannerActions {
+    private var retryRootStatusHandler: (@MainActor () -> Void)?
+    private var dismissRootStatusHandler: (@MainActor () -> Void)?
+    private var retryOfflineHandler: (@MainActor () -> Void)?
+    private var reviewHeldSendsHandler: (@MainActor () -> Void)?
+    private var importBannerActionHandler: (@MainActor (ImportProgressBannerAction) -> Void)?
+
+    func update(
+        onRetryRootStatus: @escaping @MainActor () -> Void,
+        onDismissRootStatus: @escaping @MainActor () -> Void,
+        onRetryOffline: @escaping @MainActor () -> Void,
+        onReviewHeldSends: @escaping @MainActor () -> Void,
+        onImportBannerAction: @escaping @MainActor (ImportProgressBannerAction) -> Void
+    ) {
+        retryRootStatusHandler = onRetryRootStatus
+        dismissRootStatusHandler = onDismissRootStatus
+        retryOfflineHandler = onRetryOffline
+        reviewHeldSendsHandler = onReviewHeldSends
+        importBannerActionHandler = onImportBannerAction
+    }
+
+    func retryRootStatus() {
+        retryRootStatusHandler?()
+    }
+
+    func dismissRootStatus() {
+        dismissRootStatusHandler?()
+    }
+
+    func retryOffline() {
+        retryOfflineHandler?()
+    }
+
+    func reviewHeldSends() {
+        reviewHeldSendsHandler?()
+    }
+
+    func performImportBannerAction(_ action: ImportProgressBannerAction) {
+        importBannerActionHandler?(action)
+    }
+}
+
+private struct MailRootStatusBannerActionsKey: EnvironmentKey {
+    static let defaultValue: MailRootStatusBannerActions? = nil
+}
+
+extension EnvironmentValues {
+    var mailRootStatusBannerActions: MailRootStatusBannerActions? {
+        get { self[MailRootStatusBannerActionsKey.self] }
+        set { self[MailRootStatusBannerActionsKey.self] = newValue }
+    }
+}
+
+private struct MailRootStatusBannerActionsModifier: ViewModifier {
+    let onRetryRootStatus: @MainActor () -> Void
+    let onDismissRootStatus: @MainActor () -> Void
+    let onRetryOffline: @MainActor () -> Void
+    let onReviewHeldSends: @MainActor () -> Void
+    let onImportBannerAction: @MainActor (ImportProgressBannerAction) -> Void
+    @State private var actions = MailRootStatusBannerActions()
+
+    func body(content: Content) -> some View {
+        actions.update(
+            onRetryRootStatus: onRetryRootStatus,
+            onDismissRootStatus: onDismissRootStatus,
+            onRetryOffline: onRetryOffline,
+            onReviewHeldSends: onReviewHeldSends,
+            onImportBannerAction: onImportBannerAction
+        )
+        return content.environment(\.mailRootStatusBannerActions, actions)
+    }
+}
+
+extension View {
+    func mailRootStatusBannerActions(
+        onRetryRootStatus: @escaping @MainActor () -> Void,
+        onDismissRootStatus: @escaping @MainActor () -> Void,
+        onRetryOffline: @escaping @MainActor () -> Void,
+        onReviewHeldSends: @escaping @MainActor () -> Void,
+        onImportBannerAction: @escaping @MainActor (ImportProgressBannerAction) -> Void
+    ) -> some View {
+        modifier(MailRootStatusBannerActionsModifier(
+            onRetryRootStatus: onRetryRootStatus,
+            onDismissRootStatus: onDismissRootStatus,
+            onRetryOffline: onRetryOffline,
+            onReviewHeldSends: onReviewHeldSends,
+            onImportBannerAction: onImportBannerAction
+        ))
+    }
+}
+
 /// Top chrome status rail isolated in its own child `View` so changes to
 /// `syncProgress`, `importSyncHealth`, `rootStatus`, or `monitor.isOnline`
 /// re-evaluate only this banner strip rather than `BrevMailRootView`.
 struct MailRootTopChromeStatusRail: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    var accountName: String?
-    var placesRetryInSidebar = false
+    @Environment(\.mailRootStatusBannerActions) private var actions
     let statusBannerState: MailRootStatusBannerState
     let monitor: NetworkReachabilityMonitor
-    let onRetryRootStatus: () -> Void
-    let onDismissRootStatus: () -> Void
-    let onRetryOffline: () -> Void
-    let onReviewHeldSends: () -> Void
-    let onImportBannerAction: (ImportProgressBannerAction) -> Void
 
     var body: some View {
         railContent
@@ -208,8 +313,8 @@ struct MailRootTopChromeStatusRail: View {
                 message: status.message,
                 tone: status.tone.inlineStatusTone,
                 actionTitle: status.actionTitle,
-                onAction: onRetryRootStatus,
-                onDismiss: onDismissRootStatus,
+                onAction: { actions?.retryRootStatus() },
+                onDismiss: { actions?.dismissRootStatus() },
                 inset: isInsetBanner
             )
         case .offline:
@@ -217,7 +322,7 @@ struct MailRootTopChromeStatusRail: View {
                 message: String(localized: "You're offline. Changes are queued.", bundle: .module),
                 tone: .warning,
                 actionTitle: String(localized: "Retry", bundle: .module),
-                onAction: onRetryOffline,
+                onAction: { actions?.retryOffline() },
                 onDismiss: nil,
                 inset: isInsetBanner
             )
@@ -226,27 +331,29 @@ struct MailRootTopChromeStatusRail: View {
                 message: notice.message,
                 tone: .warning,
                 actionTitle: String(localized: "Open Outbox", bundle: .module),
-                onAction: onReviewHeldSends,
+                onAction: { actions?.reviewHeldSends() },
                 onDismiss: { statusBannerState.acknowledgeHeldSends() },
                 inset: isInsetBanner
             )
         case .importProgress(let notice) where notice.action == .retry && statusBannerState.retryAvailableAt != nil:
-            if !placesRetryInSidebar, let until = statusBannerState.retryAvailableAt {
-                MailSyncPauseLabel(until: until, accountName: accountName)
+            if !statusBannerState.placesRetryInSidebar, let until = statusBannerState.retryAvailableAt {
+                MailSyncPauseLabel(until: until, accountName: statusBannerState.accountName)
                     .padding(.horizontal, BrevSpacing.md)
                     .padding(.vertical, BrevSpacing.xs)
             }
         case .importProgress(let notice) where !isInsetBanner && notice.action == .retry:
-            if !placesRetryInSidebar {
-                MailSyncRetryNotice(notice: notice, accountName: accountName) { onImportBannerAction(.retry) }
-                    .padding(.horizontal, BrevSpacing.md)
-                    .padding(.vertical, BrevSpacing.xs)
+            if !statusBannerState.placesRetryInSidebar {
+                MailSyncRetryNotice(notice: notice, accountName: statusBannerState.accountName) {
+                    actions?.performImportBannerAction(.retry)
+                }
+                .padding(.horizontal, BrevSpacing.md)
+                .padding(.vertical, BrevSpacing.xs)
             }
         case .importProgress(let presentation):
             ImportProgressBanner(
                 presentation: presentation,
                 onAction: presentation.action.map { action in
-                    { onImportBannerAction(action) }
+                    { actions?.performImportBannerAction(action) }
                 },
                 inset: isInsetBanner
             )

@@ -24,17 +24,20 @@ import UIKit
 struct ComposeDismissAttemptObserver: UIViewControllerRepresentable {
     let shouldDismiss: () -> Bool
     let onAttempt: () -> Void
+    var onPresentationDidSettle: (() -> Void)?
 
     func makeUIViewController(context: Context) -> ObserverController {
         let controller = ObserverController()
         controller.shouldDismiss = shouldDismiss
         controller.onAttempt = onAttempt
+        controller.onPresentationDidSettle = onPresentationDidSettle
         return controller
     }
 
     func updateUIViewController(_ controller: ObserverController, context: Context) {
         controller.shouldDismiss = shouldDismiss
         controller.onAttempt = onAttempt
+        controller.onPresentationDidSettle = onPresentationDidSettle
         // SwiftUI may reinstall its own delegate when the sheet's dismissal
         // flag changes; put the proxy back in front of it.
         DispatchQueue.main.async { [weak controller] in
@@ -45,7 +48,10 @@ struct ComposeDismissAttemptObserver: UIViewControllerRepresentable {
     final class ObserverController: UIViewController {
         var shouldDismiss: (() -> Bool)?
         var onAttempt: (() -> Void)?
+        var onPresentationDidSettle: (() -> Void)?
         private var proxy: DelegateProxy?
+        private var hasAppeared = false
+        private var hasNotifiedPresentationSettled = false
 
         override func viewDidLoad() {
             super.viewDidLoad()
@@ -55,13 +61,61 @@ struct ComposeDismissAttemptObserver: UIViewControllerRepresentable {
 
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
+            hasAppeared = true
             installProxyIfNeeded()
+            schedulePresentationSettledCheck()
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            hasAppeared = false
         }
 
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
             DispatchQueue.main.async { [weak self] in
                 self?.installProxyIfNeeded()
+            }
+        }
+
+        private var activeTransitionCoordinator: (any UIViewControllerTransitionCoordinator)? {
+            var current: UIViewController? = self
+            var root: UIViewController = self
+            while let controller = current {
+                if let coordinator = controller.transitionCoordinator {
+                    return coordinator
+                }
+                root = controller
+                current = controller.parent
+            }
+            if let coordinator = root.navigationController?.transitionCoordinator {
+                return coordinator
+            }
+            return root.presentingViewController?.transitionCoordinator
+        }
+
+        private func schedulePresentationSettledCheck() {
+            guard hasAppeared, !hasNotifiedPresentationSettled else { return }
+            if let coordinator = activeTransitionCoordinator,
+               coordinator.animate(alongsideTransition: nil, completion: { [weak self] _ in
+                   self?.schedulePresentationSettledCheck()
+               }) {
+                return
+            }
+            // Hop one main-queue turn past `viewDidAppear` so UIKit's final
+            // presentation CATransaction and SwiftUI's AsyncRenderer display-link
+            // frame commit before keyboard input views lay out.
+            DispatchQueue.main.async { [weak self] in
+                guard let self,
+                      hasAppeared,
+                      !hasNotifiedPresentationSettled,
+                      view.window != nil else { return }
+                if activeTransitionCoordinator != nil {
+                    schedulePresentationSettledCheck()
+                    return
+                }
+                hasNotifiedPresentationSettled = true
+                onPresentationDidSettle?()
             }
         }
 

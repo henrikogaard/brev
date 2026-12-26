@@ -5229,11 +5229,18 @@ enum MailboxFilterSymbol {
 
 struct MailboxFilterMenu: View {
     @Environment(\.brevTheme) private var theme
-    @StableBinding var activeFilter: MailboxFilterQuery
-    @StableBinding var sortOrder: MailboxSortOrder
+    // Same key the list views read, so the toolbar's Sort By section and the
+    // list agree without allocating closure-backed bindings on every root pass.
+    @AppStorage(MailboxViewPreferenceKey.sortOrder)
+    private var sortOrderRaw = MailboxSortOrder.newestFirst.rawValue
+    let navigation: MailNavigationState
     var lockedFilters: Set<MailboxQuickFilter> = []
-    var openHome: (() -> Void)?
-    private let visibleFilters = MailboxQuickFilterPresentation.primaryFilters
+    var homeNavigation: MailNavigationState?
+    private static let visibleFilters = MailboxQuickFilterPresentation.primaryFilters
+
+    private var sortOrder: MailboxSortOrder {
+        MailboxSortOrder(rawValue: sortOrderRaw) ?? .newestFirst
+    }
 
     var body: some View {
         filterMenu
@@ -5241,15 +5248,17 @@ struct MailboxFilterMenu: View {
 
     private var filterMenu: some View {
         Menu {
-            if let openHome {
-                Button(action: openHome) {
+            if let homeNavigation {
+                Button {
+                    homeNavigation.selectHome()
+                } label: {
                     Label(String(localized: "Home", bundle: .module), systemImage: "house")
                 }
             }
             Section(String(localized: "Sort By", bundle: .module)) {
                 ForEach(MailboxSortOrder.allCases) { order in
                     Button {
-                        sortOrder = order
+                        sortOrderRaw = order.rawValue
                     } label: {
                         if sortOrder == order {
                             Label(order.title, systemImage: "checkmark")
@@ -5260,7 +5269,7 @@ struct MailboxFilterMenu: View {
                 }
             }
             Section(String(localized: "Filter By", bundle: .module)) {
-                ForEach(visibleFilters) { filter in
+                ForEach(Self.visibleFilters) { filter in
                     filterToggle(filter)
                 }
             }
@@ -5304,9 +5313,12 @@ struct MailboxFilterMenu: View {
     }
 
     private func filterToggle(_ filter: MailboxQuickFilter) -> some View {
-        Toggle(isOn: Binding(
+        let activeFilter = navigation.mailboxFilter
+        return Toggle(isOn: Binding(
             get: { activeFilter.activeFilters.contains(filter) },
-            set: { _ in activeFilter.toggle(filter) }
+            set: { _ in
+                updateActiveFilter { $0.toggle(filter) }
+            }
         )) {
             Label(filter.title, systemImage: filter.symbolName)
         }
@@ -5314,7 +5326,7 @@ struct MailboxFilterMenu: View {
     }
 
     private var activeFilterCount: Int {
-        activeFilter.activeFilters.count
+        navigation.mailboxFilter.activeFilters.count
     }
 
     private var filterMenuAccessibilityLabel: String {
@@ -5325,12 +5337,25 @@ struct MailboxFilterMenu: View {
     }
 
     private func clearFilters() {
-        let lockedActiveFilters = activeFilter.activeFilters.intersection(lockedFilters)
-        activeFilter.clear()
-        activeFilter.activeFilters.formUnion(lockedActiveFilters)
+        updateActiveFilter { query in
+            let lockedActiveFilters = query.activeFilters.intersection(lockedFilters)
+            query.clear()
+            query.activeFilters.formUnion(lockedActiveFilters)
+        }
+    }
+
+    private func updateActiveFilter(_ mutate: (inout MailboxFilterQuery) -> Void) {
+        var resolved = navigation.mailboxFilter
+        mutate(&resolved)
+        // The VIP quick filter only matches when the query carries the local
+        // VIP sender set; outside the VIP smart view the query is built here,
+        // so resolve it on write.
+        resolved.vipEmails = Set(VIPSenderSettings.load().senders.map { $0.email.lowercased() })
+        navigation.mailboxFilter = resolved
     }
 
     private var showsClearFilters: Bool {
+        let activeFilter = navigation.mailboxFilter
         let hasUnlockedFilters = !activeFilter.activeFilters.subtracting(lockedFilters).isEmpty
         let hasScopedConstraints = activeFilter.senderEmail != nil || activeFilter.sourceIDs?.isEmpty == false
         return activeFilter.isActive && (hasUnlockedFilters || hasScopedConstraints)

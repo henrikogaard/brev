@@ -66,7 +66,10 @@ final class MailWalkthroughUITests: XCTestCase {
         openMessage(containing: Self.threadSubject)
         let collapsed = app.buttons.matching(NSPredicate(format: "value == 'Collapsed message'"))
         let expanded = app.buttons.matching(NSPredicate(format: "value == 'Expanded message'"))
+        let renderedHTMLBody = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS 'Thanks for the update'")).firstMatch
         XCTAssertTrue(expanded.firstMatch.waitForExistence(timeout: 15), "No message in the thread is open")
+        XCTAssertTrue(renderedHTMLBody.waitForExistence(timeout: 15), "The open thread message has no visible text")
         let child = collapsed.firstMatch
         XCTAssertTrue(child.waitForExistence(timeout: 5), "The thread has no collapsed message")
         // The label also holds the preview while collapsed. The sender and date come first and stay.
@@ -74,6 +77,7 @@ final class MailWalkthroughUITests: XCTestCase {
         child.tap()
         let opened = expanded.matching(NSPredicate(format: "label BEGINSWITH %@", heading)).firstMatch
         XCTAssertTrue(opened.waitForExistence(timeout: 10), "Tapping a collapsed message does not open it")
+        XCTAssertGreaterThanOrEqual(expanded.count, 2, "Expanding an earlier message hid the other cards")
         try capture("thread")
 
         rotate(to: .landscapeLeft)
@@ -81,6 +85,16 @@ final class MailWalkthroughUITests: XCTestCase {
         try capture("thread-landscape")
         rotate(to: .portrait)
         XCTAssertTrue(expanded.firstMatch.waitForExistence(timeout: 10), "Rotating back closes the reader")
+
+        // Leaving a conversation, opening a single-message reader and then opening another
+        // conversation must render actual message text in the recycled compact detail pane.
+        try openFolder("Inbox")
+        openMessage(containing: "Your July electricity bill")
+        XCTAssertTrue(renderedHTMLBody.waitForExistence(timeout: 15), "The single-message reader has no visible HTML text")
+        try openFolder("Inbox")
+        openMessage(containing: "Kitchen drawings — final review")
+        XCTAssertTrue(expanded.firstMatch.waitForExistence(timeout: 15), "The second thread does not open")
+        XCTAssertTrue(renderedHTMLBody.waitForExistence(timeout: 15), "The second thread has no visible message text")
 
         try openFolder("Inbox")
         try search(for: "electricity")

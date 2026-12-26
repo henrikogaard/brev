@@ -375,6 +375,8 @@ public struct BrevMailRootView: View {
     /// Active foldable-display hinge division observed on the root workspace (#384).
     @State private var rootHingeObservation: HingeDivisionObservation = .empty
     @State private var showsUnfoldedList = true
+    @State private var isCompactListPresented = false
+    @State private var isCompactReaderDestinationPresented = false
     @State private var showsPortraitDrawer = true
     @State private var unfoldedEditor: MailPaneEditor?
     /// Active foldable-display hinge division observed in the regular reader pane (#384).
@@ -526,10 +528,6 @@ public struct BrevMailRootView: View {
     @State private var cachedCustomProfiles = MailProfileStorage.load()
     @AppStorage(MailboxViewPreferenceKey.readingPanePlacement)
     private var readingPanePlacementRaw = MailboxReadingPanePlacement.side.rawValue
-    // Same key the list views read, so the toolbar's Sort By section and the
-    // list agree without threading a binding down the column.
-    @AppStorage(MailboxViewPreferenceKey.sortOrder)
-    private var mailboxSortOrderRaw = MailboxSortOrder.newestFirst.rawValue
     @AppStorage("folders.showStarred") private var showStarredFolders = true
     @AppStorage("folders.showSnoozed") private var showSnoozedFolders = true
     @AppStorage("folders.showScheduled") private var showScheduledFolders = true
@@ -897,6 +895,7 @@ public struct BrevMailRootView: View {
             home.selectHome()
             _navigation = State(initialValue: home)
             _preferredCompactColumn = State(initialValue: .content)
+            _isCompactListPresented = State(initialValue: true)
         }
         #endif
         self.isExternalModalPresented = isExternalModalPresented
@@ -957,6 +956,29 @@ public struct BrevMailRootView: View {
 
     private var mailRootContent: some View {
         MailRenderStage { mailRootPresentationContent }
+            .mailRootStatusBannerActions(
+                onRetryRootStatus: {
+                    Task { await retryRootStatusAction() }
+                },
+                onDismissRootStatus: {
+                    clearRootStatus()
+                },
+                onRetryOffline: {
+                    Task { await refreshVisibleMail() }
+                },
+                onReviewHeldSends: {
+                    navigation.presentedSheet = .outbox
+                },
+                onImportBannerAction: { action in
+                    Task { await runImportBannerAction(action) }
+                }
+            )
+            .onChange(of: statusBannerPresentationContext, initial: true) { _, context in
+                statusBannerState.setPresentationContext(
+                    accountName: context.accountName,
+                    placesRetryInSidebar: context.placesRetryInSidebar
+                )
+            }
             .task(id: ObjectIdentifier(selectedBackend)) {
                 outboxPendingCount = 0
                 statusBannerState.setHeldSends(nil)
@@ -972,6 +994,31 @@ public struct BrevMailRootView: View {
                 }
                 if column != .detail, compactReaderHeader != nil {
                     compactReaderHeader = nil
+                }
+                let shouldPresentList = column != .sidebar
+                if isCompactListPresented != shouldPresentList {
+                    isCompactListPresented = shouldPresentList
+                }
+                if column != .detail, isCompactReaderDestinationPresented {
+                    isCompactReaderDestinationPresented = false
+                }
+            }
+            .onChange(of: isCompactReaderDestinationPresented) { _, isPresented in
+                if !isPresented, compactReaderHeader != nil || preferredCompactColumn == .detail {
+                    closeCompactReader()
+                }
+            }
+            .onChange(of: isCompactListPresented) { _, isPresented in
+                if !isPresented {
+                    if isCompactReaderDestinationPresented {
+                        isCompactReaderDestinationPresented = false
+                    }
+                    if compactReaderHeader != nil {
+                        compactReaderHeader = nil
+                    }
+                    if preferredCompactColumn != .sidebar {
+                        preferredCompactColumn = .sidebar
+                    }
                 }
             }
             // Keep reading continuity across live fold/unfold transitions
@@ -1002,6 +1049,15 @@ public struct BrevMailRootView: View {
                 if let column = outcome.preferredCompactColumn {
                     preferredCompactColumn = column
                 }
+                let shouldPresentReader = outcome.compactReaderHeader != nil
+                if isCompactReaderDestinationPresented != shouldPresentReader {
+                    isCompactReaderDestinationPresented = shouldPresentReader
+                }
+                let effectiveColumn = outcome.preferredCompactColumn ?? preferredCompactColumn
+                let shouldPresentList = effectiveColumn != .sidebar || shouldPresentReader
+                if isCompactListPresented != shouldPresentList {
+                    isCompactListPresented = shouldPresentList
+                }
                 if let visibility = outcome.splitViewVisibility {
                     splitViewVisibility = visibility
                 }
@@ -1009,34 +1065,29 @@ public struct BrevMailRootView: View {
         #endif
     }
 
-    /// The status rail rendered inside its own child view so transitions and
-    /// sync-progress ticks remain isolated from the 3-pane split hierarchy.
-    private var animatedTopChromeStatusRail: some View {
+    private struct StatusBannerPresentationContext: Equatable {
+        let accountName: String?
+        let placesRetryInSidebar: Bool
+    }
+
+    private var statusBannerPresentationContext: StatusBannerPresentationContext {
         #if os(macOS)
         let placesRetryInSidebar = !isMailSidebarHidden && triageSession == nil
         #else
         let placesRetryInSidebar = false
         #endif
-        return MailRootTopChromeStatusRail(
+        return StatusBannerPresentationContext(
             accountName: selectedSourceSection?.mailbox.email,
-            placesRetryInSidebar: placesRetryInSidebar,
+            placesRetryInSidebar: placesRetryInSidebar
+        )
+    }
+
+    /// The status rail rendered inside its own child view so transitions and
+    /// sync-progress ticks remain isolated from the 3-pane split hierarchy.
+    private var animatedTopChromeStatusRail: some View {
+        MailRootTopChromeStatusRail(
             statusBannerState: statusBannerState,
-            monitor: monitor,
-            onRetryRootStatus: {
-                Task { await retryRootStatusAction() }
-            },
-            onDismissRootStatus: {
-                clearRootStatus()
-            },
-            onRetryOffline: {
-                Task { await refreshVisibleMail() }
-            },
-            onReviewHeldSends: {
-                navigation.presentedSheet = .outbox
-            },
-            onImportBannerAction: { action in
-                Task { await runImportBannerAction(action) }
-            }
+            monitor: monitor
         )
     }
 
@@ -2284,6 +2335,42 @@ public struct BrevMailRootView: View {
         } else {
             switch readingPanePresentation {
             case .splitDetailColumn:
+                #if os(iOS)
+                if horizontalSizeClass == .compact {
+                    // iOS 27's 3-column `NavigationSplitView` caches one compact
+                    // detail hosting controller whose SwiftUI `.task` / `.onAppear`
+                    // lifecycle stalls on subsequent pushes after a pop. Driving
+                    // compact iPhone navigation with `NavigationStack` and `$state`
+                    // bindings (never `Binding(get:set:)`, which SwiftUI invalidates
+                    // on every environment pass) pushes a fresh destination controller
+                    // on every message open while keeping regular-width split intact.
+                    NavigationStack {
+                        sidebarPane
+                            .accessibilityHidden(isCompactListPresented)
+                            .navigationDestination(isPresented: $isCompactListPresented) {
+                                messageListPane
+                                    .accessibilityHidden(isCompactReaderDestinationPresented)
+                                    .background {
+                                        CompactReaderWebViewPrewarmer(recycler: readerWebViewRecycler)
+                                    }
+                                    .navigationDestination(isPresented: $isCompactReaderDestinationPresented) {
+                                        MailRenderStage { compactReaderDestinationContent }
+                                    }
+                            }
+                    }
+                } else {
+                    NavigationSplitView(
+                        columnVisibility: $splitViewVisibility,
+                        preferredCompactColumn: $preferredCompactColumn
+                    ) {
+                        sidebarPane
+                    } content: {
+                        messageListPane
+                    } detail: {
+                        splitDetailPane
+                    }
+                }
+                #else
                 NavigationSplitView(
                     columnVisibility: $splitViewVisibility,
                     preferredCompactColumn: $preferredCompactColumn
@@ -2293,16 +2380,13 @@ public struct BrevMailRootView: View {
                     messageListPane
                 } detail: {
                     splitDetailPane
-                    #if os(macOS)
-                    .padding(.bottom, switcherInset(in: .reader))
-                    .anchorPreference(key: ReaderEdgeKey.self, value: .bounds) { $0 }
-                    .background(ReaderListCollapse(focused: navigation.isReadingFocused))
-                    .frame(minWidth: readerMinimumWidth)
-                    .modifier(mailInspector)
-                    .navigationSplitViewColumnWidth(min: readerMinimumWidth ?? 300, ideal: 560)
-                    #endif
+                        .padding(.bottom, switcherInset(in: .reader))
+                        .anchorPreference(key: ReaderEdgeKey.self, value: .bounds) { $0 }
+                        .background(ReaderListCollapse(focused: navigation.isReadingFocused))
+                        .frame(minWidth: readerMinimumWidth)
+                        .modifier(mailInspector)
+                        .navigationSplitViewColumnWidth(min: readerMinimumWidth ?? 300, ideal: 560)
                 }
-                #if os(macOS)
                 .overlayPreferenceValue(ReaderEdgeKey.self) { edge in
                     if let edge, !navigation.isReadingFocused {
                         ReaderSplitHairline(edge: edge)
@@ -3695,32 +3779,27 @@ public struct BrevMailRootView: View {
         return succeeded
     }
 
-    /// The split view's detail column. On iPhone it is the pushed reader; at
-    /// regular width it is the reading pane.
-    @ViewBuilder
+    /// The split view's detail column at regular width and on macOS.
     private var splitDetailPane: some View {
-        #if os(iOS)
-        if horizontalSizeClass == .compact {
-            // Isolate `navigation.selectedHeader` inside `ObservationScope` on
-            // iPhone just like `readingPaneDetailPane` does on iPad/macOS so
-            // pushing or popping a message never invalidates `FolderSidebar`
-            // or `MessageListView` mid-transition.
-            ObservationScope {
-                if let header = compactReaderHeader ?? navigation.selectedHeader {
-                    compactReadingPaneDetailPane(fallbackHeader: header)
-                } else {
-                    Color.clear.brevMailPaneSurface(.content)
-                }
-            }
-        } else {
-            readingPaneDetailPane
-        }
-        #else
         readingPaneDetailPane
-        #endif
     }
 
     #if os(iOS)
+    @ViewBuilder
+    private var compactReaderDestinationContent: some View {
+        // Isolate `navigation.selectedHeader` inside `ObservationScope` on
+        // iPhone just like `readingPaneDetailPane` does on iPad/macOS so
+        // pushing or popping a message never invalidates `FolderSidebar`
+        // or `MessageListView` mid-transition.
+        ObservationScope {
+            if let header = compactReaderHeader ?? navigation.selectedHeader {
+                compactReadingPaneDetailPane(fallbackHeader: header)
+            } else {
+                Color.clear.brevMailPaneSurface(.content)
+            }
+        }
+    }
+
     private func compactReadingPaneDetailPane(fallbackHeader: MessageHeader) -> some View {
         // Keep the reader mounted across prev/next and message switches so
         // `MessageDetailView` reuses its warm `HTMLBodyWebViewStore` /
@@ -3750,17 +3829,21 @@ public struct BrevMailRootView: View {
         compactReaderHeader != nil && horizontalSizeClass == .compact
     }
 
-    /// Pushes the reader for `header` onto the split view's compact stack.
+    /// Pushes the reader for `header` onto the compact navigation stack.
     private func openCompactReader(_ header: MessageHeader) {
         unfoldedEditor = nil
         compactReaderHeader = header
         preferredCompactColumn = .detail
+        isCompactListPresented = true
+        isCompactReaderDestinationPresented = true
     }
 
     /// Pops the pushed reader back to the message list.
     private func closeCompactReader() {
         compactReaderHeader = nil
+        isCompactReaderDestinationPresented = false
         preferredCompactColumn = .content
+        isCompactListPresented = true
     }
     #endif
 
@@ -4792,20 +4875,9 @@ public struct BrevMailRootView: View {
     /// compose, where it replaced the in-pane filter strip.
     private var mailboxFilterToolbarControl: some View {
         MailboxFilterMenu(
-            activeFilter: StableBinding(Binding(
-                get: { navigation.mailboxFilter },
-                set: { newValue in
-                    // The VIP quick filter only matches when the query carries
-                    // the local VIP sender set; outside the VIP smart view the
-                    // query is built here, so it has to be resolved on write.
-                    var resolved = newValue
-                    resolved.vipEmails = Set(cachedVIPSenderEmails.map { $0.lowercased() })
-                    navigation.mailboxFilter = resolved
-                }
-            )),
-            sortOrder: StableBinding(mailboxSortOrderBinding),
+            navigation: navigation,
             lockedFilters: selectedSmartView?.query.activeFilters ?? [],
-            openHome: toolbarPlatform == .iOS && !navigation.hasActiveSearch ? { navigation.selectHome() } : nil
+            homeNavigation: toolbarPlatform == .iOS && !navigation.hasActiveSearch ? navigation : nil
         )
     }
 
@@ -4813,13 +4885,6 @@ public struct BrevMailRootView: View {
     /// quick filters would be inert there.
     private var showsMailboxFilterControl: Bool {
         showsMailSearch && !navigation.isSubscriptionsSelected
-    }
-
-    private var mailboxSortOrderBinding: Binding<MailboxSortOrder> {
-        Binding(
-            get: { MailboxSortOrder(rawValue: mailboxSortOrderRaw) ?? .newestFirst },
-            set: { mailboxSortOrderRaw = $0.rawValue }
-        )
     }
 
     private var placeholderComposeAction: (() -> Void)? {
@@ -5437,6 +5502,7 @@ public struct BrevMailRootView: View {
             navigation.readerExpansionSelectionID = id
             navigation.selectedMessageID = id
             compactReaderHeader = navigation.selectedHeader
+            isCompactReaderDestinationPresented = compactReaderHeader != nil
         }
     }
 
@@ -5459,6 +5525,9 @@ public struct BrevMailRootView: View {
                 break
             case .show(let id):
                 compactReaderHeader = navigation.currentFolderHeaders.first { $0.id == id }
+                #if os(iOS)
+                isCompactReaderDestinationPresented = compactReaderHeader != nil
+                #endif
             case .returnToList:
                 #if os(iOS)
                 closeCompactReader()
@@ -7046,6 +7115,7 @@ public struct BrevMailRootView: View {
                 hostStyle: .window,
                 onClose: onClose
             )
+            .id(navigation.composePresentationID)
             .brevSheetAppearance(theme)
         case .profiles:
             MailProfileManagementSheet(
@@ -11879,6 +11949,29 @@ struct MailCompactListHeading: View {
         .frame(maxWidth: maxWidth)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Warms one shared reader `WKWebView` and its `WKContentRuleList`s while the
+/// iPhone inbox sits idle, isolated in a leaf view so `BrevMailRootView` reads
+/// no extra environment or preferences.
+private struct CompactReaderWebViewPrewarmer: View {
+    let recycler: ThreadWebViewStoreRecycler
+
+    @Environment(\.htmlBodyRenderTarget) private var renderTarget
+    @AppStorage(MailboxViewPreferenceKey.useRichRenderer) private var useRichRenderer = true
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onAppear {
+                guard renderTarget == .webView, useRichRenderer, recycler.trackedStoreCount == 0 else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) {
+                    guard renderTarget == .webView, useRichRenderer, recycler.trackedStoreCount == 0 else { return }
+                    recycler.prewarmSpare(minimumDetachedCount: 1)
+                }
+            }
     }
 }
 #endif

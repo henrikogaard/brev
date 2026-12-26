@@ -332,6 +332,11 @@ final class PlainReaderCache {
         return Prepared(parts: parts, foldedIndex: parts.indices.last.flatMap { folds(parts, at: $0) ? $0 : nil })
     }
 
+    nonisolated static func prepareSynchronously(_ text: String) -> Prepared {
+        let parts = PlainBodyQuoteSegmentation.segments(of: text, checkingCancellation: false)
+        return Prepared(parts: parts, foldedIndex: parts.indices.last.flatMap { folds(parts, at: $0) ? $0 : nil })
+    }
+
     static func folds(_ parts: [PlainBodyQuoteSegment], at index: Int) -> Bool {
         guard index > 0, index == parts.count - 1, case .quote(let quote) = parts[index],
               parts[..<index].contains(where: { part in
@@ -529,23 +534,37 @@ struct PlainReaderBody: View {
         let revision: Int
     }
 
+    /// Normal-sized plain-text bodies and stalled-HTML fallbacks segment directly
+    /// on the main actor (<0.5 ms up to 64 KiB) so fallback rendering never blocks
+    /// behind a saturated Swift cooperative thread pool.
+    static let synchronousSegmentationByteLimit = 65536
+
     @State private var prepared: (Request, PlainReaderCache.Prepared)?
+    @State private var preparationGeneration = 0
 
     var body: some View {
-        // Small previews can paint right away. Large input never gets split,
-        // trimmed or joined on the main thread during a view update.
+        // Normal bodies paint right away. Very large payloads segment off the
+        // main thread instead of splitting during a view update.
         let request = Request(text: text, revision: revision)
         Group {
-            if text.utf8.count <= 4096 {
+            if text.utf8.count <= Self.synchronousSegmentationByteLimit {
                 let parts = cache.resolve(text, revision: revision)
                 segments(parts, foldedIndex: cache.foldedIndex)
             } else if let prepared, prepared.0 == request {
                 segments(prepared.1.parts, foldedIndex: prepared.1.foldedIndex)
             } else {
                 BrevSkeletonText(lineCount: 6)
-                    .task(id: request) {
-                        guard let result = await PlainReaderCache.prepare(text), !Task.isCancelled else { return }
-                        prepared = (request, result)
+                    .onChange(of: request, initial: true) { _, targetRequest in
+                        preparationGeneration &+= 1
+                        let generation = preparationGeneration
+                        DispatchQueue.global(qos: .userInitiated).async {
+                            let result = PlainReaderCache.prepareSynchronously(targetRequest.text)
+                            DispatchQueue.main.async {
+                                if generation == preparationGeneration {
+                                    prepared = (targetRequest, result)
+                                }
+                            }
+                        }
                     }
             }
         }

@@ -23,6 +23,12 @@ import Testing
 @Suite("Shared actions keep one identity")
 @MainActor
 struct EnvironmentIdentityTests {
+    @Test("render deadline policy packs four Doubles with zero struct padding")
+    func renderDeadlinePolicyHasZeroPadding() {
+        #expect(MemoryLayout<HTMLBodyRenderDeadlinePolicy>.size == 4 * MemoryLayout<Double>.size)
+        #expect(MemoryLayout<HTMLBodyRenderDeadlinePolicy>.stride == 4 * MemoryLayout<Double>.size)
+    }
+
     @Test("Ask AI stays the same object and runs the latest closure")
     func askAI() throws {
         let model = PassModel()
@@ -99,6 +105,61 @@ struct EnvironmentIdentityTests {
         #expect(model.readerPasses == 1)
     }
 
+    @Test("closure-free MailboxFilterMenu skips unrelated environment redraws")
+    func mailboxFilterMenuSkipsEnvironmentRedraws() {
+        let navigation = MailNavigationState()
+        let menu = MailboxFilterMenu(navigation: navigation, homeNavigation: navigation)
+        let closureFields = Mirror(reflecting: menu).children.filter {
+            String(describing: type(of: $0.value)).contains("->")
+        }
+        #expect(closureFields.isEmpty)
+
+        let model = PassModel()
+        let host = host(MailboxFilterMenuWriter(model: model))
+        #expect(model.writerPasses == 1)
+
+        redraw(host, model)
+        #expect(model.writerPasses == 2)
+    }
+
+    @Test("top chrome status banner actions stay one object and release when the window closes")
+    func statusBannerActionsStayOneObjectAndReleaseOnClose() throws {
+        let model = PassModel()
+        weak var weakActions: MailRootStatusBannerActions?
+        weak var weakBannerState: MailRootStatusBannerState?
+
+        try autoreleasepool {
+            let bannerState = MailRootStatusBannerState()
+            let monitor = NetworkReachabilityMonitor()
+            weakBannerState = bannerState
+            let rail = MailRootTopChromeStatusRail(statusBannerState: bannerState, monitor: monitor)
+            let closureFields = Mirror(reflecting: rail).children.filter {
+                String(describing: type(of: $0.value)).contains("->")
+            }
+            #expect(closureFields.isEmpty)
+
+            let window = host(StatusBannerActionsWriter(model: model, bannerState: bannerState, monitor: monitor))
+            let first = try #require(model.statusBannerActions)
+            weakActions = first
+            first.retryRootStatus()
+            #expect(model.performed == [0])
+
+            redraw(window, model)
+            #expect(model.statusBannerActions === first)
+            #expect(model.readerPasses == 1)
+            first.retryRootStatus()
+            #expect(model.performed == [0, 1])
+            model.statusBannerActions = nil
+        }
+
+        let limit = Date().addingTimeInterval(3)
+        while weakActions != nil || weakBannerState != nil, Date() < limit {
+            autoreleasepool { _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
+        }
+        #expect(weakActions == nil)
+        #expect(weakBannerState == nil)
+    }
+
     private func host(_ root: some View) -> NSView {
         let host = NSHostingView(rootView: root)
         host.frame = NSRect(x: 0, y: 0, width: 200, height: 100)
@@ -137,6 +198,7 @@ private final class PassModel {
     @ObservationIgnored var writerPasses = 0
     @ObservationIgnored var readerPasses = 0
     @ObservationIgnored var askAI: ReaderAskAIAction?
+    @ObservationIgnored var statusBannerActions: MailRootStatusBannerActions?
     @ObservationIgnored var workspace: BrevWorkspace?
     @ObservationIgnored var permission: AccountPermissionGrantAction?
     @ObservationIgnored var performed: [Int] = []
@@ -281,6 +343,75 @@ private struct WorkspaceReader: View {
     var body: some View {
         let _ = model.readerPasses += 1
         let _ = model.workspace = workspace
+        Color.clear
+    }
+}
+
+private struct MailboxFilterMenuWriter: View {
+    let model: PassModel
+
+    var body: some View {
+        let pass = model.pass
+        let _ = model.writerPasses += 1
+        MailboxFilterMenuPane()
+            .environment(\.locale, Locale(identifier: pass == 0 ? "en_US" : "nb_NO"))
+            .environment(model)
+    }
+}
+
+/// Has no input, so only the environment can redraw what is inside.
+private struct MailboxFilterMenuPane: View {
+    var body: some View { MailboxFilterMenuOwner() }
+}
+
+private struct MailboxFilterMenuOwner: View {
+    @State private var navigation = MailNavigationState()
+
+    var body: some View {
+        MailboxFilterMenu(
+            navigation: navigation,
+            homeNavigation: navigation
+        )
+    }
+}
+
+private struct StatusBannerActionsWriter: View {
+    let model: PassModel
+    let bannerState: MailRootStatusBannerState
+    let monitor: NetworkReachabilityMonitor
+
+    var body: some View {
+        let pass = model.pass
+        let _ = model.writerPasses += 1
+        StatusBannerActionsPane(bannerState: bannerState, monitor: monitor)
+            .mailRootStatusBannerActions(
+                onRetryRootStatus: { model.performed.append(pass) },
+                onDismissRootStatus: {},
+                onRetryOffline: {},
+                onReviewHeldSends: {},
+                onImportBannerAction: { _ in }
+            )
+            .environment(model)
+    }
+}
+
+private struct StatusBannerActionsPane: View {
+    let bannerState: MailRootStatusBannerState
+    let monitor: NetworkReachabilityMonitor
+
+    var body: some View {
+        StatusBannerActionsReader()
+        MailRootTopChromeStatusRail(statusBannerState: bannerState, monitor: monitor)
+    }
+}
+
+private struct StatusBannerActionsReader: View {
+    @Environment(\.mailRootStatusBannerActions) private var actions
+    @Environment(PassModel.self) private var model
+
+    var body: some View {
+        let _ = model.readerPasses += 1
+        let _ = model.statusBannerActions = actions
         Color.clear
     }
 }

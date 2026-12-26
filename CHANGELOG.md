@@ -53,6 +53,7 @@ All notable changes to Brev are documented here.
 - Preview attachments before sending, insert images into the text, and pick recipients from contacts and recent mail.
 - Bulleted and numbered lists show their markers, and Return on an empty item ends the list.
 - On Mac, Escape dismisses an error in the compose window.
+- Opening a new message or reply on iPhone and iPad waits for the compose sheet to finish appearing before showing the keyboard, preventing a rare freeze on iOS 27.
 - Print opens the macOS print dialog, without an extra blank page for short messages.
 
 ### Mail
@@ -62,6 +63,8 @@ All notable changes to Brev are documented here.
 - On Mac, point at a message to archive, delete, flag or mark it. Arrow keys open and close conversations and step through replies.
 - Large folders open, scroll and refresh faster. The Mac window is ready sooner at launch.
 - Opening a conversation on iPhone no longer freezes Brev when the phone is very busy.
+- Opening another message or conversation after going back on iPhone always loads its text, and expanding an earlier reply in a conversation keeps the newer replies visible below it.
+- Formatted messages open faster on iPhone and iPad by reusing warm WebKit views across back-navigation transitions, and if WebKit takes too long to display a message, Brev shows the plain text with a Retry button instead of leaving placeholder lines on screen.
 - Faster responsiveness across Mac, iPhone and iPad: stepping between single messages and conversations reuses warm WebKit readers instead of rebuilding them, 50+ message conversations fold intermediate runs and bound concurrent WebKit cards while preserving measured heights, link-safety scanning runs off the main thread, typing and moving the cursor in Compose skip unnecessary draft/Handoff rescans, opening sparse Gmail labels, searching 100k+ cached Gmail and IMAP headers and bodies via in-memory trigram and concurrent WAL SQLite FTS5, and reading cached mail or conversations during background sync no longer stall behind full-account scans, actor queues or single-lane IMAP queues, unchanged IMAP page refreshes skip redundant re-encryption and WAL writes, scrolling through large folders appends pages incrementally, and Calendar, Contacts and Tasks cache filtered projections across selections.
 - New-mail notifications are on by default after you add an account. Choose all Inbox mail, people and VIPs, or VIPs only. They appear only for unread Inbox mail and can play one of three new tones.
 - Home on iPhone and iPad and Today on Mac gather replies, events and tasks.
