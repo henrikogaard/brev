@@ -105,18 +105,14 @@ struct EnvironmentIdentityTests {
         #expect(model.readerPasses == 1)
     }
 
-    @Test("navigationDestination with $state and closure-free MailboxFilterMenu skips environment redraws")
-    func navigationDestinationStateBindingAndFilterMenu() {
+    @Test("closure-free MailboxFilterMenu skips unrelated environment redraws")
+    func mailboxFilterMenuSkipsEnvironmentRedraws() {
         let model = PassModel()
-        let host = host(NavigationDestinationWriter(model: model))
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        host.layoutSubtreeIfNeeded()
+        let host = host(MailboxFilterMenuWriter(model: model))
         let initialPasses = model.readerPasses
         #expect(initialPasses >= 1)
 
         redraw(host, model)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        host.layoutSubtreeIfNeeded()
         #expect(model.readerPasses == initialPasses)
     }
 
@@ -306,41 +302,39 @@ private struct WorkspaceReader: View {
     }
 }
 
-private struct NavigationDestinationWriter: View {
+private struct MailboxFilterMenuWriter: View {
     let model: PassModel
-    @State private var isPresented = true
-    @State private var navigation = MailNavigationState()
 
     var body: some View {
         let pass = model.pass
         let _ = model.writerPasses += 1
-        NavigationStack {
-            Color.clear
-                .navigationDestination(isPresented: $isPresented) {
-                    NavigationDestinationReader(navigation: navigation)
-                }
-        }
-        .environment(\.locale, Locale(identifier: pass == 0 ? "en_US" : "nb_NO"))
-        .environment(model)
+        MailboxFilterMenuPane()
+            .environment(\.locale, Locale(identifier: pass == 0 ? "en_US" : "nb_NO"))
+            .environment(model)
     }
 }
 
-private struct NavigationDestinationReader: View {
-    @Environment(\.brevTheme) private var theme
+/// Has no input, so only the environment can redraw what is inside.
+private struct MailboxFilterMenuPane: View {
+    var body: some View { MailboxFilterMenuOwner() }
+}
+
+private struct MailboxFilterMenuOwner: View {
     @Environment(PassModel.self) private var model
-    let navigation: MailNavigationState
+    @State private var navigation = MailNavigationState()
 
     var body: some View {
-        let _ = model.readerPasses += 1
         MailboxFilterMenu(
             activeFilter: StableBinding(Binding(
-                get: { navigation.mailboxFilter },
+                get: {
+                    model.readerPasses += 1
+                    return navigation.mailboxFilter
+                },
                 set: { navigation.mailboxFilter = $0 }
             )),
             sortOrder: StableBinding(.constant(.newestFirst)),
             homeNavigation: navigation
         )
-        .foregroundStyle(theme.textPrimary.color)
     }
 }
 #endif

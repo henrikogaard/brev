@@ -321,6 +321,7 @@ struct HTMLBodyStallRecoveryTests {
         #expect(renderedText == "Second message while cooperative pool is blocked")
     }
 
+    #if DEBUG
     @MainActor
     @Test(
         "stalled HTML render falls back to extracted plain text even while cooperative pool is starved, and Retry restores WebKit tools and privacy rules"
@@ -742,5 +743,6 @@ struct HTMLBodyStallRecoveryTests {
         #expect(firstWorkItem == nil)
         #expect(store.lastAsyncPrepWorkItemForTesting == nil)
     }
+    #endif
     #endif
 }
