@@ -96,6 +96,7 @@ struct ThreadMessageCard: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.trustedSenderEvaluator) private var trustedSenderEvaluator
+    @Environment(ReaderTranslationSelection.self) private var translation: ReaderTranslationSelection?
 
     let header: MessageHeader
     let isExpanded: Bool
@@ -104,7 +105,6 @@ struct ThreadMessageCard: View {
     let sourceID: MailSourceID?
     let showsAvatar: Bool
     let showsPerCardDisplayMenu: Bool
-    let translation: ReaderTranslationSelection?
     let isWorkBlocked: Bool
     let dateTextOverride: String?
     /// Whether the reader still shows the conversation of this card.
@@ -178,7 +178,6 @@ struct ThreadMessageCard: View {
         sourceID: MailSourceID?,
         showsAvatar: Bool = true,
         showsPerCardDisplayMenu: Bool = true,
-        translation: ReaderTranslationSelection? = nil,
         isWorkBlocked: Bool = false,
         dateTextOverride: String? = nil,
         initialRenderedBody: RenderedBody? = nil,
@@ -196,7 +195,6 @@ struct ThreadMessageCard: View {
         self.sourceID = sourceID
         self.showsAvatar = showsAvatar
         self.showsPerCardDisplayMenu = showsPerCardDisplayMenu
-        self.translation = translation
         self.isWorkBlocked = isWorkBlocked
         self.dateTextOverride = dateTextOverride
         self.isInReader = isInReader

@@ -447,7 +447,6 @@ public struct ThreadConversationView: View {
                                     sourceID: sourceID,
                                     showsAvatar: showsAvatars,
                                     showsPerCardDisplayMenu: showsPerCardDisplayMenu,
-                                    translation: navigation.translation,
                                     isWorkBlocked: isWorkBlocked,
                                     dateTextOverride: dateTextProvider?(header),
                                     initialRenderedBody: preloadedBodies[header.id],
@@ -487,6 +486,7 @@ public struct ThreadConversationView: View {
                         hiddenReadMessagesFooter
                     }
                 }
+                .environment(navigation.translation)
                 .padding(.bottom, BrevSpacing.lg)
                 .frame(maxWidth: Self.columnWidth)
                 // #306 slice 4: the capped column sits centred in a wide reader.

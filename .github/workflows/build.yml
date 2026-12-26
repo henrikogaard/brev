@@ -181,10 +181,13 @@ jobs:
             # concurrent AppSession demo tests cannot leak global state into it.
             test_args+=(--skip 'BrevMailTests\.ContactsAccessPolicyTests')
             # Hosted WebKit navigation, Find, search bars, keyboard navigation,
-            # editor dialogs, mailbox callbacks, expanded thread cards and transient
-            # Copy confirmations need the main actor to service their deadlines.
-            main_actor_suites='BrevMailTests\.(CalendarEditingModelTests/EditorDialogTests|HTMLBodyDocumentTests|MacListSearchBarTests|MessageBodyStyleTests|MailConcurrentWorkTests|SignInCodeArrivalControllerTests|SignInCodePanelTests|ThreadMessageBodyPresentationTests/(textBeforeInvite|retryAfterTimeout)|UnifiedInboxKeyboardNavHostedTests)'
+            # editor dialogs, mailbox callbacks and transient Copy confirmations
+            # need the main actor to service their deadlines.
+            main_actor_suites='BrevMailTests\.(CalendarEditingModelTests/EditorDialogTests|HTMLBodyDocumentTests|MacListSearchBarTests|MessageBodyStyleTests|MailConcurrentWorkTests|SignInCodeArrivalControllerTests|SignInCodePanelTests|UnifiedInboxKeyboardNavHostedTests)'
             test_args+=(--skip "$main_actor_suites")
+            # Only the two expanded-card tests host windows and wait for SwiftUI.
+            thread_card_tests='BrevMailTests\.ThreadMessageBodyPresentationTests/(textBeforeInvite|retryAfterTimeout)'
+            test_args+=(--skip "$thread_card_tests")
           fi
           if (( $(sw_vers -productVersion | cut -d. -f1) < 26 )); then
             # Pixel references are recorded on macOS 26 or newer. Behavior
@@ -197,7 +200,7 @@ jobs:
           swift test "${test_args[@]}" \
             || (echo "::error::tests failed for ${{ matrix.package }}"; exit 1)
           if [[ '${{ matrix.package }}' == 'BrevMail' ]]; then
-            swift test --package-path packages/BrevMail --skip-build --no-parallel --filter "$main_actor_suites" \
+            swift test --package-path packages/BrevMail --skip-build --no-parallel --filter "$main_actor_suites|$thread_card_tests" \
               || (echo "::error::tests failed for BrevMail main actor suites"; exit 1)
             swift test --package-path packages/BrevMail --skip-build --filter ContactsAccessPolicyTests \
               || (echo "::error::tests failed for BrevMail/ContactsAccessPolicyTests"; exit 1)
