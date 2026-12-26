@@ -528,10 +528,6 @@ public struct BrevMailRootView: View {
     @State private var cachedCustomProfiles = MailProfileStorage.load()
     @AppStorage(MailboxViewPreferenceKey.readingPanePlacement)
     private var readingPanePlacementRaw = MailboxReadingPanePlacement.side.rawValue
-    // Same key the list views read, so the toolbar's Sort By section and the
-    // list agree without threading a binding down the column.
-    @AppStorage(MailboxViewPreferenceKey.sortOrder)
-    private var mailboxSortOrderRaw = MailboxSortOrder.newestFirst.rawValue
     @AppStorage("folders.showStarred") private var showStarredFolders = true
     @AppStorage("folders.showSnoozed") private var showSnoozedFolders = true
     @AppStorage("folders.showScheduled") private var showScheduledFolders = true
@@ -960,6 +956,29 @@ public struct BrevMailRootView: View {
 
     private var mailRootContent: some View {
         MailRenderStage { mailRootPresentationContent }
+            .mailRootStatusBannerActions(
+                onRetryRootStatus: {
+                    Task { await retryRootStatusAction() }
+                },
+                onDismissRootStatus: {
+                    clearRootStatus()
+                },
+                onRetryOffline: {
+                    Task { await refreshVisibleMail() }
+                },
+                onReviewHeldSends: {
+                    navigation.presentedSheet = .outbox
+                },
+                onImportBannerAction: { action in
+                    Task { await runImportBannerAction(action) }
+                }
+            )
+            .onChange(of: statusBannerPresentationContext, initial: true) { _, context in
+                statusBannerState.setPresentationContext(
+                    accountName: context.accountName,
+                    placesRetryInSidebar: context.placesRetryInSidebar
+                )
+            }
             .task(id: ObjectIdentifier(selectedBackend)) {
                 outboxPendingCount = 0
                 statusBannerState.setHeldSends(nil)
@@ -1046,34 +1065,29 @@ public struct BrevMailRootView: View {
         #endif
     }
 
-    /// The status rail rendered inside its own child view so transitions and
-    /// sync-progress ticks remain isolated from the 3-pane split hierarchy.
-    private var animatedTopChromeStatusRail: some View {
+    private struct StatusBannerPresentationContext: Equatable {
+        let accountName: String?
+        let placesRetryInSidebar: Bool
+    }
+
+    private var statusBannerPresentationContext: StatusBannerPresentationContext {
         #if os(macOS)
         let placesRetryInSidebar = !isMailSidebarHidden && triageSession == nil
         #else
         let placesRetryInSidebar = false
         #endif
-        return MailRootTopChromeStatusRail(
+        return StatusBannerPresentationContext(
             accountName: selectedSourceSection?.mailbox.email,
-            placesRetryInSidebar: placesRetryInSidebar,
+            placesRetryInSidebar: placesRetryInSidebar
+        )
+    }
+
+    /// The status rail rendered inside its own child view so transitions and
+    /// sync-progress ticks remain isolated from the 3-pane split hierarchy.
+    private var animatedTopChromeStatusRail: some View {
+        MailRootTopChromeStatusRail(
             statusBannerState: statusBannerState,
-            monitor: monitor,
-            onRetryRootStatus: {
-                Task { await retryRootStatusAction() }
-            },
-            onDismissRootStatus: {
-                clearRootStatus()
-            },
-            onRetryOffline: {
-                Task { await refreshVisibleMail() }
-            },
-            onReviewHeldSends: {
-                navigation.presentedSheet = .outbox
-            },
-            onImportBannerAction: { action in
-                Task { await runImportBannerAction(action) }
-            }
+            monitor: monitor
         )
     }
 
@@ -4861,18 +4875,7 @@ public struct BrevMailRootView: View {
     /// compose, where it replaced the in-pane filter strip.
     private var mailboxFilterToolbarControl: some View {
         MailboxFilterMenu(
-            activeFilter: StableBinding(Binding(
-                get: { navigation.mailboxFilter },
-                set: { newValue in
-                    // The VIP quick filter only matches when the query carries
-                    // the local VIP sender set; outside the VIP smart view the
-                    // query is built here, so it has to be resolved on write.
-                    var resolved = newValue
-                    resolved.vipEmails = Set(cachedVIPSenderEmails.map { $0.lowercased() })
-                    navigation.mailboxFilter = resolved
-                }
-            )),
-            sortOrder: StableBinding(mailboxSortOrderBinding),
+            navigation: navigation,
             lockedFilters: selectedSmartView?.query.activeFilters ?? [],
             homeNavigation: toolbarPlatform == .iOS && !navigation.hasActiveSearch ? navigation : nil
         )
@@ -4882,13 +4885,6 @@ public struct BrevMailRootView: View {
     /// quick filters would be inert there.
     private var showsMailboxFilterControl: Bool {
         showsMailSearch && !navigation.isSubscriptionsSelected
-    }
-
-    private var mailboxSortOrderBinding: Binding<MailboxSortOrder> {
-        Binding(
-            get: { MailboxSortOrder(rawValue: mailboxSortOrderRaw) ?? .newestFirst },
-            set: { mailboxSortOrderRaw = $0.rawValue }
-        )
     }
 
     private var placeholderComposeAction: (() -> Void)? {
