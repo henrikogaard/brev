@@ -421,6 +421,9 @@ public struct ComposeView: View {
     @FocusState private var focusedField: ComposeFocusField?
     @State private var bodyFocusRequest: ComposeBodyFocusRequest?
     @State private var didApplyInitialFocus = false
+    /// Records the most recent programmatic focus target for unit tests where
+    /// `@FocusState` has no active `UIWindowScene`.
+    @State private(set) var lastRequestedFocusField: ComposeFocusField?
     /// What the session opened with, so Cancel can tell an edited draft from
     /// an untouched one. Captured on first appearance.
     @State private var dismissalBaseline: ComposeDismissalContent?
@@ -429,6 +432,7 @@ public struct ComposeView: View {
     @State private var closeBaseline: ComposeCloseBaseline?
     #if os(iOS)
     @Environment(\.scenePhase) private var scenePhase
+    @State private var isSheetPresentationSettled = false
     @State private var showsCancelOptions = false
     @State private var showsDiscardConfirmation = false
     @State private var isAttachPhotoPickerPresented = false
@@ -997,7 +1001,9 @@ public struct ComposeView: View {
                 if draftRestorationError == nil { try? claimDraft() }
                 captureDismissalBaselineIfNeeded()
             }
+        #if os(macOS)
             .task { await applyInitialFocusIfNeeded() }
+        #endif
             .onDisappear {
                 inlineAttachmentSession.isEditorGone = true
                 if let request = inlineImageRegistry.pendingImport { inlineImageRegistry.finishImport(request) }
@@ -1049,6 +1055,9 @@ public struct ComposeView: View {
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { handleEnteredBackground() }
             }
+            .onChange(of: restorationBlocksWork) { _, isBlocked in
+                if !isBlocked { applyIOSInitialFocusIfReady() }
+            }
             .photosPicker(
                 isPresented: $isInlineImagePickerPresented,
                 selection: $selectedInlineImageItem,
@@ -1071,6 +1080,10 @@ public struct ComposeView: View {
                         handleCancelRequest(
                             ComposeDismissalPolicy.decision(forAttemptedSwipeWith: flushedDismissalState())
                         )
+                    },
+                    onPresentationDidSettle: {
+                        isSheetPresentationSettled = true
+                        applyIOSInitialFocusIfReady()
                     }
                 )
             )
@@ -4890,21 +4903,27 @@ public struct ComposeView: View {
     // MARK: - Focus
 
     /// Moves the keyboard like iOS Mail: new mail opens in To, a reply in the
-    /// body above the quoted attribution line. Runs once when the compose
-    /// surface appears on iOS or when the docked inline reply opens on macOS.
-    private func applyInitialFocusIfNeeded() async {
-        guard !didApplyInitialFocus else { return }
-        #if os(iOS)
+    /// body above the quoted attribution line. On iOS, runs once after UIKit
+    /// finishes presenting the compose sheet (`ComposeDismissAttemptObserver`)
+    /// so keyboard layout never races active sheet Liquid Glass rendering. On
+    /// macOS, runs once when the docked inline reply opens.
+    #if os(iOS)
+    private func applyIOSInitialFocusIfReady() {
+        guard ComposeFocusPolicy.canApplyInitialFocus(
+            hasAppliedInitialFocus: didApplyInitialFocus,
+            isPresentationSettled: isSheetPresentationSettled,
+            isRestorationBlockingWork: restorationBlocksWork,
+            hasExistingFocus: focusedField != nil || bodyFocusRequest != nil
+        ) else { return }
         didApplyInitialFocus = true
-        // A focus change made while the sheet is still sliding up is dropped.
-        try? await Task.sleep(nanoseconds: 450_000_000)
-        guard !Task.isCancelled, focusedField == nil, bodyFocusRequest == nil else { return }
         moveFocus(to: ComposeFocusPolicy.initialField(
             hasRecipients: !to.isEmpty,
             hasSubject: !subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         ))
-        #else
-        guard hostStyle == .inline else { return }
+    }
+    #else
+    private func applyInitialFocusIfNeeded() async {
+        guard !didApplyInitialFocus, hostStyle == .inline else { return }
         didApplyInitialFocus = true
         let field = ComposeFocusPolicy.initialField(
             hasRecipients: !to.isEmpty,
@@ -4913,8 +4932,8 @@ public struct ComposeView: View {
         await Task.yield()
         guard !Task.isCancelled else { return }
         moveFocus(to: field)
-        #endif
     }
+    #endif
 
     private func advanceFocus(from field: ComposeFocusField) {
         // Return chains the fields on iOS only; macOS keeps its own Tab/Return behaviour.
@@ -4929,6 +4948,7 @@ public struct ComposeView: View {
     }
 
     private func moveFocus(to field: ComposeFocusField) {
+        lastRequestedFocusField = field
         if field == .body {
             focusedField = nil
             bodyFocusRequest = ComposeBodyFocusRequest(

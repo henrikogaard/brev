@@ -41,6 +41,27 @@ enum ComposeFocusPolicy {
         return .body
     }
 
+    /// Whether compose may claim initial keyboard focus now.
+    ///
+    /// On iOS, claiming first responder while the modal sheet is still
+    /// presenting can deadlock `UIKeyboardSceneDelegate` input-view layout
+    /// (`CA::Transaction` -> `HostingScrollView.PlatformContainer.next` ->
+    /// `ViewGraph` lock) against `com.apple.SwiftUI.AsyncRenderer` updating
+    /// Liquid Glass `SDFLayer` filters (`ViewGraph` lock -> `CA::Transaction`).
+    /// Waiting until presentation has settled and draft restoration has
+    /// unblocked ensures both transitions and restored field contents are ready.
+    static func canApplyInitialFocus(
+        hasAppliedInitialFocus: Bool,
+        isPresentationSettled: Bool,
+        isRestorationBlockingWork: Bool,
+        hasExistingFocus: Bool
+    ) -> Bool {
+        !hasAppliedInitialFocus
+            && isPresentationSettled
+            && !isRestorationBlockingWork
+            && !hasExistingFocus
+    }
+
     /// The field Return moves to; `nil` once the body has focus.
     static func field(
         after field: ComposeFocusField,

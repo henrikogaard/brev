@@ -53,6 +53,7 @@ All notable changes to Brev are documented here.
 - Preview attachments before sending, insert images into the text, and pick recipients from contacts and recent mail.
 - Bulleted and numbered lists show their markers, and Return on an empty item ends the list.
 - On Mac, Escape dismisses an error in the compose window.
+- Opening a new message or reply on iPhone and iPad waits for the compose sheet to finish appearing before showing the keyboard, preventing a rare freeze on iOS 27.
 - Print opens the macOS print dialog, without an extra blank page for short messages.
 
 ### Mail
