@@ -454,69 +454,18 @@ public struct ThreadConversationView: View {
                             .padding(.bottom, BrevSpacing.sm)
                     }
 
-                    LazyVStack(spacing: 0) {
-                        ForEach(windowedItems, id: \.windowIdentity) { item in
-                            switch item {
-                            case .foldedRange(_, let count):
-                                ThreadFoldedMessagesBanner(
-                                    count: count,
-                                    onRevealMore: {
-                                        animate(.easeInOut(duration: 0.2)) {
-                                            if count <= ThreadConversationWindowPolicy.revealStepCount {
-                                                unfoldAllMegaThreadCards = true
-                                            } else {
-                                                revealedMegaThreadExtraCount += ThreadConversationWindowPolicy.revealStepCount
-                                            }
-                                        }
-                                    },
-                                    onRevealAll: {
-                                        animate(.easeInOut(duration: 0.2)) {
-                                            unfoldAllMegaThreadCards = true
-                                        }
-                                    }
-                                )
-                            case .card(let header):
-                                ThreadMessageCard(
-                                    header: header,
-                                    isExpanded: expandedMessageIDs.contains(header.id),
-                                    isSelected: navigation.selectedMessageID == header.id,
-                                    backend: backend,
-                                    sourceID: sourceID,
-                                    showsAvatar: showsAvatars,
-                                    showsPerCardDisplayMenu: showsPerCardDisplayMenu,
-                                    isWorkBlocked: isWorkBlocked,
-                                    dateTextOverride: dateTextProvider?(header),
-                                    initialRenderedBody: preloadedBodies[header.id],
-                                    renderPool: renderPool,
-                                    webViewStoreRecycler: activeWebViewStoreRecycler,
-                                    inviteReconciler: inviteReconciler,
-                                    isInReader: isInReader,
-                                    onBodyLoaded: { messageID, rendered in
-                                        if let plain = rendered.plainText?.trimmingCharacters(in: .whitespacesAndNewlines),
-                                           !plain.isEmpty {
-                                            loadedPlainTextByMessageID[messageID] = plain
-                                        }
-                                        cachedBodyRevision &+= 1
-                                    }
-                                ) {
-                                    animate(.easeInOut(duration: 0.2)) {
-                                        if expandedMessageIDs.contains(header.id) {
-                                            expandedMessageIDs.remove(header.id)
-                                        } else {
-                                            expandedMessageIDs.insert(header.id)
-                                        }
-                                    }
-                                }
-                                .id(cardID(for: header))
-                                // Per-card parity with the single-message reader:
-                                // deferred in a leaf view so each card's consolidated
-                                // menu is only built when opened (#269).
-                                .contextMenu {
-                                    DeferredThreadCardContextMenu {
-                                        cardMenuButtons(for: header)
-                                    }
-                                }
-                            }
+                    let items = windowedItems
+                    if items.count > ThreadConversationWindowPolicy.megaThreadThreshold {
+                        LazyVStack(spacing: 0) {
+                            conversationWindowRows(items)
+                        }
+                    } else {
+                        // Normal threads and default-folded mega-threads contain at most
+                        // `megaThreadThreshold` rows; `VStack` avoids an iOS 27 `LazyVStack`
+                        // culling defect where animating an earlier card's expansion can
+                        // drop visible cards below it.
+                        VStack(spacing: 0) {
+                            conversationWindowRows(items)
                         }
                     }
                     if hiddenReadCount > 0 {
@@ -702,6 +651,75 @@ public struct ThreadConversationView: View {
                 } message: {
                     Text(AIWriterDisclosure.defaultProvider.consentMessage)
                 }
+        }
+    }
+
+    @ViewBuilder
+    private func conversationWindowRows(
+        _ items: [ThreadConversationWindowPolicy.Item]
+    ) -> some View {
+        ForEach(items, id: \.windowIdentity) { item in
+            switch item {
+            case .foldedRange(_, let count):
+                ThreadFoldedMessagesBanner(
+                    count: count,
+                    onRevealMore: {
+                        animate(.easeInOut(duration: 0.2)) {
+                            if count <= ThreadConversationWindowPolicy.revealStepCount {
+                                unfoldAllMegaThreadCards = true
+                            } else {
+                                revealedMegaThreadExtraCount += ThreadConversationWindowPolicy.revealStepCount
+                            }
+                        }
+                    },
+                    onRevealAll: {
+                        animate(.easeInOut(duration: 0.2)) {
+                            unfoldAllMegaThreadCards = true
+                        }
+                    }
+                )
+            case .card(let header):
+                ThreadMessageCard(
+                    header: header,
+                    isExpanded: expandedMessageIDs.contains(header.id),
+                    isSelected: navigation.selectedMessageID == header.id,
+                    backend: backend,
+                    sourceID: sourceID,
+                    showsAvatar: showsAvatars,
+                    showsPerCardDisplayMenu: showsPerCardDisplayMenu,
+                    isWorkBlocked: isWorkBlocked,
+                    dateTextOverride: dateTextProvider?(header),
+                    initialRenderedBody: preloadedBodies[header.id],
+                    renderPool: renderPool,
+                    webViewStoreRecycler: activeWebViewStoreRecycler,
+                    inviteReconciler: inviteReconciler,
+                    isInReader: isInReader,
+                    onBodyLoaded: { messageID, rendered in
+                        if let plain = rendered.plainText?.trimmingCharacters(in: .whitespacesAndNewlines),
+                           !plain.isEmpty {
+                            loadedPlainTextByMessageID[messageID] = plain
+                        }
+                        cachedBodyRevision &+= 1
+                    }
+                ) {
+                    animate(.easeInOut(duration: 0.2)) {
+                        if expandedMessageIDs.contains(header.id) {
+                            expandedMessageIDs.remove(header.id)
+                        } else {
+                            expandedMessageIDs.insert(header.id)
+                        }
+                    }
+                }
+                .id(cardID(for: header))
+                // Per-card parity with the single-message reader:
+                // deferred in a leaf view so each card's consolidated
+                // menu is only built when opened (#269).
+                .contextMenu {
+                    DeferredThreadCardContextMenu {
+                        cardMenuButtons(for: header)
+                    }
+                }
+            }
         }
     }
 

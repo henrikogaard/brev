@@ -2284,6 +2284,39 @@ public struct BrevMailRootView: View {
         } else {
             switch readingPanePresentation {
             case .splitDetailColumn:
+                #if os(iOS)
+                if horizontalSizeClass == .compact {
+                    // iOS 27's 3-column `NavigationSplitView` caches one compact
+                    // detail hosting controller whose SwiftUI `.task` / `.onAppear`
+                    // lifecycle stalls on subsequent pushes after a pop. Driving
+                    // compact iPhone navigation with `NavigationStack` pushes a
+                    // fresh destination controller on every message open while
+                    // keeping regular-width 3-column split and fold/unfold intact.
+                    NavigationStack {
+                        sidebarPane
+                            .navigationDestination(isPresented: compactListDestinationPresentedBinding) {
+                                messageListPane
+                                    .background {
+                                        CompactReaderWebViewPrewarmer(recycler: readerWebViewRecycler)
+                                    }
+                                    .navigationDestination(isPresented: compactReaderDestinationPresentedBinding) {
+                                        MailRenderStage { compactReaderDestinationContent }
+                                    }
+                            }
+                    }
+                } else {
+                    NavigationSplitView(
+                        columnVisibility: $splitViewVisibility,
+                        preferredCompactColumn: $preferredCompactColumn
+                    ) {
+                        sidebarPane
+                    } content: {
+                        messageListPane
+                    } detail: {
+                        splitDetailPane
+                    }
+                }
+                #else
                 NavigationSplitView(
                     columnVisibility: $splitViewVisibility,
                     preferredCompactColumn: $preferredCompactColumn
@@ -2293,16 +2326,13 @@ public struct BrevMailRootView: View {
                     messageListPane
                 } detail: {
                     splitDetailPane
-                    #if os(macOS)
-                    .padding(.bottom, switcherInset(in: .reader))
-                    .anchorPreference(key: ReaderEdgeKey.self, value: .bounds) { $0 }
-                    .background(ReaderListCollapse(focused: navigation.isReadingFocused))
-                    .frame(minWidth: readerMinimumWidth)
-                    .modifier(mailInspector)
-                    .navigationSplitViewColumnWidth(min: readerMinimumWidth ?? 300, ideal: 560)
-                    #endif
+                        .padding(.bottom, switcherInset(in: .reader))
+                        .anchorPreference(key: ReaderEdgeKey.self, value: .bounds) { $0 }
+                        .background(ReaderListCollapse(focused: navigation.isReadingFocused))
+                        .frame(minWidth: readerMinimumWidth)
+                        .modifier(mailInspector)
+                        .navigationSplitViewColumnWidth(min: readerMinimumWidth ?? 300, ideal: 560)
                 }
-                #if os(macOS)
                 .overlayPreferenceValue(ReaderEdgeKey.self) { edge in
                     if let edge, !navigation.isReadingFocused {
                         ReaderSplitHairline(edge: edge)
@@ -3695,36 +3725,52 @@ public struct BrevMailRootView: View {
         return succeeded
     }
 
-    /// The split view's detail column. On iPhone it is the pushed reader; at
-    /// regular width it is the reading pane.
-    @ViewBuilder
+    /// The split view's detail column at regular width and on macOS.
     private var splitDetailPane: some View {
-        #if os(iOS)
-        if horizontalSizeClass == .compact {
-            // Isolate `navigation.selectedHeader` inside `ObservationScope` on
-            // iPhone just like `readingPaneDetailPane` does on iPad/macOS so
-            // pushing or popping a message never invalidates `FolderSidebar`
-            // or `MessageListView` mid-transition.
-            ObservationScope {
-                if let header = compactReaderHeader ?? (preferredCompactColumn == .detail ? navigation.selectedHeader : nil) {
-                    compactReadingPaneDetailPane(fallbackHeader: header)
-                } else {
-                    Color.clear
-                        .brevMailPaneSurface(.content)
-                        .background {
-                            CompactReaderWebViewPrewarmer(recycler: readerWebViewRecycler)
-                        }
-                }
-            }
-        } else {
-            readingPaneDetailPane
-        }
-        #else
         readingPaneDetailPane
-        #endif
     }
 
     #if os(iOS)
+    private var compactListDestinationPresentedBinding: Binding<Bool> {
+        Binding(
+            get: { preferredCompactColumn != .sidebar },
+            set: { isPresented in
+                if !isPresented {
+                    compactReaderHeader = nil
+                    preferredCompactColumn = .sidebar
+                } else if preferredCompactColumn == .sidebar {
+                    preferredCompactColumn = .content
+                }
+            }
+        )
+    }
+
+    private var compactReaderDestinationPresentedBinding: Binding<Bool> {
+        Binding(
+            get: { compactReaderHeader != nil },
+            set: { isPresented in
+                if !isPresented {
+                    closeCompactReader()
+                }
+            }
+        )
+    }
+
+    @ViewBuilder
+    private var compactReaderDestinationContent: some View {
+        // Isolate `navigation.selectedHeader` inside `ObservationScope` on
+        // iPhone just like `readingPaneDetailPane` does on iPad/macOS so
+        // pushing or popping a message never invalidates `FolderSidebar`
+        // or `MessageListView` mid-transition.
+        ObservationScope {
+            if let header = compactReaderHeader ?? navigation.selectedHeader {
+                compactReadingPaneDetailPane(fallbackHeader: header)
+            } else {
+                Color.clear.brevMailPaneSurface(.content)
+            }
+        }
+    }
+
     private func compactReadingPaneDetailPane(fallbackHeader: MessageHeader) -> some View {
         // Keep the reader mounted across prev/next and message switches so
         // `MessageDetailView` reuses its warm `HTMLBodyWebViewStore` /
