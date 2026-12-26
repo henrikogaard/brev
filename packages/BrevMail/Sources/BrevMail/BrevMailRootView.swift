@@ -375,6 +375,8 @@ public struct BrevMailRootView: View {
     /// Active foldable-display hinge division observed on the root workspace (#384).
     @State private var rootHingeObservation: HingeDivisionObservation = .empty
     @State private var showsUnfoldedList = true
+    @State private var isCompactListPresented = false
+    @State private var isCompactReaderDestinationPresented = false
     @State private var showsPortraitDrawer = true
     @State private var unfoldedEditor: MailPaneEditor?
     /// Active foldable-display hinge division observed in the regular reader pane (#384).
@@ -897,6 +899,7 @@ public struct BrevMailRootView: View {
             home.selectHome()
             _navigation = State(initialValue: home)
             _preferredCompactColumn = State(initialValue: .content)
+            _isCompactListPresented = State(initialValue: true)
         }
         #endif
         self.isExternalModalPresented = isExternalModalPresented
@@ -973,6 +976,31 @@ public struct BrevMailRootView: View {
                 if column != .detail, compactReaderHeader != nil {
                     compactReaderHeader = nil
                 }
+                let shouldPresentList = column != .sidebar
+                if isCompactListPresented != shouldPresentList {
+                    isCompactListPresented = shouldPresentList
+                }
+                if column != .detail, isCompactReaderDestinationPresented {
+                    isCompactReaderDestinationPresented = false
+                }
+            }
+            .onChange(of: isCompactReaderDestinationPresented) { _, isPresented in
+                if !isPresented, compactReaderHeader != nil || preferredCompactColumn == .detail {
+                    closeCompactReader()
+                }
+            }
+            .onChange(of: isCompactListPresented) { _, isPresented in
+                if !isPresented {
+                    if isCompactReaderDestinationPresented {
+                        isCompactReaderDestinationPresented = false
+                    }
+                    if compactReaderHeader != nil {
+                        compactReaderHeader = nil
+                    }
+                    if preferredCompactColumn != .sidebar {
+                        preferredCompactColumn = .sidebar
+                    }
+                }
             }
             // Keep reading continuity across live fold/unfold transitions
             // (e.g. iPhone Duo outer cover <-> inner display, iPad Slide Over).
@@ -1001,6 +1029,15 @@ public struct BrevMailRootView: View {
                 compactReaderHeader = outcome.compactReaderHeader
                 if let column = outcome.preferredCompactColumn {
                     preferredCompactColumn = column
+                }
+                let shouldPresentReader = outcome.compactReaderHeader != nil
+                if isCompactReaderDestinationPresented != shouldPresentReader {
+                    isCompactReaderDestinationPresented = shouldPresentReader
+                }
+                let effectiveColumn = outcome.preferredCompactColumn ?? preferredCompactColumn
+                let shouldPresentList = effectiveColumn != .sidebar || shouldPresentReader
+                if isCompactListPresented != shouldPresentList {
+                    isCompactListPresented = shouldPresentList
                 }
                 if let visibility = outcome.splitViewVisibility {
                     splitViewVisibility = visibility
@@ -2289,17 +2326,20 @@ public struct BrevMailRootView: View {
                     // iOS 27's 3-column `NavigationSplitView` caches one compact
                     // detail hosting controller whose SwiftUI `.task` / `.onAppear`
                     // lifecycle stalls on subsequent pushes after a pop. Driving
-                    // compact iPhone navigation with `NavigationStack` pushes a
-                    // fresh destination controller on every message open while
-                    // keeping regular-width 3-column split and fold/unfold intact.
+                    // compact iPhone navigation with `NavigationStack` and `$state`
+                    // bindings (never `Binding(get:set:)`, which SwiftUI invalidates
+                    // on every environment pass) pushes a fresh destination controller
+                    // on every message open while keeping regular-width split intact.
                     NavigationStack {
                         sidebarPane
-                            .navigationDestination(isPresented: compactListDestinationPresentedBinding) {
+                            .accessibilityHidden(isCompactListPresented)
+                            .navigationDestination(isPresented: $isCompactListPresented) {
                                 messageListPane
+                                    .accessibilityHidden(isCompactReaderDestinationPresented)
                                     .background {
                                         CompactReaderWebViewPrewarmer(recycler: readerWebViewRecycler)
                                     }
-                                    .navigationDestination(isPresented: compactReaderDestinationPresentedBinding) {
+                                    .navigationDestination(isPresented: $isCompactReaderDestinationPresented) {
                                         MailRenderStage { compactReaderDestinationContent }
                                     }
                             }
@@ -3731,31 +3771,6 @@ public struct BrevMailRootView: View {
     }
 
     #if os(iOS)
-    private var compactListDestinationPresentedBinding: Binding<Bool> {
-        Binding(
-            get: { preferredCompactColumn != .sidebar },
-            set: { isPresented in
-                if !isPresented {
-                    compactReaderHeader = nil
-                    preferredCompactColumn = .sidebar
-                } else if preferredCompactColumn == .sidebar {
-                    preferredCompactColumn = .content
-                }
-            }
-        )
-    }
-
-    private var compactReaderDestinationPresentedBinding: Binding<Bool> {
-        Binding(
-            get: { compactReaderHeader != nil },
-            set: { isPresented in
-                if !isPresented {
-                    closeCompactReader()
-                }
-            }
-        )
-    }
-
     @ViewBuilder
     private var compactReaderDestinationContent: some View {
         // Isolate `navigation.selectedHeader` inside `ObservationScope` on
@@ -3800,17 +3815,21 @@ public struct BrevMailRootView: View {
         compactReaderHeader != nil && horizontalSizeClass == .compact
     }
 
-    /// Pushes the reader for `header` onto the split view's compact stack.
+    /// Pushes the reader for `header` onto the compact navigation stack.
     private func openCompactReader(_ header: MessageHeader) {
         unfoldedEditor = nil
         compactReaderHeader = header
         preferredCompactColumn = .detail
+        isCompactListPresented = true
+        isCompactReaderDestinationPresented = true
     }
 
     /// Pops the pushed reader back to the message list.
     private func closeCompactReader() {
         compactReaderHeader = nil
+        isCompactReaderDestinationPresented = false
         preferredCompactColumn = .content
+        isCompactListPresented = true
     }
     #endif
 
@@ -4855,7 +4874,7 @@ public struct BrevMailRootView: View {
             )),
             sortOrder: StableBinding(mailboxSortOrderBinding),
             lockedFilters: selectedSmartView?.query.activeFilters ?? [],
-            openHome: toolbarPlatform == .iOS && !navigation.hasActiveSearch ? { navigation.selectHome() } : nil
+            homeNavigation: toolbarPlatform == .iOS && !navigation.hasActiveSearch ? navigation : nil
         )
     }
 
@@ -5487,6 +5506,7 @@ public struct BrevMailRootView: View {
             navigation.readerExpansionSelectionID = id
             navigation.selectedMessageID = id
             compactReaderHeader = navigation.selectedHeader
+            isCompactReaderDestinationPresented = compactReaderHeader != nil
         }
     }
 
@@ -5509,6 +5529,9 @@ public struct BrevMailRootView: View {
                 break
             case .show(let id):
                 compactReaderHeader = navigation.currentFolderHeaders.first { $0.id == id }
+                #if os(iOS)
+                isCompactReaderDestinationPresented = compactReaderHeader != nil
+                #endif
             case .returnToList:
                 #if os(iOS)
                 closeCompactReader()

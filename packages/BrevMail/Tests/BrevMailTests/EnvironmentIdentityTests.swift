@@ -105,6 +105,21 @@ struct EnvironmentIdentityTests {
         #expect(model.readerPasses == 1)
     }
 
+    @Test("navigationDestination with $state and closure-free MailboxFilterMenu skips environment redraws")
+    func navigationDestinationStateBindingAndFilterMenu() {
+        let model = PassModel()
+        let host = host(NavigationDestinationWriter(model: model))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        host.layoutSubtreeIfNeeded()
+        let initialPasses = model.readerPasses
+        #expect(initialPasses >= 1)
+
+        redraw(host, model)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        host.layoutSubtreeIfNeeded()
+        #expect(model.readerPasses == initialPasses)
+    }
+
     private func host(_ root: some View) -> NSView {
         let host = NSHostingView(rootView: root)
         host.frame = NSRect(x: 0, y: 0, width: 200, height: 100)
@@ -288,6 +303,44 @@ private struct WorkspaceReader: View {
         let _ = model.readerPasses += 1
         let _ = model.workspace = workspace
         Color.clear
+    }
+}
+
+private struct NavigationDestinationWriter: View {
+    let model: PassModel
+    @State private var isPresented = true
+    @State private var navigation = MailNavigationState()
+
+    var body: some View {
+        let pass = model.pass
+        let _ = model.writerPasses += 1
+        NavigationStack {
+            Color.clear
+                .navigationDestination(isPresented: $isPresented) {
+                    NavigationDestinationReader(navigation: navigation)
+                }
+        }
+        .environment(\.locale, Locale(identifier: pass == 0 ? "en_US" : "nb_NO"))
+        .environment(model)
+    }
+}
+
+private struct NavigationDestinationReader: View {
+    @Environment(\.brevTheme) private var theme
+    @Environment(PassModel.self) private var model
+    let navigation: MailNavigationState
+
+    var body: some View {
+        let _ = model.readerPasses += 1
+        MailboxFilterMenu(
+            activeFilter: StableBinding(Binding(
+                get: { navigation.mailboxFilter },
+                set: { navigation.mailboxFilter = $0 }
+            )),
+            sortOrder: StableBinding(.constant(.newestFirst)),
+            homeNavigation: navigation
+        )
+        .foregroundStyle(theme.textPrimary.color)
     }
 }
 #endif
