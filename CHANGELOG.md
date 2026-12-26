@@ -123,6 +123,7 @@ All notable changes to Brev are documented here.
 
 ### Security and privacy
 
+- The privacy notice now explains which notes sync through iCloud, when backups contain messages and how we handle support and website visits. It links to the policy and terms in English and Norwegian.
 - Ogard Labs AS (Norwegian organisation number 938 990 948) provides Brev and is its data controller from 24 December 2026. The privacy policy, the terms and the About page name the company. The privacy contact is still privacy@brevmail.eu. The policy links to the services Brev can connect to and explains that they may process information outside the EEA.
 - Brev no longer looks for an address book on your mail domain when you add a Google or Microsoft account over IMAP. That lookup sent the account's sign-in token to the domain's web server, which on a custom domain is not Google's or Microsoft's. Accounts that use the Gmail or Microsoft 365 connection were not affected.
 - Signing in to a Microsoft account over IMAP always uses Microsoft's mail servers. If the account's address was at another provider, such as Gmail, Brev sent the sign-in token to that provider's server.

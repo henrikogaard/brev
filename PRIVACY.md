@@ -1,5 +1,7 @@
 # Privacy
 
+[English policy](https://brevmail.eu/privacy) · [Personvern på norsk](https://brevmail.eu/privacy#no) · [Terms](https://brevmail.eu/terms) · [Vilkår](https://brevmail.eu/terms#no)
+
 Brev does not send your account or mailbox data to Ogard Labs AS. We
 collect no app analytics, automatic crash reports, or usage statistics. The app
 contains no telemetry call paths or telemetry SDK artifacts in the
@@ -17,7 +19,8 @@ external services until you add an account or explicitly enable an
 optional feature. Direct-download macOS builds may check Brev's update
 feed according to Settings -> About & Updates -> Updates, using Sparkle's signed appcast.
 After account sign-in, Brev contacts your mail provider to sync mail.
-Everything else is off by default unless called out below.
+Other app connections are opt-in unless noted below. Handoff, device
+backups and account sync in other apps follow your system settings.
 
 Brev Nightly is a separate pre-release app (`eu.brevmail.brev.nightly`)
 built from `main` every night; it follows exactly the same privacy
@@ -75,12 +78,14 @@ Defaults to off.
 If enabled: Brev mirrors a short, fixed list of local preferences to
 Apple's iCloud Key-Value Storage under your own Apple ID so they follow
 you between your Mac and iPhone: snoozes (including normalized RFC message
-identifier seeds used to keep a snoozed conversation together) and done markers, VIP senders,
+identifier seeds used to keep a snoozed conversation together), done markers,
+local message notes, VIP senders,
 manual inbox category choices, pinned messages, blocked senders,
 follow-up reminders, including pending no-reply follow-ups and their source,
 draft, RFC Message-ID, and delivery-date metadata, signatures, message templates, smart mailbox
 definitions, compose preferences, and sidebar smart-folder visibility.
-The exact key list is in ADR-0056. Mail content, attachments, account
+See `PreferenceSyncSettings.swift` for the allowlist. Text you put in notes,
+signatures, or templates can be sensitive. Original message bodies, attachments, account
 settings, passwords, tokens, and settings that would turn on other
 network features are never included. Apple stores this data subject to
 Apple's iCloud terms; Brev has no server and never sees it.
@@ -1100,11 +1105,13 @@ of each payload so a restore can detect tampering. Restored accounts are
 parked under "Restored accounts — sign in to finish" until you sign in again.
 When local folders exist, the backup preview offers to include them as
 `mail/*.mbox` payloads (on by default); unlike the settings payload, those
-files contain full messages and attachments. The file is written where you
+files contain full messages and attachments. The manifest describes excluded
+account credentials, not the contents of your mail. Treat the package as
+readable by anyone with access. The file is written where you
 choose; if that location is managed by iCloud or another file provider, that
 provider's own synchronization settings apply.
 
-## What data does *not* leave your device, ever
+## What Brev does not report, and when local actions use the network
 
 - **Usage analytics, screen-view counts, button-click counts, time-
   in-app.** Brev contains no analytics libraries. Verifiable.
@@ -1256,6 +1263,25 @@ provider's own synchronization settings apply.
   Optional iCloud preference sync is described above and uses your own
   Apple account.
 
+## Website and support
+
+Ogard Labs AS controls brevmail.eu and support correspondence. For our
+legitimate interests in providing and securing the site and improving its
+content, the web host handles IP address, request path, time and browser
+details. Security logs are needed only for troubleshooting or investigating
+incidents. We use self-hosted Plausible for aggregate traffic statistics,
+without analytics cookies. Do Not Track or Global Privacy Control disables the
+tracker. See [website providers](https://ogard.no/legal/subprocessors/#websites).
+
+We use your address, message and any files you send to answer requests
+(legitimate interest in support), or to meet legal duties such as handling
+privacy requests. Support email uses Google Workspace. Keep personal data out
+of public GitHub issues. Redact messages, addresses, tokens and diagnostics
+before contacting us privately. We need correspondence only as long as needed
+to resolve and follow up on the issue, or for applicable legal obligations
+or claims. See the [website policy](https://brevmail.eu/privacy) for transfers
+and safeguards.
+
 ## Your rights under GDPR
 
 - **Right of access / portability:** Ogard Labs AS has no central copy of
@@ -1276,6 +1302,9 @@ provider's own synchronization settings apply.
   preferences in Brev. Correct provider-held mail, contacts, calendar
   events, or tasks through the supported app actions or your provider;
   Brev's local copy is then updated by sync.
+- **Restriction and objection:** Contact us to request restriction of our
+  processing or object on grounds relating to your situation where we rely
+  on legitimate interests.
 - **Right to lodge a complaint:** With your national data
   protection authority. In Norway, the Datatilsynet.
 
@@ -1419,7 +1448,7 @@ When viewing a message or composing a draft on macOS or iOS outside mock/demo
 mode, Brev advertises an `NSUserActivity` (`eu.brevmail.brev.view-message` or
 `eu.brevmail.brev.compose`) eligible for Apple Handoff so you can continue the
 same message or draft on another signed-in Apple device through Apple
-Continuity. Handoff payloads contain only bounded, non-secret fields (local
+Continuity. Handoff payloads can contain sensitive information (local
 account/folder/message identifiers, recipients, subject, and a bounded plain-text
 draft body) and never include passwords, OAuth tokens, or API keys. Continuing a
 handed-off activity requires that the referenced account already exists locally
@@ -1444,4 +1473,4 @@ notes. The current version of this document lives at
 
 **Data controller:** Ogard Labs AS (Norwegian organisation number 938 990 948).
 **Contact:** `privacy@brevmail.eu`.
-**Last updated:** 25 December 2026.
+**Last updated:** 26 December 2026.
