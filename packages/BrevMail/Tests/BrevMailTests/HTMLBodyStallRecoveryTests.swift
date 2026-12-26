@@ -636,5 +636,58 @@ struct HTMLBodyStallRecoveryTests {
             within: .seconds(5)
         )
     }
+
+    @MainActor
+    @Test("non-loading stalled WebView auto-reloads at most once and does not loop after fallback deadline")
+    func nonLoadingStallStopsWatchdogReloadLoopAfterFallbackDeadline() async throws {
+        let store = HTMLBodyWebViewStore()
+        let stallGate = HTMLBodyNavigationStallGate(shouldStallCommits: true)
+        let fastPolicy = HTMLBodyRenderDeadlinePolicy(
+            autoReloadAfter: 0.06,
+            fallbackAfter: 0.14,
+            tickInterval: 0.02,
+            maxSingleTickAdvance: 1.0
+        )
+
+        let reader = HTMLBodyWebView(
+            store: store,
+            html: "<p>Bounded stall loop check</p>",
+            contentIdentity: HTMLBodyContentIdentity(messageID: "bounded-loop-1", revision: 1, utf8Count: 31),
+            allowRemoteContent: false,
+            stripTrackingPixels: true,
+            fontFamily: .system,
+            textSize: .medium,
+            renderingMode: .dark,
+            onOpenURL: { _ in },
+            fallbackText: "Bounded stall fallback text"
+        )
+        .htmlBodyRenderDeadlinePolicy(fastPolicy)
+        .htmlBodyNavigationStallGateForTesting(stallGate)
+
+        let host = NSHostingView(rootView: reader)
+        let window = NSWindow(
+            contentRect: CGRect(x: -4000, y: 0, width: 480, height: 280),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.close() }
+
+        _ = try await MailHostedControl.element(
+            in: window,
+            containing: "Bounded stall fallback text",
+            within: .seconds(3)
+        )
+        let loadsAtFallback = store.loadInvocationCountForTesting
+        #expect(loadsAtFallback >= 1 && loadsAtFallback <= 2)
+
+        // Wait another 3x fallbackAfter (~0.45 s) in the active foreground:
+        // no further background reloads may occur unless Retry is pressed.
+        await Self.sleepOnMainQueue(0.45)
+        #expect(store.loadInvocationCountForTesting == loadsAtFallback)
+    }
     #endif
 }

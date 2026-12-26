@@ -3706,7 +3706,7 @@ public struct BrevMailRootView: View {
             // pushing or popping a message never invalidates `FolderSidebar`
             // or `MessageListView` mid-transition.
             ObservationScope {
-                if let header = compactReaderHeader ?? navigation.selectedHeader {
+                if let header = compactReaderHeader ?? (preferredCompactColumn == .detail ? navigation.selectedHeader : nil) {
                     compactReadingPaneDetailPane(fallbackHeader: header)
                 } else {
                     Color.clear
@@ -7050,6 +7050,7 @@ public struct BrevMailRootView: View {
                 hostStyle: .window,
                 onClose: onClose
             )
+            .id(navigation.composePresentationID)
             .brevSheetAppearance(theme)
         case .profiles:
             MailProfileManagementSheet(

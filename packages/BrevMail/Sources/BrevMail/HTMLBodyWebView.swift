@@ -49,6 +49,10 @@ final class HTMLBodyWebViewStore: ObservableObject {
     /// Whether the underlying WebKit view is currently unmounted and safe to
     /// rebind to another card without colliding on a live superview.
     var isDetached: Bool { storedWebView?.superview == nil }
+    #if DEBUG
+    /// Counts `Coordinator.load` invocations in tests to verify bounded retries.
+    var loadInvocationCountForTesting = 0
+    #endif
     /// Notified once an outgoing transition container removes `storedWebView`
     /// from its superview so `ThreadWebViewStoreRecycler` can reclaim warm
     /// renderers after iOS navigation pop animations finish.
@@ -430,6 +434,7 @@ struct HTMLBodyWebView: View {
     @State private var stalled: Document?
     @State private var manualRetryRevision = 0
     @State private var recovered: (Document, String)?
+    @State private var recoveryGeneration = 0
     @State private var presented: Document?
     @State private var expanded = false
 
@@ -515,11 +520,13 @@ struct HTMLBodyWebView: View {
             } else {
                 BrevSkeletonText(lineCount: 6)
                     .onChange(of: document, initial: true) { _, targetDocument in
+                        recoveryGeneration &+= 1
+                        let generation = recoveryGeneration
                         let sourceHTML = html
                         DispatchQueue.global(qos: .userInitiated).async {
                             let text = HTMLTextStripper.plainText(from: sourceHTML)
                             DispatchQueue.main.async {
-                                if recovered?.0 != targetDocument {
+                                if generation == recoveryGeneration {
                                     recovered = (targetDocument, text)
                                 }
                             }
@@ -635,7 +642,7 @@ struct HTMLBodyWebView: View {
                 .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                        .stroke(theme.border.color, lineWidth: 0.5)
+                        .stroke(theme.border.color.opacity(isStalled ? 0 : 1), lineWidth: 0.5)
                 )
         } else {
             webView
@@ -673,12 +680,35 @@ struct HTMLBodyRenderDeadlinePolicy: Equatable, Sendable {
 /// paused automatically while the app is inactive or backgrounded.
 @MainActor
 final class HTMLBodyRenderWatchdog {
+    private final class TeardownResources {
+        var dispatchTimer: DispatchSourceTimer?
+        var runLoopTimer: Timer?
+        var lifecycleObservers: [NSObjectProtocol] = []
+
+        func stopAll() {
+            dispatchTimer?.setEventHandler {}
+            dispatchTimer?.cancel()
+            dispatchTimer = nil
+            runLoopTimer?.invalidate()
+            runLoopTimer = nil
+            if !lifecycleObservers.isEmpty {
+                let center = NotificationCenter.default
+                for observer in lifecycleObservers {
+                    center.removeObserver(observer)
+                }
+                lifecycleObservers.removeAll()
+            }
+        }
+
+        deinit {
+            stopAll()
+        }
+    }
+
     private let policy: HTMLBodyRenderDeadlinePolicy
     private let now: () -> TimeInterval
     private let isApplicationActive: @MainActor () -> Bool
-    private var dispatchTimer: DispatchSourceTimer?
-    private var runLoopTimer: Timer?
-    private var lifecycleObservers: [NSObjectProtocol] = []
+    private let resources = TeardownResources()
     private var lastTimestamp: TimeInterval = 0
     private var wasActive = false
     private var isRunning = false
@@ -734,7 +764,7 @@ final class HTMLBodyRenderWatchdog {
                     self?.poll()
                 }
             }
-            lifecycleObservers.append(token)
+            resources.lifecycleObservers.append(token)
         }
         #endif
 
@@ -750,17 +780,21 @@ final class HTMLBodyRenderWatchdog {
                 self?.poll()
             }
         }
-        dispatchTimer = source
+        resources.dispatchTimer = source
         source.resume()
 
-        let rlTimer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+        let rlTimer = Timer(timeInterval: interval, repeats: true) { [weak self] timer in
+            guard let self else {
+                timer.invalidate()
+                return
+            }
             MainActor.assumeIsolated {
-                self?.poll()
+                self.poll()
             }
         }
         rlTimer.tolerance = min(0.1, interval * 0.25)
         RunLoop.main.add(rlTimer, forMode: .common)
-        runLoopTimer = rlTimer
+        resources.runLoopTimer = rlTimer
     }
 
     func poll() {
@@ -807,18 +841,7 @@ final class HTMLBodyRenderWatchdog {
     }
 
     private func stopTimerAndObservers() {
-        dispatchTimer?.setEventHandler {}
-        dispatchTimer?.cancel()
-        dispatchTimer = nil
-        runLoopTimer?.invalidate()
-        runLoopTimer = nil
-        if !lifecycleObservers.isEmpty {
-            let center = NotificationCenter.default
-            for observer in lifecycleObservers {
-                center.removeObserver(observer)
-            }
-            lifecycleObservers.removeAll()
-        }
+        resources.stopAll()
     }
 }
 
@@ -1101,6 +1124,8 @@ extension WebViewRepresentable {
         private var recovery = HTMLBodyLoadRecoveryState()
         private var renderWatchdog: HTMLBodyRenderWatchdog?
         private var watchdogGeneration = 0
+        private var didPerformWatchdogAutoReload = false
+        private var didReachFallbackDeadline = false
         private var measurementID = 0
         private var searchID = 0
         private var lastMatch: Int?
@@ -1141,12 +1166,17 @@ extension WebViewRepresentable {
             style: MessageBodyStyle,
             resetRecovery: Bool = true
         ) {
+            #if DEBUG
+            parent.store.loadInvocationCountForTesting += 1
+            #endif
             cancelLoad(preserveWatchdog: !resetRecovery)
             let generation = loadGeneration
             if resetRecovery {
                 recovery.beginFreshLoad()
+                didPerformWatchdogAutoReload = false
+                didReachFallbackDeadline = false
                 armRenderWatchdog(for: webView)
-            } else if renderWatchdog == nil {
+            } else if renderWatchdog == nil, !didReachFallbackDeadline {
                 armRenderWatchdog(for: webView)
             }
             lastQuery = ""
@@ -1224,7 +1254,7 @@ extension WebViewRepresentable {
         @MainActor
         func rearmWatchdogIfUnpainted(for webView: WKWebView) {
             lastDeadlinePolicy = parent.deadlinePolicy
-            guard !painted else { return }
+            guard !painted, !didReachFallbackDeadline else { return }
             renderWatchdog?.cancel()
             renderWatchdog = nil
             armRenderWatchdog(for: webView)
@@ -1240,9 +1270,10 @@ extension WebViewRepresentable {
                 onAutoReloadNeeded: { [weak self, weak webView] in
                     guard let self, let webView, watchdogGeneration == token,
                           webView.navigationDelegate === self, !self.painted else { return }
-                    // Only restart automatically when WebKit is no longer actively
+                    // Only restart automatically once when WebKit is no longer actively
                     // loading, so a slow cold WebContent launch is not reset mid-flight.
-                    if !webView.isLoading, navigation != nil, !recovery.hasRetried {
+                    if !webView.isLoading, navigation != nil, !recovery.hasRetried, !didPerformWatchdogAutoReload {
+                        didPerformWatchdogAutoReload = true
                         load(
                             into: webView,
                             html: parent.html,
@@ -1258,9 +1289,11 @@ extension WebViewRepresentable {
                 onFallbackDeadline: { [weak self, weak webView] in
                     guard let self, let webView, watchdogGeneration == token,
                           webView.navigationDelegate === self, !self.painted else { return }
+                    didReachFallbackDeadline = true
                     renderWatchdog = nil
                     parent.onStalled()
-                    if !webView.isLoading, !recovery.hasRetried {
+                    if !webView.isLoading, !recovery.hasRetried, !didPerformWatchdogAutoReload {
+                        didPerformWatchdogAutoReload = true
                         load(
                             into: webView,
                             html: parent.html,

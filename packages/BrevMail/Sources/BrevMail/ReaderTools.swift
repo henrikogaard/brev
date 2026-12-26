@@ -540,6 +540,7 @@ struct PlainReaderBody: View {
     static let synchronousSegmentationByteLimit = 65536
 
     @State private var prepared: (Request, PlainReaderCache.Prepared)?
+    @State private var preparationGeneration = 0
 
     var body: some View {
         // Normal bodies paint right away. Very large payloads segment off the
@@ -554,10 +555,12 @@ struct PlainReaderBody: View {
             } else {
                 BrevSkeletonText(lineCount: 6)
                     .onChange(of: request, initial: true) { _, targetRequest in
+                        preparationGeneration &+= 1
+                        let generation = preparationGeneration
                         DispatchQueue.global(qos: .userInitiated).async {
                             let result = PlainReaderCache.prepareSynchronously(targetRequest.text)
                             DispatchQueue.main.async {
-                                if prepared?.0 != targetRequest {
+                                if generation == preparationGeneration {
                                     prepared = (targetRequest, result)
                                 }
                             }

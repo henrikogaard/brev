@@ -23,6 +23,12 @@ import Testing
 @Suite("Shared actions keep one identity")
 @MainActor
 struct EnvironmentIdentityTests {
+    @Test("render deadline policy packs four Doubles with zero struct padding")
+    func renderDeadlinePolicyHasZeroPadding() {
+        #expect(MemoryLayout<HTMLBodyRenderDeadlinePolicy>.size == 4 * MemoryLayout<Double>.size)
+        #expect(MemoryLayout<HTMLBodyRenderDeadlinePolicy>.stride == 4 * MemoryLayout<Double>.size)
+    }
+
     @Test("Ask AI stays the same object and runs the latest closure")
     func askAI() throws {
         let model = PassModel()
