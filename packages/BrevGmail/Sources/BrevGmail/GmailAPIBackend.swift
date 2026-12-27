@@ -5520,9 +5520,13 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             }
             return error
         }
+        if let connectorError = error as? GmailAccountConnectorError,
+           connectorError == .missingToken {
+            return MailBackendError.authenticationRequired
+        }
         guard let error = error as? GmailAPIError else { return error }
         switch error {
-        case .reauthenticationRequired:
+        case .reauthenticationRequired, .missingAccessToken:
             return MailBackendError.authenticationRequired
         default:
             return error
