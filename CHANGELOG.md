@@ -75,6 +75,10 @@ All notable changes to Brev are documented here.
 - On Mac, one click confirms when the assistant archives messages, and Undo brings them back. For other bulk changes you still type a phrase.
 - On Mac, point at a message to archive, delete, flag or mark it. Arrow keys open and close conversations and step through replies.
 - Large folders open, scroll and refresh faster. The Mac window is ready sooner at launch.
+- On iPhone, an open message has one bar with Archive, Delete, Move and Reply, and the text gets the rest of the screen. Tap Reply to write under the message, or hold it for Reply All and Forward. The field folds away when it is empty and stays when you have written something. Start new messages from the list.
+- On iPhone, the menu at the top of an open message is shorter. It leaves out what the bar already shows and keeps rarely used actions under **More**.
+- On iPhone and iPad, a single message starts with its subject, as a conversation does.
+- On iPhone and iPad, the gray lines in a message that is opening stay until the text is there, instead of leaving an empty space first.
 - Opening a conversation on iPhone no longer freezes Brev when the phone is very busy.
 - Opening another message or conversation after going back on iPhone always loads its text, and expanding an earlier reply in a conversation keeps the newer replies visible below it.
 - Formatted messages open faster on iPhone and iPad by reusing warm WebKit views across back-navigation transitions, and if WebKit takes too long to display a message, Brev shows the plain text with a Retry button instead of leaving placeholder lines on screen.

@@ -411,3 +411,23 @@ The Compose fixture now applies the action accent and pins UTC and
 appearance. Snooze sets the detached controller's style to match the
 theme so its navigation title stays legible in dark mode. Reviewed the
 eight Compose and three Snooze images and reran the required Mail lane.
+
+### One bar in the iPhone reader (2026-12-27)
+
+Xcode 27.2, iOS 27.2, iPhone 17 Pro, en_US. Compared the 24 BrevMail
+selections in `.github/snapshots/ios.txt` with the references from
+`fbf22f3d1`. 17 of them changed, all for the two reasons below, and the
+rest matched. A second comparison without recording passed.
+
+- The subject comes before the sender in a single message, as it already
+  did in a conversation: `MessageDetailViewSnapshotTests` header-present
+  and header-accessibility, `PhoneMailboxSnapshotTests` detached-reader.
+  Six grey loading lines replace eight.
+- Subject, sender and message text share one left edge:
+  `BrevMailSnapshotTests` thread conversation, collapsed and expanded
+  cards, the three `CompactReaderSnapshotTests` cards, the six
+  `MegaThreadConversationSnapshotTests` phone states and the two
+  `PhoneMailboxSnapshotTests` conversation references.
+
+The reader bar, the folded reply field and the menu depend on the running
+app. `testReplyOpensAboveTheReaderBarAndFoldsAway` covers them.

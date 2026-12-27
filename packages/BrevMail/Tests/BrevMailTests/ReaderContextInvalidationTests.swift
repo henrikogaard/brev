@@ -229,6 +229,29 @@ struct ReaderContextHostedInvalidationTests {
         #expect(initialField === updatedField)
     }
 
+    @Test("the reply field mounts on request and stays while it holds text")
+    func quickReplyFieldOnRequest() async throws {
+        let state = QuickReplySwitchState()
+        let disclosure = ReaderQuickReplyDisclosure()
+        let host = HostedView(QuickReplyFooterProbe(state: state, disclosure: disclosure))
+        defer { host.close() }
+        await host.settle()
+        #expect(host.firstTextField() == nil)
+
+        disclosure.open()
+        await host.settle()
+        #expect(host.firstTextField() != nil)
+
+        state.draft = "On my way"
+        disclosure.close()
+        await host.settle()
+        #expect(host.firstTextField() != nil, "Typed text must never disappear from the reader")
+
+        state.draft = ""
+        await host.settle()
+        #expect(host.firstTextField() == nil)
+    }
+
     @Test("SenderContextPanel keeps sender card mounted across pending, loading, and loaded transitions")
     func senderContextPanelPreservesCardAcrossPendingToLoaded() async throws {
         let headerA = Self.header(id: "a", email: "ada@example.com")
@@ -562,6 +585,7 @@ private final class QuickReplySwitchState {
 
 private struct QuickReplyFooterProbe: View {
     @Bindable var state: QuickReplySwitchState
+    var disclosure: ReaderQuickReplyDisclosure?
 
     var body: some View {
         ReaderQuickReplyFooter(
@@ -572,6 +596,7 @@ private struct QuickReplyFooterProbe: View {
                 onSend: { _ in true },
                 onExpand: { _ in },
                 isDisabled: false,
+                disclosure: disclosure,
                 draft: $state.draft
             )
         )

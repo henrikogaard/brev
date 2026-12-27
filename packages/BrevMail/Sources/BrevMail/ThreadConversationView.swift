@@ -168,6 +168,7 @@ public struct ThreadConversationView: View {
     @Environment(\.relatedConversationController) private var relatedConversation
     @Environment(\.readerAskAIAction) private var askAIAction
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.isPushedPhoneReader) private var isPushedPhoneReader
     #endif
 
     /// All headers in the thread, sorted oldest → newest.
@@ -404,6 +405,16 @@ public struct ThreadConversationView: View {
     private static let columnWidth: CGFloat = 840
     #endif
 
+    /// The left edge of the subject, the notes under it and the cards. On iPhone
+    /// it is the edge a single message uses, see `MessageReaderLayoutPolicy`.
+    private static let edgePadding: CGFloat = {
+        #if os(iOS)
+        BrevSpacing.lg
+        #else
+        BrevSpacing.md
+        #endif
+    }()
+
     // MARK: - Body
 
     public var body: some View {
@@ -416,7 +427,7 @@ public struct ThreadConversationView: View {
                             .brevFont(.title, desktopSize: 26)
                             .foregroundStyle(theme.textPrimary.color)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, BrevSpacing.md)
+                            .padding(.horizontal, Self.edgePadding)
                         #if os(iOS)
                             .padding(.vertical, BrevSpacing.xs)
                         #else
@@ -435,7 +446,7 @@ public struct ThreadConversationView: View {
                     // the navigation bar's single ••• menu.
                     participantSummary
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, BrevSpacing.md)
+                        .padding(.horizontal, Self.edgePadding)
                         .padding(.bottom, BrevSpacing.xs)
                     #else
                     conversationMetadataRow
@@ -443,7 +454,7 @@ public struct ThreadConversationView: View {
                     #endif
 
                     #if os(iOS)
-                    RelatedConversationFootnote(horizontalPadding: BrevSpacing.md, bottomPadding: BrevSpacing.sm)
+                    RelatedConversationFootnote(horizontalPadding: Self.edgePadding, bottomPadding: BrevSpacing.sm)
                     #endif
 
                     if let aiSummaryState = aiSummarySession.state {
@@ -451,11 +462,11 @@ public struct ThreadConversationView: View {
                             state: aiSummaryState,
                             onRetry: aiSummaryRetryAction
                         )
-                        .padding(.horizontal, BrevSpacing.md)
+                        .padding(.horizontal, Self.edgePadding)
                         .padding(.bottom, BrevSpacing.sm)
                     } else if let proactiveInsight = activeProactiveTriageInsight {
                         ProactiveThreadTriageCard(insight: proactiveInsight)
-                            .padding(.horizontal, BrevSpacing.md)
+                            .padding(.horizontal, Self.edgePadding)
                             .padding(.bottom, BrevSpacing.sm)
                     }
 
@@ -1338,16 +1349,53 @@ public struct ThreadConversationView: View {
             // omitting Print/PDF/Open-in-New-Window because
             // `threadPrintExportMenuItems` renders those once below.
             if let target = activeHandoffHeader ?? threadHeaders.last {
-                cardMenuButtons(for: target, includePrintExportAndWindow: false)
-                Divider()
+                if isPushedPhoneReader {
+                    pushedReaderMenu(for: target)
+                } else {
+                    cardMenuButtons(for: target, includePrintExportAndWindow: false)
+                    Divider()
+                }
             }
+            if !isPushedPhoneReader {
+                threadControlMenuItems
+                Divider()
+                threadPrintExportMenuItems
+                if let askAIAction {
+                    Divider()
+                    ReaderAskAIMenuButton(action: askAIAction)
+                }
+            }
+            #else
+            threadControlMenuItems
             #endif
+        } label: {
+            #if os(iOS)
+            Label(String(localized: "More message actions", bundle: .module), systemImage: "ellipsis.circle")
+            #else
+            Label(String(localized: "Conversation controls", bundle: .module), systemImage: "ellipsis.circle")
+                .labelStyle(.iconOnly)
+                .foregroundStyle(theme.textSecondary.color)
+            #endif
+        }
+        #if os(macOS)
+        .menuStyle(.borderlessButton)
+        .accessibilityLabel(String(localized: "Conversation controls", bundle: .module))
+        #else
+        .accessibilityLabel(String(localized: "More message actions", bundle: .module))
+        #endif
+    }
 
-            if shouldShowAISummaryMenu {
-                aiSummaryMenuItems
-                Divider()
-            }
+    @ViewBuilder
+    private var threadControlMenuItems: some View {
+        if shouldShowAISummaryMenu {
+            aiSummaryMenuItems
+            Divider()
+        }
+        threadDisplayMenuItems
+    }
 
+    private var threadDisplayMenuItems: some View {
+        Group {
             Button {
                 animate(.easeInOut(duration: 0.2)) {
                     showUnreadOnly.toggle()
@@ -1381,35 +1429,36 @@ public struct ThreadConversationView: View {
                 )
             }
             .disabled(visibleHeaders.isEmpty)
-
-            #if os(iOS)
-            Divider()
-            threadPrintExportMenuItems
-            #endif
-            #if os(iOS)
-            if let askAIAction {
-                Divider()
-                ReaderAskAIMenuButton(action: askAIAction)
-            }
-            #endif
-        } label: {
-            #if os(iOS)
-            Label(String(localized: "More message actions", bundle: .module), systemImage: "ellipsis.circle")
-            #else
-            Label(String(localized: "Conversation controls", bundle: .module), systemImage: "ellipsis.circle")
-                .labelStyle(.iconOnly)
-                .foregroundStyle(theme.textSecondary.color)
-            #endif
         }
-        #if os(macOS)
-        .menuStyle(.borderlessButton)
-        .accessibilityLabel(String(localized: "Conversation controls", bundle: .module))
-        #else
-        .accessibilityLabel(String(localized: "More message actions", bundle: .module))
-        #endif
     }
 
     #if os(iOS)
+    private func pushedReaderMenu(for header: MessageHeader) -> some View {
+        PushedReaderMenu(
+            menu: MessageCommandPresentation.pushedReaderMenu(
+                cardMenuPresentation(for: header, includePrintExportAndWindow: false)
+            )
+        ) { action in
+            cardMenuButton(action, for: header)
+        } assist: {
+            if shouldShowAISummaryMenu {
+                aiSummaryMenuItems
+            }
+            if let askAIAction {
+                ReaderAskAIMenuButton(action: askAIAction)
+            }
+            TranslateMessageButton(
+                selection: navigation.translation,
+                target: .init(header, sourceID: sourceID, accountID: backend.account.id)
+            )
+        } extras: {
+            threadDisplayMenuItems
+            Divider()
+            CopyMessageLinkButton(header: header, accountID: backend.account.id, sourceID: sourceID)
+            threadPrintExportMenuItems
+        }
+    }
+
     @ViewBuilder
     private var threadPrintExportMenuItems: some View {
         Group {

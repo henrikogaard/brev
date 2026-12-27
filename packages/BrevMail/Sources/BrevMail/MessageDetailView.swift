@@ -252,6 +252,7 @@ public struct MessageDetailView: View {
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.isSideBySideMailReader) private var isSideBySideMailReader
+    @Environment(\.isPushedPhoneReader) private var isPushedPhoneReader
     #endif
 
     /// Creates a source-owned message reader with capability-driven actions.
@@ -1001,7 +1002,7 @@ public struct MessageDetailView: View {
                     bodyLoadFallbackNoticeBanner
 
                     displayedBody(for: header)
-                        .frame(minHeight: isLoading ? 144 : nil, alignment: .topLeading)
+                        .frame(minHeight: isLoading ? MessageBodyPlaceholderMetrics.loadingHeight : nil, alignment: .topLeading)
                         .transaction { transaction in
                             if reduceMotion { transaction.disablesAnimations = true }
                         }
@@ -1067,7 +1068,7 @@ public struct MessageDetailView: View {
                                 CompactReaderChromePolicy.overflowSections(
                                     hasRelatedMail: relatedConversation != nil,
                                     showsRenderingToggle: showsHTMLRenderingToggle(for: header),
-                                    canAskAI: askAIAction != nil
+                                    canAskAI: askAIAction != nil && !isPushedPhoneReader
                                 ),
                                 id: \.self
                             ) { section in
@@ -1080,7 +1081,11 @@ public struct MessageDetailView: View {
                                     htmlRenderingModeMenuButton(for: header)
                                     Divider()
                                 case .messageActions:
-                                    readerMenuButtons(for: header)
+                                    if isPushedPhoneReader {
+                                        pushedReaderMenu(for: header)
+                                    } else {
+                                        readerMenuButtons(for: header)
+                                    }
                                 case .askAI:
                                     if let askAIAction {
                                         Divider()
@@ -1314,6 +1319,23 @@ public struct MessageDetailView: View {
             }
         }
     }
+
+    #if os(iOS)
+    private func pushedReaderMenu(for header: MessageHeader) -> some View {
+        PushedReaderMenu(menu: MessageCommandPresentation.pushedReaderMenu(readerMenuPresentation(for: header))) { action in
+            readerMenuButton(action, for: header)
+        } assist: {
+            if let askAIAction {
+                ReaderAskAIMenuButton(action: askAIAction)
+            }
+            TranslateMessageButton(
+                selection: translation, target: .init(header, sourceID: sourceID, accountID: backend.account.id)
+            )
+        } extras: {
+            CopyMessageLinkButton(header: header, accountID: backend.account.id, sourceID: sourceID)
+        }
+    }
+    #endif
 
     @ViewBuilder
     private func readerMenuButton(
@@ -1614,8 +1636,8 @@ public struct MessageDetailView: View {
     }
 
     #if os(iOS)
-    /// Apple Mail style phone header: avatar, one-line sender with a short
-    /// date, the collapsible "to" line, then the subject beneath.
+    /// The subject, then avatar, one-line sender with a short date and the
+    /// collapsible "to" line. A conversation opens in the same order.
     @ViewBuilder
     private func phoneHeader(for header: MessageHeader) -> some View {
         let scale = scaledBodyMetric / 100
@@ -1624,6 +1646,10 @@ public struct MessageDetailView: View {
         let hasRecipients = !header.to.isEmpty || !header.cc.isEmpty
         let recipientSummary = recipientLine(header.to.isEmpty ? header.cc : header.to)
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            Text(header.subject)
+                .brevFont(.title)
+                .foregroundStyle(theme.textPrimary.color)
+                .accessibilityAddTraits(.isHeader)
             // The name and "to" rows each keep a 44 pt frame for hit targets,
             // but sit flush against each other (name bottom-aligned, "to"
             // top-aligned) so they read as one tight two-line block with the
@@ -1688,13 +1714,6 @@ public struct MessageDetailView: View {
             if isRecipientsExpanded {
                 recipientDetail(header: header)
             }
-            Text(header.subject)
-                .font(mailboxFontFamily.font(
-                    size: (mailboxTextSize.bodyPointSize + 4) * scale,
-                    weight: .semibold
-                ))
-                .foregroundStyle(theme.textPrimary.color)
-                .accessibilityAddTraits(.isHeader)
         }
     }
     #endif
@@ -2458,7 +2477,7 @@ public struct MessageDetailView: View {
                     reloadAttempt &+= 1
                 }
             case .loading:
-                BrevSkeletonText(lineCount: 8)
+                BrevSkeletonText(lineCount: MessageBodyPlaceholderMetrics.lineCount)
                     .padding(.vertical, BrevSpacing.sm)
             case .richHTML(let html):
                 richHTMLBody(html, header: header)
@@ -2512,7 +2531,7 @@ public struct MessageDetailView: View {
                 // that window so the body area never flashes a blank or a
                 // premature "no content" label.
                 if activeBody == nil {
-                    BrevSkeletonText(lineCount: 8)
+                    BrevSkeletonText(lineCount: MessageBodyPlaceholderMetrics.lineCount)
                         .padding(.vertical, BrevSpacing.sm)
                 } else {
                     Text("No body content.", bundle: .module)
