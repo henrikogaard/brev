@@ -405,6 +405,8 @@ struct ReaderQuickReplyBar: View {
     @Environment(\.isStackedMailReader) private var isStackedMailReader
     @Environment(\.isBehindWorkspaceDrawer) private var hiddenByDrawer
     @FocusState private var isReplyFocused: Bool
+    /// The field was asked for, or lost the keyboard, while the bar was disabled.
+    @State private var waitsForFocus = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -554,16 +556,17 @@ struct ReaderQuickReplyBar: View {
                 unfoldedEditor?.wrappedValue = .reply
             } else {
                 if unfoldedEditor?.wrappedValue == .reply { unfoldedEditor?.wrappedValue = nil }
-                if ReaderQuickReplyDisclosurePolicy.closesWhenFocusLeaves(
+                if isDisabled, disclosure?.isOpen == true {
+                    // A refresh took the keyboard, so the user did not leave the field.
+                    waitsForFocus = true
+                } else if ReaderQuickReplyDisclosurePolicy.closesWhenFocusLeaves(
                     hasDraft: !draftText.isEmpty, isSending: isSending
                 ) {
                     disclosure?.close()
                 }
             }
         }
-        .onAppear {
-            if disclosure?.isOpen == true { isReplyFocused = true }
-        }
+        .onAppear(perform: focusRequestedField)
         .onDisappear {
             if unfoldedEditor?.wrappedValue == .reply { unfoldedEditor?.wrappedValue = nil }
         }
@@ -772,8 +775,11 @@ struct ReaderQuickReplyBar: View {
         #if os(iOS)
         .animation(reduceMotion || disclosure == nil ? nil : .snappy(duration: 0.2), value: showsField)
         // Reply was tapped again while the field was already open.
-        .onChange(of: disclosure?.focusRequest) { _, _ in
-            if disclosure?.isOpen == true { isReplyFocused = true }
+        .onChange(of: disclosure?.focusRequest) { _, _ in focusRequestedField() }
+        .onChange(of: isDisabled) { _, disabled in
+            guard !disabled, waitsForFocus else { return }
+            waitsForFocus = false
+            focusRequestedField()
         }
         // Countdown, "Sent" and failure are otherwise silent for VoiceOver.
         .onChange(of: status) { _, newStatus in
@@ -832,6 +838,17 @@ struct ReaderQuickReplyBar: View {
     }
 
     #if os(iOS)
+    /// Gives the requested field the keyboard. A disabled field can't take it,
+    /// for example while an earlier reply is still being sent, so it waits.
+    private func focusRequestedField() {
+        guard disclosure?.isOpen == true else { return }
+        if isDisabled {
+            waitsForFocus = true
+        } else {
+            isReplyFocused = true
+        }
+    }
+
     private func announce(_ text: String) {
         AccessibilityNotification.Announcement(text).post()
     }

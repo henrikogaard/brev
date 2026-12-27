@@ -5585,13 +5585,12 @@ public struct BrevMailRootView: View {
     }
 
     /// Opens the reply field above the bottom bar, or the composer when the
-    /// account rules out a quick reply or an earlier one is still on its way.
+    /// account rules out a quick reply.
     private func openCompactQuickReply(to fallback: MessageHeader) {
         guard canPresentCompose() else { return }
         let anchor = navigation.selectedHeader ?? fallback
         let thread = relatedConversation.mergedThreadHeaders(loaded: threadHeadersForSelection(fallbackHeader: anchor))
         if navigation.inlineReply == nil,
-           !isCommandMutationBlocked, !quickReplyDraft.isDelivering,
            let target = readerReplyTarget(for: anchor, thread: thread),
            backendForQuickReply(to: target) != nil {
             compactQuickReply.open()
