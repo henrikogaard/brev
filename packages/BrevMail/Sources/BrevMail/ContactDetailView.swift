@@ -82,8 +82,8 @@ public struct ContactDetailView: View {
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-                header
-                if onEdit != nil || onDelete != nil || deepLinkURL != nil {
+                header.pimDetailMenu(link: deepLinkURL, hint: linkHint)
+                if showsActionRow {
                     actionRow
                 }
                 if let hint = PIMDetailEditabilityHint.text(
@@ -191,8 +191,21 @@ public struct ContactDetailView: View {
             onEdit: onEdit,
             onDelete: onDelete == nil ? nil : { showsDeleteConfirmation = true },
             link: deepLinkURL,
-            linkHint: String(localized: "Copies a link that reopens this contact in Brev", bundle: .module)
+            linkHint: linkHint
         )
+    }
+
+    private var linkHint: String {
+        String(localized: "Copies a link that reopens this contact in Brev", bundle: .module)
+    }
+
+    /// The Mac has Copy Link in a menu beside the title, so the row needs a button of its own.
+    private var showsActionRow: Bool {
+        #if os(macOS)
+        onEdit != nil || onDelete != nil
+        #else
+        onEdit != nil || onDelete != nil || deepLinkURL != nil
+        #endif
     }
 
     /// The brev:// link that reopens this cached contact (#10).

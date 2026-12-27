@@ -97,6 +97,18 @@ public struct TasksRootView: View {
             onDismiss: onDismiss,
             selection: Bindable(model).selectedTaskID
         ) {
+            #if os(macOS)
+            PIMSourceSidebar(
+                title: String(localized: "Lists", bundle: .module),
+                sections: model.sidebarSections,
+                mode: .filter(Bindable(model).selectedCollectionID, all: .init(
+                    title: String(localized: "All tasks", bundle: .module),
+                    symbol: "checklist",
+                    count: model.openTasks.count
+                ))
+            )
+            #endif
+        } list: {
             listColumn
                 .navigationTitle(
                     String(localized: "Tasks", bundle: .module)
@@ -197,6 +209,11 @@ public struct TasksRootView: View {
             if let deepLinkNotice = model.deepLinkNotice {
                 errorBanner(deepLinkNotice)
             }
+            #if os(macOS)
+            if model.hasSources {
+                PIMListHeader(title: listTitle, count: model.visibleTasks.count { !$0.isCompleted }) { viewOptions }
+            }
+            #endif
             TimelineView(.everyMinute) { context in
                 content(at: context.date)
             }
@@ -327,6 +344,15 @@ public struct TasksRootView: View {
             }
             .id(task.rowID)
         } else {
+            #if os(macOS)
+            TimelineView(.everyMinute) { context in
+                TasksOverview(
+                    title: listTitle,
+                    counts: .init(tasks: model.visibleTasks, now: context.date, calendar: calendar),
+                    onNewTask: canAddTask ? { _ = Task { await presentNewTask() } } : nil
+                )
+            }
+            #else
             ContentUnavailableView(
                 String(localized: "No task selected", bundle: .module),
                 systemImage: "checklist",
@@ -338,8 +364,41 @@ public struct TasksRootView: View {
             .foregroundStyle(theme.textSecondary.color)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
+            #endif
         }
     }
+
+    private var canAddTask: Bool {
+        guard let editing else { return false }
+        return editing.canAuthor && editing.defaultTarget != nil
+    }
+
+    #if os(macOS)
+    /// The chosen list, or all of them.
+    private var listTitle: String {
+        model.allCollections.first { $0.id == model.selectedCollectionID }?.displayName
+            ?? String(localized: "All tasks", bundle: .module)
+    }
+
+    private var viewOptions: some View {
+        Menu {
+            Picker(String(localized: "Group by", bundle: .module), selection: Bindable(model).groupsByList) {
+                Text("Due date", bundle: .module).tag(false)
+                Text("List", bundle: .module).tag(true)
+            }
+            .pickerStyle(.inline)
+            Toggle(String(localized: "Show completed tasks", bundle: .module), isOn: Bindable(model).showsCompleted)
+        } label: {
+            Image(systemName: "line.3.horizontal.decrease")
+                .foregroundStyle(theme.textSecondary.color)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(String(localized: "View options", bundle: .module))
+        .accessibilityLabel(String(localized: "View options", bundle: .module))
+    }
+    #endif
 
     /// Delete requires an existing grant, even when Edit can request one.
     private func deleteAction(for task: PIMTask) -> (() -> Void)? {
@@ -463,16 +522,16 @@ public struct TasksRootView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    #if os(iOS)
     private var completedToggle: some View {
         Toggle(String(localized: "Completed", bundle: .module), isOn: Bindable(model).showsCompleted)
             .accessibilityLabel(String(localized: "Show completed tasks", bundle: .module))
-        #if os(macOS)
-            .toggleStyle(.button)
-        #endif
     }
+    #endif
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
+        #if os(iOS)
         if !model.allCollections.isEmpty || !model.tasks.isEmpty {
             ToolbarItem(placement: .secondaryAction) {
                 Menu {
@@ -481,9 +540,7 @@ public struct TasksRootView: View {
                         Text("List", bundle: .module).tag(true)
                     }
                     .pickerStyle(.inline)
-                    #if os(iOS)
                     completedToggle
-                    #endif
                     Divider()
                     Button {
                         model.selectedCollectionID = nil
@@ -530,12 +587,9 @@ public struct TasksRootView: View {
                     )
                 )
             }
-            #if os(macOS)
-            ToolbarItem(placement: .secondaryAction) { completedToggle }
-            #endif
         }
-        if let editing,
-           editing.canAuthor, editing.defaultTarget != nil {
+        #endif
+        if canAddTask {
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     Task { await presentNewTask() }

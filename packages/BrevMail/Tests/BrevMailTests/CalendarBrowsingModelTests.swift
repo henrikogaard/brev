@@ -375,7 +375,10 @@ struct CalendarBrowsingModelTests {
         }
         window.layoutIfNeeded()
         let splitView = try #require(split(in: host.view))
-        let first = try #require(splitView.arrangedSubviews.first)
+        // The calendars come first, then the agenda or the month.
+        try #require(splitView.arrangedSubviews.count == 3)
+        let sidebar = splitView.arrangedSubviews[0]
+        let first = splitView.arrangedSubviews[1]
         let width = host.view.frame.width
         let agenda = first.frame.width
         model.viewMode = .month
@@ -385,7 +388,7 @@ struct CalendarBrowsingModelTests {
             window.layoutIfNeeded()
         } while first.frame.width <= agenda && ContinuousClock.now < timeout
         #expect(first.frame.width > agenda)
-        #expect(first.frame.width >= width * 0.60)
+        #expect(first.frame.width >= (width - sidebar.frame.width) * 0.60)
         #expect(width - first.frame.width >= 320)
         #expect(model.selectedOccurrenceID == "e8")
         window.setContentSize(NSSize(width: 820, height: 560))

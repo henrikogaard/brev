@@ -658,7 +658,7 @@ public final class CalendarBrowsingModel {
         }
     }
 
-    private var cacheSourceIDs: [PIMSource.ID] {
+    var cacheSourceIDs: [PIMSource.ID] {
         var ids = sources.map(\.id)
         for id in retainedSourceIDs where !ids.contains(id) {
             ids.append(id)
@@ -666,9 +666,31 @@ public final class CalendarBrowsingModel {
         return ids
     }
 
-    private func sourceName(for sourceID: PIMSource.ID) -> String {
+    func sourceName(for sourceID: PIMSource.ID) -> String {
         sources.first { $0.id == sourceID }?.displayName
             ?? String(localized: "Disconnected source", bundle: .module)
+    }
+
+    /// Shows or hides one calendar, the same choice as in Settings. A hidden
+    /// calendar stays on this device but does not sync.
+    public func setVisible(_ isVisible: Bool, collection: PIMCollection) async {
+        guard let collectionService else { return }
+        let sourceID = collection.sourceID
+        // Answer the click at once. The store settles it below.
+        if let index = collectionsBySource[sourceID]?.firstIndex(where: { $0.id == collection.id }) {
+            collectionsBySource[sourceID]?[index].isVisible = isVisible
+        }
+        if !isVisible, selectedOccurrence?.event.collectionID == collection.id {
+            selectedOccurrenceID = nil
+        }
+        do {
+            try await collectionService.setVisible(isVisible, collectionID: collection.id, sourceID: sourceID)
+        } catch {
+            lastError = error.localizedDescription
+        }
+        if let saved = try? await collectionService.collections(for: sourceID) {
+            collectionsBySource[sourceID] = saved
+        }
     }
 
     /// Hides the deep-link miss notice. Navigation and a new selection

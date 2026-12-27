@@ -139,25 +139,29 @@ struct FolderSidebarSnapshotTests {
         )
     }
 
-    @Test("The native split gives the month room and reserves the dock only in the leading column")
-    func organizerColumns() async throws {
+    @Test("The dock's space is reserved only in the leading column", arguments: [1800, 1000] as [CGFloat])
+    func organizerColumns(width: CGFloat) async throws {
         let route = BrevWorkspaceRoute()
         let workspace = BrevWorkspace(route: route, selection: .constant(.calendar)) { _ in AnyView(EmptyView()) }
+        func corner(_ title: String, _ alignment: Alignment) -> some View {
+            Button(title) {}
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
+        }
         let view = PIMNavigation(
             columnVisibility: .constant(.doubleColumn),
             preferredCompactColumn: .constant(.sidebar),
             layout: .calendarGrid, hasSources: true,
             searchText: .constant(""), searchPrompt: "Search events", onDismiss: nil
         ) {
-            Button("Last event") {}
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            corner("Last calendar", .bottomLeading)
+        } list: {
+            corner("Last event", .bottomTrailing)
         } detail: {
-            Button("Event detail") {}
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            corner("Event detail", .bottomLeading)
         }
         .environment(\.brevWorkspace, workspace)
         .workspaceDock(selection: workspace.selection, width: MailPaneColumnWidthPolicy.macSidebar.ideal)
-        .frame(width: 1800, height: 900)
+        .frame(width: width, height: 900)
         let window = NSWindow(contentViewController: NSHostingController(rootView: view))
         window.isReleasedWhenClosed = false
         window.setFrameOrigin(CGPoint(x: -4000, y: 0))
@@ -166,9 +170,16 @@ struct FolderSidebarSnapshotTests {
         let last = try await MailHostedControl.element(in: window, containing: "Last event", role: .button)
         let detail = try await MailHostedControl.element(in: window, containing: "Event detail", role: .button)
         let dock = try await MailHostedControl.element(in: window, containing: BrevSection.mail.title, role: .button)
-        #expect(last.frame.maxX - dock.frame.minX > 950)
-        #expect(last.frame.minY > dock.frame.maxY)
         #expect(detail.frame.minY < dock.frame.midY)
+        if width > 1180 {
+            // The sidebar holds the dock, so the month goes all the way down.
+            let calendar = try await MailHostedControl.element(in: window, containing: "Last calendar", role: .button)
+            #expect(calendar.frame.minY > dock.frame.maxY)
+            #expect(last.frame.minY < dock.frame.midY)
+            #expect(last.frame.maxX - dock.frame.minX > 950)
+        } else {
+            #expect(last.frame.minY > dock.frame.maxY)
+        }
     }
 
     @Test("Desktop destinations fill the sidebar evenly and stay put when the section changes")

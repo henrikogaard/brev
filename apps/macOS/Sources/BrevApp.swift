@@ -453,7 +453,7 @@ struct BrevApp: App {
             .environment(\.openURL, browserOpenURLAction)
             .brevRootAppearance(session: session)
         }
-        .defaultSize(width: 1100, height: 720)
+        .defaultSize(width: 1280, height: 800)
         .windowResizability(.contentMinSize)
 
         Window("Contacts", id: BrevWindowID.contacts) {
@@ -471,7 +471,7 @@ struct BrevApp: App {
             .environment(\.openURL, browserOpenURLAction)
             .brevRootAppearance(session: session)
         }
-        .defaultSize(width: 1000, height: 680)
+        .defaultSize(width: 1100, height: 720)
         .windowResizability(.contentMinSize)
 
         Window("Tasks", id: BrevWindowID.tasks) {
@@ -489,7 +489,7 @@ struct BrevApp: App {
             .environment(\.openURL, browserOpenURLAction)
             .brevRootAppearance(session: session)
         }
-        .defaultSize(width: 1000, height: 680)
+        .defaultSize(width: 1100, height: 720)
         .windowResizability(.contentMinSize)
 
         Window("Brev Settings", id: BrevWindowID.settings) {

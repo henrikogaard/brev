@@ -25,6 +25,7 @@ BrevMail LocalFolderSnapshotTests
 BrevMail LoginViewSnapshotTests
 BrevMail MCPApprovalSheetSnapshotTests
 BrevMail MacDialogSnapshotTests
+BrevMail MacOrganizerSnapshotTests
 BrevMail MailCommandPaletteSnapshotTests
 BrevMail MailContextColumnSnapshotTests
 BrevMail MailRootStatusRailSnapshotTests

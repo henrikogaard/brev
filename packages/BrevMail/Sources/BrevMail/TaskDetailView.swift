@@ -54,7 +54,7 @@ public struct TaskDetailView: View {
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-                header
+                header.pimDetailMenu(link: PIMDeepLinkPolicy.url(forTaskID: task.id))
                 if let onToggleCompleted {
                     Button(action: onToggleCompleted) {
                         Label(
@@ -74,7 +74,13 @@ public struct TaskDetailView: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(theme.semanticAccent.color)
                 }
+                #if os(macOS)
+                if onEdit != nil || onDelete != nil {
+                    PIMDetailActions(onEdit: onEdit, onDelete: onDelete, link: nil)
+                }
+                #else
                 PIMDetailActions(onEdit: onEdit, onDelete: onDelete, link: PIMDeepLinkPolicy.url(forTaskID: task.id))
+                #endif
                 if isPendingSync {
                     PIMPendingSyncBadge()
                 }

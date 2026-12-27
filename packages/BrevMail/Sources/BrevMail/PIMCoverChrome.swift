@@ -119,13 +119,19 @@ enum PIMColumnLayout {
             )
         }
     }
+
+    /// Whether the calendars, groups or lists fit beside the list and the details.
+    /// In a narrower window they stay behind the sidebar button.
+    func fitsSidebar(in width: CGFloat) -> Bool {
+        width >= (self == .calendarGrid ? 1180 : 900)
+    }
     #endif
 }
 
 /// A disconnected cover needs one full-width setup page with its notices and
 /// Settings action. Once connected, Done belongs to the detail toolbar and
 /// also to the list when it is the only page visible on a compact display.
-struct PIMNavigation<ListColumn: View, Detail: View>: View {
+struct PIMNavigation<Sidebar: View, ListColumn: View, Detail: View>: View {
     @Binding var columnVisibility: NavigationSplitViewVisibility
     @Binding var preferredCompactColumn: NavigationSplitViewColumn
     let layout: PIMColumnLayout
@@ -134,6 +140,8 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
     let searchPrompt: String
     let onDismiss: (() -> Void)?
     var selection: Binding<String?> = .constant(nil)
+    /// The Mac's leading column with calendars, groups or lists. iOS keeps them in a menu.
+    @ViewBuilder let sidebar: () -> Sidebar
     @ViewBuilder let list: () -> ListColumn
     @ViewBuilder let detail: () -> Detail
 
@@ -276,28 +284,27 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
     }
     #else
     @Environment(\.brevWorkspace) private var workspace
+    /// The user's choice for all three windows.
+    @AppStorage("organizerSidebarHidden") private var sidebarHidden = false
+    /// Opened by hand in a window that is too narrow to start with it.
+    @State private var showsSidebarInNarrowWindow = false
+    /// Whether the sidebar fits, once the columns have followed the window's width.
+    @State private var settledFits: Bool?
+    @State private var searchFocusRequest = 0
 
     var body: some View {
         GeometryReader { proxy in
-            let inset = workspace == nil ? 0 : BrevSectionSwitcher.desktopHeight
             if hasSources {
-                NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $preferredCompactColumn) {
-                    list()
-                        .scrollContentBackground(.hidden)
-                        .padding(.bottom, inset)
-                        .brevMailPaneSurface(.content)
-                        .workspaceDockBoundary(visible: columnVisibility != .detailOnly)
-                        .brevMailPaneColumnWidth(layout.widths(in: proxy.size.width))
-                } detail: {
-                    detail()
-                        .padding(.bottom, columnVisibility == .detailOnly ? inset : 0)
-                        .background(BrevSplitViewColumnTransparencyFixer())
-                }
-                .searchable(
-                    text: $searchText,
-                    placement: columnVisibility == .detailOnly ? .automatic : .sidebar,
-                    prompt: searchPrompt
-                )
+                let fits = layout.fitsSidebar(in: proxy.size.width)
+                columns(width: proxy.size.width, showsSidebar: fits ? !sidebarHidden : showsSidebarInNarrowWindow)
+                    .onChange(of: fits, initial: true) {
+                        settledFits = nil
+                        showsSidebarInNarrowWindow = false
+                    }
+                    .task(id: fits) {
+                        try? await Task.sleep(for: .milliseconds(400))
+                        if !Task.isCancelled { settledFits = fits }
+                    }
             } else {
                 // A hidden split still publishes its sidebar toggle and animates
                 // the divider during refresh. Setup has only one pane.
@@ -305,10 +312,84 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
             }
         }
     }
+
+    /// Saves what the user chose with the sidebar button or the View menu.
+    ///
+    /// The split view also reports the columns it had before when the window crosses the
+    /// limit. That is not a choice. It may call an older binding too, so this reads the
+    /// current state and takes nothing from the view that made the binding.
+    private func chooseSidebar(shown: Bool) {
+        guard let fits = settledFits else { return }
+        if fits {
+            sidebarHidden = !shown
+        } else {
+            showsSidebarInNarrowWindow = shown
+        }
+    }
+
+    /// The same three columns as Mail, so the switcher and the list keep their place
+    /// when the window changes between Mail and an organizer.
+    private func columns(
+        width: CGFloat,
+        showsSidebar: Bool
+    ) -> some View {
+        let sidebarWidth = MailPaneColumnWidthPolicy.macSidebar
+        let inset = workspace == nil ? 0 : BrevSectionSwitcher.desktopHeight
+        return NavigationSplitView(
+            columnVisibility: Binding(
+                get: { showsSidebar ? .all : .doubleColumn },
+                // `.automatic` counts as equal to `.doubleColumn`, so only `.all` means shown.
+                set: { chooseSidebar(shown: $0 == .all) }
+            ),
+            preferredCompactColumn: $preferredCompactColumn
+        ) {
+            sidebar()
+                .padding(.bottom, inset)
+                .brevMacSidebarPaneSurface()
+                .workspaceDockBoundary(visible: showsSidebar)
+                .brevMailPaneColumnWidth(sidebarWidth)
+        } content: {
+            VStack(spacing: 0) {
+                BrevSearchField(text: $searchText, prompt: searchPrompt, focusRequestID: searchFocusRequest)
+                    .frame(maxWidth: layout == .calendarGrid ? 360 : .infinity)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, BrevSpacing.lg)
+                    .padding(.vertical, BrevSpacing.sm)
+                list()
+            }
+            .scrollContentBackground(.hidden)
+            .padding(.bottom, showsSidebar ? 0 : inset)
+            .background { findShortcut }
+            .brevMailPaneSurface(.content)
+            .workspaceDockBoundary(visible: !showsSidebar)
+            .brevMailPaneColumnWidth(layout.widths(in: width - (showsSidebar ? sidebarWidth.ideal : 0)))
+        } detail: {
+            detail()
+                .background(BrevSplitViewColumnTransparencyFixer())
+        }
+    }
+
+    /// Command-F goes to the search field, as in other Mac apps.
+    private var findShortcut: some View {
+        Button { searchFocusRequest += 1 } label: { Color.clear }
+            .buttonStyle(.plain)
+            .keyboardShortcut("f")
+            .accessibilityHidden(true)
+    }
     #endif
 }
 
 extension View {
+    /// Lines up a section heading in a Mac list with the search field and the title above.
+    @ViewBuilder
+    func pimSectionHeadingInset() -> some View {
+        #if os(macOS)
+        padding(.horizontal, BrevSpacing.sm)
+        #else
+        self
+        #endif
+    }
+
     /// Themes an editor sheet presented from a PIM cover the way every other
     /// iOS sheet is themed. macOS editors keep their current presentation.
     @ViewBuilder
