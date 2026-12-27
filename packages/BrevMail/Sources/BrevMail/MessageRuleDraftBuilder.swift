@@ -21,14 +21,14 @@ import Foundation
 /// before saving. Per ADR-0032 this creates a *local* rule; syncing it to a
 /// ManageSieve server stays the separate, existing opt-in in Settings → Rules.
 enum MessageRuleDraftBuilder {
-    static func draft(for header: MessageHeader) -> LocalRuleEditorDraft {
-        LocalRuleEditorDraft(rule: ServerRule(
+    static func draft(for header: MessageHeader) -> RuleEditorDraft {
+        RuleEditorDraft(rule: ServerRule(
             id: UUID().uuidString,
             name: ruleName(for: header),
             isEnabled: true,
             conditions: [.senderContains(header.from.email)],
             actions: [.markRead]
-        ))
+        ), isNew: true)
     }
 
     /// Names the rule after the sender's display name, falling back to the bare
@@ -36,6 +36,6 @@ enum MessageRuleDraftBuilder {
     private static func ruleName(for header: MessageHeader) -> String {
         let trimmedName = header.from.name?.trimmingCharacters(in: .whitespacesAndNewlines)
         let label = (trimmedName?.isEmpty == false ? trimmedName : nil) ?? header.from.email
-        return "Mail from \(label)"
+        return String(localized: "Mail from \(label)", bundle: .module)
     }
 }

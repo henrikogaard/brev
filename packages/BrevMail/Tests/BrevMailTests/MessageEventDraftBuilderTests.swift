@@ -74,7 +74,8 @@ struct MessageEventDraftBuilderTests {
             MessageEventDraftBuilder.draft(for: header(), accountID: "acct-1", referenceDate: Date(timeIntervalSince1970: 0))
         )
         #expect(draft.notes.contains("Attendees: bob@example.org, team@example.org"))
-        #expect(draft.notes.contains("brev://message?accountID=acct-1"))
+        #expect(!draft.notes.contains("brev://"))
+        #expect(draft.savedNotes.contains("brev://message?accountID=acct-1"))
     }
 
     @Test("calendar draft pre-fills the shared editor fields (#10)")

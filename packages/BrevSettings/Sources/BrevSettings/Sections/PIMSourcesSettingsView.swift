@@ -771,14 +771,105 @@ struct PIMSourceConnectSheet: View {
         _didAttemptSubmit = State(initialValue: didAttemptSubmit)
     }
 
+    #if os(macOS)
+    var body: some View {
+        BrevDialog(title, systemImage: "server.rack") {
+            VStack(alignment: .leading, spacing: BrevSpacing.lg) {
+                if didAttemptSubmit, let connectError {
+                    BrevInlineStatus(message: connectError, tone: .danger, lineLimit: nil)
+                }
+                ForEach(visibleIssues, id: \.self) { issue in
+                    BrevInlineStatus(message: issue.message, tone: .warning, lineLimit: nil)
+                }
+                if showsEndpointFields {
+                    if !hasPresetKind {
+                        BrevFormField(String(localized: "form.type", bundle: .module)) {
+                            kindPicker.labelsHidden()
+                        }
+                    }
+                    BrevFormField(String(localized: "Server", bundle: .module), note: endpointFooter) {
+                        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                            endpointPicker.labelsHidden().fixedSize()
+                            BrevTextField(
+                                form.endpointMode == .discover
+                                    ? String(localized: "Email address", bundle: .module)
+                                    : String(localized: "Server URL", bundle: .module),
+                                text: $form.address
+                            )
+                            .autocorrectionDisabled()
+                        }
+                    }
+                }
+                BrevFormField(
+                    String(localized: "Sign in", bundle: .module),
+                    note: String(
+                        localized: "Credentials are stored in Keychain and used only for this source.",
+                        bundle: .module
+                    )
+                ) {
+                    VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                        credentialPicker.labelsHidden().fixedSize()
+                        switch form.credentialMode {
+                        case .appPassword:
+                            BrevTextField(
+                                String(localized: "Username (usually your email address)", bundle: .module),
+                                text: $form.username
+                            )
+                            .textContentType(.username)
+                            .autocorrectionDisabled()
+                            .accessibilityLabel(Text("Username", bundle: .module))
+                            BrevTextField(
+                                String(localized: "App-specific password", bundle: .module),
+                                text: $form.password,
+                                isSecure: true
+                            )
+                        case .bearerToken:
+                            BrevTextField(
+                                String(localized: "Access token", bundle: .module),
+                                text: $form.bearerToken,
+                                isSecure: true
+                            )
+                        }
+                    }
+                }
+                if showsEndpointFields {
+                    BrevFormField(String(localized: "Display name", bundle: .module)) {
+                        BrevTextField(
+                            String(localized: "Shown in the source list", bundle: .module),
+                            text: $form.displayName
+                        )
+                    }
+                    BrevFormField(
+                        String(localized: "Access", bundle: .module),
+                        note: PIMSourceSetupCopy.editingConsent + "\n\n" + PIMSourceSetupCopy.syncConsent
+                    ) {
+                        Toggle(PIMSourceRowPresentation.editingToggleTitle, isOn: $form.allowEditing)
+                    }
+                }
+            }
+        } footer: {
+            BrevDialogActions(
+                cancelTitle: String(localized: "Cancel", bundle: .module),
+                confirmTitle: submitTitle,
+                canConfirm: canSubmit,
+                onCancel: { dismiss() },
+                onConfirm: submit
+            )
+        }
+        .frame(
+            minWidth: 460,
+            idealWidth: 500,
+            minHeight: showsEndpointFields ? 480 : 300,
+            idealHeight: showsEndpointFields ? 600 : 320
+        )
+        .onDisappear { submission?.cancel() }
+    }
+    #else
     var body: some View {
         if isPushed {
             formContent
         } else {
             NavigationStack { formContent }
-            #if os(macOS)
-                .frame(minWidth: 440, idealWidth: 480, minHeight: showsEndpointFields ? 480 : 300)
-            #endif
         }
     }
 
@@ -824,35 +915,33 @@ struct PIMSourceConnectSheet: View {
                 }
             }
         })
-        #if os(macOS)
-        .formStyle(.grouped)
-        #endif
         .navigationTitle(title)
         .onDisappear { submission?.cancel() }
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-        #endif
-            .toolbar {
-                if !isPushed {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(String(localized: "Cancel", bundle: .module)) {
-                            dismiss()
-                        }
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !isPushed {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(String(localized: "Cancel", bundle: .module)) {
+                        dismiss()
                     }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(submitTitle) {
-                        didAttemptSubmit = true
-                        submission = Task {
-                            defer { submission = nil }
-                            if await onSubmit(form), !Task.isCancelled {
-                                dismiss()
-                            }
-                        }
-                    }
-                    .disabled(!canSubmit)
                 }
             }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(submitTitle, action: submit)
+                    .disabled(!canSubmit)
+            }
+        }
+    }
+    #endif
+
+    private func submit() {
+        didAttemptSubmit = true
+        submission = Task {
+            defer { submission = nil }
+            if await onSubmit(form), !Task.isCancelled {
+                dismiss()
+            }
+        }
     }
 
     private var canSubmit: Bool {
@@ -882,45 +971,55 @@ struct PIMSourceConnectSheet: View {
             : String(localized: "HTTPS is required. HTTP is allowed only for local development servers.", bundle: .module)
     }
 
+    private var endpointPicker: some View {
+        Picker(
+            String(localized: "Find the server", bundle: .module),
+            selection: $form.endpointMode
+        ) {
+            Text(String(localized: "Discover by email", bundle: .module))
+                .tag(PIMDAVConnectForm.EndpointMode.discover)
+            Text(String(localized: "Manual server URL", bundle: .module))
+                .tag(PIMDAVConnectForm.EndpointMode.manual)
+        }
+    }
+
+    #if os(iOS)
+    private var addressField: some View {
+        TextField(
+            form.endpointMode == .discover
+                ? String(localized: "Email address", bundle: .module)
+                : String(localized: "Server URL", bundle: .module),
+            text: $form.address
+        )
+        .keyboardType(form.endpointMode == .discover ? .emailAddress : .URL)
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+    }
+    #endif
+
+    private var credentialPicker: some View {
+        Picker(
+            String(localized: "Sign in with", bundle: .module),
+            selection: $form.credentialMode
+        ) {
+            Text(String(localized: "App password", bundle: .module))
+                .tag(PIMDAVConnectForm.CredentialMode.appPassword)
+            Text(String(localized: "Access token", bundle: .module))
+                .tag(PIMDAVConnectForm.CredentialMode.bearerToken)
+        }
+    }
+
+    #if os(iOS)
     @ViewBuilder
     private var endpointFields: some View {
-        Group {
-            Picker(
-                String(localized: "Find the server", bundle: .module),
-                selection: $form.endpointMode
-            ) {
-                Text(String(localized: "Discover by email", bundle: .module))
-                    .tag(PIMDAVConnectForm.EndpointMode.discover)
-                Text(String(localized: "Manual server URL", bundle: .module))
-                    .tag(PIMDAVConnectForm.EndpointMode.manual)
-            }
-
-            TextField(
-                form.endpointMode == .discover
-                    ? String(localized: "Email address", bundle: .module)
-                    : String(localized: "Server URL", bundle: .module),
-                text: $form.address
-            )
-            #if os(iOS)
-            .keyboardType(form.endpointMode == .discover ? .emailAddress : .URL)
-            .textInputAutocapitalization(.never)
-            #endif
-            .autocorrectionDisabled()
-        }
+        endpointPicker
+        addressField
     }
 
     @ViewBuilder
     private var credentialFields: some View {
         Group {
-            Picker(
-                String(localized: "Sign in with", bundle: .module),
-                selection: $form.credentialMode
-            ) {
-                Text(String(localized: "App password", bundle: .module))
-                    .tag(PIMDAVConnectForm.CredentialMode.appPassword)
-                Text(String(localized: "Access token", bundle: .module))
-                    .tag(PIMDAVConnectForm.CredentialMode.bearerToken)
-            }
+            credentialPicker
 
             switch form.credentialMode {
             case .appPassword:
@@ -981,6 +1080,8 @@ struct PIMSourceConnectSheet: View {
             }
         }
     }
+
+    #endif
 
     private var visibleIssues: [PIMDAVConnectForm.Issue] {
         // A preset account already supplies an address. Show validation as

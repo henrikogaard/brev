@@ -34,9 +34,15 @@ struct SignatureSection: View {
     var body: some View {
         SectionScaffold(
             title: String(localized: "Signature", bundle: .module),
-            subtitle: String(
-                localized: "Save multiple signatures and choose which one each account uses by default.",
-                bundle: .module
+            subtitle: settingsText(
+                mac: String(
+                    localized: "A signature is added below the text of messages you write. Each account can use its own.",
+                    bundle: .module
+                ),
+                phone: String(
+                    localized: "Save multiple signatures and choose which one each account uses by default.",
+                    bundle: .module
+                )
             )
         ) {
             SettingsGroupStack {
@@ -53,14 +59,28 @@ struct SignatureSection: View {
             symbolName: "signature"
         ) {
             SettingsRowStack(spacing: BrevSpacing.md) {
-                SettingsList(settings.signatures) { signature in
-                    signatureCard(signature)
+                #if os(macOS)
+                if settings.signatures.isEmpty {
+                    Text("No signatures yet. Add one with your name, title or phone number.", bundle: .module)
+                        .brevFont(.body)
+                        .foregroundStyle(theme.textSecondary.color)
+                } else {
+                    signatureList
                 }
+                #else
+                signatureList
+                #endif
 
                 SettingsButton(String(localized: "Add Signature", bundle: .module), systemImage: "plus") {
                     addSignature()
                 }
             }
+        }
+    }
+
+    private var signatureList: some View {
+        SettingsList(settings.signatures) { signature in
+            signatureCard(signature)
         }
     }
 
@@ -129,14 +149,21 @@ struct SignatureSection: View {
                 .brevFont(.body)
                 .foregroundStyle(theme.textPrimary.color)
             #if os(macOS)
-                .frame(minHeight: 120)
+                .frame(minHeight: 96)
                 .settingsEditorSurface()
+                .accessibilityLabel(String(localized: "Signature text", bundle: .module))
             #else
                 .scrollContentBackground(.hidden)
                 .padding(BrevSpacing.sm)
                 .frame(minHeight: 120)
             #endif
 
+            #if os(macOS)
+            Text(note(for: signature))
+                .brevFont(.callout)
+                .foregroundStyle(theme.textSecondary.color)
+                .fixedSize(horizontal: false, vertical: true)
+            #else
             if !signature.isEnabled {
                 SettingsInfoCallout(
                     symbolName: "eye.slash",
@@ -147,11 +174,34 @@ struct SignatureSection: View {
                     tone: .warning
                 )
             }
+            #endif
         }
         #if os(iOS)
         .padding(BrevSpacing.md)
         #endif
     }
+
+    #if os(macOS)
+    /// Says where the signature is used, or why it is not.
+    private func note(for signature: SignatureSettings.Signature) -> String {
+        if signature.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return String(localized: "Write the text to use this signature.", bundle: .module)
+        }
+        guard signature.isEnabled else {
+            return String(
+                localized: "Disabled signatures stay saved here but do not appear in the composer.",
+                bundle: .module
+            )
+        }
+        let users = accounts.filter { settings.defaultSignatureID(forAccountID: $0.id) == signature.id }
+        return users.isEmpty
+            ? String(localized: "Available in the composer. No account uses it by default.", bundle: .module)
+            : String(
+                localized: "Added to new messages from \(users.map(\.emailAddress).formatted(.list(type: .and))).",
+                bundle: .module
+            )
+    }
+    #endif
 
     private func signatureNameField(_ signature: SignatureSettings.Signature) -> some View {
         TextField(
@@ -249,6 +299,10 @@ struct SignatureSection: View {
             },
             set: { newValue in
                 updateSignature(signatureID: signatureID) { signature in
+                    #if os(macOS)
+                    // The first text switches a new signature on.
+                    if signature.body.isEmpty { signature.isEnabled = true }
+                    #endif
                     signature.body = newValue
                     signature.isEnabled = signature.isEnabled
                         && !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

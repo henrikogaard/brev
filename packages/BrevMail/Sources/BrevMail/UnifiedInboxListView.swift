@@ -2413,7 +2413,7 @@ struct UnifiedInboxListView: View {
             .disabled(!presentation.isEnabled)
         case .properties:
             Button {
-                navigation.presentedSheet = .messageProperties(header: item.header)
+                navigation.presentedSheet = .messageProperties(header: item.header, sourceID: item.sourceID)
             } label: {
                 Label(presentation.title, systemImage: presentation.symbolName)
             }

@@ -2262,7 +2262,7 @@ public struct MessageListView: View {
             .disabled(!presentation.isEnabled)
         case .properties:
             Button {
-                navigation.presentedSheet = .messageProperties(header: header)
+                navigation.presentedSheet = .messageProperties(header: header, sourceID: sourceID)
             } label: {
                 Label(presentation.title, systemImage: presentation.symbolName)
             }

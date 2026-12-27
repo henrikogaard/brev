@@ -12,6 +12,7 @@
 
 import BrevBackend
 import BrevDesign
+import BrevSettings
 import Foundation
 
 struct FolderSidebarStatus: Equatable, Sendable {

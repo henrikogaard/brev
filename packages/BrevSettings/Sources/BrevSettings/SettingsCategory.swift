@@ -35,15 +35,17 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Keep the sidebar easy to scan. The full scope remains in the pane title,
-    /// search breadcrumbs and VoiceOver label.
+    /// The short name in the sidebar, repeated above the page on the Mac. The
+    /// full scope remains in search breadcrumbs and the VoiceOver label.
     var sidebarTitle: String {
         switch self {
         case .accountsConnections: SettingsSection.accounts.title
         case .mailboxesReading: String(localized: "Mailboxes", bundle: .module)
         case .rulesOrganization: SettingsSection.rules.title
         case .privacySecurity: SettingsSection.privacy.title
+        #if os(iOS)
         case .syncStorage: String(localized: "Sync", bundle: .module)
+        #endif
         default: title
         }
     }
@@ -86,7 +88,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         let order: [SettingsSection] = switch self {
         case .accountsConnections: [.accounts, .calendarContacts]
         case .appearance: [.appearance]
-        case .mailboxesReading: [.mailboxView, .smartViews]
+        case .mailboxesReading: [.mailboxView, .profiles, .smartViews]
         case .writing: [.compose, .signature, .templates, .aiWriter]
         case .notifications: [.notifications]
         case .rulesOrganization: [.rules, .vipAndReminders, .autoReply]
@@ -104,7 +106,7 @@ extension SettingsSection {
         switch self {
         case .accounts, .calendarContacts: .accountsConnections
         case .appearance: .appearance
-        case .mailboxView, .smartViews: .mailboxesReading
+        case .mailboxView, .profiles, .smartViews: .mailboxesReading
         case .compose, .signature, .templates, .aiWriter: .writing
         case .notifications: .notifications
         case .rules, .vipAndReminders, .autoReply: .rulesOrganization

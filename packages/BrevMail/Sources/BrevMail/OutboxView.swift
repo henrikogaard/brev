@@ -31,6 +31,9 @@ public struct OutboxView: View {
     @State private var contextTransition = ScheduledOutboxContextTransition()
     @State private var loadedContext: ScheduledOutboxContext?
     @State private var loadedGeneration = -1
+    #if os(macOS)
+    @State private var confirmsDiscardAll = false
+    #endif
 
     private enum ScheduleReviewAction {
         case change(PendingScheduledSend), cancel(PendingScheduledSend)
@@ -59,7 +62,129 @@ public struct OutboxView: View {
         self.onScheduledSendCancelled = onScheduledSendCancelled
     }
 
-    public var body: some View {
+    #if os(macOS)
+    private var platformBody: some View {
+        BrevDialog(
+            String(localized: "Outbox", bundle: .module),
+            subtitle: backend.account.emailAddress,
+            systemImage: "tray.and.arrow.up",
+            scrolls: false,
+            onClose: { onClose?() },
+            content: {
+                Group {
+                    if !isLoadedForCurrentContext {
+                        ProgressView()
+                    } else if visibleMutations.isEmpty && visibleScheduled.isEmpty && retryError == nil {
+                        emptyState
+                    } else {
+                        desktopList
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        )
+        .frame(minWidth: 380, idealWidth: 460, minHeight: 360, idealHeight: 480)
+    }
+
+    private var desktopList: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: BrevSpacing.lg) {
+                if let retryError {
+                    BrevInlineStatus(message: retryError, tone: .danger, lineLimit: nil)
+                }
+                if !visibleScheduled.isEmpty {
+                    desktopSection(String(localized: "Scheduled", bundle: .module), items: visibleScheduled) {
+                        scheduledRow($0)
+                    }
+                }
+                if !visibleMutations.isEmpty {
+                    desktopSection(String(localized: "Waiting to sync", bundle: .module), items: visibleMutations) {
+                        desktopMutationRow($0)
+                    }
+                    HStack(spacing: BrevSpacing.sm) {
+                        BrevButton("Discard All…", style: .tertiary, size: .compact, bundle: .module) {
+                            confirmsDiscardAll = true
+                        }
+                        Spacer(minLength: BrevSpacing.sm)
+                        BrevButton(
+                            isRetrying ? "Retrying…" : "Retry Now",
+                            style: .secondary,
+                            size: .compact,
+                            bundle: .module
+                        ) {
+                            Task { await retryAll() }
+                        }
+                    }
+                    .disabled(isRetrying)
+                }
+            }
+            .padding(BrevSpacing.lg)
+        }
+        .confirmationDialog(
+            String(localized: "Discard all changes waiting to sync?", bundle: .module),
+            isPresented: $confirmsDiscardAll,
+            titleVisibility: .visible
+        ) {
+            Button(String(localized: "Discard Changes", bundle: .module), role: .destructive) {
+                Task { await discardAll() }
+            }
+            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+        } message: {
+            Text("The changes are not made on the server. Scheduled messages are not affected.", bundle: .module)
+        }
+    }
+
+    private func desktopSection<Item: Identifiable>(
+        _ title: String,
+        items: [Item],
+        @ViewBuilder row: @escaping (Item) -> some View
+    ) -> some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+            Text(verbatim: title)
+                .brevFont(.caption)
+                .fontWeight(.semibold)
+                .foregroundStyle(theme.textSecondary.color)
+                .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(items) { item in
+                    row(item)
+                        .padding(.horizontal, BrevSpacing.md)
+                        .padding(.vertical, BrevSpacing.sm)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if item.id != items.last?.id {
+                        BrevDivider().padding(.leading, BrevSpacing.md)
+                    }
+                }
+            }
+            .brevQuietSurface()
+        }
+    }
+
+    private func desktopMutationRow(_ mutation: PendingMutation) -> some View {
+        BrevRemovableRow(removeLabel: String(localized: "Discard", bundle: .module)) {
+            Task { await discard(mutation) }
+        } content: {
+            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                Text(mutation.kind.operationDescription)
+                    .brevFont(.subheadline)
+                    .foregroundStyle(theme.textPrimary.color)
+                HStack(spacing: BrevSpacing.xs) {
+                    if !mutation.messageIDs.isEmpty {
+                        Text(messageCount(mutation))
+                        Text(verbatim: "·").accessibilityHidden(true)
+                    }
+                    Text(
+                        "Waiting since \(mutation.createdAt.formatted(date: .abbreviated, time: .shortened))",
+                        bundle: .module
+                    )
+                }
+                .brevFont(.footnote)
+                .foregroundStyle(theme.textSecondary.color)
+            }
+        }
+    }
+    #else
+    private var platformBody: some View {
         NavigationStack {
             Group {
                 if !isLoadedForCurrentContext {
@@ -71,75 +196,65 @@ public struct OutboxView: View {
                 }
             }
             .navigationTitle(String(localized: "Outbox", bundle: .module))
-            #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-            #endif
-                .toolbar {
-                    #if os(iOS)
-                    // Done closes the sheet; retry sits in the bottom bar and
-                    // the list refreshes itself, so the nav bar carries one
-                    // button.
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button { onClose?() } label: { Text("Done", bundle: .module) }
-                    }
-                    if !visibleMutations.isEmpty {
-                        ToolbarItem(placement: .bottomBar) {
-                            retryButton
-                        }
-                    }
-                    #else
-                    ToolbarItem(placement: .automatic) {
-                        Button(String(localized: "Refresh", bundle: .module)) { Task { await loadMutations() } }
-                            .disabled(isRetrying)
-                    }
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(String(localized: "Close", bundle: .module)) { onClose?() }
-                    }
-                    if !visibleMutations.isEmpty {
-                        ToolbarItem(placement: .primaryAction) {
-                            retryButton
-                        }
-                    }
-                    #endif
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                // Done closes the sheet; retry sits in the bottom bar and
+                // the list refreshes itself, so the nav bar carries one
+                // button.
+                ToolbarItem(placement: .confirmationAction) {
+                    Button { onClose?() } label: { Text("Done", bundle: .module) }
                 }
+                if !visibleMutations.isEmpty {
+                    ToolbarItem(placement: .bottomBar) {
+                        retryButton
+                    }
+                }
+            }
         }
-        .onChange(of: requestedContext) { _, _ in
-            _ = transitionContext(to: requestedContext)
-        }
-        .task(id: requestedContext) {
-            let context = requestedContext
-            let generation = transitionContext(to: context)
-            await loadMutations(context: context, generation: generation)
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+    }
+    #endif
+
+    public var body: some View {
+        platformBody
+            .onChange(of: requestedContext) { _, _ in
+                _ = transitionContext(to: requestedContext)
+            }
+            .task(id: requestedContext) {
+                let context = requestedContext
+                let generation = transitionContext(to: context)
                 await loadMutations(context: context, generation: generation)
-            }
-        }
-        .sheet(item: $changingSchedule) { entry in
-            ScheduleSendSheet(initiallyScheduledDate: entry.scheduledFor) { date in
-                changingSchedule = nil
-                Task { await changeSchedule(entry, to: date ?? Date()) }
-            }
-            .brevSheetAppearance(theme)
-        }
-        .confirmationDialog(String(localized: "Review scheduled message", bundle: .module), isPresented: Binding(
-            get: { reviewAction != nil }, set: { if !$0 { reviewAction = nil } }
-        ), presenting: reviewAction) { action in
-            switch action {
-            case .change(let entry):
-                Button(String(localized: "Choose send time…", bundle: .module)) { changingSchedule = entry; reviewAction = nil }
-            case .cancel(let entry):
-                Button(String(localized: "Remove schedule", bundle: .module)) {
-                    reviewAction = nil
-                    Task { await cancelSchedule(entry) }
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                    await loadMutations(context: context, generation: generation)
                 }
             }
-        } message: { _ in
-            Text(
-                "If the previous delivery was uncertain, check Sent before retrying to avoid a duplicate. Removing a schedule does not recall delivered mail.",
-                bundle: .module
-            )
-        }
+            .sheet(item: $changingSchedule) { entry in
+                ScheduleSendSheet(initiallyScheduledDate: entry.scheduledFor) { date in
+                    changingSchedule = nil
+                    Task { await changeSchedule(entry, to: date ?? Date()) }
+                }
+                .brevSheetAppearance(theme)
+            }
+            .confirmationDialog(String(localized: "Review scheduled message", bundle: .module), isPresented: Binding(
+                get: { reviewAction != nil }, set: { if !$0 { reviewAction = nil } }
+            ), presenting: reviewAction) { action in
+                switch action {
+                case .change(let entry):
+                    Button(String(localized: "Choose send time…", bundle: .module)) {
+                        changingSchedule = entry; reviewAction = nil
+                    }
+                case .cancel(let entry):
+                    Button(String(localized: "Remove schedule", bundle: .module)) {
+                        reviewAction = nil
+                        Task { await cancelSchedule(entry) }
+                    }
+                }
+            } message: { _ in
+                Text(
+                    "If the previous delivery was uncertain, check Sent before retrying to avoid a duplicate. Removing a schedule does not recall delivered mail.",
+                    bundle: .module
+                )
+            }
     }
 
     private var emptyState: some View {
@@ -156,6 +271,35 @@ public struct OutboxView: View {
         )
     }
 
+    private func scheduledRow(_ entry: PendingScheduledSend) -> some View {
+        ScheduledOutboxRow(
+            entry: entry,
+            isBusy: isRetrying,
+            canEdit: backend.extensionService(ScheduledSendEditing.self) != nil,
+            onChange: {
+                if entry.state == .needsReview {
+                    reviewAction = .change(entry)
+                } else {
+                    changingSchedule = entry
+                }
+            },
+            onCancel: {
+                if entry.state == .needsReview {
+                    reviewAction = .cancel(entry)
+                } else {
+                    Task { await cancelSchedule(entry) }
+                }
+            }
+        )
+    }
+
+    private func messageCount(_ mutation: PendingMutation) -> String {
+        mutation.messageIDs.count == 1
+            ? String(localized: "1 message", bundle: .module)
+            : String(localized: "\(mutation.messageIDs.count) messages", bundle: .module)
+    }
+
+    #if os(iOS)
     private var mutationList: some View {
         List {
             Section {
@@ -173,21 +317,7 @@ public struct OutboxView: View {
             if !visibleScheduled.isEmpty {
                 Section(String(localized: "Scheduled", bundle: .module)) {
                     ForEach(visibleScheduled) { entry in
-                        ScheduledOutboxRow(entry: entry, isBusy: isRetrying,
-                                           canEdit: backend.extensionService(ScheduledSendEditing.self) != nil,
-                                           onChange: {
-                                               if entry.state == .needsReview {
-                                                   reviewAction = .change(entry)
-                                               } else {
-                                                   changingSchedule = entry
-                                               }
-                                           }, onCancel: {
-                                               if entry.state == .needsReview {
-                                                   reviewAction = .cancel(entry)
-                                               } else {
-                                                   Task { await cancelSchedule(entry) }
-                                               }
-                                           })
+                        scheduledRow(entry)
                     }
                 }
                 .brevSheetRow()
@@ -217,9 +347,7 @@ public struct OutboxView: View {
                 .brevSheetRow()
             } }
         }
-        #if os(iOS)
         .listStyle(.insetGrouped)
-        #endif
         .refreshable { await loadMutations(context: requestedContext, generation: contextGeneration) }
     }
 
@@ -229,13 +357,9 @@ public struct OutboxView: View {
                 .brevFont(.subheadline)
                 .foregroundStyle(theme.textPrimary.color)
             if !mutation.messageIDs.isEmpty {
-                Text(
-                    mutation.messageIDs.count == 1
-                        ? String(localized: "1 message", bundle: .module)
-                        : String(localized: "\(mutation.messageIDs.count) messages", bundle: .module)
-                )
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
+                Text(messageCount(mutation))
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.textSecondary.color)
             }
             Text(mutation.createdAt, style: .relative)
                 .brevFont(.caption)
@@ -257,10 +381,7 @@ public struct OutboxView: View {
         }
         .disabled(isRetrying || !isLoadedForCurrentContext)
     }
-
-    private func loadMutations() async {
-        await loadMutations(context: requestedContext, generation: contextGeneration)
-    }
+    #endif
 
     private var requestedContext: ScheduledOutboxContext {
         ScheduledOutboxContext(backendID: ObjectIdentifier(backend), sourceID: sourceID)

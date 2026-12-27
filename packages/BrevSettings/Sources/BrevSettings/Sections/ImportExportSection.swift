@@ -38,7 +38,10 @@ enum ImportExportFolderLoadPresentation {
     ) -> ImportExportFolderLoadStatus {
         if folderCount > 0 { return .ready }
         guard hasBackend else {
-            return .unavailable("Sign in to an account to import into or export from a folder.")
+            return .unavailable(String(
+                localized: "Sign in to an account to import into or export from a folder.",
+                bundle: .module
+            ))
         }
         if isLoading { return .loading }
         if let errorMessage { return .failed(String(localized: "Couldn't load folders: \(errorMessage)", bundle: .module)) }
@@ -53,9 +56,10 @@ struct ImportExportSection: View {
     private let accounts: [BrevAccount]
     private let currentAccountID: BrevAccount.ID?
     private let exportController: MailFolderExportController
-    private let settingsStore: SettingsPersistenceStore
-    private let accountConfigurationProvider: (String) async -> IMAPAccountConfiguration?
-    private let pendingRestoredStore: PendingRestoredAccountsStore
+    #if os(iOS)
+    /// The Mac shows the backup beside iCloud sync instead.
+    @State private var backup: BackupSettingsModel
+    #endif
 
     @State private var allFolders: [Folder]
     @State private var isLoadingFolders = false
@@ -73,21 +77,9 @@ struct ImportExportSection: View {
     @State private var exportReloadRevision = 0
     @State private var selectedFolderID: Folder.ID?
     @State private var importDestination: ImportDestination = .newFolder
-    @State private var restorePreview: BackupPreview?
-    @State private var backupResultMessage: String?
-    @State private var backupErrorMessage: String?
-    @State private var includeLocalMailInBackup = true
-    @State private var localMailSummary: (folderCount: Int, bytes: Int64)?
-    /// Returns the device's local-mail backend, when one is registered.
-    private let localBackendProvider: @MainActor () -> LocalMailBackend?
 
     #if os(iOS)
     @State private var isChoosingExportFolder = false
-    @State private var isChoosingBackupDestination = false
-    @State private var isChoosingBackupPackage = false
-    /// Security scope held while the restore preview sheet is on screen;
-    /// `applyRestore` re-reads `mail/*.mbox` payloads after the user confirms.
-    @State private var accessedRestoreScope: URL?
     @State private var mobileExportRequest: MobileExportRequest?
 
     private struct MobileExportRequest: Sendable {
@@ -138,10 +130,14 @@ struct ImportExportSection: View {
         self.accounts = accounts
         self.currentAccountID = currentAccountID
         self.exportController = exportController
-        self.settingsStore = settingsStore
-        self.accountConfigurationProvider = accountConfigurationProvider
-        self.pendingRestoredStore = pendingRestoredStore
-        self.localBackendProvider = localBackendProvider
+        #if os(iOS)
+        _backup = State(initialValue: BackupSettingsModel(
+            settingsStore: settingsStore,
+            accountConfigurationProvider: accountConfigurationProvider,
+            pendingRestoredStore: pendingRestoredStore,
+            localBackendProvider: localBackendProvider
+        ))
+        #endif
         _allFolders = State(initialValue: allFolders)
     }
 
@@ -158,7 +154,9 @@ struct ImportExportSection: View {
                 importGroup
                 #endif
                 exportGroup
-                backupGroup
+                #if os(iOS)
+                BackupSettingsGroup(model: backup, accounts: accounts)
+                #endif
                 privacyNote
             }
         }
@@ -169,21 +167,11 @@ struct ImportExportSection: View {
             await loadFolders()
             guard !Task.isCancelled else { return }
             await loadExportMailboxes()
-            await loadLocalMailSummary()
+            #if os(iOS)
+            await backup.loadLocalMailSummary()
+            #endif
         }
         .task(id: selectedExportSourceID) { await loadExportFolders() }
-        .sheet(item: $restorePreview, onDismiss: releaseRestoreScope) { preview in
-            BackupPreviewSheet(
-                preview: preview,
-                onCancel: { restorePreview = nil },
-                onRestore: { mode, includeMail in
-                    Task {
-                        await applyRestore(preview: preview, mode: mode, includeMail: includeMail)
-                        restorePreview = nil
-                    }
-                }
-            )
-        }
         .onChange(of: accounts.map(\.id)) { previous, current in
             if !Set(previous).isSubset(of: Set(current)) {
                 #if os(iOS)
@@ -210,36 +198,7 @@ struct ImportExportSection: View {
             exportController.start(request.exporter, to: target, format: request.format, sourceTitle: request.title,
                                    replacingExistingFile: false, accessing: directory, sessionToken: request.sessionToken)
         }
-        .fileImporter(isPresented: $isChoosingBackupDestination, allowedContentTypes: [.folder]) { result in
-            switch result {
-            case .success(let directory):
-                let package = directory
-                    .appendingPathComponent("Brev backup.\(BackupWriter.packageExtension)")
-                // The picker's security scope must span the whole write.
-                let accessed = directory.startAccessingSecurityScopedResource()
-                Task {
-                    defer { if accessed { directory.stopAccessingSecurityScopedResource() } }
-                    await writeBackupPackage(to: package)
-                }
-            case .failure(let error):
-                reportBackupPickerFailure(error)
-            }
-        }
-        .fileImporter(isPresented: $isChoosingBackupPackage, allowedContentTypes: [.folder]) { result in
-            // `.brevbackup` has no exported UTI, so the document picker treats
-            // the package as a plain folder; `BackupReader.validate` rejects
-            // anything that is not a real backup package.
-            switch result {
-            case .success(let url):
-                if url.startAccessingSecurityScopedResource() {
-                    accessedRestoreScope = url
-                }
-                presentRestorePreview(for: url)
-                if restorePreview == nil { releaseRestoreScope() }
-            case .failure(let error):
-                reportBackupPickerFailure(error)
-            }
-        }
+        .backupSettingsPresentations(backup, accounts: accounts)
         #endif
     }
 
@@ -258,7 +217,7 @@ struct ImportExportSection: View {
         case .ready:
             EmptyView()
         case .loading:
-            progressRow(symbol: "folder", text: "Loading folders…")
+            progressRow(symbol: "folder", text: String(localized: "Loading folders…", bundle: .module))
         case .failed(let message):
             SettingsInfoCallout(symbolName: "exclamationmark.triangle", message: message, tone: .warning)
         case .unavailable(let message):
@@ -372,7 +331,7 @@ struct ImportExportSection: View {
         case .idle:
             EmptyView()
         case .parsing:
-            progressRow(symbol: "doc.text.magnifyingglass", text: "Parsing file…")
+            progressRow(symbol: "doc.text.magnifyingglass", text: String(localized: "Parsing file…", bundle: .module))
         case .importing(let current, let total):
             VStack(alignment: .leading, spacing: BrevSpacing.xs) {
                 if let total {
@@ -515,254 +474,6 @@ struct ImportExportSection: View {
                 .disabled(!canExport)
             }
         }
-    }
-
-    private var backupGroup: some View {
-        SettingsGroup(
-            title: String(localized: "Brev backup", bundle: .module),
-            subtitle: String(
-                localized: "Save settings and account setup to a .brevbackup package. Passwords and tokens are never included.",
-                bundle: .module
-            ),
-            symbolName: "archivebox"
-        ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
-                HStack(spacing: BrevSpacing.sm) {
-                    SettingsButton(String(localized: "Back up settings and accounts…", bundle: .module), style: .primary) {
-                        startBackupExport()
-                    }
-                    SettingsButton(String(localized: "Restore from backup…", bundle: .module)) {
-                        startBackupRestore()
-                    }
-                }
-
-                if let localMailSummary, localMailSummary.folderCount > 0 {
-                    #if os(macOS)
-                    SettingsToggleRow(
-                        symbolName: "externaldrive",
-                        title: String(
-                            localized: "Include local folders (\(ByteCountFormatter.string(fromByteCount: localMailSummary.bytes, countStyle: .file)))",
-                            bundle: .module
-                        ),
-                        subtitle: String(
-                            localized: "Local folders are your mail, not a cache. The backup carries one MBOX file per folder.",
-                            bundle: .module
-                        ),
-                        isOn: $includeLocalMailInBackup
-                    )
-                    #else
-                    Toggle(
-                        String(
-                            localized: "Include local folders (\(ByteCountFormatter.string(fromByteCount: localMailSummary.bytes, countStyle: .file)))",
-                            bundle: .module
-                        ),
-                        isOn: $includeLocalMailInBackup
-                    )
-                    Text("Local folders are your mail, not a cache. The backup carries one MBOX file per folder.",
-                         bundle: .module)
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.textSecondary.color)
-                    #endif
-                }
-
-                if let backupResultMessage {
-                    SettingsInfoCallout(
-                        symbolName: "checkmark.circle",
-                        message: backupResultMessage,
-                        tone: .success
-                    )
-                }
-                if let backupErrorMessage {
-                    SettingsInfoCallout(
-                        symbolName: "exclamationmark.triangle",
-                        message: backupErrorMessage,
-                        tone: .warning
-                    )
-                }
-            }
-        }
-    }
-
-    /// Writes the whole package; shared by the macOS save panel and the iOS
-    /// folder picker (which wraps this in the picked folder's security scope).
-    private func writeBackupPackage(to url: URL) async {
-        do {
-            let settings = SettingsBackupCodec.export(
-                from: settingsStore,
-                accountIDs: accounts.map(\.id)
-            )
-            let accountsPayload = await AccountsBackupCodec.export(
-                accounts: accounts,
-                configurationProvider: accountConfigurationProvider
-            )
-            let info = Bundle.main.infoDictionary
-            try await BackupWriter.write(
-                to: url,
-                settings: settings,
-                accounts: accountsPayload,
-                appVersion: info?["CFBundleShortVersionString"] as? String ?? "unknown",
-                appBuild: info?["CFBundleVersion"] as? String ?? "unknown",
-                mailPayloads: includeLocalMailInBackup ? localMailPayloads() : []
-            )
-            backupErrorMessage = nil
-            backupResultMessage = String(
-                localized: "Backup saved to \(url.lastPathComponent). Passwords and tokens were not included.",
-                bundle: .module
-            )
-        } catch {
-            backupResultMessage = nil
-            backupErrorMessage = String(
-                localized: "Backup failed: \(error.localizedDescription)",
-                bundle: .module
-            )
-        }
-    }
-
-    /// Validates the picked package and opens the preview sheet on success.
-    private func presentRestorePreview(for url: URL) {
-        do {
-            var preview = try BackupReader.validate(url: url)
-            preview = preview.countingSignedIn(emails: Set(accounts.map(\.emailAddress)))
-            backupErrorMessage = nil
-            restorePreview = preview
-        } catch {
-            backupResultMessage = nil
-            backupErrorMessage = error.localizedDescription
-        }
-    }
-
-    /// Drops the iOS security scope held while a restore preview was shown;
-    /// a no-op on macOS where panels return persistent URLs.
-    private func releaseRestoreScope() {
-        #if os(iOS)
-        accessedRestoreScope?.stopAccessingSecurityScopedResource()
-        accessedRestoreScope = nil
-        #endif
-    }
-
-    /// Surfaces a fileImporter failure; user cancellation stays silent.
-    private func reportBackupPickerFailure(_ error: Error) {
-        guard (error as? CocoaError)?.code != .userCancelled else { return }
-        backupResultMessage = nil
-        backupErrorMessage = error.localizedDescription
-    }
-
-    #if os(macOS)
-    private func startBackupExport() {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = "Brev backup.\(BackupWriter.packageExtension)"
-        panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        Task {
-            await writeBackupPackage(to: url)
-        }
-    }
-
-    private func startBackupRestore() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        presentRestorePreview(for: url)
-    }
-    #endif
-
-    #if os(iOS)
-    private func startBackupExport() {
-        isChoosingBackupDestination = true
-    }
-
-    private func startBackupRestore() {
-        isChoosingBackupPackage = true
-    }
-    #endif
-
-    /// Builds `mail/*.mbox` payload writers for every local folder by
-    /// streaming through `MailFolderExporter` (ADR-0077 decision 5).
-    private func localMailPayloads() async -> [BackupWriter.MailFile] {
-        guard let local = localBackendProvider(),
-              let folders = try? await local.folders() else { return [] }
-        let sourceID = MailSourceID(accountID: local.account.id, mailboxID: local.account.id)
-        return folders.map { folder in
-            BackupWriter.MailFile(
-                name: "mail/\(folder.id).mbox",
-                folderName: folder.name
-            ) { destination in
-                let exporter = MailFolderExporter(
-                    backend: local, sourceID: sourceID, folder: folder
-                )
-                _ = try await exporter.export(to: destination, format: .mbox)
-            }
-        }
-    }
-
-    private func applyRestore(preview: BackupPreview, mode: BackupRestoreMode, includeMail: Bool) async {
-        let localBackend = localBackendProvider()
-        let report = await BackupRestorer.apply(
-            preview: preview,
-            mode: mode,
-            store: settingsStore,
-            signedInEmails: Set(accounts.map(\.emailAddress)),
-            pendingStore: pendingRestoredStore,
-            includeMail: includeMail,
-            mailRestoreHandler: localBackend.map { backend in
-                { payloads, mailMode in
-                    await LocalMailBackupImporter.restore(
-                        payloads: payloads, into: backend, mode: mailMode
-                    )
-                }
-            }
-        )
-        var parts = [
-            String(
-                localized: "Restored \(report.succeededCategories.count) settings groups.",
-                bundle: .module
-            )
-        ]
-        if report.pendingRestoredAccounts > 0 {
-            parts.append(String(
-                localized: "\(report.pendingRestoredAccounts) accounts need sign-in — see Accounts.",
-                bundle: .module
-            ))
-        }
-        if report.alreadySignedInAccounts > 0 {
-            parts.append(String(
-                localized: "\(report.alreadySignedInAccounts) accounts were already signed in.",
-                bundle: .module
-            ))
-        }
-        if let mail = report.mailRestore {
-            parts.append(String(
-                localized: "Imported \(mail.messagesImported) messages into \(mail.foldersRestored) local folders.",
-                bundle: .module
-            ))
-            if mail.skippedDuplicates > 0 {
-                parts.append(String(
-                    localized: "Skipped \(mail.skippedDuplicates) messages already present.",
-                    bundle: .module
-                ))
-            }
-        }
-        backupResultMessage = parts.joined(separator: " ")
-        backupErrorMessage = report.failedCategories.isEmpty ? nil : String(
-            localized: "Couldn't restore \(report.failedCategories.count) settings groups.",
-            bundle: .module
-        )
-    }
-
-    /// Loads the local-folder count and byte size for the backup toggle.
-    private func loadLocalMailSummary() async {
-        guard let local = localBackendProvider() else {
-            localMailSummary = nil
-            return
-        }
-        let folders = await (try? local.folders()) ?? []
-        guard !folders.isEmpty else {
-            localMailSummary = nil
-            return
-        }
-        localMailSummary = await (folders.count, local.store.size())
     }
 
     private var privacyNote: some View {

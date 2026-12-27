@@ -182,7 +182,7 @@ struct MailNavigationStateTests {
             selectedFolderID: "inbox",
             selectedMessageID: first.id,
             searchText: "invoice",
-            presentedSheet: .profiles,
+            presentedSheet: .themePicker,
             currentFolderHeaders: [first, second],
             bulkSelection: [first.id, second.id],
             reloadRequestID: 4
@@ -196,7 +196,7 @@ struct MailNavigationStateTests {
         #expect(state.currentFolderHeaders.isEmpty)
         #expect(state.bulkSelection.isEmpty)
         #expect(state.searchText == "invoice")
-        #expect(state.presentedSheet == .profiles)
+        #expect(state.presentedSheet == .themePicker)
         #expect(state.reloadRequestID == 4)
     }
 
@@ -535,12 +535,12 @@ struct MailNavigationStateTests {
     @Test("compose presentations do not replace an active sheet")
     func composePresentationsDoNotReplaceActiveSheet() {
         let replyHeader = Self.makeHeader(id: "reply")
-        let state = MailNavigationState(presentedSheet: .profiles)
+        let state = MailNavigationState(presentedSheet: .themePicker)
         state.composeForwardOf = Self.makeHeader(id: "stale-forward")
 
         state.presentReply(to: replyHeader)
 
-        #expect(state.presentedSheet == .profiles)
+        #expect(state.presentedSheet == .themePicker)
         #expect(state.composePresentationID == 0)
         #expect(state.composeReplyTo == nil)
         #expect(state.composeForwardOf?.id == "stale-forward")

@@ -827,17 +827,6 @@
       },
       "extractionState": "manual"
     },
-    "Accounts left off are invisible to MCP clients.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kontoer som er slått av, er usynlige for MCP-klienter."
-          }
-        }
-      }
-    },
     "Action": {
       "extractionState": "manual",
       "localizations": {
@@ -1951,17 +1940,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Vedlegg"
-          }
-        }
-      }
-    },
-    "Audit log": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Revisjonslogg"
           }
         }
       }
@@ -3718,17 +3696,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Betingelser"
-          }
-        }
-      }
-    },
-    "Configure Claude Desktop, Claude Code, Codex, or Cursor to launch the local stdio bridge.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Konfigurer Claude Desktop, Claude Code, Codex eller Cursor til å starte den lokale stdio-broen."
           }
         }
       }
@@ -5766,17 +5733,6 @@
         }
       }
     },
-    "Every request received by Brev is logged locally (up to 1,000 entries, never storing bodies or sign-in codes).": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hver forespørsel Brev mottar logges lokalt (opptil 1 000 oppføringer, lagrer aldri meldingstekst eller innloggingskoder)."
-          }
-        }
-      }
-    },
     "Everything": {
       "extractionState": "manual",
       "localizations": {
@@ -5952,17 +5908,6 @@
         }
       }
     },
-    "Exposed tools": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Eksponerte verktøy"
-          }
-        }
-      }
-    },
     "Extend content behind the title bar. This does not change transparency.": {
       "extractionState": "manual",
       "localizations": {
@@ -5998,17 +5943,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Utvidelser"
-          }
-        }
-      }
-    },
-    "External agents you connect (such as Claude, Codex, or Cursor) may send email text they read to whichever AI provider those agents use. Only enable accounts you are comfortable sharing with your local agents.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Eksterne agenter du kobler til (som Claude, Codex eller Cursor) kan sende e-posttekst de leser til AI-leverandøren de bruker. Aktiver bare kontoer du er komfortabel med å dele med lokale agenter."
           }
         }
       }
@@ -7562,17 +7496,6 @@
         }
       }
     },
-    "Let local AI agents on this Mac search and read cached mail through a private local socket, with no network ports and per-call approval in Brev for any change.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "La lokale AI-agenter på denne Mac-en søke i og lese bufret e-post via en privat lokal socket, uten nettverksporter og med godkjenning i Brev for hver endring."
-          }
-        }
-      }
-    },
     "License": {
       "extractionState": "manual",
       "localizations": {
@@ -7613,17 +7536,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Vis dem sammen med postkassene dine."
-          }
-        }
-      }
-    },
-    "Listens only on a user-private Unix socket while Brev is running. Zero TCP or UDP ports.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lytter kun på en brukerprivat Unix-socket mens Brev kjører. Ingen TCP- eller UDP-porter."
           }
         }
       }
@@ -7734,17 +7646,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Laster eksterne bilder automatisk kun for kontakter og avsendere du har svart. Ukjente avsendere forblir blokkert, og fjerning av sporingspiksler forblir på."
-          }
-        }
-      }
-    },
-    "Local MCP server": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lokal MCP-server"
           }
         }
       }
@@ -7866,17 +7767,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Lokale regler"
-          }
-        }
-      }
-    },
-    "Local rules are evaluated in order. The first matching rule wins per message.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lokale regler evalueres i rekkefølge. Første treffende regel vinner per melding."
           }
         }
       }
@@ -8048,17 +7938,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Merk som lest"
-          }
-        }
-      }
-    },
-    "MCP client setup": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Oppsett for MCP-klient"
           }
         }
       }
@@ -9430,17 +9309,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Av"
-          }
-        }
-      }
-    },
-    "Off by default and stored only on this Mac. Never synced via iCloud or included in settings backups.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Av som standard og lagres bare på denne Mac-en. Synkroniseres aldri via iCloud og inkluderes ikke i sikkerhetskopier."
           }
         }
       }
@@ -12839,23 +12707,6 @@
         }
       }
     },
-    "Sending mail, deleting or trashing mail, and credential or settings changes are permanently excluded.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sending mail, deleting or trashing mail, and credential or settings changes are permanently excluded."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sending av e-post, sletting eller flytting til papirkurv, samt endring av påloggingsdata eller innstillinger er permanent utelukket."
-          }
-        }
-      }
-    },
     "Sends a SHA-256 hash of each sender’s email address to gravatar.com to fetch a profile photo.": {
       "extractionState": "manual",
       "localizations": {
@@ -16239,17 +16090,6 @@
         }
       }
     },
-    "of these conditions": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "av disse betingelsene"
-          }
-        }
-      }
-    },
     "on": {
       "extractionState": "manual",
       "localizations": {
@@ -17498,108 +17338,6 @@
         }
       }
     },
-    "Optional read-only scopes": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Optional read-only scopes"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Valgfrie tilganger med bare lesing"
-          }
-        }
-      }
-    },
-    "Off by default on this Mac. Brev's built-in Assistant always has local access; enable these only if you want external MCP or ACP agents to read them.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Off by default on this Mac. Brev's built-in Assistant always has local access; enable these only if you want external MCP or ACP agents to read them."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Av som standard på denne Mac-en. Brevs innebygde Assistent har alltid lokal tilgang. Slå på disse bare hvis du vil at eksterne MCP- eller ACP-agenter skal kunne lese dem."
-          }
-        }
-      }
-    },
-    "Allow Calendar & Tasks read access": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Allow Calendar & Tasks read access"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tillat lesetilgang til Kalender og Oppgaver"
-          }
-        }
-      }
-    },
-    "Exposes read-only calendar events, conflict/duplicate checks, free slots, and cached tasks.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Exposes read-only calendar events, conflict/duplicate checks, free slots, and cached tasks."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gir lesetilgang til kalenderhendelser, kontroll av konflikter og duplikater, ledige tider og bufrede oppgaver."
-          }
-        }
-      }
-    },
-    "Allow Agent Memory read access": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Allow Agent Memory read access"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tillat lesetilgang til agentminnet"
-          }
-        }
-      }
-    },
-    "Exposes read-only user preferences from encrypted Agent Memory. External agents cannot modify memory.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Exposes read-only user preferences from encrypted Agent Memory. External agents cannot modify memory."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gir lesetilgang til brukerpreferanser fra det krypterte agentminnet. Eksterne agenter kan ikke endre minnet."
-          }
-        }
-      }
-    },
     "Identity & style": {
       "extractionState": "manual",
       "localizations": {
@@ -18773,6 +18511,1086 @@
           "stringUnit": {
             "state": "translated",
             "value": "Rediger «%@»"
+          }
+        }
+      }
+    },
+    "When a message matches all of these": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Når en melding oppfyller alt dette"
+          }
+        }
+      }
+    },
+    "Without a condition, the rule applies to every message.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uten vilkår gjelder regelen for alle meldinger."
+          }
+        }
+      }
+    },
+    "Do this": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gjør dette"
+          }
+        }
+      }
+    },
+    "Name or address": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Navn eller adresse"
+          }
+        }
+      }
+    },
+    "Words in the subject": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ord i emnet"
+          }
+        }
+      }
+    },
+    "All of these conditions": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle disse vilkårene"
+          }
+        }
+      }
+    },
+    "Any of these conditions": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minst ett av disse vilkårene"
+          }
+        }
+      }
+    },
+    "Also search": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Søk også i"
+          }
+        }
+      }
+    },
+    "Access": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tilgang"
+          }
+        }
+      }
+    },
+    "smartView.contains": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contains"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inneholder"
+          }
+        }
+      }
+    },
+    "allMailboxes.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All Mailboxes"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle postkasser"
+          }
+        }
+      }
+    },
+    "Rewrites, translates and polishes drafts from the composer.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skriver om, oversetter og pusser på utkast fra skrivevinduet."
+          }
+        }
+      }
+    },
+    "Short summaries, and Urgent or Needs reply badges. Works only with a provider on this Mac, so no mail leaves it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Korte sammendrag og merkene Haster og Trenger svar. Virker bare med en leverandør på denne Macen, så ingen e-post forlater den."
+          }
+        }
+      }
+    },
+    "Choose who does the writing first. Brev sends text only when you ask it to, straight to that provider.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velg først hvem som skal skrive. Brev sender bare tekst når du ber om det, rett til den leverandøren."
+          }
+        }
+      }
+    },
+    "Privacy promise": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personvernløfte"
+          }
+        }
+      }
+    },
+    "Free software for reading and writing mail.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fri programvare for å lese og skrive e-post."
+          }
+        }
+      }
+    },
+    "Let AI agents on this Mac, such as Claude or Codex, search and read your downloaded mail. Every change they want to make waits for your approval.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La KI-agenter på denne Macen, som Claude eller Codex, søke i og lese e-post du har lastet ned. Alle endringer de vil gjøre, venter på at du godkjenner dem."
+          }
+        }
+      }
+    },
+    "Access for AI agents": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tilgang for KI-agenter"
+          }
+        }
+      }
+    },
+    "What agents can do": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hva agenter kan gjøre"
+          }
+        }
+      }
+    },
+    "Activity log": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktivitetslogg"
+          }
+        }
+      }
+    },
+    "This choice stays on this Mac. It is not in iCloud or in backups.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Valget blir på denne Macen. Det er ikke med i iCloud eller i sikkerhetskopier."
+          }
+        }
+      }
+    },
+    "Works only for your user on this Mac, while Brev is open. Nothing can connect over the network.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Virker bare for brukeren din på denne Macen, mens Brev er åpen. Ingenting kan koble til over nettverket."
+          }
+        }
+      }
+    },
+    "An agent may send the mail it reads to its own AI provider. Turn on only the accounts you are willing to share.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En agent kan sende e-posten den leser, til sin egen KI-leverandør. Slå bare på kontoer du er villig til å dele."
+          }
+        }
+      }
+    },
+    "Agents cannot see accounts that are off.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agenter kan ikke se kontoer som er slått av."
+          }
+        }
+      }
+    },
+    "Calendar, tasks and memory": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kalender, oppgaver og minne"
+          }
+        }
+      }
+    },
+    "Brev's own Assistant can always read these. Turn them on to let other agents read them too.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Assistenten i Brev kan alltid lese disse. Slå dem på for å la andre agenter lese dem også."
+          }
+        }
+      }
+    },
+    "Read calendar and tasks": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les kalender og oppgaver"
+          }
+        }
+      }
+    },
+    "Events, free times, conflicts and tasks.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hendelser, ledige tider, konflikter og oppgaver."
+          }
+        }
+      }
+    },
+    "Read Agent Memory": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les agentminnet"
+          }
+        }
+      }
+    },
+    "What the Assistant remembers about your preferences. Other agents cannot change it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Det Assistenten husker om hvordan du vil ha ting. Andre agenter kan ikke endre det."
+          }
+        }
+      }
+    },
+    "Agents can never send or delete mail, or change accounts, passwords or settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agenter kan aldri sende eller slette e-post, eller endre kontoer, passord eller innstillinger."
+          }
+        }
+      }
+    },
+    "Connect an agent": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koble til en agent"
+          }
+        }
+      }
+    },
+    "Copy this into the settings of Claude, Codex or Cursor. The method is called MCP.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopier dette inn i innstillingene til Claude, Codex eller Cursor. Metoden heter MCP."
+          }
+        }
+      }
+    },
+    "The last 1,000 requests, kept on this Mac without message text or sign-in codes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De siste 1000 forespørslene, lagret på denne Macen uten meldingstekst eller innloggingskoder."
+          }
+        }
+      }
+    },
+    "Automatic sends rich text. Plain Text sends the words without styling.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatisk sender rik tekst. Ren tekst sender ordene uten formatering."
+          }
+        }
+      }
+    },
+    "Where the original message goes in a reply.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hvor den opprinnelige meldingen havner i et svar."
+          }
+        }
+      }
+    },
+    "Also checks grammar and corrects common typing mistakes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sjekker også grammatikk og retter vanlige skrivefeil."
+          }
+        }
+      }
+    },
+    "Asks before sending when the text mentions an attachment but there is none.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spør før sending når teksten nevner et vedlegg, men ingenting er lagt ved."
+          }
+        }
+      }
+    },
+    "Asks before sending to someone outside your own domain.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spør før sending til noen utenfor ditt eget domene."
+          }
+        }
+      }
+    },
+    "Names Brev suggests while you fill in To, Cc and Bcc.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Navn Brev foreslår mens du fyller ut Til, Kopi og Blindkopi."
+          }
+        }
+      }
+    },
+    "Brev reads Apple Contacts but never changes them.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev leser Apple Kontakter, men endrer dem aldri."
+          }
+        }
+      }
+    },
+    "Sign in to an account to import into or export from a folder.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logg på en konto for å importere til eller eksportere fra en mappe."
+          }
+        }
+      }
+    },
+    "Parsing file…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leser filen …"
+          }
+        }
+      }
+    },
+    "Profiles": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Profiler"
+          }
+        }
+      }
+    },
+    "A profile shows a chosen set of mailboxes in the sidebar and Unified Inbox. Your other mailboxes stay connected.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En profil viser et utvalg postkasser i sidepanelet og den samlede innboksen. De andre postkassene er fortsatt tilkoblet."
+          }
+        }
+      }
+    },
+    "Your profiles": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Profilene dine"
+          }
+        }
+      }
+    },
+    "No profiles yet": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen profiler ennå"
+          }
+        }
+      }
+    },
+    "Make one for work and one for home, for example, and switch between them at the top of the sidebar.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lag for eksempel én for jobb og én for hjemme, og bytt mellom dem øverst i sidepanelet."
+          }
+        }
+      }
+    },
+    "New Profile": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ny profil"
+          }
+        }
+      }
+    },
+    "Open the mail window to choose mailboxes for a profile.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpne e-postvinduet for å velge postkasser til en profil."
+          }
+        }
+      }
+    },
+    "Delete the profile “%@”? No mailboxes or messages are removed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slette profilen «%@»? Ingen postkasser eller meldinger blir fjernet."
+          }
+        }
+      }
+    },
+    "%lld unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld utilgjengelig"
+          }
+        }
+      }
+    },
+    "Edit Profile": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rediger profil"
+          }
+        }
+      }
+    },
+    "Profile name": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Profilnavn"
+          }
+        }
+      }
+    },
+    "Work, for example": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For eksempel Jobb"
+          }
+        }
+      }
+    },
+    "Choose at least one mailbox.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velg minst én postkasse."
+          }
+        }
+      }
+    },
+    "These appear in the sidebar and Unified Inbox.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disse vises i sidepanelet og den samlede innboksen."
+          }
+        }
+      }
+    },
+    "Remove Them": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fjern dem"
+          }
+        }
+      }
+    },
+    "Show message formatting": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis formatering i meldinger"
+          }
+        }
+      }
+    },
+    "Colors, tables and layout as the sender made them. Turn off to read plain text.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Farger, tabeller og oppsett slik avsenderen laget dem. Slå av for å lese ren tekst."
+          }
+        }
+      }
+    },
+    "Use the same settings on your other devices, or save a copy.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruk de samme innstillingene på de andre enhetene dine, eller lagre en kopi."
+          }
+        }
+      }
+    },
+    "Let Brev or your mail provider sort new mail for you, such as moving newsletters to a folder.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La Brev eller e-postleverandøren din sortere ny e-post for deg, for eksempel ved å flytte nyhetsbrev til en mappe."
+          }
+        }
+      }
+    },
+    "%@ runs these before mail reaches this Mac, from top to bottom. Change the order on your provider's website.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ kjører disse ovenfra og ned før e-posten når denne Macen. Endre rekkefølgen på nettsiden til leverandøren."
+          }
+        }
+      }
+    },
+    "%@ does not let Brev manage rules on the server. Use local rules instead.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ lar ikke Brev styre regler på serveren. Bruk lokale regler i stedet."
+          }
+        }
+      }
+    },
+    "Brev runs these on this device while it is open, from top to bottom. Every rule that matches applies, until one deletes the message.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kjører disse på denne enheten mens appen er åpen, ovenfra og ned. Alle regler som passer, blir brukt, til en av dem sletter meldingen."
+          }
+        }
+      }
+    },
+    "No rules yet. A rule looks at the sender, recipient or subject and then moves, archives, flags or marks the message.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen regler ennå. En regel ser på avsender, mottaker eller emne og flytter, arkiverer, flagger eller merker så meldingen."
+          }
+        }
+      }
+    },
+    "Sign and encrypt mail with S/MIME certificates stored on this Mac.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signer og krypter e-post med S/MIME-sertifikater lagret på denne Macen."
+          }
+        }
+      }
+    },
+    "Signing and encryption": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signering og kryptering"
+          }
+        }
+      }
+    },
+    "Needs a certificate, which you can add below.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Krever et sertifikat, som du kan legge til nedenfor."
+          }
+        }
+      }
+    },
+    "Sign new messages when you have a certificate for the address.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signer nye meldinger når du har et sertifikat for adressen."
+          }
+        }
+      }
+    },
+    "Encrypt new messages when you have a certificate for every recipient.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Krypter nye meldinger når du har et sertifikat for hver mottaker."
+          }
+        }
+      }
+    },
+    "Certificates": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sertifikater"
+          }
+        }
+      }
+    },
+    "No certificates yet.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen sertifikater ennå."
+          }
+        }
+      }
+    },
+    "Manage certificates": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Administrer sertifikater"
+          }
+        }
+      }
+    },
+    "The file type used when you export a certificate.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filtypen som brukes når du eksporterer et sertifikat."
+          }
+        }
+      }
+    },
+    "An exported file can then sign as you and read your encrypted mail. Keep it safe.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En eksportert fil kan da signere som deg og lese den krypterte e-posten din. Ta godt vare på den."
+          }
+        }
+      }
+    },
+    "Otherwise a certificate you already have is skipped.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ellers blir et sertifikat du allerede har, hoppet over."
+          }
+        }
+      }
+    },
+    "Include private keys in exports": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ta med private nøkler i eksport"
+          }
+        }
+      }
+    },
+    "Replace certificates on import": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erstatt sertifikater ved import"
+          }
+        }
+      }
+    },
+    "A signature is added below the text of messages you write. Each account can use its own.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En signatur legges til under teksten i meldinger du skriver. Hver konto kan ha sin egen."
+          }
+        }
+      }
+    },
+    "No signatures yet. Add one with your name, title or phone number.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen signaturer ennå. Legg til en med navnet, tittelen eller telefonnummeret ditt."
+          }
+        }
+      }
+    },
+    "Signature text": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signaturtekst"
+          }
+        }
+      }
+    },
+    "Write the text to use this signature.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skriv teksten for å ta signaturen i bruk."
+          }
+        }
+      }
+    },
+    "Available in the composer. No account uses it by default.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tilgjengelig i skrivevinduet. Ingen konto bruker den som standard."
+          }
+        }
+      }
+    },
+    "Added to new messages from %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Legges til i nye meldinger fra %@."
+          }
+        }
+      }
+    },
+    "Drag a row, or use its arrows, to move it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dra en rad, eller bruk pilene, for å flytte den."
+          }
+        }
+      }
+    },
+    "No reply yet to a message you sent %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ikke noe svar ennå på en melding du sendte %@"
+          }
+        }
+      }
+    },
+    "Reminder set %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Påminnelse satt %@"
+          }
+        }
+      }
+    },
+    "Send an automatic reply while you are away. Your mail provider sends it, so it works even when Brev is closed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send et automatisk svar mens du er borte. E-postleverandøren sender det, så det virker også når Brev er lukket."
+          }
+        }
+      }
+    },
+    "Try Again": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prøv igjen"
+          }
+        }
+      }
+    },
+    "Reply again to people who already got an automatic reply.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Svar på nytt til dem som allerede har fått et automatisk svar."
+          }
+        }
+      }
+    },
+    "Only between two dates": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bare mellom to datoer"
+          }
+        }
+      }
+    },
+    "iCloud & Backup": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud og sikkerhetskopi"
+          }
+        }
+      }
+    },
+    "about.version": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Version %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Versjon %@"
+          }
+        }
+      }
+    },
+    "deleteProfile.label": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slett %@"
+          }
+        }
+      }
+    },
+    "%lld mailboxes in this profile are not connected right now.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld postkasser i denne profilen er ikke tilkoblet nå."
           }
         }
       }

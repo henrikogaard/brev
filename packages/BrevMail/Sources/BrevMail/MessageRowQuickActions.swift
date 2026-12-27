@@ -112,7 +112,8 @@ struct MessageRowQuickActionsBar: View {
     let quickActions: MessageRowQuickActions
     let header: MessageHeader
     let isInSelectionMode: Bool
-    /// The row's current fill under the bar: hover or selection.
+    /// The row's current fill under the bar: hover or selection. May be
+    /// translucent, so the bar paints it over the list surface.
     let backing: Color
     let foreground: Color
     var controlSide: CGFloat = 20
@@ -130,8 +131,14 @@ struct MessageRowQuickActionsBar: View {
             }
             .padding(BrevSpacing.xxs)
             .background {
+                // Some themes tint a selected row with a see-through colour. The
+                // opaque list surface underneath keeps the date from showing.
                 RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                    .fill(backing)
+                    .fill(theme.bgPrimary.color)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
+                            .fill(backing)
+                    }
                     .overlay {
                         RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
                             .strokeBorder(theme.border.color, lineWidth: 0.5)

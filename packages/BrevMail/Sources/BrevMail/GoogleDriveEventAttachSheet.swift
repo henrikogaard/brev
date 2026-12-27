@@ -45,7 +45,7 @@ struct GoogleDriveEventAttachSheet: View {
     }
 
     var body: some View {
-        GoogleDriveSheetChrome(title: "Attach from Google Drive") {
+        GoogleDriveSheetChrome(title: String(localized: "Attach from Google Drive", bundle: .module)) {
             VStack(spacing: 0) {
                 content
                 if let errorMessage = model.errorMessage {

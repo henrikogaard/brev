@@ -197,157 +197,96 @@ public struct TaskEditorView: View {
 
     #if os(macOS)
     private var desktopBody: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-            BrevDivider()
+        BrevDialog(
+            editing == nil
+                ? String(localized: "New Task", bundle: .module)
+                : String(localized: "Edit Task", bundle: .module),
+            systemImage: "checklist"
+        ) {
             form
-            BrevDivider()
-            footer
-        }
-        .frame(minWidth: 380, idealWidth: 460, minHeight: 400, idealHeight: 480)
-        .background(theme.bgPrimary.color)
-        .presentationDetents([.medium, .large])
-    }
-
-    private var header: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            Image(systemName: "checklist")
-                .foregroundStyle(theme.accent.color)
-            Text(
-                editing == nil ? "New Task" : "Edit Task",
-                bundle: .module
-            )
-            .brevFont(.headline)
-            .foregroundStyle(theme.textPrimary.color)
-            Spacer()
-            BrevIconButton(
-                systemName: "xmark.circle.fill",
-                accessibilityLabel: "Close",
-                bundle: .module,
-                iconSize: 18
-            ) {
-                onClose()
-            }
-        }
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.sm)
-    }
-
-    private var form: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: BrevSpacing.md) {
-                // Save failures surface at the top of the form so a
-                // conflict is visible without scrolling past Notes.
-                if let lastError = model.lastError {
-                    BrevInlineStatus(message: lastError, tone: .danger)
-                }
-                fieldGroup(String(localized: "Title", bundle: .module)) {
-                    TextField(
-                        String(localized: "Task title", bundle: .module),
-                        text: $draft.title
-                    )
-                    .textFieldStyle(.roundedBorder)
-                }
-
-                fieldGroup(String(localized: "List", bundle: .module)) {
-                    Picker(
-                        String(localized: "List", bundle: .module),
-                        selection: $draft.targetID
-                    ) {
-                        ForEach(availableTargets) { target in
-                            Text(target.title).tag(target.id as String?)
-                        }
-                    }
-                    .labelsHidden()
-                }
-
-                fieldGroup(String(localized: "Status", bundle: .module)) {
-                    Picker(
-                        String(localized: "Status", bundle: .module),
-                        selection: $draft.status
-                    ) {
-                        ForEach(PIMTaskStatus.allCases, id: \.self) { status in
-                            Text(statusTitle(status)).tag(status)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                }
-
-                fieldGroup(String(localized: "dueDate.title", bundle: .module)) {
-                    Toggle(
-                        String(localized: "Add due date", bundle: .module),
-                        isOn: $includesDueDate
-                    )
-                    .onChange(of: includesDueDate) { _, newValue in
-                        draft.setDueEnabled(
-                            newValue,
-                            pickerDate: selectedDueDate,
-                            initialPickerDate: initialPickerDueDate
-                        )
-                    }
-                    if includesDueDate {
-                        DatePicker(
-                            String(localized: "Due date", bundle: .module),
-                            selection: $selectedDueDate,
-                            displayedComponents: [.date, .hourAndMinute]
-                        )
-                        .onChange(of: selectedDueDate) { _, newValue in
-                            draft.setDueFromPicker(newValue)
-                        }
-                    }
-                }
-
-                fieldGroup(String(localized: "Notes", bundle: .module)) {
-                    TextEditor(text: $draft.notes)
-                        .brevFont(.body)
-                        .foregroundStyle(theme.textPrimary.color)
-                        .scrollContentBackground(.hidden)
-                        .frame(minHeight: 120)
-                        .padding(BrevSpacing.xs)
-                        .background(theme.bgSecondary.color)
-                        .clipShape(
-                            RoundedRectangle(
-                                cornerRadius: BrevRadius.sm,
-                                style: .continuous
-                            )
-                        )
-                }
-            }
-            .padding(BrevSpacing.md)
-        }
-    }
-
-    private var footer: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            Spacer()
-            BrevButton("Cancel", style: .secondary, bundle: .module) {
-                onClose()
-            }
-            .keyboardShortcut(.cancelAction)
-            BrevButton(
-                editing == nil ? "Create Task" : "Save",
-                style: .primary,
-                bundle: .module
+        } footer: {
+            BrevDialogActions(
+                cancelTitle: String(localized: "Cancel", bundle: .module),
+                confirmTitle: editing == nil
+                    ? String(localized: "Create Task", bundle: .module)
+                    : String(localized: "Save", bundle: .module),
+                canConfirm: canSave,
+                onCancel: onClose
             ) {
                 Task { await save() }
             }
-            .keyboardShortcut(.defaultAction)
-            .disabled(!canSave)
         }
-        .padding(BrevSpacing.md)
+        .frame(minWidth: 380, idealWidth: 460, minHeight: 400, idealHeight: 480)
+        .presentationDetents([.medium, .large])
     }
 
-    private func fieldGroup<Content: View>(
-        _ title: String,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            Text(title)
-                .brevFont(.caption)
-                .fontWeight(.semibold)
-                .foregroundStyle(theme.textSecondary.color)
-            content()
+    private var form: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.lg) {
+            // Save failures surface at the top of the form so a
+            // conflict is visible without scrolling past Notes.
+            if let lastError = model.lastError {
+                BrevInlineStatus(message: lastError, tone: .danger)
+            }
+            BrevFormField(String(localized: "Title", bundle: .module)) {
+                BrevTextField(
+                    String(localized: "Task title", bundle: .module),
+                    text: $draft.title
+                )
+            }
+
+            BrevFormField(String(localized: "List", bundle: .module)) {
+                Picker(
+                    String(localized: "List", bundle: .module),
+                    selection: $draft.targetID
+                ) {
+                    ForEach(availableTargets) { target in
+                        Text(target.title).tag(target.id as String?)
+                    }
+                }
+                .labelsHidden()
+            }
+
+            BrevFormField(String(localized: "Status", bundle: .module)) {
+                Picker(
+                    String(localized: "Status", bundle: .module),
+                    selection: $draft.status
+                ) {
+                    ForEach(PIMTaskStatus.allCases, id: \.self) { status in
+                        Text(statusTitle(status)).tag(status)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+            }
+
+            BrevFormField(String(localized: "dueDate.title", bundle: .module)) {
+                Toggle(
+                    String(localized: "Add due date", bundle: .module),
+                    isOn: $includesDueDate
+                )
+                .onChange(of: includesDueDate) { _, newValue in
+                    draft.setDueEnabled(
+                        newValue,
+                        pickerDate: selectedDueDate,
+                        initialPickerDate: initialPickerDueDate
+                    )
+                }
+                if includesDueDate {
+                    DatePicker(
+                        String(localized: "Due date", bundle: .module),
+                        selection: $selectedDueDate,
+                        displayedComponents: [.date, .hourAndMinute]
+                    )
+                    .onChange(of: selectedDueDate) { _, newValue in
+                        draft.setDueFromPicker(newValue)
+                    }
+                }
+            }
+
+            BrevFormField(String(localized: "Notes", bundle: .module)) {
+                TextEditor(text: $draft.notes)
+                    .brevTextArea(String(localized: "Notes", bundle: .module), minHeight: 120)
+            }
         }
     }
     #endif

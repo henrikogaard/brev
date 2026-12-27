@@ -557,6 +557,9 @@ public struct BrevMailRootView: View {
     /// Opens Settings directly to the Accounts pane from sidebar Account Settings
     /// context menus; nil falls back to generic `onOpenSettings`.
     private let onOpenAccountSettings: (() -> Void)?
+    /// Opens Settings on the Profiles page from the sidebar's Manage Profiles;
+    /// nil falls back to generic `onOpenSettings`. iOS has its own sheet.
+    private let onOpenProfileSettings: (() -> Void)?
     /// Asks the host app to start adding a mail account, from the sidebar's
     /// Accounts "+" (#306). Nil hides the button.
     private let onAddAccount: (() -> Void)?
@@ -714,6 +717,7 @@ public struct BrevMailRootView: View {
         onOpenSettings: (() -> Void)? = nil,
         onOpenAISettings: (() -> Void)? = nil,
         onOpenAccountSettings: (() -> Void)? = nil,
+        onOpenProfileSettings: (() -> Void)? = nil,
         onRequestReauthentication: ((BrevAccount) -> Void)? = nil,
         onOpenCalendar: (() -> Void)? = nil,
         onOpenContacts: (() -> Void)? = nil,
@@ -757,6 +761,7 @@ public struct BrevMailRootView: View {
             onOpenSettings: onOpenSettings,
             onOpenAISettings: onOpenAISettings,
             onOpenAccountSettings: onOpenAccountSettings,
+            onOpenProfileSettings: onOpenProfileSettings,
             onRequestReauthentication: onRequestReauthentication,
             onOpenCalendar: onOpenCalendar,
             onOpenContacts: onOpenContacts,
@@ -811,6 +816,7 @@ public struct BrevMailRootView: View {
         onOpenSettings: (() -> Void)? = nil,
         onOpenAISettings: (() -> Void)? = nil,
         onOpenAccountSettings: (() -> Void)? = nil,
+        onOpenProfileSettings: (() -> Void)? = nil,
         onRequestReauthentication: ((BrevAccount) -> Void)? = nil,
         onOpenCalendar: (() -> Void)? = nil,
         onOpenContacts: (() -> Void)? = nil,
@@ -869,6 +875,7 @@ public struct BrevMailRootView: View {
         self.onOpenSettings = onOpenSettings
         self.onOpenAISettings = onOpenAISettings
         self.onOpenAccountSettings = onOpenAccountSettings
+        self.onOpenProfileSettings = onOpenProfileSettings
         self.onRequestReauthentication = onRequestReauthentication
         externalCalendar = onOpenCalendar
         externalContacts = onOpenContacts
@@ -1154,7 +1161,12 @@ public struct BrevMailRootView: View {
                 if data != localMessageWorkflowStateData { localMessageWorkflowStateData = data }
             }
             .onChange(of: customProfileStorage) { _, rawValue in
-                cachedCustomProfiles = MailProfileStorage.decode(rawValue)
+                let profiles = MailProfileStorage.decode(rawValue)
+                guard profiles != cachedCustomProfiles else { return }
+                // Settings changed them: show what the active profile holds now.
+                cachedCustomProfiles = profiles
+                activeProfileID = normalizedActiveProfileID
+                applyActiveProfileSelection()
             }
             .onChange(of: vipSenderData) { _, data in
                 cachedVIPSenderEmails = Set(
@@ -2694,7 +2706,11 @@ public struct BrevMailRootView: View {
                 selectMailProfile(profileID)
             },
             onManageProfiles: {
+                #if os(macOS)
+                (onOpenProfileSettings ?? onOpenSettings)?()
+                #else
                 navigation.presentedSheet = .profiles
+                #endif
             },
             onSwitchMailbox: { id in
                 Task { await switchMailbox(to: id) }
@@ -7216,6 +7232,7 @@ public struct BrevMailRootView: View {
             )
             .id(navigation.composePresentationID)
             .brevSheetAppearance(theme)
+        #if os(iOS)
         case .profiles:
             MailProfileManagementSheet(
                 availableSources: sourceSections,
@@ -7226,6 +7243,7 @@ public struct BrevMailRootView: View {
                 onClose: onClose
             )
             .brevSheetAppearance(theme)
+        #endif
         case .moveTo(let messageIDs, let sourceID, let currentFolderID, let sender):
             let resolvedSourceID = sourceID ?? navigation.selectedSourceID
             let currentFolderID = currentFolderID ?? (sourceID == nil ? navigation.selectedFolderID : nil)
@@ -7345,17 +7363,6 @@ public struct BrevMailRootView: View {
                     }
             }
             .brevSheetAppearance(theme)
-        case .mailboxAssistant:
-            MailboxActionAgentSheet(
-                resolve: { request in
-                    try await resolveMailboxActionRequest(request)
-                },
-                execute: { plan, phrase in
-                    try await executeMailboxAction(plan: plan, confirmationPhrase: phrase)
-                },
-                onClose: onClose
-            )
-            .brevSheetAppearance(theme)
         case .createTask(let header, let sourceID):
             let accountID = sourceID?.accountID ?? selectedBackend.account.id
             if let draft = MessageTaskDraftBuilder.draft(for: header, accountID: accountID) {
@@ -7388,11 +7395,12 @@ public struct BrevMailRootView: View {
                 MessageTaskUnavailableSheet(onClose: { onClose?() })
                     .brevSheetAppearance(theme)
             }
-        case .createRule(let header, _):
+        case .createRule(let header, let sourceID):
             // Prefilled LOCAL rule (ADR-0032); server sync stays the separate
             // opt-in in Settings → Rules.
             LocalRuleEditorSheet(
                 draft: MessageRuleDraftBuilder.draft(for: header),
+                loadFolders: { moveFolders(for: sourceID ?? navigation.selectedSourceID) },
                 onSave: { rule in
                     // Route through the injected store (consistent with every other
                     // settings write) and notify so an open Settings → Rules window
@@ -7495,41 +7503,71 @@ public struct BrevMailRootView: View {
                 onCancel: { onClose?() }
             )
             .brevSheetAppearance(theme)
-        case .messageProperties(let header):
+        case .messageProperties(let header, let payloadSourceID):
+            #if os(macOS)
+            messageDetails(header, tab: .properties, payloadSourceID: payloadSourceID, onClose: onClose)
+            #else
             MessagePropertiesSheet(header: header, onClose: { onClose?() })
                 .brevSheetAppearance(theme)
+            #endif
         case .viewSource(let header, let payloadSourceID):
-            let sourceID = payloadSourceID ?? navigation.selectedSourceID
-            let backend = backend(for: sourceID)
+            #if os(macOS)
+            messageDetails(header, tab: .source, payloadSourceID: payloadSourceID, onClose: onClose)
+            #else
             MessageRawSourceSheet(
                 header: header,
                 mode: .fullSource,
-                loadSource: {
-                    if let sourceID {
-                        return try await backend.rawSource(for: header.id, sourceID: sourceID)
-                    }
-                    return try await backend.rawSource(for: header.id)
-                },
+                loadSource: rawSourceLoader(for: header, payloadSourceID: payloadSourceID),
                 onClose: { onClose?() }
             )
             .brevSheetAppearance(theme)
+            #endif
         case .showHeaders(let header, let payloadSourceID):
-            let sourceID = payloadSourceID ?? navigation.selectedSourceID
-            let backend = backend(for: sourceID)
+            #if os(macOS)
+            messageDetails(header, tab: .headers, payloadSourceID: payloadSourceID, onClose: onClose)
+            #else
             MessageRawSourceSheet(
                 header: header,
                 mode: .headersOnly,
-                loadSource: {
-                    if let sourceID {
-                        return try await backend.rawSource(for: header.id, sourceID: sourceID)
-                    }
-                    return try await backend.rawSource(for: header.id)
-                },
+                loadSource: rawSourceLoader(for: header, payloadSourceID: payloadSourceID),
                 onClose: { onClose?() }
             )
             .brevSheetAppearance(theme)
+            #endif
         }
     }
+
+    /// Loads a message's raw source from the mailbox it belongs to.
+    private func rawSourceLoader(
+        for header: MessageHeader,
+        payloadSourceID: MailSourceID?
+    ) -> () async throws -> String {
+        let sourceID = payloadSourceID ?? navigation.selectedSourceID
+        let backend = backend(for: sourceID)
+        return {
+            if let sourceID {
+                return try await backend.rawSource(for: header.id, sourceID: sourceID)
+            }
+            return try await backend.rawSource(for: header.id)
+        }
+    }
+
+    #if os(macOS)
+    private func messageDetails(
+        _ header: MessageHeader,
+        tab: MessageDetailsTab,
+        payloadSourceID: MailSourceID?,
+        onClose: (() -> Void)?
+    ) -> some View {
+        MessageDetailsSheet(
+            header: header,
+            tab: tab,
+            loadSource: rawSourceLoader(for: header, payloadSourceID: payloadSourceID),
+            onClose: { onClose?() }
+        )
+        .brevSheetAppearance(theme)
+    }
+    #endif
 
     private func sourceMessageID(
         for header: MessageHeader,
@@ -8582,7 +8620,7 @@ public struct BrevMailRootView: View {
             toggleReaderKeepOffline(header: header, sourceID: sourceID)
         case .properties:
             guard navigation.presentedSheet == nil else { return }
-            navigation.presentedSheet = .messageProperties(header: header)
+            navigation.presentedSheet = .messageProperties(header: header, sourceID: sourceID)
         case .showHeaders:
             guard navigation.presentedSheet == nil else { return }
             navigation.presentedSheet = .showHeaders(header: header, sourceID: sourceID)
@@ -10859,40 +10897,9 @@ public struct BrevMailRootView: View {
         }
     }
 
-    private func resolveMailboxActionRequest(
-        _ request: String
-    ) async throws -> MailboxActionAgentPlanningResult {
-        let sourceID = navigation.selectedSourceID
-        return try await MailboxActionAgentRequestResolver().resolve(
-            request: request,
-            folders: mailboxActionFolders(for: sourceID),
-            focusedFolder: selectedFolder,
-            sourceID: sourceID,
-            sourceScope: mailboxActionSourceScope(for: sourceID)
-        ) { query, sourceID in
-            if let sourceID {
-                return try await backend(for: sourceID).search(query, sourceID: sourceID)
-            }
-            return try await selectedBackend.search(query)
-        }
-    }
-
     private func executeMailboxAction(
-        plan: MailboxActionAgentPlan,
-        confirmationPhrase: String? = nil
+        plan: MailboxActionAgentPlan
     ) async throws -> String {
-        if let confirmationPhrase {
-            let confirmation = MailboxActionAgentConfirmation(
-                planID: plan.id,
-                phrase: confirmationPhrase.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-            guard plan.authorization(with: confirmation) == .authorized else {
-                throw MailboxActionAgentExecutionError.confirmationRequired(
-                    plan.confirmationChallenge.requiredPhrase
-                )
-            }
-        }
-
         guard !plan.matchingMessageIDs.isEmpty else {
             return MailboxActionAgentCompletionPresentation.message(for: plan)
         }
@@ -10954,17 +10961,6 @@ public struct BrevMailRootView: View {
         }
 
         return MailboxActionAgentCompletionPresentation.message(for: plan)
-    }
-
-    private enum MailboxActionAgentExecutionError: LocalizedError {
-        case confirmationRequired(String)
-
-        var errorDescription: String? {
-            switch self {
-            case .confirmationRequired(let phrase):
-                return String(localized: "Type \(phrase) to confirm.", bundle: .module)
-            }
-        }
     }
 
     private func createFolder(

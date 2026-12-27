@@ -264,19 +264,47 @@ struct SettingsNavigationStateTests {
 
     @Test("Calendar clock searches lead directly to the time format control")
     func calendarClockSearch() {
+        #if os(macOS)
+        let section = SettingsSection.appearance
+        #else
+        let section = SettingsSection.calendarContacts
+        #endif
         for query in ["Time format", "24-hour", "24h", "12-hour", "klokke"] {
-            #expect(SettingsSection.calendarContacts.matches(searchQuery: query))
-            let results = SettingsSearchResult.results(for: query, sections: [.calendarContacts])
-            #expect(results.contains { $0.target == CalendarClockFormat.settingTitle })
+            #expect(section.matches(searchQuery: query))
+            let results = SettingsSearchResult.results(for: query, sections: [.appearance, .calendarContacts])
+            #expect(results.map(\.target).contains(CalendarClockFormat.settingTitle))
+            #expect(results.allSatisfy { $0.section == section })
         }
     }
+
+    #if os(macOS)
+    @Test("search finds moved settings on their new Mac page only")
+    func movedSettings() {
+        let sections = SettingsSectionAvailability.macOSDirectDownload.visibleSections
+        for (title, section) in [
+            ("Blocked senders", SettingsSection.privacy), ("Brev backup", .preferenceSync),
+            ("New Profile", .profiles), ("Configured rules", .rules),
+        ] {
+            #expect(SettingsSearchResult.results(for: title, sections: sections).map(\.section) == [section])
+        }
+        #expect(SettingsSection.rules.searchScrollTarget(for: "Configured rules") == "Local rules")
+    }
+
+    @Test("the page title is the name the sidebar uses")
+    func pageTitles() {
+        #expect(SettingsCategory.syncStorage.sidebarTitle == "Sync & Storage")
+        #expect(SettingsSection.preferenceSync.title == "iCloud & Backup")
+        #expect(SettingsCategory.mailboxesReading.sections(in: .macOSDirectDownload)
+            == [.mailboxView, .profiles, .smartViews])
+    }
+    #endif
 
     @Test("controls behind settings disclosures stay reachable through search")
     func disclosureControlsStaySearchable() {
         // These toggles moved behind the Security pane's "Advanced"
         // disclosure; search must still name them as its target so the
         // owning disclosure can expand.
-        for title in ["Allow private material in exports", "Replace existing records on import"] {
+        for title in [SecuritySection.privateKeysTitle, SecuritySection.replaceTitle] {
             let results = SettingsSearchResult.results(for: title, sections: [.security])
             #expect(results.contains { $0.section == .security && $0.target == title })
         }
@@ -372,7 +400,7 @@ struct SettingsNavigationStateTests {
     @Test("Organization contains recurring mailbox workflow controls")
     func organizationGroupOrder() {
         let sections = SettingsSection.allCases.filter { $0.group == .organization }
-        #expect(sections == [.vipAndReminders, .smartViews, .rules, .autoReply, .calendarContacts])
+        #expect(sections == [.vipAndReminders, .profiles, .smartViews, .rules, .autoReply, .calendarContacts])
     }
 
     @Test("Sync & Storage group contains folder sync, mail storage, and import/export")
@@ -410,7 +438,12 @@ struct SettingsNavigationStateTests {
         #expect(reading == [.notifications, .mailboxView, .compose, .signature, .templates, .aiWriter])
 
         let organization = grouped.first { $0.group == .organization }?.sections
+        #if os(macOS)
+        #expect(organization == [.vipAndReminders, .profiles, .smartViews, .rules, .autoReply, .calendarContacts])
+        #else
+        // iPhone and iPad open profiles from the mailbox list instead.
         #expect(organization == [.vipAndReminders, .smartViews, .rules, .autoReply, .calendarContacts])
+        #endif
 
         let sync = grouped.first { $0.group == .syncStorage }?.sections
         #expect(sync == [.folderSync, .mailStorage, .importExport, .preferenceSync])

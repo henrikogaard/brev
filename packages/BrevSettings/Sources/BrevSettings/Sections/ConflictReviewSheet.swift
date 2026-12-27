@@ -51,6 +51,51 @@ struct ConflictReviewSheet: View {
     @State private var retryingIDs: Set<UUID> = []
     @State private var isRetryingAll = false
 
+    #if os(macOS)
+    var body: some View {
+        BrevDialog(
+            String(localized: "Sync conflicts", bundle: .module),
+            systemImage: "arrow.triangle.2.circlepath",
+            scrolls: false
+        ) {
+            Group {
+                if conflicts.isEmpty {
+                    emptyState
+                } else {
+                    VStack(spacing: 0) {
+                        reviewAdvice.padding(BrevSpacing.lg)
+                        BrevDivider()
+                        conflictList
+                    }
+                }
+            }
+            .frame(maxHeight: .infinity)
+        } footer: {
+            BrevDialogActions(
+                cancelTitle: nil,
+                confirmTitle: String(localized: "Done", bundle: .module),
+                onCancel: { dismiss() },
+                onConfirm: { dismiss() }
+            ) {
+                if !conflicts.isEmpty {
+                    BrevButton("Dismiss all", style: .secondary, bundle: .module) {
+                        Task { @MainActor in await dismissAll() }
+                    }
+                    BrevButton(
+                        verbatim: isRetryingAll
+                            ? String(localized: "Retrying…", bundle: .module)
+                            : String(localized: "Retry all", bundle: .module),
+                        style: .secondary
+                    ) {
+                        Task { @MainActor in await retryAll() }
+                    }
+                    .disabled(isRetryingAll)
+                }
+            }
+        }
+        .frame(minWidth: 460, idealWidth: 480, minHeight: 360, idealHeight: 420)
+    }
+    #else
     var body: some View {
         NavigationStack {
             Group {
@@ -61,12 +106,11 @@ struct ConflictReviewSheet: View {
                 }
             }
             .navigationTitle(String(localized: "Sync conflicts", bundle: .module))
-            #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-            #endif
-                .toolbar { toolbarContent }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { toolbarContent }
         }
     }
+    #endif
 
     // MARK: - Sub-views
 
@@ -88,20 +132,26 @@ struct ConflictReviewSheet: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var reviewAdvice: some View {
+        SettingsInfoCallout(
+            symbolName: "exclamationmark.triangle",
+            message: String(
+                localized: "Review each change before retrying. If a message may have been sent, check Sent first. Dismissing a warning clears it from this list.",
+                bundle: .module
+            ),
+            tone: .warning
+        )
+    }
+
     private var conflictList: some View {
         List {
+            #if os(iOS)
             Section {
-                SettingsInfoCallout(
-                    symbolName: "exclamationmark.triangle",
-                    message: String(
-                        localized: "Review each change before retrying. If a message may have been sent, check Sent first. Dismissing a warning clears it from this list.",
-                        bundle: .module
-                    ),
-                    tone: .warning
-                )
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets())
+                reviewAdvice
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
             }
+            #endif
 
             ForEach(conflicts) { conflict in
                 ConflictRow(
@@ -114,18 +164,24 @@ struct ConflictReviewSheet: View {
                         Task { @MainActor in await retrySingle(conflict) }
                     }
                 )
+                #if os(iOS)
                 .listRowBackground(theme.bgSecondary.color)
+                #else
+                .listRowBackground(Color.clear)
+                #endif
             }
         }
         #if os(iOS)
         .listStyle(.insetGrouped)
         #else
         .listStyle(.inset)
+        .scrollContentBackground(.hidden)
         #endif
     }
 
     // MARK: - Toolbar
 
+    #if os(iOS)
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         ToolbarItem(placement: .confirmationAction) {
@@ -163,6 +219,7 @@ struct ConflictReviewSheet: View {
             .accessibilityLabel(String(localized: "Conflict actions", bundle: .module))
         }
     }
+    #endif
 
     // MARK: - Actions
 

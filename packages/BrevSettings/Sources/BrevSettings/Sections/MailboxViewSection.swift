@@ -39,7 +39,7 @@ struct MailboxViewSection: View {
     var body: some View {
         SectionScaffold(
             title: String(localized: "Mailbox View", bundle: .module),
-            subtitle: String(localized: "Reading, list layout, sidebar folders, and links.", bundle: .module)
+            subtitle: Self.subtitle
         ) {
             // One scroll instead of a segmented control nested inside a tabbed
             // pane: the four groups are short enough to read together, and
@@ -56,6 +56,15 @@ struct MailboxViewSection: View {
             }
         }
     }
+
+    /// The Mac's group headings already say this.
+    private static let subtitle: String? = {
+        #if os(macOS)
+        nil
+        #else
+        String(localized: "Reading, list layout, sidebar folders, and links.", bundle: .module)
+        #endif
+    }()
 
     private var folderVisibilityGroup: some View {
         SettingsGroup(
@@ -154,16 +163,28 @@ struct MailboxViewSection: View {
     private var readingGroup: some View {
         SettingsGroup(
             title: String(localized: "Reading", bundle: .module),
-            subtitle: String(localized: "Rendering, conversation order, and type.", bundle: .module),
+            subtitle: settingsText(
+                mac: "",
+                phone: String(localized: "Rendering, conversation order, and type.", bundle: .module)
+            ),
             symbolName: "text.alignleft"
         ) {
             SettingsRowStack(spacing: BrevSpacing.md) {
                 SettingsToggleRow(
                     symbolName: "doc.richtext",
-                    title: String(localized: "Use rich HTML renderer", bundle: .module),
-                    subtitle: String(
-                        localized: "Show full message formatting inside Brev's sandboxed web view.",
-                        bundle: .module
+                    title: settingsText(
+                        mac: String(localized: "Show message formatting", bundle: .module),
+                        phone: String(localized: "Use rich HTML renderer", bundle: .module)
+                    ),
+                    subtitle: settingsText(
+                        mac: String(
+                            localized: "Colors, tables and layout as the sender made them. Turn off to read plain text.",
+                            bundle: .module
+                        ),
+                        phone: String(
+                            localized: "Show full message formatting inside Brev's sandboxed web view.",
+                            bundle: .module
+                        )
                     ),
                     isOn: mailboxBinding(for: \.useRichRenderer)
                 )

@@ -180,145 +180,91 @@ struct MessageTaskSheet: View {
 
     #if os(macOS)
     private var desktopBody: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-            BrevDivider()
+        BrevDialog(String(localized: "Create Task", bundle: .module), systemImage: "checklist") {
             form
-            BrevDivider()
+        } footer: {
             footer
         }
         .frame(minWidth: 380, idealWidth: 460, minHeight: 440, idealHeight: 520)
-        .background(theme.bgPrimary.color)
         .presentationDetents([.medium, .large])
     }
 
-    private var header: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            Image(systemName: "checklist")
-                .foregroundStyle(theme.accent.color)
-            Text("Create Task", bundle: .module)
-                .brevFont(.headline)
-                .foregroundStyle(theme.textPrimary.color)
-            Spacer()
-            BrevIconButton(
-                systemName: "xmark.circle.fill",
-                accessibilityLabel: "Close",
-                bundle: .module,
-                iconSize: 18
-            ) {
-                onClose()
-            }
-        }
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.sm)
-    }
-
     private var form: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: BrevSpacing.md) {
-                fieldGroup("Title") {
-                    TextField(String(localized: "Task title", bundle: .module), text: $draft.title)
-                        .textFieldStyle(.roundedBorder)
-                }
+        VStack(alignment: .leading, spacing: BrevSpacing.lg) {
+            BrevFormField(String(localized: "Title", bundle: .module)) {
+                BrevTextField(String(localized: "Task title", bundle: .module), text: $draft.title)
+            }
 
-                fieldGroup("Target") {
-                    Picker(String(localized: "Target", bundle: .module), selection: $draft.target) {
-                        ForEach(targets) { target in
-                            Text(target.title).tag(target)
-                        }
-                    }
-                    .labelsHidden()
-                }
-
-                fieldGroup("dueDate.title") {
-                    Toggle(String(localized: "Add due date", bundle: .module), isOn: $includesDueDate)
-                        .onChange(of: includesDueDate) { _, newValue in
-                            draft.dueDate = newValue ? selectedDueDate : nil
-                        }
-                    if includesDueDate {
-                        DatePicker(
-                            String(localized: "Due date", bundle: .module),
-                            selection: $selectedDueDate,
-                            displayedComponents: [.date, .hourAndMinute]
-                        )
-                        .onChange(of: selectedDueDate) { _, newValue in
-                            draft.dueDate = newValue
-                        }
+            BrevFormField(String(localized: "Target", bundle: .module)) {
+                Picker(String(localized: "Target", bundle: .module), selection: $draft.target) {
+                    ForEach(targets) { target in
+                        Text(target.title).tag(target)
                     }
                 }
+                .labelsHidden()
+            }
 
-                fieldGroup("Notes") {
-                    TextEditor(text: $draft.notes)
-                        .brevFont(.body)
-                        .foregroundStyle(theme.textPrimary.color)
-                        .scrollContentBackground(.hidden)
-                        .frame(minHeight: 150)
-                        .padding(BrevSpacing.xs)
-                        .background(theme.bgSecondary.color)
-                        .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous))
-                }
-
-                fieldGroup("Link") {
-                    Text(draft.deepLink.absoluteString)
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .textSelection(.enabled)
-                        .lineLimit(2)
-                }
-
-                if let statusMessage {
-                    BrevInlineStatus(message: statusMessage, tone: .success)
-                }
-                if let errorMessage {
-                    BrevInlineStatus(message: errorMessage, tone: .danger)
+            BrevFormField(String(localized: "dueDate.title", bundle: .module)) {
+                Toggle(String(localized: "Add due date", bundle: .module), isOn: $includesDueDate)
+                    .onChange(of: includesDueDate) { _, newValue in
+                        draft.dueDate = newValue ? selectedDueDate : nil
+                    }
+                if includesDueDate {
+                    DatePicker(
+                        String(localized: "Due date", bundle: .module),
+                        selection: $selectedDueDate,
+                        displayedComponents: [.date, .hourAndMinute]
+                    )
+                    .onChange(of: selectedDueDate) { _, newValue in
+                        draft.dueDate = newValue
+                    }
                 }
             }
-            .padding(BrevSpacing.md)
+
+            BrevFormField(String(localized: "Notes", bundle: .module)) {
+                TextEditor(text: $draft.notes)
+                    .brevTextArea(String(localized: "Notes", bundle: .module), minHeight: 110)
+            }
+
+            Label {
+                Text("A link back to the message is added.", bundle: .module)
+            } icon: {
+                Image(systemName: "link")
+            }
+            .brevFont(.caption)
+            .foregroundStyle(theme.textSecondary.color)
+
+            if let statusMessage {
+                BrevInlineStatus(message: statusMessage, tone: .success)
+            }
+            if let errorMessage {
+                BrevInlineStatus(message: errorMessage, tone: .danger)
+            }
         }
     }
 
     private var footer: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            if draft.target.kind == .systemShare {
-                ShareLink(item: MessageTaskSharePayload.text(for: draft)) {
-                    Label(String(localized: "Share", bundle: .module), systemImage: "square.and.arrow.up")
+        BrevDialogActions(
+            // Once the task exists there is nothing left to cancel.
+            cancelTitle: statusMessage == nil
+                ? String(localized: "Cancel", bundle: .module)
+                : String(localized: "Done", bundle: .module),
+            confirmTitle: isCreating
+                ? String(localized: "Creating...", bundle: .module)
+                : String(localized: "Create Task", bundle: .module),
+            canConfirm: !isCreating && draft.isCreateEnabled && draft.target.kind != .systemShare,
+            onCancel: onClose,
+            onConfirm: { Task { await createTask() } },
+            leading: {
+                if draft.target.kind == .systemShare {
+                    ShareLink(item: MessageTaskSharePayload.text(for: draft)) {
+                        Label(String(localized: "Share", bundle: .module), systemImage: "square.and.arrow.up")
+                    }
+                    .buttonStyle(.bordered)
                 }
-                .buttonStyle(.bordered)
             }
-            Spacer()
-            BrevButton("Cancel", style: .secondary, bundle: .module) {
-                onClose()
-            }
-            .keyboardShortcut(.cancelAction)
-            BrevButton(createButtonTitle, style: .primary, bundle: .module) {
-                Task { await createTask() }
-            }
-            .keyboardShortcut(.defaultAction)
-            .disabled(
-                isCreating || !draft.isCreateEnabled
-                    || draft.target.kind == .systemShare
-            )
-        }
-        .padding(BrevSpacing.md)
+        )
     }
-
-    private var createButtonTitle: LocalizedStringKey {
-        isCreating ? "Creating..." : "Create Task"
-    }
-
-    private func fieldGroup<Content: View>(
-        _ title: LocalizedStringKey,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            Text(title, bundle: .module)
-                .brevFont(.caption)
-                .fontWeight(.semibold)
-                .foregroundStyle(theme.textSecondary.color)
-            content()
-        }
-    }
-
     #endif
 
     private func createTask() async {
@@ -345,7 +291,6 @@ enum MessageTaskSheetPresentation {
 }
 
 struct MessageTaskUnavailableSheet: View {
-    @Environment(\.brevTheme) private var theme
     let onClose: () -> Void
 
     var body: some View {
@@ -383,38 +328,21 @@ struct MessageTaskUnavailableSheet: View {
 
     #if os(macOS)
     private var desktopBody: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.md) {
-            HStack(spacing: BrevSpacing.sm) {
-                Image(systemName: "checklist")
-                    .foregroundStyle(theme.textTertiary.color)
-                Text("Create Task", bundle: .module)
-                    .brevFont(.headline)
-                    .foregroundStyle(theme.textPrimary.color)
-                Spacer()
-                BrevIconButton(
-                    systemName: "xmark.circle.fill",
-                    accessibilityLabel: "Close",
-                    bundle: .module,
-                    iconSize: 18
-                ) {
-                    onClose()
-                }
-            }
+        BrevDialog(
+            String(localized: "Create Task", bundle: .module),
+            systemImage: "checklist",
+            onClose: onClose
+        ) {
             BrevInlineStatus(
                 message: String(
                     localized: "Open the message again before creating a task.",
                     bundle: .module
                 ),
-                tone: .info
+                tone: .info,
+                lineLimit: nil
             )
-            BrevButton("Close", style: .secondary, bundle: .module) {
-                onClose()
-            }
-            .keyboardShortcut(.cancelAction)
         }
-        .padding(BrevSpacing.md)
         .frame(minWidth: 340, idealWidth: 400)
-        .background(theme.bgPrimary.color)
     }
     #endif
 }

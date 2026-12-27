@@ -148,9 +148,23 @@ public struct BrevButton: View {
         .onHover { isHovered = $0 && size == .compact }
     }
 
+    /// macOS shows a filled button that cannot be pressed as a neutral shape. A
+    /// faded colour with a faded label on it could not be read.
+    private var showsNeutralFill: Bool {
+        #if os(macOS)
+        !isEnabled && (style == .primary || (style == .destructive && size == .regular))
+        #else
+        false
+        #endif
+    }
+
     @ViewBuilder
     private var background: some View {
         switch (style, size) {
+        case _ where showsNeutralFill:
+            theme.textPrimary.color.opacity(
+                BrevStateOpacity.neutralFill(isHovered: false, increasedContrast: contrast == .increased)
+            )
         case (.primary, _):
             theme.accent.color
         case (.destructive, .regular):
@@ -174,10 +188,10 @@ public struct BrevButton: View {
     }
 
     /// The plain style already dims a disabled label on macOS; fading the
-    /// compact button as well made it too faint to read.
+    /// button as well made it too faint to read.
     private var disabledOpacity: Double {
         #if os(macOS)
-        size == .compact ? 1 : 0.5
+        1
         #else
         0.5
         #endif
@@ -198,6 +212,7 @@ public struct BrevButton: View {
     }
 
     private var foreground: Color {
+        if showsNeutralFill { return theme.textPrimary.color }
         switch (style, size) {
         case (.primary, _):
             return theme.onAccent.color

@@ -287,31 +287,13 @@ extension SnoozePickerView {
 #if os(macOS)
 extension SnoozePickerView {
     private var macOSBody: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Image(systemName: "moon.zzz").foregroundStyle(theme.accent.color)
-                Text("Snooze Message", bundle: .module)
-                    .brevFont(.headline)
-                    .foregroundStyle(theme.textPrimary.color)
-                Spacer()
-                Button(String(localized: "Cancel", bundle: .module), action: onCancel)
-                    .buttonStyle(.plain)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .keyboardShortcut(.cancelAction)
-            }
-            .padding(BrevSpacing.md)
-
-            BrevDivider()
-
-            Text(header.subject)
-                .brevFont(.body)
-                .foregroundStyle(theme.textSecondary.color)
-                .lineLimit(2)
-                .padding(.horizontal, BrevSpacing.md)
-                .padding(.vertical, BrevSpacing.sm)
-
-            BrevDivider()
-
+        BrevDialog(
+            String(localized: "Snooze Message", bundle: .module),
+            subtitle: header.subject,
+            systemImage: "moon.zzz",
+            scrolls: false,
+            onClose: onCancel
+        ) {
             VStack(spacing: 0) {
                 ForEach(SnoozeSchedule.suggestions(now: now, calendar: calendar, includeExtended: false)) { suggestion in
                     quickRow(suggestion)
@@ -319,9 +301,9 @@ extension SnoozePickerView {
                 }
                 customRow
             }
+            .padding(.vertical, BrevSpacing.xs)
         }
-        .background(theme.bgPrimary.color)
-        .presentationDetents([.medium, .large])
+        .frame(minWidth: 340, idealWidth: 400)
     }
 
     private func quickRow(_ suggestion: SnoozeSuggestion) -> some View {
@@ -338,9 +320,9 @@ extension SnoozePickerView {
                 Spacer()
                 Text(suggestion.wakeDate.formatted(.dateTime.weekday(.abbreviated).hour().minute()))
                     .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
+                    .foregroundStyle(theme.textSecondary.color)
             }
-            .padding(.horizontal, BrevSpacing.md)
+            .padding(.horizontal, BrevSpacing.lg)
             .padding(.vertical, BrevSpacing.sm)
             .contentShape(Rectangle())
         }
@@ -364,10 +346,10 @@ extension SnoozePickerView {
                     .foregroundStyle(theme.textPrimary.color)
                 Spacer()
                 Image(systemName: isCustomExpanded ? "chevron.up" : "chevron.down")
-                    .foregroundStyle(theme.textTertiary.color)
+                    .foregroundStyle(theme.textSecondary.color)
                     .font(.system(size: 12))
             }
-            .padding(.horizontal, BrevSpacing.md)
+            .padding(.horizontal, BrevSpacing.lg)
             .padding(.vertical, BrevSpacing.sm)
             .contentShape(Rectangle())
         }
@@ -383,7 +365,7 @@ extension SnoozePickerView {
 
         if isCustomExpanded {
             timeField
-                .padding(.horizontal, BrevSpacing.md)
+                .padding(.horizontal, BrevSpacing.lg)
             DatePicker(
                 String(localized: "Wake at", bundle: .module),
                 selection: $customDate,
@@ -393,12 +375,13 @@ extension SnoozePickerView {
             .datePickerStyle(.compact)
             .environment(\.calendar, calendar)
             .environment(\.timeZone, calendar.timeZone)
-            .padding(BrevSpacing.md)
+            .padding(.horizontal, BrevSpacing.lg)
+            .padding(.vertical, BrevSpacing.md)
 
             BrevButton("Snooze Until Selected Time", style: .primary, bundle: .module, action: confirmCustomDate)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!canConfirmCustomDate)
-                .padding(.horizontal, BrevSpacing.md)
+                .padding(.horizontal, BrevSpacing.lg)
                 .padding(.bottom, BrevSpacing.md)
         }
     }

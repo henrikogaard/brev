@@ -168,6 +168,10 @@ struct BrevApp: App {
                             settingsSectionRequest = settingsSectionAvailability.fallback(for: .accounts)
                             openWindow(id: BrevWindowID.settings)
                         },
+                        onOpenProfileSettings: {
+                            settingsSectionRequest = settingsSectionAvailability.fallback(for: .profiles)
+                            openWindow(id: BrevWindowID.settings)
+                        },
                         onRequestReauthentication: { account in
                             guard session.reauthenticate(account: account) == .credentialsRequired else {
                                 return
@@ -551,7 +555,7 @@ struct BrevApp: App {
             .environment(\.openURL, browserOpenURLAction)
             .brevRootAppearance(session: session)
         }
-        .defaultSize(width: 960, height: 640)
+        .defaultSize(width: 1020, height: 720)
         .windowResizability(.contentMinSize)
 
         Window("Keyboard Shortcuts", id: BrevWindowID.keyboardShortcuts) {

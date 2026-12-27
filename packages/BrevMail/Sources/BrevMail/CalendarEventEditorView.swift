@@ -106,6 +106,30 @@ public struct CalendarEventEditorView: View {
     }
 
     public var body: some View {
+        platformBody
+            // Swiped away meanwhile, the editor could neither ask nor show an error, and the change would be gone.
+            .interactiveDismissDisabled(editing.isSaving)
+            .onAppear {
+                // Never move an edit to a different calendar by default.
+                if !draft.isEditing, editing.target(for: draft.targetCollectionID) == nil {
+                    draft.targetCollectionID = editing.defaultTarget?
+                        .collection.id
+                }
+            }
+    }
+
+    private var editorTitle: String {
+        draft.isEditing
+            ? String(localized: "Edit Event", bundle: .module)
+            : String(localized: "New Event", bundle: .module)
+    }
+
+    private var canSave: Bool {
+        draft.isValid && !editing.isSaving && !phrase.isPending
+    }
+
+    #if os(iOS)
+    private var platformBody: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: BrevSpacing.lg) {
@@ -125,7 +149,7 @@ public struct CalendarEventEditorView: View {
                         timeZoneField
                     }
                     repeatSection
-                    targetSection
+                    targetPicker
                     locationField
                     conferenceSection
                     attendeesSection
@@ -136,76 +160,28 @@ public struct CalendarEventEditorView: View {
                 .padding(BrevSpacing.lg)
             }
             .background(theme.bgPrimary.color)
-            .navigationTitle(
-                draft.isEditing
-                    ? String(localized: "Edit Event", bundle: .module)
-                    : String(localized: "New Event", bundle: .module)
-            )
-            #if os(iOS)
+            .navigationTitle(editorTitle)
             .navigationBarTitleDisplayMode(.inline)
-            #endif
             .toolbar { toolbarContent }
-            .confirmationDialog(
-                recurringPromptTitle,
-                isPresented: $pendingScopeSave,
-                titleVisibility: .visible
-            ) {
-                ForEach(
-                    saveScopes,
-                    id: \.self
-                ) { scope in
-                    Button(scope.title) {
-                        Task { await save(scope: scope) }
-                    }
-                }
-                Button(
-                    String(localized: "Cancel", bundle: .module),
-                    role: .cancel
-                ) {}
-            } message: {
-                Text(String(
-                    localized:
-                    "This is a repeating event. Choose whether your change applies only to this occurrence, this and future events, or all events.",
-                    bundle: .module
-                ))
-            }
-            .alert(
-                String(localized: "Changes to Single Dates Can Be Lost", bundle: .module),
-                isPresented: Binding(get: { scopeToConfirm != nil }, set: { if !$0 { scopeToConfirm = nil } }),
-                presenting: scopeToConfirm
-            ) { scope in
-                Button(String(localized: "Save Anyway", bundle: .module), role: .destructive) {
-                    Task { await commitSave(scope: scope) }
-                }
-                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-            } message: { _ in
-                Text(String(
-                    localized:
-                    "Some dates of this repeating event were changed or deleted individually. Saving can reset the changed dates and bring back the deleted ones.",
-                    bundle: .module
-                ))
-            }
-        }
-        #if os(macOS)
-        .frame(minWidth: 460, minHeight: 560)
-        #endif
-        // Swiped away meanwhile, the editor could neither ask nor show an error, and the change would be gone.
-        .interactiveDismissDisabled(editing.isSaving)
-        .onAppear {
-            // Never move an edit to a different calendar by default.
-            if !draft.isEditing, editing.target(for: draft.targetCollectionID) == nil {
-                draft.targetCollectionID = editing.defaultTarget?
-                    .collection.id
-            }
+            .modifier(savePrompts)
         }
     }
+    #endif
 
-    private var recurringPromptTitle: String {
-        String(localized: "Save changes to this event?", bundle: .module)
+    /// The questions a save can ask before it commits.
+    private var savePrompts: CalendarEventSavePrompts {
+        CalendarEventSavePrompts(
+            scopes: saveScopes,
+            choosesScope: $pendingScopeSave,
+            scopeToConfirm: $scopeToConfirm,
+            onSave: { await save(scope: $0) },
+            onSaveAnyway: { await commitSave(scope: $0) }
+        )
     }
 
     // MARK: - Sections
 
+    #if os(iOS)
     private var basicsSection: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
             TextField(
@@ -273,6 +249,8 @@ public struct CalendarEventEditorView: View {
         }
     }
 
+    #endif
+
     @ViewBuilder
     private var repeatSection: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
@@ -287,6 +265,9 @@ public struct CalendarEventEditorView: View {
                     Text(frequency.title).tag(frequency)
                 }
             }
+            #if os(macOS)
+            .labelsHidden()
+            #endif
             if draft.repeats {
                 Stepper(
                     String(
@@ -362,7 +343,7 @@ public struct CalendarEventEditorView: View {
     }
 
     /// The weekday toggle's face. iOS shows the localized initial in a
-    /// full-height touch target (audit P3); macOS keeps the ICS code.
+    /// full-height touch target (audit P3); macOS shows the first letters.
     @ViewBuilder
     private func weekdayLabel(_ day: ICSParser.Weekday, selected: Bool) -> some View {
         #if os(iOS)
@@ -377,13 +358,17 @@ public struct CalendarEventEditorView: View {
             .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
         #else
-        Text(day.rawValue)
-            .brevFont(.caption)
-            .frame(width: 30, height: 30)
-            .background(
-                Circle().fill(selected ? theme.accent.color : theme.bgSecondary.color)
-            )
+        Text(String(weekdayName(day).prefix(3)))
+            .brevFont(.footnote)
+            .lineLimit(1)
+            .frame(width: 44, height: 28)
+            .background {
+                let shape = RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
+                shape.fill(selected ? theme.accent.color : theme.bgSecondary.color)
+                    .overlay { shape.strokeBorder(selected ? Color.clear : theme.controlBorder.color) }
+            }
             .foregroundStyle(selected ? theme.onAccent.color : theme.textPrimary.color)
+            .contentShape(Rectangle())
         #endif
     }
 
@@ -406,7 +391,7 @@ public struct CalendarEventEditorView: View {
         }
     }
 
-    private var targetSection: some View {
+    private var targetPicker: some View {
         Picker(
             String(localized: "Calendar", bundle: .module),
             selection: $draft.targetCollectionID
@@ -419,6 +404,7 @@ public struct CalendarEventEditorView: View {
         .disabled(draft.isEditing && editing.targets.count < 2)
     }
 
+    #if os(iOS)
     private var locationField: some View {
         LabeledContent(
             String(localized: "Location", bundle: .module)
@@ -430,6 +416,8 @@ public struct CalendarEventEditorView: View {
             .multilineTextAlignment(.trailing)
         }
     }
+
+    #endif
 
     /// Conference controls (#13): a synced conference renders
     /// read-only — provider-assigned data the editor never mutates —
@@ -502,6 +490,7 @@ public struct CalendarEventEditorView: View {
         )
     }
 
+    #if os(iOS)
     private var attendeesSection: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
             Label(
@@ -582,6 +571,8 @@ public struct CalendarEventEditorView: View {
         }
     }
 
+    #endif
+
     private func addAttendee() {
         let email = newAttendee.trimmingCharacters(
             in: .whitespacesAndNewlines
@@ -599,6 +590,7 @@ public struct CalendarEventEditorView: View {
         newAttendee = ""
     }
 
+    #if os(iOS)
     private var remindersSection: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
             Label(
@@ -631,27 +623,34 @@ public struct CalendarEventEditorView: View {
                     )
                 }
             }
-            Menu {
-                ForEach(Self.reminderOptions, id: \.self) { minutes in
-                    Button(reminderLabel(minutes)) {
-                        if !draft.reminderMinutes.contains(minutes) {
-                            draft.reminderMinutes.append(minutes)
-                            draft.reminderMinutes.sort()
-                        }
+            addReminderMenu
+        }
+    }
+    #endif
+
+    private var addReminderMenu: some View {
+        Menu {
+            ForEach(Self.reminderOptions, id: \.self) { minutes in
+                Button(reminderLabel(minutes)) {
+                    if !draft.reminderMinutes.contains(minutes) {
+                        draft.reminderMinutes.append(minutes)
+                        draft.reminderMinutes.sort()
                     }
                 }
-            } label: {
-                Label(
-                    String(localized: "Add reminder", bundle: .module),
-                    systemImage: "plus.circle"
-                )
-                .brevFont(.body)
-                .foregroundStyle(theme.accent.color)
             }
-            #if os(macOS)
-            .menuIndicator(.hidden)
-            #endif
+        } label: {
+            Label(
+                String(localized: "Add reminder", bundle: .module),
+                systemImage: "plus.circle"
+            )
+            .brevFont(.body)
+            .foregroundStyle(theme.accent.color)
         }
+        #if os(macOS)
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        #endif
     }
 
     private func reminderLabel(_ minutes: Int) -> String {
@@ -678,12 +677,14 @@ public struct CalendarEventEditorView: View {
     /// can present the picker.
     private var attachmentsSection: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            #if os(iOS)
             Label(
                 String(localized: "Attachments", bundle: .module),
                 systemImage: "paperclip"
             )
             .brevFont(.subheadline)
             .foregroundStyle(theme.textSecondary.color)
+            #endif
             ForEach(
                 Array(draft.attachments.enumerated()),
                 id: \.offset
@@ -741,6 +742,7 @@ public struct CalendarEventEditorView: View {
         }
     }
 
+    #if os(iOS)
     private var notesSection: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
             Label(
@@ -779,9 +781,10 @@ public struct CalendarEventEditorView: View {
             ) {
                 requestSave()
             }
-            .disabled(!draft.isValid || editing.isSaving || phrase.isPending)
+            .disabled(!canSave)
         }
     }
+    #endif
 
     private var saveScopes: [CalendarRecurringEditScope] {
         guard let event = editedEvent else { return [] }
@@ -821,5 +824,230 @@ public struct CalendarEventEditorView: View {
         } catch {
             // The model already surfaced the error text inline.
         }
+    }
+}
+
+#if os(macOS)
+
+// MARK: - macOS
+
+private extension CalendarEventEditorView {
+    var platformBody: some View {
+        BrevDialog(editorTitle, systemImage: "calendar") {
+            VStack(alignment: .leading, spacing: BrevSpacing.lg) {
+                // Save failures surface at the top of the form so a conflict on
+                // a long event is visible without scrolling to the notes.
+                if let lastError = editing.lastError {
+                    BrevInlineStatus(message: lastError, tone: .danger, lineLimit: nil)
+                }
+                BrevFormField(String(localized: "Title", bundle: .module)) {
+                    BrevTextField(String(localized: "Event title", bundle: .module), text: $draft.summary)
+                }
+                BrevFormField(String(localized: "Calendar", bundle: .module)) {
+                    targetPicker.labelsHidden()
+                }
+                BrevFormField(String(localized: "When", bundle: .module)) { timeFields }
+                BrevFormField(String(localized: "Repeat", bundle: .module)) { repeatSection }
+                BrevFormField(String(localized: "Location", bundle: .module)) {
+                    BrevTextField(String(localized: "Add a place", bundle: .module), text: $draft.location)
+                }
+                conferenceSection
+                BrevFormField(String(localized: "Attendees", bundle: .module)) { attendeeFields }
+                BrevFormField(String(localized: "Reminders", bundle: .module)) { reminderFields }
+                if showsAttachments {
+                    BrevFormField(String(localized: "Attachments", bundle: .module)) { attachmentsSection }
+                }
+                BrevFormField(String(localized: "Notes", bundle: .module)) {
+                    TextEditor(text: $draft.notes)
+                        .brevTextArea(String(localized: "Notes", bundle: .module))
+                }
+            }
+        } footer: {
+            BrevDialogActions(
+                cancelTitle: String(localized: "Cancel", bundle: .module),
+                confirmTitle: draft.isEditing
+                    ? String(localized: "Save", bundle: .module)
+                    : String(localized: "Add Event", bundle: .module),
+                canConfirm: canSave,
+                canCancel: !editing.isSaving,
+                onCancel: { dismiss() },
+                onConfirm: requestSave
+            )
+        }
+        .modifier(savePrompts)
+        .frame(minWidth: 460, idealWidth: 500, minHeight: 520, idealHeight: 640)
+    }
+
+    /// Hidden when the calendar can hold no attachments, so the form does not
+    /// show a heading with nothing under it.
+    var showsAttachments: Bool {
+        !draft.attachments.isEmpty || editing.driveAttachAccountID(for: draft.targetCollectionID) != nil
+    }
+
+    var timeFields: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            if !draft.isEditing, !draft.isAllDay {
+                SchedulePhraseField(phrase: $phrase) { date in
+                    draft.applySuggestedStart(date)
+                }
+            }
+            Toggle(
+                String(localized: "All day", bundle: .module),
+                isOn: Binding(get: { draft.isAllDay }, set: { draft.setAllDay($0, timeZone: timeZone) })
+            )
+            Grid(alignment: .leading, horizontalSpacing: BrevSpacing.md, verticalSpacing: BrevSpacing.sm) {
+                GridRow {
+                    rowLabel(String(localized: "Starts", bundle: .module))
+                    DatePicker(
+                        String(localized: "Starts", bundle: .module),
+                        selection: Binding(get: { draft.start }, set: { date in
+                            draft.start = date
+                            if draft.isAllDay, draft.end <= date { draft.lastDay = date }
+                        }),
+                        displayedComponents: dateComponents
+                    )
+                    .labelsHidden()
+                }
+                GridRow {
+                    rowLabel(String(localized: "Ends", bundle: .module))
+                    DatePicker(
+                        String(localized: "Ends", bundle: .module),
+                        selection: draft.isAllDay ? $draft.lastDay : $draft.end,
+                        in: draft.start...,
+                        displayedComponents: dateComponents
+                    )
+                    .labelsHidden()
+                }
+                if !draft.isAllDay {
+                    GridRow {
+                        rowLabel(String(localized: "Time zone", bundle: .module))
+                        BrevTextField(
+                            String(localized: "Local (floating)", bundle: .module),
+                            text: $draft.timeZoneIdentifier
+                        )
+                        .disableAutocorrection(true)
+                        .accessibilityLabel(Text("Time zone", bundle: .module))
+                    }
+                }
+            }
+            .environment(\.timeZone, draft.isAllDay ? .gmt : timeZone)
+        }
+        .onChange(of: draft.start) { phrase = SchedulePhrase() }
+        .onChange(of: draft.isAllDay) { phrase = SchedulePhrase() }
+    }
+
+    var dateComponents: DatePickerComponents {
+        draft.isAllDay ? [.date] : [.date, .hourAndMinute]
+    }
+
+    /// A row's visible name. The control beside it carries the same name for
+    /// VoiceOver.
+    func rowLabel(_ title: String) -> some View {
+        Text(verbatim: title)
+            .brevFont(.body)
+            .foregroundStyle(theme.textPrimary.color)
+            .accessibilityHidden(true)
+    }
+
+    var attendeeFields: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            ForEach(Array(draft.attendeeEmails.enumerated()), id: \.offset) { index, email in
+                BrevRemovableRow(removeLabel: String(localized: "Remove \(email)", bundle: .module)) {
+                    draft.attendeeEmails.remove(at: index)
+                } content: {
+                    Text(verbatim: email)
+                        .brevFont(.body)
+                        .foregroundStyle(theme.textPrimary.color)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            HStack(spacing: BrevSpacing.sm) {
+                BrevTextField(String(localized: "name@example.com", bundle: .module), text: $newAttendee)
+                    .disableAutocorrection(true)
+                    .onSubmit(addAttendee)
+                    .accessibilityLabel(Text("Add attendee", bundle: .module))
+                BrevButton("Add", style: .secondary, bundle: .module, action: addAttendee)
+                    .disabled(newAttendee.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityLabel(Text("Add attendee", bundle: .module))
+            }
+            .onChange(of: newAttendee) { attendeeError = nil }
+            if let attendeeError {
+                BrevInlineStatus(message: attendeeError, tone: .danger, lineLimit: nil)
+            }
+            if !draft.attendeeEmails.isEmpty {
+                Text("The provider may notify attendees when you save.", bundle: .module)
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    var reminderFields: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            ForEach(Array(draft.reminderMinutes.enumerated()), id: \.offset) { index, minutes in
+                BrevRemovableRow(removeLabel: String(localized: "Remove reminder", bundle: .module)) {
+                    draft.reminderMinutes.remove(at: index)
+                } content: {
+                    Text(reminderLabel(minutes))
+                        .brevFont(.body)
+                        .foregroundStyle(theme.textPrimary.color)
+                }
+            }
+            addReminderMenu
+        }
+    }
+}
+#endif
+
+/// Asks which dates of a repeating event a save covers, and warns before a save
+/// that undoes changes to single dates.
+private struct CalendarEventSavePrompts: ViewModifier {
+    let scopes: [CalendarRecurringEditScope]
+    @Binding var choosesScope: Bool
+    @Binding var scopeToConfirm: CalendarRecurringEditScope?
+    let onSave: (CalendarRecurringEditScope) async -> Void
+    let onSaveAnyway: (CalendarRecurringEditScope) async -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog(
+                String(localized: "Save changes to this event?", bundle: .module),
+                isPresented: $choosesScope,
+                titleVisibility: .visible
+            ) {
+                ForEach(scopes, id: \.self) { scope in
+                    Button(scope.title) {
+                        Task { await onSave(scope) }
+                    }
+                }
+                Button(
+                    String(localized: "Cancel", bundle: .module),
+                    role: .cancel
+                ) {}
+            } message: {
+                Text(String(
+                    localized:
+                    "This is a repeating event. Choose whether your change applies only to this occurrence, this and future events, or all events.",
+                    bundle: .module
+                ))
+            }
+            .alert(
+                String(localized: "Changes to Single Dates Can Be Lost", bundle: .module),
+                isPresented: Binding(get: { scopeToConfirm != nil }, set: { if !$0 { scopeToConfirm = nil } }),
+                presenting: scopeToConfirm
+            ) { scope in
+                Button(String(localized: "Save Anyway", bundle: .module), role: .destructive) {
+                    Task { await onSaveAnyway(scope) }
+                }
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+            } message: { _ in
+                Text(String(
+                    localized:
+                    "Some dates of this repeating event were changed or deleted individually. Saving can reset the changed dates and bring back the deleted ones.",
+                    bundle: .module
+                ))
+            }
     }
 }
