@@ -92,6 +92,7 @@ struct PIMSyncButton: View {
             }
         }
         .disabled(!canSync)
+        .help(label)
         .accessibilityLabel(label)
     }
 }
@@ -284,6 +285,7 @@ struct PIMNavigation<Sidebar: View, ListColumn: View, Detail: View>: View {
     }
     #else
     @Environment(\.brevWorkspace) private var workspace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The user's choice for all three windows.
     @AppStorage("organizerSidebarHidden") private var sidebarHidden = false
     /// Opened by hand in a window that is too narrow to start with it.
@@ -296,15 +298,17 @@ struct PIMNavigation<Sidebar: View, ListColumn: View, Detail: View>: View {
         GeometryReader { proxy in
             if hasSources {
                 let fits = layout.fitsSidebar(in: proxy.size.width)
-                columns(width: proxy.size.width, showsSidebar: fits ? !sidebarHidden : showsSidebarInNarrowWindow)
-                    .onChange(of: fits, initial: true) {
-                        settledFits = nil
-                        showsSidebarInNarrowWindow = false
-                    }
-                    .task(id: fits) {
-                        try? await Task.sleep(for: .milliseconds(400))
-                        if !Task.isCancelled { settledFits = fits }
-                    }
+                columns(
+                    width: proxy.size.width, showsSidebar: fits ? !sidebarHidden : showsSidebarInNarrowWindow, fits: fits
+                )
+                .onChange(of: fits, initial: true) {
+                    settledFits = nil
+                    showsSidebarInNarrowWindow = false
+                }
+                .task(id: fits) {
+                    try? await Task.sleep(for: .milliseconds(400))
+                    if !Task.isCancelled { settledFits = fits }
+                }
             } else {
                 // A hidden split still publishes its sidebar toggle and animates
                 // the divider during refresh. Setup has only one pane.
@@ -331,7 +335,8 @@ struct PIMNavigation<Sidebar: View, ListColumn: View, Detail: View>: View {
     /// when the window changes between Mail and an organizer.
     private func columns(
         width: CGFloat,
-        showsSidebar: Bool
+        showsSidebar: Bool,
+        fits: Bool
     ) -> some View {
         let sidebarWidth = MailPaneColumnWidthPolicy.macSidebar
         let inset = workspace == nil ? 0 : BrevSectionSwitcher.desktopHeight
@@ -347,6 +352,10 @@ struct PIMNavigation<Sidebar: View, ListColumn: View, Detail: View>: View {
                 .padding(.bottom, inset)
                 .brevMacSidebarPaneSurface()
                 .workspaceDockBoundary(visible: showsSidebar)
+            #if compiler(>=6.2)
+                .toolbar { sidebarToggle(in: showsSidebar, isShown: true, fits: fits) }
+            #endif
+                .modifier(MacSystemSidebarToggleRemoval())
                 .brevMailPaneColumnWidth(sidebarWidth)
         } content: {
             VStack(spacing: 0) {
@@ -362,12 +371,49 @@ struct PIMNavigation<Sidebar: View, ListColumn: View, Detail: View>: View {
             .background { findShortcut }
             .brevMailPaneSurface(.content)
             .workspaceDockBoundary(visible: !showsSidebar)
-            .brevMailPaneColumnWidth(layout.widths(in: width - (showsSidebar ? sidebarWidth.ideal : 0)))
+            #if compiler(>=6.2)
+                .toolbar { sidebarToggle(in: !showsSidebar, isShown: false, fits: fits) }
+            #endif
+                .brevMailPaneColumnWidth(layout.widths(in: width - (showsSidebar ? sidebarWidth.ideal : 0)))
         } detail: {
             detail()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(BrevSplitViewColumnTransparencyFixer())
+                .anchorPreference(key: ReaderEdgeKey.self, value: .bounds) { $0 }
+        }
+        // As in Mail: the system's own rule turns white in the main window.
+        .overlayPreferenceValue(ReaderEdgeKey.self) { edge in
+            if let edge {
+                ReaderSplitHairline(edge: edge)
+            }
         }
     }
+
+    #if compiler(>=6.2)
+    /// Mail's flat sidebar button in place of the system's glass one: at the trailing edge
+    /// of the sidebar's toolbar, or first in the list's while the sidebar is hidden.
+    @ToolbarContentBuilder
+    private func sidebarToggle(in column: Bool, isShown: Bool, fits: Bool) -> some ToolbarContent {
+        if #available(macOS 26.0, *) {
+            if column {
+                if isShown { ToolbarSpacer(.flexible, placement: .primaryAction) }
+                ToolbarItem(placement: .primaryAction) {
+                    let title = MailRootSidebarTogglePolicy.title(isSidebarHidden: !isShown)
+                    Button {
+                        withAnimation(reduceMotion ? nil : .default) {
+                            if fits { sidebarHidden = isShown } else { showsSidebarInNarrowWindow = !isShown }
+                        }
+                    } label: {
+                        Label(title, systemImage: MailRootSidebarTogglePolicy.symbolName)
+                            .labelStyle(.iconOnly)
+                    }
+                    .help(title)
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
+        }
+    }
+    #endif
 
     /// Command-F goes to the search field, as in other Mac apps.
     private var findShortcut: some View {
@@ -377,6 +423,22 @@ struct PIMNavigation<Sidebar: View, ListColumn: View, Detail: View>: View {
             .accessibilityHidden(true)
     }
     #endif
+}
+
+extension ToolbarContent {
+    /// Flat icons on the Mac, as in Mail's toolbar, without the glass macOS 26 puts behind them.
+    @ToolbarContentBuilder
+    func macFlatToolbarItems() -> some ToolbarContent {
+        #if os(macOS) && compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            sharedBackgroundVisibility(.hidden)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
 }
 
 extension View {

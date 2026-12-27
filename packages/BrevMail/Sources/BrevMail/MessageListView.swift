@@ -5924,6 +5924,14 @@ struct MessageListRow: View {
                     displayName: header.from.name,
                     size: rowAvatarSize
                 )
+                #if os(macOS)
+                // The initials' circle can have the selection's own colour.
+                .overlay {
+                    if isSelected {
+                        Circle().strokeBorder(selectionPalette.detail.color.opacity(0.45), lineWidth: 1)
+                    }
+                }
+                #endif
                 .overlay(alignment: .bottomTrailing) { accountDot }
                 // The initials would be read before the sender's name (audit L10).
                 // The account name is in the row's text, or, when the dot

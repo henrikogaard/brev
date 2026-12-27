@@ -498,13 +498,26 @@ struct ReaderQuickReplyBar: View {
         let placeholder = String(localized: "Reply to \(recipientName)…", bundle: .module)
         // The system placeholder colour fails contrast on the glass field
         // surface on both macOS and iOS; use the theme's secondary text.
+        #if os(macOS)
+        // A growing field wraps its own prompt, so a long name in a narrow
+        // reader made the empty bar two lines tall. This prompt is cut instead.
+        TextField(placeholder, text: $draftText, prompt: Text(verbatim: ""), axis: .vertical)
+            .overlay(alignment: .leading) {
+                if draftText.isEmpty {
+                    Text(placeholder)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .lineLimit(1)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+        #else
         TextField(
             placeholder,
             text: $draftText,
             prompt: Text(placeholder).foregroundStyle(theme.textSecondary.color),
             axis: .vertical
         )
-        #if os(iOS)
         .focused($isReplyFocused)
         .onChange(of: hiddenByDrawer) { _, hidden in
             if hidden { isReplyFocused = false }

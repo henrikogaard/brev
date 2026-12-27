@@ -216,7 +216,7 @@ public struct TaskEditorView: View {
                 Task { await save() }
             }
         }
-        .frame(minWidth: 380, idealWidth: 460, minHeight: 400, idealHeight: 480)
+        .frame(minWidth: 380, idealWidth: 460, minHeight: 400, idealHeight: 520)
         .presentationDetents([.medium, .large])
     }
 

@@ -220,7 +220,7 @@ public struct TasksRootView: View {
             completionUndo(fromDetail: false)
         }
         .toolbar {
-            if model.hasSources { toolbarContent }
+            if model.hasSources { toolbarContent.macFlatToolbarItems() }
             #if os(macOS)
             if let onDismiss {
                 ToolbarItem(placement: .cancellationAction) {
@@ -602,6 +602,7 @@ public struct TasksRootView: View {
                         systemImage: "plus"
                     )
                 }
+                .help(String(localized: "New Task", bundle: .module))
                 .accessibilityLabel(
                     String(localized: "newTask.lower", bundle: .module)
                 )

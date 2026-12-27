@@ -24,6 +24,7 @@ public struct PerFolderSyncSection: View {
     @State private var relatedAutoLoadEnabled = false
     @State private var attachmentIndexingEnabled = false
     @State private var filter = ""
+    private let aliases: FolderAliasPreferences
 
     private let folders: [Folder]
     private let sourceID: MailSourceID?
@@ -54,6 +55,7 @@ public struct PerFolderSyncSection: View {
         onVisibilityChanged: ((Folder) -> Void)? = nil
     ) {
         self.folders = folders
+        aliases = FolderAliasPreferencesStorage.load(from: settingsStore.defaults)
         self.isLoading = isLoading
         self.onReload = onReload
         self.sourceID = sourceID
@@ -282,7 +284,7 @@ public struct PerFolderSyncSection: View {
         .background(theme.bgPrimary.color, in: RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                .strokeBorder(theme.controlBorder.color, lineWidth: 0.5)
+                .strokeBorder(theme.controlBorder.color, lineWidth: 1)
         }
         #endif
     }
@@ -350,7 +352,7 @@ public struct PerFolderSyncSection: View {
         let retention = settings.override(for: row.folder.id, sourceID: sourceID)?.retentionPolicy
         return HStack(spacing: SettingsLayout.symbolSpacing) {
             SettingsSymbol(symbolName: folderIcon(for: row.folder.role))
-            Text(row.folder.name)
+            Text(name(of: row.folder))
                 .brevFont(.body)
                 .foregroundStyle(theme.textPrimary.color)
                 .padding(.leading, CGFloat(min(row.depth, 6)) * 14)
@@ -374,7 +376,7 @@ public struct PerFolderSyncSection: View {
                 }
                 .tint(theme.accent.color)
                 .disabled(sourceID == nil)
-                .accessibilityLabel(String(localized: "Show \(folder.name) in sidebar", bundle: .module))
+                .accessibilityLabel(String(localized: "Show \(name(of: folder)) in sidebar", bundle: .module))
                 Picker(selection: retentionBinding(for: folder)) {
                     Text("Default", bundle: .module).tag(OfflineRetentionPolicy?.none)
                     ForEach(OfflineRetentionPolicy.allCases) { policy in
@@ -386,7 +388,7 @@ public struct PerFolderSyncSection: View {
                 }
                 .pickerStyle(.menu)
                 .tint(theme.textSecondary.color)
-                .accessibilityLabel(String(localized: "Offline retention for \(folder.name)", bundle: .module))
+                .accessibilityLabel(String(localized: "Offline retention for \(name(of: folder))", bundle: .module))
             } footer: {
                 Text("Default follows the app's retention preference. Visibility only changes the sidebar.", bundle: .module)
                     .brevFont(.footnote)
@@ -395,7 +397,7 @@ public struct PerFolderSyncSection: View {
             .listRowBackground(theme.bgPrimary.color)
         }
         .settingsFormChrome()
-        .navigationTitle(folder.name)
+        .navigationTitle(name(of: folder))
         .navigationBarTitleDisplayMode(.inline)
     }
     #endif
@@ -486,7 +488,13 @@ public struct PerFolderSyncSection: View {
     private var visibleRows: [FolderSyncRow] {
         let rows = FolderSyncRows.make(folders)
         let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
-        return query.isEmpty ? rows : rows.filter { $0.folder.name.localizedStandardContains(query) }
+        return query.isEmpty ? rows : rows.filter {
+            name(of: $0.folder).localizedStandardContains(query) || $0.folder.name.localizedStandardContains(query)
+        }
+    }
+
+    private func name(of folder: Folder) -> String {
+        folder.sidebarName(in: sourceID, aliases: aliases)
     }
 
     @ViewBuilder
@@ -559,11 +567,11 @@ public struct PerFolderSyncSection: View {
     private func folderIdentity(_ row: FolderSyncRow) -> some View {
         HStack(spacing: SettingsLayout.symbolSpacing) {
             SettingsSymbol(symbolName: folderIcon(for: row.folder.role), color: folderIconColor(for: row.folder))
-            Text(row.folder.name)
+            Text(name(of: row.folder))
                 .brevFont(.body)
                 .foregroundStyle(theme.textPrimary.color)
                 .lineLimit(2)
-                .help(row.folder.name)
+                .help(name(of: row.folder))
         }
         .padding(.leading, CGFloat(min(row.depth, 6)) * 14)
     }
@@ -574,7 +582,7 @@ public struct PerFolderSyncSection: View {
     }
 
     private func retentionPicker(_ folder: Folder, fixedWidth: Bool = true) -> some View {
-        Picker(String(localized: "Offline retention for \(folder.name)", bundle: .module),
+        Picker(String(localized: "Offline retention for \(name(of: folder))", bundle: .module),
                selection: retentionBinding(for: folder)) {
             Text("Default", bundle: .module).tag(OfflineRetentionPolicy?.none)
             ForEach(OfflineRetentionPolicy.allCases) { policy in
@@ -583,11 +591,11 @@ public struct PerFolderSyncSection: View {
         }
         .labelsHidden()
         .frame(width: fixedWidth ? 132 : nil, alignment: .leading)
-        .accessibilityLabel(String(localized: "Offline retention for \(folder.name)", bundle: .module))
+        .accessibilityLabel(String(localized: "Offline retention for \(name(of: folder))", bundle: .module))
     }
 
     private func visibilityToggle(_ folder: Folder) -> some View {
-        Toggle(String(localized: "Show \(folder.name) in sidebar", bundle: .module),
+        Toggle(String(localized: "Show \(name(of: folder)) in sidebar", bundle: .module),
                isOn: mailboxListVisibilityBinding(for: folder))
             .labelsHidden()
         #if os(macOS)
@@ -596,8 +604,8 @@ public struct PerFolderSyncSection: View {
             .toggleStyle(.switch)
         #endif
             .disabled(sourceID == nil)
-            .accessibilityLabel(String(localized: "Show \(folder.name) in sidebar", bundle: .module))
-            .help(String(localized: "Show \(folder.name) in sidebar", bundle: .module))
+            .accessibilityLabel(String(localized: "Show \(name(of: folder)) in sidebar", bundle: .module))
+            .help(String(localized: "Show \(name(of: folder)) in sidebar", bundle: .module))
     }
 
     private func retentionBinding(for folder: Folder) -> Binding<OfflineRetentionPolicy?> {

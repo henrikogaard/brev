@@ -314,8 +314,9 @@ struct ImportExportSection: View {
                     selection: $selectedFolderID
                 ) {
                     Text("Select folder…", bundle: .module).tag(Folder.ID?.none)
+                    let aliases = FolderAliasPreferencesStorage.load()
                     ForEach(allFolders) { folder in
-                        Text(folder.name).tag(Folder.ID?.some(folder.id))
+                        Text(folder.sidebarName(in: loadedImportSourceID, aliases: aliases)).tag(Folder.ID?.some(folder.id))
                     }
                 }
                 .disabled(allFolders.isEmpty)
@@ -413,8 +414,9 @@ struct ImportExportSection: View {
                         selection: $exportFolderID
                     ) {
                         Text("Select folder…", bundle: .module).tag(Folder.ID?.none)
+                        let aliases = FolderAliasPreferencesStorage.load()
                         ForEach(exportFolders) { folder in
-                            Text(folder.name).tag(Folder.ID?.some(folder.id))
+                            Text(folder.sidebarName(in: loadedExportSourceID, aliases: aliases)).tag(Folder.ID?.some(folder.id))
                         }
                     }
                     .disabled(exportFolders.isEmpty || isLoadingExportFolders)
@@ -426,8 +428,9 @@ struct ImportExportSection: View {
                     #else
                     Picker(String(localized: "Source folder", bundle: .module), selection: $exportFolderID) {
                         Text("Select folder…", bundle: .module).tag(Folder.ID?.none)
+                        let aliases = FolderAliasPreferencesStorage.load()
                         ForEach(exportFolders) { folder in
-                            Text(folder.name).tag(Folder.ID?.some(folder.id))
+                            Text(folder.sidebarName(in: loadedExportSourceID, aliases: aliases)).tag(Folder.ID?.some(folder.id))
                         }
                     }
                     .disabled(exportFolders.isEmpty || isLoadingExportFolders)

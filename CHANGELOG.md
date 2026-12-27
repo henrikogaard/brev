@@ -71,6 +71,7 @@ All notable changes to Brev are documented here.
 - Search results stay visible while you type. On iPhone, use the filters above the list to narrow a search.
 - On IMAP accounts, a search for a phrase in quotation marks finds messages with exactly those words together. Before, it found almost nothing.
 - On Mac, lines in plain-text mail and conversations are as wide as in other messages, and all category tabs stay visible in a narrow list. All Attachments shows the file type, size and date.
+- On Mac, Brev no longer stops responding when you return to Mail after resizing the window in Calendar, Contacts or Tasks, or open Subscriptions in a narrow window with the AI Sidebar open. In a narrow window, the sender's name is shown before the address.
 - On Mac, one click confirms when the assistant archives messages, and Undo brings them back. For other bulk changes you still type a phrase.
 - On Mac, point at a message to archive, delete, flag or mark it. Arrow keys open and close conversations and step through replies.
 - Large folders open, scroll and refresh faster. The Mac window is ready sooner at launch.
@@ -132,6 +133,7 @@ All notable changes to Brev are documented here.
 - Google calendars, contacts and tasks sync again after you sign in again, with your waiting changes kept. A Gmail account over IMAP says that you need to sign in when Google has revoked its access.
 - Settings is simpler, with search across every page and shorter text.
 - On Mac, all dialogs share one layout, with Cancel and the main button in the same place. Profiles moved from a separate window to Settings. Blocked senders are now in Privacy, and Brev backup is next to settings sync.
+- Settings shows the same folder names as the sidebar.
 - Norwegian now covers AI and agent settings, the mailbox assistant, automation, import and sign-in. Counts read correctly, and when a mail server refuses an action, Brev explains it in your language first.
 - Setup recognizes work addresses hosted by Microsoft 365 and explains why sign-in is unavailable when it is.
 - Automatic is the new default mail fetch schedule.

@@ -26,13 +26,14 @@ struct MailContextColumnVisibilityTests {
 
     @Test("the inspector only yields space when all three mail columns are visible")
     func narrowLayout() {
+        #expect(MailContextColumnVisibility.needsOverlay(columnCount: 3, sidebarHidden: false))
+        #expect(!MailContextColumnVisibility.needsOverlay(columnCount: 2, sidebarHidden: false))
+        #expect(!MailContextColumnVisibility.needsOverlay(columnCount: 3, sidebarHidden: true))
         for width: CGFloat in [1000, 1024] {
-            #expect(MailContextColumnVisibility.needsOverlay(width: width, columnCount: 3, sidebarHidden: false))
-            #expect(!MailContextColumnVisibility.needsOverlay(width: width, columnCount: 2, sidebarHidden: false))
-            #expect(!MailContextColumnVisibility.needsOverlay(width: width, columnCount: 3, sidebarHidden: true))
+            #expect(MailContextColumnVisibility.isNarrow(width: width))
         }
         for width: CGFloat in [1100, 1200, 1280, 1440] {
-            #expect(!MailContextColumnVisibility.needsOverlay(width: width, columnCount: 3, sidebarHidden: false))
+            #expect(!MailContextColumnVisibility.isNarrow(width: width))
         }
     }
 

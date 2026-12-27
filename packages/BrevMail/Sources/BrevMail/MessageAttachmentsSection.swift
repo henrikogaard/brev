@@ -752,6 +752,8 @@ struct MessageAttachmentsSection: View {
         }
         #if os(macOS)
         if ["doc", "docx", "odt", "pages", "rtf"].contains(ext) { return "doc.text" }
+        if ext == "ics" { return "calendar" }
+        if ext == "vcf" { return "person.crop.square" }
         #endif
         return "paperclip"
     }

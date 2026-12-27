@@ -16,8 +16,13 @@ import SwiftUI
 enum MailContextColumnVisibility {
     /// AppKit also reserves space for the toolbar and split dividers. The
     /// sum of the four declared column minima alone clips controls at 1,024 pt.
-    static func needsOverlay(width: CGFloat, columnCount: Int, sidebarHidden: Bool) -> Bool {
-        columnCount == 3 && !sidebarHidden && width < 1100
+    static func isNarrow(width: CGFloat) -> Bool {
+        width < 1100
+    }
+
+    /// In a narrow window, whether the columns leave no room for a fourth.
+    static func needsOverlay(columnCount: Int, sidebarHidden: Bool) -> Bool {
+        columnCount == 3 && !sidebarHidden
     }
 
     /// An empty sender panel yields its space while an open mailbox chat stays available.

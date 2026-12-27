@@ -223,7 +223,7 @@ enum MacComposeToolbarItemIdentifier {
     ]
 
     static func itemWidth(for identifier: NSToolbarItem.Identifier) -> CGFloat {
-        if identifier == attachment { return 84 }
+        if identifier == attachment || identifier == send { return 84 }
         return identifier == scheduleSend || identifier == format ? 92 : 42
     }
 }

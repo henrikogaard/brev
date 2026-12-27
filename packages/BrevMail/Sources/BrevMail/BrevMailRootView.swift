@@ -279,13 +279,24 @@ public struct BrevMailRootView: View {
 
     // Compact presentation belongs to this window. Never write an automatic
     // collapse back to the user's shared wide-window preference.
-    @State private var usesInspectorOverlay = false
+    @State private var isNarrowWindow = false
     // Keep the window's last mailbox width when an organizer replaces the split view.
     @State private var switcherWidth = MailPaneColumnWidthPolicy.macSidebar.ideal
     @State private var inspectorOverlayPresented = false
     // The pane can move between the detail column and an overlay. Keep
     // unsent text in this window, scoped to the mailbox that owns it.
     @State private var inspectorDrafts = MailContextDrafts()
+
+    /// Whether the AI Sidebar lies over the reader instead of beside it.
+    ///
+    /// Worked out together with the columns, never one update later. Opening or closing the
+    /// AI Sidebar's column while AppKit builds the split view made the two open and close it
+    /// without end, and the app stopped responding.
+    private var usesInspectorOverlay: Bool {
+        isNarrowWindow && MailContextColumnVisibility.needsOverlay(
+            columnCount: mailSplitColumnCount, sidebarHidden: isMailSidebarHidden
+        )
+    }
 
     private var showsMailInspector: Bool {
         let requested = usesInspectorOverlay ? inspectorOverlayPresented : isMailContextColumnPresented
@@ -1618,9 +1629,16 @@ public struct BrevMailRootView: View {
 
     // Keep the session, draft and refresh tasks above the switch. Only the
     // visible Mail panes should publish mail-specific keyboard commands.
+    @ViewBuilder
     private var mailRootStatusLayout: some View {
         #if os(macOS)
-        workspacePanes.workspaceDock(selection: switcherWorkspace?.selection, width: switcherWidth)
+        workspacePanes
+            // Measured here, where the view outlives a switch to Calendar or triage.
+            .onGeometryChange(for: Bool.self) { proxy in
+                MailContextColumnVisibility.isNarrow(width: proxy.size.width)
+            } action: { isNarrowWindow = $0 }
+            .onChange(of: usesInspectorOverlay) { inspectorOverlayPresented = false }
+            .workspaceDock(selection: switcherWorkspace?.selection, width: switcherWidth)
         #else
         workspacePanes.workspaceDock(
             selection: switcherWorkspace?.selection,
@@ -2380,7 +2398,6 @@ public struct BrevMailRootView: View {
                 Group {
                     if showsStandaloneBrowser {
                         messageListPane
-                            .brevMailFallbackToolbar { toolbarDetailChrome }
                     } else {
                         assistantDestinationPane
                         #if os(macOS)
@@ -2660,14 +2677,6 @@ public struct BrevMailRootView: View {
                         sourceID: navigation.selectedSourceID, provider: selectedAIBackend?.identifier,
                         revision: aiBackendsGeneration
                     )))
-                    .onGeometryChange(for: Bool.self) { proxy in
-                        MailContextColumnVisibility.needsOverlay(
-                            width: proxy.size.width, columnCount: mailSplitColumnCount, sidebarHidden: isMailSidebarHidden
-                        )
-                    } action: { compact in
-                        usesInspectorOverlay = compact
-                        inspectorOverlayPresented = false
-                    }
                     .environment(\.openReaderSender, OpenReaderSenderAction {
                         mailContextTab = .sender
                         setMailInspector(true)
@@ -4261,21 +4270,32 @@ public struct BrevMailRootView: View {
             }
         #endif
             .brevDesktopSizing()
+        #if os(macOS)
+            // A full-width page has no reader column. One toolbar keeps its title
+            // at the leading edge, with the actions after it.
+            .brevMailFallbackToolbar {
+                toolbarList
+                if showsStandaloneBrowser {
+                    toolbarDetailChrome
+                }
+            }
+        #else
             .brevMailFallbackToolbar { toolbarList }
+        #endif
         // Each list owns its header inset and blur, keeping the footer outside
         // the scroll viewport and the controls above the passing rows.
         #if os(macOS)
-            .onPreferenceChange(SmartViewRowsAvailable.self) { hasSelectableSmartViewRows = $0 }
-            // Edit > Search Mail has to open the collapsed bar, not just
-            // ask an unrendered field for focus.
-            .onChange(of: navigation.searchFocusRequestID) {
-                if showsMailboxSearchControl {
-                    isSearchFieldToggledOpen = true
-                }
+        .onPreferenceChange(SmartViewRowsAvailable.self) { hasSelectableSmartViewRows = $0 }
+        // Edit > Search Mail has to open the collapsed bar, not just
+        // ask an unrendered field for focus.
+        .onChange(of: navigation.searchFocusRequestID) {
+            if showsMailboxSearchControl {
+                isSearchFieldToggledOpen = true
             }
+        }
         #endif
-            // Outermost, for the same reason as the folder sidebar's bounds.
-            .brevMailPaneColumnWidth(messageListColumnWidth)
+        // Outermost, for the same reason as the folder sidebar's bounds.
+        .brevMailPaneColumnWidth(messageListColumnWidth)
     }
 
     @ViewBuilder
@@ -4617,6 +4637,8 @@ public struct BrevMailRootView: View {
             unreadCount: selectedMessageDestinationUnreadCount,
             inToolbar: true
         )
+        // The toolbar kept the previous page's name for VoiceOver.
+        .id(selectedMessageDestinationTitle)
         .environment(\.brevTheme, theme)
         .help(selectedMessageDestinationSubtitle ?? selectedMessageDestinationTitle)
     }
@@ -11742,7 +11764,7 @@ extension View {
 /// Drops SwiftUI's own sidebar toggle on macOS 26, where Brev shows a flat one
 /// instead (#405). macOS 14 and 15 keep the system item, which has no glass
 /// there. The modifier belongs on the column that contributes the item.
-private struct MacSystemSidebarToggleRemoval: ViewModifier {
+struct MacSystemSidebarToggleRemoval: ViewModifier {
     func body(content: Content) -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *), !BrevMailToolbarRuntime.usesNativeToolbar {

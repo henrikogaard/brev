@@ -733,6 +733,7 @@ public struct CalendarRootView: View {
         #else
         if model.hasSources {
             ToolbarItemGroup(placement: .primaryAction) { calendarActions }
+                .macFlatToolbarItems()
         }
         if let onDismiss {
             ToolbarItem(placement: .cancellationAction) {

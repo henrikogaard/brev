@@ -189,8 +189,10 @@ struct MailProfileEditorSheet: View {
                     VStack(alignment: .leading, spacing: BrevSpacing.sm) {
                         ForEach(mailboxes) { mailbox in
                             Toggle(isOn: membership(of: mailbox.id)) {
-                                HStack(spacing: BrevSpacing.sm) {
+                                HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
+                                    // Level with the checkbox and the name.
                                     SettingsAccountBadge(mailbox: mailbox, diameter: SettingsLayout.symbolWidth)
+                                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
                                     VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                                         Text(verbatim: mailbox.profileTitle)
                                             .brevFont(.body)

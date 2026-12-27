@@ -45,6 +45,21 @@ struct FolderPreferencesTests {
         #expect(restored.showSpam == false)
     }
 
+    @Test("Settings names folders the way the sidebar does")
+    func sidebarNames() {
+        let source = MailSourceID(accountID: "account", mailboxID: "mailbox")
+        let junk = Folder(id: "junk", name: "Junk E-mail", role: .spam)
+        let project = Folder(id: "project", name: "Projects", role: .custom)
+        let aliases = FolderAliasPreferencesPolicy.settingAlias(
+            "Clients", folderID: "project", sourceID: source, in: .defaults
+        )
+
+        #expect(junk.sidebarName(in: source, aliases: aliases) == FolderAliasPreferencesPolicy.standardDisplayName(for: .spam))
+        #expect(project.sidebarName(in: source, aliases: aliases) == "Clients")
+        #expect(project.sidebarName(in: source, aliases: .defaults) == "Projects")
+        #expect(project.sidebarName(in: nil, aliases: aliases) == "Projects")
+    }
+
     @Test("unwritten folder keys fall back to defaults")
     func unwrittenKeysFallBack() throws {
         let defaults = try Self.makeDefaults()

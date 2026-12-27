@@ -264,9 +264,10 @@ struct SubscriptionsView: View {
                         }
                     }
                     #if os(macOS)
-                    // Keeps the buttons near the sender they belong to in a wide window.
+                    // Under the page's title, with the buttons near the sender they
+                    // belong to in a wide window.
                     .frame(maxWidth: 820)
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     #endif
                 }
                 .scrollContentBackground(.hidden)

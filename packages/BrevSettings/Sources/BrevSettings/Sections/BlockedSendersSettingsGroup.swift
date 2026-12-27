@@ -36,9 +36,17 @@ struct BlockedSendersSettingsGroup: View {
         ) {
             SettingsRowStack(spacing: BrevSpacing.md) {
                 if settings.blockedEmails.isEmpty {
+                    #if os(macOS)
+                    SettingsInfoCallout(
+                        symbolName: "nosign",
+                        message: String(localized: "No blocked senders.", bundle: .module),
+                        tone: .info
+                    )
+                    #else
                     Text("No blocked senders.", bundle: .module)
                         .brevFont(.body)
                         .foregroundStyle(theme.textSecondary.color)
+                    #endif
                 } else {
                     SettingsList(settings.blockedEmails, id: \.self) { email in
                         BlockedSenderRow(email: email) {

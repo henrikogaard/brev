@@ -364,11 +364,15 @@ private struct SmartViewConditionRow: View {
                 if !condition.value.isEmpty {
                     Text(verbatim: currentFolderTitle).tag(folderKey(source: condition.sourceID, folder: condition.value))
                 }
+                let aliases = FolderAliasPreferencesStorage.load()
                 ForEach(mailboxes) { mailbox in
                     ForEach(mailbox.folders) { folder in
                         if mailbox.id != condition.sourceID || folder.id != condition.value {
-                            Text(verbatim: mailbox.mailbox.displayName + " / " + folder.name)
-                                .tag(folderKey(source: mailbox.id, folder: folder.id))
+                            Text(verbatim: mailbox.mailbox.displayName + " / " + folder.sidebarName(
+                                in: mailbox.id,
+                                aliases: aliases
+                            ))
+                            .tag(folderKey(source: mailbox.id, folder: folder.id))
                         }
                     }
                 }
@@ -382,7 +386,8 @@ private struct SmartViewConditionRow: View {
     private var currentFolderTitle: String {
         if let mailbox = mailboxes.first(where: { $0.id == condition.sourceID }),
            let folder = mailbox.folders.first(where: { $0.id == condition.value }) {
-            return mailbox.mailbox.displayName + " / " + folder.name
+            let aliases = FolderAliasPreferencesStorage.load()
+            return mailbox.mailbox.displayName + " / " + folder.sidebarName(in: mailbox.id, aliases: aliases)
         }
         return condition.value
     }

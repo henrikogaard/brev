@@ -392,8 +392,11 @@ struct CalendarBrowsingModelTests {
         #expect(width - first.frame.width >= 320)
         #expect(model.selectedOccurrenceID == "e8")
         window.setContentSize(NSSize(width: 820, height: 560))
-        window.layoutIfNeeded()
-        try await Task.sleep(for: .milliseconds(100))
+        let narrowed = ContinuousClock.now + .seconds(3)
+        repeat {
+            window.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(100))
+        } while first.frame.width >= 510 && ContinuousClock.now < narrowed
         #expect(host.view.frame.width <= 820)
         #expect(first.frame.width >= 300)
         #expect(first.frame.width < 510)

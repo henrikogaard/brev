@@ -192,7 +192,7 @@ public struct ContactsRootView: View {
             content
         }
         .toolbar {
-            if model.hasSources { toolbarContent }
+            if model.hasSources { toolbarContent.macFlatToolbarItems() }
             #if os(macOS)
             if let onDismiss {
                 ToolbarItem(placement: .cancellationAction) {
@@ -517,6 +517,7 @@ public struct ContactsRootView: View {
                         systemImage: "plus"
                     )
                 }
+                .help(String(localized: "New Contact", bundle: .module))
                 .accessibilityLabel(
                     String(localized: "newContact.lower", bundle: .module)
                 )

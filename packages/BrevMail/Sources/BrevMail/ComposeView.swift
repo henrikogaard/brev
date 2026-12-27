@@ -2670,20 +2670,22 @@ public struct ComposeView: View {
         let usesGlass = ComposeLiquidGlass.isEnabled(reduceTransparency: reduceTransparency)
         return Button(action: performSendButtonAction) {
             #if os(macOS)
-            if usesGlass {
-                Image(systemName: "paperplane.fill")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(isDisabled ? theme.textTertiary.color : theme.bgPrimary.color)
-                    .frame(width: toolbarMetrics.hitTargetSize, height: toolbarMetrics.hitTargetSize)
-                    .contentShape(Circle())
-                    .accessibilityHidden(true)
-            } else {
-                Image(systemName: "paperplane.fill")
-                    .foregroundStyle(isDisabled ? theme.textTertiary.color : theme.bgPrimary.color)
-                    .frame(width: toolbarMetrics.hitTargetSize, height: toolbarMetrics.hitTargetSize)
-                    .background(Circle().fill(isDisabled ? theme.bgSecondary.color : theme.accent.color))
-                    .accessibilityHidden(true)
-            }
+            // The toolbar draws the filled capsule behind it with Liquid Glass.
+            Label(String(localized: "Send", bundle: .module), systemImage: "paperplane.fill")
+                .labelStyle(.titleAndIcon)
+                .brevFont(.subheadline, desktopSize: 13)
+                .fontWeight(.semibold)
+                .lineLimit(1)
+                .foregroundStyle(isDisabled ? theme.textTertiary.color : theme.bgPrimary.color)
+                .padding(.horizontal, BrevSpacing.sm)
+                .frame(maxWidth: .infinity, minHeight: toolbarMetrics.hitTargetSize)
+                .background {
+                    if !usesGlass {
+                        Capsule().fill(isDisabled ? theme.bgSecondary.color : theme.accent.color)
+                    }
+                }
+                .contentShape(Capsule())
+                .accessibilityHidden(true)
             #else
             let circleDiameter = ComposeLayoutPolicy.sendButtonVisualDiameter(for: composeLayoutPlatform)
             if usesGlass {

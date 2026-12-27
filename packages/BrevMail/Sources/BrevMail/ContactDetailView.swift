@@ -568,7 +568,9 @@ public struct ContactDetailView: View {
             VStack(alignment: .leading, spacing: BrevSpacing.sm) {
                 content()
             }
+            #if os(iOS)
             .padding(.leading, BrevSpacing.xs)
+            #endif
         }
     }
 }

@@ -1238,7 +1238,7 @@ private struct SettingsEditorSurface: ViewModifier {
             .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                    .strokeBorder(theme.controlBorder.color, lineWidth: 0.5)
+                    .strokeBorder(theme.controlBorder.color, lineWidth: 1)
             }
     }
 }
