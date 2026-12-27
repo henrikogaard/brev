@@ -12,9 +12,8 @@
 
 import SwiftUI
 
-/// The message actions of the pushed iPhone reader's ••• menu. The bottom bar
-/// already has Archive, Delete, Move and Reply, so the menu starts with what the
-/// bar lacks and keeps rarely used actions under More.
+/// The ••• menu of an open message on iPhone and iPad. It starts with what the
+/// reader's own bar lacks (`readerBarActions`) and keeps rarely used actions under More.
 struct ReaderOverflowMenu<Item: View, Assist: View, Extras: View>: View {
     let menu: MessageContextMenuPresentation
     @ViewBuilder let item: (MessageContextMenuActionPresentation) -> Item
