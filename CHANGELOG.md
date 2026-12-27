@@ -62,7 +62,7 @@ All notable changes to Brev are documented here.
 - The attachment reminder, the external recipient warning and S/MIME errors appear when you press Send, before the Undo Send countdown. The reminder also works in Norwegian.
 - Preview attachments before sending, insert images into the text, and pick recipients from contacts and recent mail.
 - Bulleted and numbered lists show their markers, and Return on an empty item ends the list.
-- On Mac, Escape dismisses an error in the compose window.
+- On Mac, Escape dismisses an error in the compose window. Quotes, code blocks and tables have room around them, and replies have a labeled Send button.
 - Opening a new message or reply on iPhone and iPad waits for the compose sheet to finish appearing before showing the keyboard, preventing a rare freeze on iOS 27.
 - Print opens the macOS print dialog, without an extra blank page for short messages.
 
@@ -70,6 +70,8 @@ All notable changes to Brev are documented here.
 
 - Search results stay visible while you type. On iPhone, use the filters above the list to narrow a search.
 - On IMAP accounts, a search for a phrase in quotation marks finds messages with exactly those words together. Before, it found almost nothing.
+- On Mac, lines in plain-text mail and conversations are as wide as in other messages, and all category tabs stay visible in a narrow list. All Attachments shows the file type, size and date.
+- On Mac, one click confirms when the assistant archives messages, and Undo brings them back. For other bulk changes you still type a phrase.
 - On Mac, point at a message to archive, delete, flag or mark it. Arrow keys open and close conversations and step through replies.
 - Large folders open, scroll and refresh faster. The Mac window is ready sooner at launch.
 - Opening a conversation on iPhone no longer freezes Brev when the phone is very busy.

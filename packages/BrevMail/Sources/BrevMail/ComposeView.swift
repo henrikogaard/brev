@@ -1651,39 +1651,14 @@ public struct ComposeView: View {
 
     /// A labelled Send for the docked reply; the same action, shortcut and
     /// Undo Send as the window's round Send button.
-    @ViewBuilder
     private var inlineSendButton: some View {
-        let isDisabled = isSendButtonDisabled
         let title = pendingUndoSendTask != nil
             ? String(localized: "Cancel Send", bundle: .module)
             : sendButtonLabel
-        if ComposeLiquidGlass.isEnabled(reduceTransparency: reduceTransparency) {
-            Button(action: performSendButtonAction) {
-                Label(title, systemImage: "paperplane.fill")
-                    .brevFont(.footnote)
-                    .foregroundStyle(isDisabled ? theme.textTertiary.color : theme.bgPrimary.color)
-            }
-            .composeGlassButton(
-                prominent: !isDisabled,
-                tint: isDisabled ? nil : theme.accent.color
-            )
-            .disabled(isDisabled)
+        return BrevButton(verbatim: title, systemImage: "paperplane.fill", action: performSendButtonAction)
+            .disabled(isSendButtonDisabled)
             .keyboardShortcut(.return, modifiers: .command)
             .help(title)
-        } else {
-            Button(action: performSendButtonAction) {
-                Label(title, systemImage: "paperplane.fill")
-                    .brevFont(.footnote)
-                    .foregroundStyle(isDisabled ? theme.textTertiary.color : theme.bgPrimary.color)
-                    .padding(.horizontal, BrevSpacing.md)
-                    .padding(.vertical, BrevSpacing.xs)
-                    .background(Capsule().fill(isDisabled ? theme.bgSecondary.color : theme.accent.color))
-            }
-            .buttonStyle(.plain)
-            .disabled(isDisabled)
-            .keyboardShortcut(.return, modifiers: .command)
-            .help(title)
-        }
     }
 
     private var showsInlineFieldsAndStarters: Bool {

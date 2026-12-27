@@ -653,6 +653,13 @@ final class MailboxChatController: ObservableObject {
         return nil
     }
 
+    /// Takes the review card away without running its action.
+    func cancelActionReview(planID: UUID) {
+        guard !inFlightConfirmationCardIDs.contains(planID) else { return }
+        actionConfirmations[planID] = nil
+        consumeActionReviewPlan(id: planID)
+    }
+
     private func consumeActionReviewPlan(id: UUID) {
         turns.removeAll { turn in
             if case .actionReview(let plan, _) = turn {

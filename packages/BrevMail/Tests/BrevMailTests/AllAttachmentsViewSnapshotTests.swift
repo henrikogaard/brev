@@ -105,6 +105,7 @@ struct AllAttachmentsViewSnapshotTests {
             previewRecords: records,
             navigation: MailNavigationState(),
             filter: filter,
+            referenceDate: Date(timeIntervalSince1970: 1_800_030_000),
             onOpen: { _ in }
         )
         let view = browser.frame(width: 390, height: 700)

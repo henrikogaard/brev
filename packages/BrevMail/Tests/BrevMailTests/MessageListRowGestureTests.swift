@@ -106,16 +106,17 @@ struct MessageListRowGestureTests {
         let frame = try #require(fixture.toggleFrame)
         #expect(frame.size == CGSize(width: 18, height: 18))
         #expect(CGRect(origin: .zero, size: fixture.rowFrame.size).contains(frame))
-        if width == 190 {
-            #expect(frame.minY > 20)
-        } else if width == 600 {
-            #expect(frame.minY < 20)
-        }
+        // On the subject line at the row's edge, so every arrival time ends in the same place.
+        #expect(frame.minY > 20)
+        let distanceFromEdge = CGFloat(width) - frame.maxX
+        #expect(abs(distanceFromEdge - 12) < 1)
         fixture.click(point)
         try await fixture.waitUntil("center toggle callback") { fixture.toggles == 1 }
         #expect(fixture.toggles == 1)
         #expect(fixture.activations == 0)
-        fixture.click(CGPoint(x: fixture.rowFrame.minX + frame.minX - 3, y: point.y))
+        // Closing the thread narrows its count, which can bring the time back up beside the name.
+        let closed = try fixture.chevronCenter()
+        fixture.click(CGPoint(x: closed.x - frame.width / 2 - 3, y: closed.y))
         try await fixture.waitUntil("hit-slop toggle callback") { fixture.toggles == 2 }
         #expect(fixture.toggles == 2)
         #expect(fixture.activations == 0)

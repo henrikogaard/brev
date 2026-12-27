@@ -28,7 +28,7 @@ enum MessageAttachmentCardPresentation {
             && ext.contains(where: \.isLetter)
             && !(filename as NSString).deletingPathExtension.isEmpty
         guard isPlausibleKind else { return sizeText }
-        return [ext.uppercased(), sizeText].joined(separator: " · ")
+        return [ext.uppercased(), sizeText].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 

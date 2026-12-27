@@ -43,6 +43,7 @@ struct TriageView<ReaderContent: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             topBar
+            progressLine
             if let errorMessage = session.errorMessage {
                 BrevInlineStatus(message: errorMessage, tone: .danger)
                     .padding(.horizontal, BrevSpacing.lg)
@@ -82,22 +83,18 @@ struct TriageView<ReaderContent: View>: View {
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("triage.title")
             Spacer()
-            Button(action: onDone) {
-                Text("Done", bundle: .module)
-                    .brevFont(.callout)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            BrevButton(
+                verbatim: String(localized: "Done", bundle: .module),
+                keyHint: String(localized: "esc", bundle: .module),
+                style: .secondary,
+                size: .compact,
+                action: onDone
+            )
             .accessibilityIdentifier("triage.topDone")
         }
         .padding(.horizontal, BrevSpacing.lg)
         .padding(.vertical, BrevSpacing.sm)
         .background(theme.bgSecondary.color)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(BrevSeparator.color(for: theme))
-                .frame(height: 0.5)
-        }
     }
 
     @ViewBuilder
@@ -126,18 +123,9 @@ struct TriageView<ReaderContent: View>: View {
                 .multilineTextAlignment(.center)
             HStack(spacing: BrevSpacing.sm) {
                 if undoQueue?.canUndo == true {
-                    Button(action: onUndo) {
-                        Text("Undo", bundle: .module)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
+                    BrevButton("Undo", style: .secondary, bundle: .module, action: onUndo)
                 }
-                Button(action: onDone) {
-                    Text("Done", bundle: .module)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(theme.accent.color)
-                .controlSize(.large)
+                BrevButton("Done", bundle: .module, action: onDone)
             }
             .padding(.top, BrevSpacing.xs)
         }
@@ -147,60 +135,64 @@ struct TriageView<ReaderContent: View>: View {
         .accessibilityIdentifier("triage.caughtUp")
     }
 
+    /// The decisions for the open conversation, centred under it.
+    @ViewBuilder
     private var bottomBar: some View {
-        VStack(spacing: 0) {
-            progressLine
-            HStack(spacing: BrevSpacing.sm) {
-                if session.currentItem != nil {
-                    actionButton(
-                        key: "E",
-                        title: String(localized: "Archive", bundle: .module),
-                        systemImage: "archivebox",
-                        isDisabled: !canArchive || session.isPerformingAction,
-                        identifier: "triage.action.archive",
-                        action: onArchive
-                    )
-                    if canSnooze {
-                        actionButton(
-                            key: "H",
-                            title: String(localized: "Snooze until tomorrow", bundle: .module),
-                            systemImage: "clock",
-                            isDisabled: session.isPerformingAction,
-                            identifier: "triage.action.snooze",
-                            action: onSnooze
-                        )
-                    }
-                    actionButton(
-                        key: "R",
-                        title: String(localized: "Reply", bundle: .module),
-                        systemImage: "arrowshape.turn.up.left",
-                        isDisabled: !canReply || session.isPerformingAction,
-                        identifier: "triage.action.reply",
-                        action: onReply
-                    )
-                    actionButton(
-                        key: "J",
-                        title: String(localized: "Skip", bundle: .module),
-                        systemImage: "arrow.right",
-                        isDisabled: session.isPerformingAction,
-                        identifier: "triage.action.skip",
-                        action: onSkip
-                    )
-                }
-                Spacer(minLength: BrevSpacing.sm)
-                actionButton(
-                    key: String(localized: "esc", bundle: .module),
-                    title: String(localized: "Done", bundle: .module),
-                    systemImage: nil,
-                    isDisabled: false,
-                    identifier: "triage.action.done",
-                    action: onDone
-                )
+        if session.currentItem != nil {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: BrevSpacing.sm) { actionButtons(showsKeys: true) }
+                HStack(spacing: BrevSpacing.sm) { actionButtons(showsKeys: false) }
+                VStack(spacing: BrevSpacing.xs) { actionButtons(showsKeys: true) }
             }
             .padding(.horizontal, BrevSpacing.lg)
-            .padding(.vertical, BrevSpacing.sm)
+            .padding(.vertical, BrevSpacing.md)
+            .frame(maxWidth: .infinity)
+            .background(theme.bgSecondary.color)
+            .overlay(alignment: .top) {
+                Rectangle()
+                    .fill(BrevSeparator.color(for: theme))
+                    .frame(height: 0.5)
+            }
         }
-        .background(theme.bgSecondary.color)
+    }
+
+    @ViewBuilder
+    private func actionButtons(showsKeys: Bool) -> some View {
+        actionButton(
+            key: showsKeys ? "E" : nil,
+            title: String(localized: "Archive", bundle: .module),
+            systemImage: "archivebox",
+            style: .primary,
+            isDisabled: !canArchive || session.isPerformingAction,
+            identifier: "triage.action.archive",
+            action: onArchive
+        )
+        if canSnooze {
+            actionButton(
+                key: showsKeys ? "H" : nil,
+                title: String(localized: "Snooze until tomorrow", bundle: .module),
+                systemImage: "clock",
+                isDisabled: session.isPerformingAction,
+                identifier: "triage.action.snooze",
+                action: onSnooze
+            )
+        }
+        actionButton(
+            key: showsKeys ? "R" : nil,
+            title: String(localized: "Reply", bundle: .module),
+            systemImage: "arrowshape.turn.up.left",
+            isDisabled: !canReply || session.isPerformingAction,
+            identifier: "triage.action.reply",
+            action: onReply
+        )
+        actionButton(
+            key: showsKeys ? "J" : nil,
+            title: String(localized: "Skip", bundle: .module),
+            systemImage: "arrow.right",
+            isDisabled: session.isPerformingAction,
+            identifier: "triage.action.skip",
+            action: onSkip
+        )
     }
 
     private var progressLine: some View {
@@ -214,52 +206,22 @@ struct TriageView<ReaderContent: View>: View {
                     .animation(.easeOut(duration: 0.18), value: session.progress)
             }
         }
-        .frame(height: 3)
+        .frame(height: 4)
         .accessibilityHidden(true)
     }
 
     private func actionButton(
-        key: String,
+        key: String?,
         title: String,
-        systemImage: String?,
+        systemImage: String,
+        style: BrevButtonStyle = .secondary,
         isDisabled: Bool,
         identifier: String,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            HStack(spacing: BrevSpacing.xs) {
-                Text(verbatim: key)
-                    .brevFont(.caption)
-                    .fontWeight(.semibold)
-                    .monospaced()
-                    .foregroundStyle(theme.textPrimary.color)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        RoundedRectangle(cornerRadius: BrevRadius.sm)
-                            .fill(theme.bgTertiary.color)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: BrevRadius.sm)
-                            .strokeBorder(theme.border.color, lineWidth: 0.5)
-                    )
-                if let systemImage {
-                    Image(systemName: systemImage)
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .accessibilityHidden(true)
-                }
-                Text(verbatim: title)
-                    .brevFont(.callout)
-                    .foregroundStyle(theme.textPrimary.color)
-            }
-            .padding(.horizontal, BrevSpacing.sm)
-            .padding(.vertical, BrevSpacing.xs)
-            .contentShape(Rectangle())
-        }
-        .brevPlainButtonStyle()
-        .disabled(isDisabled)
-        .accessibilityIdentifier(identifier)
+        BrevButton(verbatim: title, systemImage: systemImage, keyHint: key, style: style, action: action)
+            .disabled(isDisabled)
+            .accessibilityIdentifier(identifier)
     }
 
     #if os(macOS)

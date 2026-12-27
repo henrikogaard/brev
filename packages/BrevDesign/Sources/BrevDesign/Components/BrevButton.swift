@@ -59,6 +59,7 @@ public struct BrevButton: View {
     private let style: BrevButtonStyle
     private let size: BrevButtonSize
     private let systemImage: String?
+    private let keyHint: String?
     private let expands: Bool
     private let action: () -> Void
 
@@ -78,6 +79,7 @@ public struct BrevButton: View {
         action: @escaping () -> Void
     ) {
         self.title = .localized(title, bundle: bundle)
+        keyHint = nil
         self.style = style
         self.size = size
         self.systemImage = systemImage
@@ -87,15 +89,19 @@ public struct BrevButton: View {
 
     /// Creates a button with runtime-generated text that must not be treated
     /// as a localization key (for example, an email address or provider name).
+    /// `keyHint` shows the key that does the same on the keyboard; the caller
+    /// still handles the key.
     public init(
         verbatim title: String,
         systemImage: String? = nil,
+        keyHint: String? = nil,
         style: BrevButtonStyle = .primary,
         size: BrevButtonSize = .regular,
         expands: Bool = false,
         action: @escaping () -> Void
     ) {
         self.title = .verbatim(title)
+        self.keyHint = keyHint
         self.style = style
         self.size = size
         self.systemImage = systemImage
@@ -129,6 +135,17 @@ public struct BrevButton: View {
                     Text(title, bundle: bundle)
                 case .verbatim(let title):
                     Text(verbatim: title)
+                }
+                if let keyHint {
+                    Text(verbatim: keyHint)
+                        .brevFont(.caption)
+                        .padding(.horizontal, BrevSpacing.xs)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous)
+                                .strokeBorder(foreground.opacity(0.45), lineWidth: 1)
+                        )
+                        .padding(.leading, BrevSpacing.xxs)
+                        .accessibilityHidden(true)
                 }
             }
             .modifier(BrevButtonLabelFont(size: size))

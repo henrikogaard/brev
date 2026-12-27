@@ -391,16 +391,14 @@ struct ReaderQuickReplyBar: View {
     let isDisabled: Bool
 
     @Environment(\.brevTheme) private var theme
-    /// Scales the send glyph with Dynamic Type; 44 pt targets hold it on iOS.
     #if os(iOS)
+    /// Scales the send glyph with Dynamic Type; the 44 pt target holds it.
     @ScaledMetric(relativeTo: .body) private var sendGlyphSize: CGFloat = 17
     @Environment(\.unfoldedMailEditor) private var unfoldedEditor
     @Environment(\.isStackedMailReader) private var isStackedMailReader
     @Environment(\.isBehindWorkspaceDrawer) private var hiddenByDrawer
     @FocusState private var isReplyFocused: Bool
     @Environment(\.scenePhase) private var scenePhase
-    #else
-    @ScaledMetric(relativeTo: .body) private var sendGlyphSize: CGFloat = 14
     #endif
     /// What the last failed send said; nil shows the general text. A plain binding: the
     /// mail root keeps it as state it never reads, so nothing else brings a new value here.
@@ -700,6 +698,14 @@ struct ReaderQuickReplyBar: View {
                         interactive: true
                     )
 
+                    #if os(macOS)
+                    BrevButton("Send", systemImage: "paperplane.fill", bundle: .module, action: beginSend)
+                        .accessibilityLabel(String(localized: "Send reply", bundle: .module))
+                        .help(String(localized: "Send reply", bundle: .module))
+                        .disabled(!canSend)
+                        .keyboardShortcut(.return, modifiers: .command)
+                        .frame(minHeight: Self.sendButtonSize)
+                    #else
                     Button(action: beginSend) {
                         Image(systemName: "paperplane.fill")
                             .font(.system(size: sendGlyphSize, weight: .semibold))
@@ -711,8 +717,6 @@ struct ReaderQuickReplyBar: View {
                     .brevGlassButtonStyle(prominent: canSend, tint: theme.accent.color)
                     .accessibilityLabel(String(localized: "Send reply", bundle: .module))
                     .disabled(!canSend)
-                    #if os(macOS)
-                        .keyboardShortcut(.return, modifiers: .command)
                     #endif
                 }
             }

@@ -533,6 +533,12 @@ struct ThreadMessageCard: View {
                             .brevFont(.callout, desktopSize: 13)
                             .foregroundStyle(theme.textTertiary.color)
                     }
+                    #if os(macOS)
+                    // Mouse users have no other cue that the header is a control.
+                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.textSecondary.color)
+                    #endif
                 }
 
                 if !isExpanded {
@@ -545,12 +551,8 @@ struct ThreadMessageCard: View {
                 }
             }
 
+            #if os(iOS)
             Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-            #if os(macOS)
-                // Mouse users have no other cue that the header is a control.
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(theme.textSecondary.color)
-            #else
                 .font(.caption2)
                 .foregroundStyle(theme.textTertiary.color)
             #endif

@@ -750,6 +750,9 @@ struct MessageAttachmentsSection: View {
             if utType.conforms(to: .sourceCode) { return "chevron.left.forwardslash.chevron.right" }
             if utType.conforms(to: .plainText) { return "doc.plaintext" }
         }
+        #if os(macOS)
+        if ["doc", "docx", "odt", "pages", "rtf"].contains(ext) { return "doc.text" }
+        #endif
         return "paperclip"
     }
 }
