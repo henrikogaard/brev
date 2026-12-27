@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Brev Nightly changelog</title><link>https://henrikogaard.github.io/brev/</link><description>Brev update feed</description><language>en</language><item><title>0.3.0-nightly.20261225</title><pubDate>Sat, 26 Dec 2026 00:12:43 GMT</pubDate><sparkle:version>2026122523</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261225</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description><![CDATA[<pre>Nightly build of main at 7e03559d5a5364a508dbd3173cb04a4c94d85b9f.
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Brev Nightly changelog</title><link>https://henrikogaard.github.io/brev/</link><description>Brev update feed</description><language>en</language><item><title>0.3.0-nightly.20261226</title><pubDate>Sun, 27 Dec 2026 00:16:19 GMT</pubDate><sparkle:version>2026122623</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261226</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description><![CDATA[<pre>Nightly build of main at 7fe1bd6ec26f66c0d9aca0d4264e237a3d891047.
+
+- fix: prevent iOS reader message-text stalls and the Compose opening freeze (#534) (7fe1bd6e)</pre>]]></description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261226.dmg" length="49031598" type="application/octet-stream" sparkle:edSignature="zKnAe39C+eNTfpxCJor9H/ZIRDSY1/BmLt4mfzXFh1qH8ayoqbYjbg3evVtJwRTvyuXViIbEEVIObAsEPomJDg==" /></item><item><title>0.3.0-nightly.20261225</title><pubDate>Sat, 26 Dec 2026 00:12:43 GMT</pubDate><sparkle:version>2026122523</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261225</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 7e03559d5a5364a508dbd3173cb04a4c94d85b9f.
 
 - fix(accounts): send sign-in tokens only to the provider that issued them (#533) (7e03559d)
-- fix: stop the iPhone app from freezing when a conversation opens (#532) (ddc23c6e)</pre>]]></description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261225.dmg" length="48981140" type="application/octet-stream" sparkle:edSignature="x8U+wRnDJx2MW/pfNkBiS+66RBAICXOJhecqmZGvKI8mDAeHvn5XT2MFZKs/3nSN5R1+M938C8E4uNeNCJWWDQ==" /></item><item><title>0.3.0-nightly.20261224</title><pubDate>Fri, 25 Dec 2026 00:25:02 GMT</pubDate><sparkle:version>2026122423</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261224</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at b6aac0f493bb3b3ecf247469468015aa411b26b3.
+- fix: stop the iPhone app from freezing when a conversation opens (#532) (ddc23c6e)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261225.dmg" length="48981140" type="application/octet-stream" sparkle:edSignature="x8U+wRnDJx2MW/pfNkBiS+66RBAICXOJhecqmZGvKI8mDAeHvn5XT2MFZKs/3nSN5R1+M938C8E4uNeNCJWWDQ==" /></item><item><title>0.3.0-nightly.20261224</title><pubDate>Fri, 25 Dec 2026 00:25:02 GMT</pubDate><sparkle:version>2026122423</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261224</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at b6aac0f493bb3b3ecf247469468015aa411b26b3.
 
 - docs(privacy): name Ogard Labs AS as operator from 24 December 2026 (#429) (b6aac0f4)
 - fix: correct older Gmail labels after a restart of sync and find quoted phrases on IMAP (#531) (6a4bd1f0)
@@ -259,20 +261,4 @@
 - fix(macos): keep the mail window sized when the inspector opens (9491ba16)
 - test(mail): refresh the macOS 26 reader and message row references (6a6c9c1b)
 - fix(calendar): reopen selected events after navigating back (fc524f68)
-- feat(appearance): add Graphite and Paper and unify workspace themes (8a27973b)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261215.dmg" length="47017523" type="application/octet-stream" sparkle:edSignature="xPSVsFZ96DKtjCgs24CLXMMT3cgzb5wl4shknpvo4vKd2ToFAshFHpmQK4VqE2jiGjPDR1Lk3aXhjRjPcv4oDw==" /></item><item><title>0.3.0-nightly.20261215</title><pubDate>Tue, 15 Dec 2026 16:17:22 GMT</pubDate><sparkle:version>2026121515</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261215</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 300622f69e30c14eb5cc159179dc989b9aa2e040.
-
-- Merge pull request #460 from henrikogaard/feature/mail-appearance (300622f6)
-- Merge pull request #459 from henrikogaard/fix/launch-matrix-relative-path (838d1162)
-- Merge pull request #458 from henrikogaard/feature/basalt-appearance (e33fe618)
-- fix(build): include new-mail tones in both generated Xcode projects (e64d4854)
-- Merge pull request #457 from henrikogaard/fix/mac-workspace-switcher (b15f2d39)
-- feat(mail): customize folders and new-mail tones and refine Compact and alerts (02f5b3e1)
-- test(ios): align native mail sheet snapshots with the resolved action colors (debb63cf)
-- test(scripts): use a compiled stand-in so the launch-matrix test runs on macOS 15 (4177e810)
-- fix(calendar): keep the private invitation card constructible in mail threads (d4528a3d)
-- feat(calendar): align agenda events and add a time format setting (583372a9)
-- feat(appearance): add two dark palettes and unify action colors across modes (f6d4cdc2)
-- fix(ui): keep the workspace switcher and organizer panes steady across modes (15e80c33)
-- fix(ui): align organizer details and improve calendar legibility at compact widths (3d2b6652)
-- fix(ui): keep workspace navigation steady and fit organizer panes to the window (2b0be0b8)
-- fix(scripts): match the running app when the launch matrix gets a relative path (f7bd403a)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261215.dmg" length="46697751" type="application/octet-stream" sparkle:edSignature="GrCVudKcj2D5A9jyZbSvswdr88fuzPiWB0eROHroFkw/0kioOaSVpFtR+CQKGjeMc8VO3u93sxa/2ARNYJR/BA==" /></item></channel></rss>
+- feat(appearance): add Graphite and Paper and unify workspace themes (8a27973b)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261215.dmg" length="47017523" type="application/octet-stream" sparkle:edSignature="xPSVsFZ96DKtjCgs24CLXMMT3cgzb5wl4shknpvo4vKd2ToFAshFHpmQK4VqE2jiGjPDR1Lk3aXhjRjPcv4oDw==" /></item></channel></rss>
