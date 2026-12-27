@@ -201,13 +201,6 @@ private struct VacationResponderPane: View {
             #endif
         }
         .task(id: backend.account.id) { await load() }
-        .accountPermissionPrompt($permissionRequirement) {
-            switch pendingAction {
-            case .save: await save(afterGrant: true)
-            case .disable: await disable(afterGrant: true)
-            case nil: break
-            }
-        }
     }
 
     #if os(macOS)
@@ -264,6 +257,7 @@ private struct VacationResponderPane: View {
                 Task { await save() }
             }
             .disabled(isVacationBusy || draft == savedDraft || !draft.canSave || draft.hasInvalidDates)
+            .accountPermissionPrompt(permissionBinding(for: .save)) { await save(afterGrant: true) }
 
             if savedDraft.isEnabled, savedDraft.id != nil {
                 SettingsButton(
@@ -342,6 +336,7 @@ private struct VacationResponderPane: View {
                         Task { await save() }
                     }
                     .disabled(isVacationBusy || !draft.canSave)
+                    .accountPermissionPrompt(permissionBinding(for: .save)) { await save(afterGrant: true) }
 
                     SettingsButton(
                         isLoading ? String(localized: "Refreshing…", bundle: .module) : String(
@@ -369,11 +364,21 @@ private struct VacationResponderPane: View {
                         Task { await disable() }
                     }
                     .disabled(isVacationBusy || draft.id == nil)
+                    .accountPermissionPrompt(permissionBinding(for: .disable)) { await disable(afterGrant: true) }
                 }
             }
         }
     }
     #endif
+
+    /// The missing permission for the button that asked for it, so only that row
+    /// presents the prompt (see `SettingsGroup`).
+    private func permissionBinding(for action: PendingAction) -> Binding<AccountPermissionRequiredError?> {
+        Binding(
+            get: { pendingAction == action ? permissionRequirement : nil },
+            set: { permissionRequirement = $0 }
+        )
+    }
 
     private var features: AutoReplyFeatures { service.autoReplyFeatures }
 

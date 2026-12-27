@@ -177,6 +177,7 @@ private struct ServerRulesPane: View {
     @State private var isLoading = false
     @State private var loadError: String?
     @State private var editorDraft: RuleEditorDraft?
+    @State private var newRuleDraft: RuleEditorDraft?
     @State private var pendingDeleteID: ServerRule.ID?
     @State private var statusMessage: String?
     @State private var permissionRequirement: AccountPermissionRequiredError?
@@ -185,6 +186,13 @@ private struct ServerRulesPane: View {
     private enum PendingRuleAction {
         case toggle(ServerRule, isEnabled: Bool)
         case delete(ServerRule.ID)
+
+        var ruleID: ServerRule.ID {
+            switch self {
+            case .toggle(let rule, _): rule.id
+            case .delete(let ruleID): ruleID
+            }
+        }
     }
 
     var body: some View {
@@ -195,37 +203,20 @@ private struct ServerRulesPane: View {
             listGroup
         }
         .task(id: backend.account.id) { await reload() }
-        .accountPermissionPrompt($permissionRequirement) {
-            switch pendingAction {
-            case .toggle(let rule, let isEnabled): await toggleNow(rule: rule, isEnabled: isEnabled, afterGrant: true)
-            case .delete(let ruleID): await deleteNow(ruleID: ruleID, afterGrant: true)
-            case nil: break
-            }
-        }
-        .sheet(item: $editorDraft) { draft in
-            ServerRuleEditorView(
-                draft: draft,
-                backend: backend,
-                onSave: { saved in
-                    // Providers without in-place edits answer with a new ID.
-                    rules.removeAll { $0.id == draft.id && $0.id != saved.id }
-                    upsertRule(saved)
-                    statusMessage = String(localized: "Saved \"\(saved.name)\".", bundle: .module)
-                },
-                onClose: { editorDraft = nil }
-            )
-        }
-        .confirmationDialog(
-            String(localized: "Delete server rule?", bundle: .module),
-            isPresented: deleteDialogBinding,
-            presenting: pendingDeleteID
-        ) { ruleID in
-            Button(String(localized: "Delete rule", bundle: .module), role: .destructive) { confirmDelete(ruleID: ruleID) }
-            Button(String(localized: "Cancel", bundle: .module), role: .cancel) { pendingDeleteID = nil }
-        } message: { ruleID in
-            let name = rules.first(where: { $0.id == ruleID })?.name ?? String(localized: "this rule", bundle: .module)
-            Text("Server rule \"\(name)\" will be removed. Local rules are not affected.", bundle: .module)
-        }
+    }
+
+    private func editor(for draft: RuleEditorDraft, onClose: @escaping () -> Void) -> some View {
+        ServerRuleEditorView(
+            draft: draft,
+            backend: backend,
+            onSave: { saved in
+                // Providers without in-place edits answer with a new ID.
+                rules.removeAll { $0.id == draft.id && $0.id != saved.id }
+                upsertRule(saved)
+                statusMessage = String(localized: "Saved \"\(saved.name)\".", bundle: .module)
+            },
+            onClose: onClose
+        )
     }
 
     private var isServerRulesSupported: Bool {
@@ -347,6 +338,24 @@ private struct ServerRulesPane: View {
                             onEdit: { editorDraft = RuleEditorDraft(rule: rule) },
                             onDelete: { pendingDeleteID = rule.id }
                         )
+                        .sheet(item: editorBinding(for: rule)) { draft in
+                            editor(for: draft) { editorDraft = nil }
+                        }
+                        .confirmationDialog(
+                            String(localized: "Delete server rule?", bundle: .module),
+                            isPresented: deleteDialogBinding(for: rule)
+                        ) {
+                            Button(String(localized: "Delete rule", bundle: .module), role: .destructive) {
+                                confirmDelete(ruleID: rule.id)
+                            }
+                            Button(String(localized: "Cancel", bundle: .module), role: .cancel) { pendingDeleteID = nil }
+                        } message: {
+                            Text(
+                                "Server rule \"\(rule.name)\" will be removed. Local rules are not affected.",
+                                bundle: .module
+                            )
+                        }
+                        .accountPermissionPrompt(permissionBinding(for: rule), retry: retryPendingAction)
                     }
                 }
 
@@ -356,9 +365,12 @@ private struct ServerRulesPane: View {
                         systemImage: SettingsButton.addSymbol,
                         style: .secondary
                     ) {
-                        editorDraft = RuleEditorDraft.newServerRule()
+                        newRuleDraft = RuleEditorDraft.newServerRule()
                     }
                     .disabled(!isServerRulesSupported)
+                    .sheet(item: $newRuleDraft) { draft in
+                        editor(for: draft) { newRuleDraft = nil }
+                    }
                     SettingsButton(
                         String(localized: "Refresh", bundle: .module),
                         systemImage: Self.refreshSymbol,
@@ -406,11 +418,35 @@ private struct ServerRulesPane: View {
         #endif
     }
 
-    private var deleteDialogBinding: Binding<Bool> {
+    // Each rule presents its own editor and dialogs, see `SettingsGroup`.
+
+    private func editorBinding(for rule: ServerRule) -> Binding<RuleEditorDraft?> {
         Binding(
-            get: { pendingDeleteID != nil },
+            get: { editorDraft?.id == rule.id ? editorDraft : nil },
+            set: { editorDraft = $0 }
+        )
+    }
+
+    private func deleteDialogBinding(for rule: ServerRule) -> Binding<Bool> {
+        Binding(
+            get: { pendingDeleteID == rule.id },
             set: { if !$0 { pendingDeleteID = nil } }
         )
+    }
+
+    private func permissionBinding(for rule: ServerRule) -> Binding<AccountPermissionRequiredError?> {
+        Binding(
+            get: { pendingAction?.ruleID == rule.id ? permissionRequirement : nil },
+            set: { permissionRequirement = $0 }
+        )
+    }
+
+    private func retryPendingAction() async {
+        switch pendingAction {
+        case .toggle(let rule, let isEnabled): await toggleNow(rule: rule, isEnabled: isEnabled, afterGrant: true)
+        case .delete(let ruleID): await deleteNow(ruleID: ruleID, afterGrant: true)
+        case nil: break
+        }
     }
 
     private func reload(force: Bool = false) async {
@@ -595,6 +631,7 @@ private struct LocalRulesPane: View {
     @State private var senderMoves: [SenderMoveRule]
     @State private var settings: LocalRulesSettings
     @State private var editorDraft: RuleEditorDraft?
+    @State private var newRuleDraft: RuleEditorDraft?
     @State private var statusMessage: String?
     @State private var syncErrorMessage: String?
     @State private var isSyncingServerRules = false
@@ -645,17 +682,6 @@ private struct LocalRulesPane: View {
             #if os(iOS)
             listGroup
             #endif
-        }
-        .confirmationDialog(
-            String(localized: "Delete local rule?", bundle: .module),
-            isPresented: deleteDialogBinding,
-            presenting: pendingDeleteID
-        ) { ruleID in
-            Button(String(localized: "Delete rule", bundle: .module), role: .destructive) { confirmDelete(ruleID: ruleID) }
-            Button(String(localized: "Cancel", bundle: .module), role: .cancel) { pendingDeleteID = nil }
-        } message: { ruleID in
-            let name = settings.rules.first(where: { $0.id == ruleID })?.name ?? String(localized: "this rule", bundle: .module)
-            Text("Local rule \"\(name)\" will be removed.", bundle: .module)
         }
         .onReceive(NotificationCenter.default.publisher(for: .brevLocalRulesDidChange)) { _ in
             senderMoves = SenderMoveRule.load(accountID: backend.account.id, store: settingsStore)
@@ -772,6 +798,20 @@ private struct LocalRulesPane: View {
                             },
                             onDelete: { pendingDeleteID = rule.id }
                         )
+                        .sheet(item: editorBinding(for: rule)) { draft in
+                            editor(for: draft) { editorDraft = nil }
+                        }
+                        .confirmationDialog(
+                            String(localized: "Delete local rule?", bundle: .module),
+                            isPresented: deleteDialogBinding(for: rule)
+                        ) {
+                            Button(String(localized: "Delete rule", bundle: .module), role: .destructive) {
+                                confirmDelete(ruleID: rule.id)
+                            }
+                            Button(String(localized: "Cancel", bundle: .module), role: .cancel) { pendingDeleteID = nil }
+                        } message: {
+                            Text("Local rule \"\(rule.name)\" will be removed.", bundle: .module)
+                        }
                     }
                 }
 
@@ -781,7 +821,10 @@ private struct LocalRulesPane: View {
                         systemImage: SettingsButton.addSymbol,
                         style: .secondary
                     ) {
-                        editorDraft = RuleEditorDraft.newLocalRule()
+                        newRuleDraft = RuleEditorDraft.newLocalRule()
+                    }
+                    .sheet(item: $newRuleDraft) { draft in
+                        editor(for: draft) { newRuleDraft = nil }
                     }
                 }
                 #if os(macOS)
@@ -797,21 +840,22 @@ private struct LocalRulesPane: View {
                 }
             }
         }
-        .sheet(item: $editorDraft) { draft in
-            LocalRuleEditorSheet(
-                draft: draft,
-                loadFolders: { try await backend.folders(in: currentSourceID) },
-                onSave: { rule in
-                    if settings.rules.contains(where: { $0.id == rule.id }) {
-                        settings.update(rule)
-                    } else {
-                        settings.add(rule)
-                    }
-                    persist()
-                },
-                onClose: { editorDraft = nil }
-            )
-        }
+    }
+
+    private func editor(for draft: RuleEditorDraft, onClose: @escaping () -> Void) -> some View {
+        LocalRuleEditorSheet(
+            draft: draft,
+            loadFolders: { try await backend.folders(in: currentSourceID) },
+            onSave: { rule in
+                if settings.rules.contains(where: { $0.id == rule.id }) {
+                    settings.update(rule)
+                } else {
+                    settings.add(rule)
+                }
+                persist()
+            },
+            onClose: onClose
+        )
     }
 
     private var automaticExecutionBinding: Binding<Bool> {
@@ -833,9 +877,18 @@ private struct LocalRulesPane: View {
         MailSourceID(accountID: backend.account.id, mailboxID: backend.account.id)
     }
 
-    private var deleteDialogBinding: Binding<Bool> {
+    // Each rule presents its own editor and dialog, see `SettingsGroup`.
+
+    private func editorBinding(for rule: ServerRule) -> Binding<RuleEditorDraft?> {
         Binding(
-            get: { pendingDeleteID != nil },
+            get: { editorDraft?.id == rule.id ? editorDraft : nil },
+            set: { editorDraft = $0 }
+        )
+    }
+
+    private func deleteDialogBinding(for rule: ServerRule) -> Binding<Bool> {
+        Binding(
+            get: { pendingDeleteID == rule.id },
             set: { if !$0 { pendingDeleteID = nil } }
         )
     }

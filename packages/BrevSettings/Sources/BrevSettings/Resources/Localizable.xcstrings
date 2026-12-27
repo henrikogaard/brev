@@ -16191,17 +16191,6 @@
         }
       }
     },
-    "this rule": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "denne regelen"
-          }
-        }
-      }
-    },
     "yes": {
       "extractionState": "manual",
       "localizations": {
