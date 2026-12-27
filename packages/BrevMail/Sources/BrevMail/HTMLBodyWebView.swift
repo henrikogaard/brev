@@ -440,6 +440,10 @@ struct HTMLBodyWebView: View {
     @State private var recovered: (Document, String)?
     @State private var recoveryGeneration = 0
     @State private var presented: Document?
+    #if os(iOS)
+    /// The document WebKit has put on screen, a few frames after `presented`.
+    @State private var drawn: Document?
+    #endif
     @State private var expanded = false
 
     private var bodyScale: CGFloat {
@@ -564,6 +568,13 @@ struct HTMLBodyWebView: View {
     @ViewBuilder
     private func rendered(_ document: Document) -> some View {
         let ready = presented == document
+        #if os(iOS)
+        // The page is finished before it is painted. Swapping the gray lines for
+        // it right away left the message blank while the reader slid in.
+        let isVisible = ready && drawn == document
+        #else
+        let isVisible = ready
+        #endif
         let isStalled = !ready && stalled == document
         let results = ready && matches?.document == document && matches?.query == findQuery ? matches : nil
         let active = target?.id == matchID ? target?.index : nil
@@ -586,6 +597,9 @@ struct HTMLBodyWebView: View {
             hasQuote: $hasQuote, expanded: $expanded,
             onOpenURL: onOpenURL,
             onDidFinishRendering: {
+                #if os(iOS)
+                drawn = nil
+                #endif
                 presented = document
                 stalled = nil
                 failure = nil
@@ -593,6 +607,11 @@ struct HTMLBodyWebView: View {
                     onMeasuredHeightChange?(measuredHeight)
                 }
                 onDidFinishRendering()
+            },
+            onDrawn: {
+                #if os(iOS)
+                drawn = document
+                #endif
             },
             onInterrupted: { exhausted in
                 presented = nil
@@ -620,12 +639,15 @@ struct HTMLBodyWebView: View {
                 onMeasuredHeightChange?(newHeight)
             }
         }
-        .frame(height: ready ? measuredHeight : (isStalled ? 1 : (initialMeasuredHeight ?? min(200, measuredHeight))))
-        .opacity(ready ? 1 : 0)
+        .frame(height: ready ? measuredHeight : (isStalled ? 1 : (initialMeasuredHeight ?? min(
+            MessageBodyPlaceholderMetrics.webViewHeight,
+            measuredHeight
+        ))))
+        .opacity(isVisible ? 1 : 0)
         .accessibilityHidden(!ready)
         .allowsHitTesting(ready)
         .overlay(alignment: .topLeading) {
-            if !ready, !isStalled {
+            if !isVisible, !isStalled {
                 BrevSkeletonText(lineCount: 6).padding(.vertical, BrevSpacing.sm)
             }
             #if os(macOS)
@@ -655,6 +677,21 @@ struct HTMLBodyWebView: View {
             ReaderQuoteToggle(expanded: $expanded)
         }
     }
+}
+
+/// Sizes of the gray lines shown until a message has text. On iPhone and iPad a
+/// message passes through up to three loading stages. They share one height, so
+/// the text replaces the lines without a gap or a jump.
+enum MessageBodyPlaceholderMetrics {
+    #if os(iOS)
+    static let lineCount = 6
+    static let loadingHeight: CGFloat = 128
+    static let webViewHeight: CGFloat = 128
+    #else
+    static let lineCount = 8
+    static let loadingHeight: CGFloat = 144
+    static let webViewHeight: CGFloat = 200
+    #endif
 }
 
 enum HTMLBodyRenderTarget: Sendable {
@@ -988,6 +1025,7 @@ private struct WebViewRepresentable {
     @Binding var expanded: Bool
     let onOpenURL: (URL) -> Void
     let onDidFinishRendering: () -> Void
+    let onDrawn: () -> Void
     let onInterrupted: (Bool) -> Void
     let onStalled: () -> Void
     let stallGateForTesting: AnyObject?
@@ -1540,7 +1578,35 @@ extension WebViewRepresentable {
             updateReaderTools(webView)
             remeasure(webView)
             parent.onDidFinishRendering()
+            #if os(iOS)
+            reportFirstFrame(webView)
+            #endif
         }
+
+        #if os(iOS)
+        /// Longest wait for WebKit to report a painted frame. The message shows after this either way.
+        private static let firstFrameLimit: DispatchTimeInterval = .milliseconds(600)
+
+        /// Tells the view when the page is on screen: the second animation frame
+        /// starts after the first one has been painted.
+        private func reportFirstFrame(_ webView: WKWebView) {
+            let generation = loadGeneration
+            webView.callAsyncJavaScript(
+                """
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+                return true;
+                """, arguments: [:], in: nil, in: .defaultClient
+            ) { [weak self] _ in self?.markDrawn(generation) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.firstFrameLimit) { [weak self] in
+                MainActor.assumeIsolated { self?.markDrawn(generation) }
+            }
+        }
+
+        private func markDrawn(_ generation: Int) {
+            guard generation == loadGeneration else { return }
+            parent.onDrawn()
+        }
+        #endif
 
         func updateReaderTools(_ webView: WKWebView) {
             guard painted else { return }

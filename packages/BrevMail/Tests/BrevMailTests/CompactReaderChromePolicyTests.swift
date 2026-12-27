@@ -71,14 +71,54 @@ struct CompactReaderChromePolicyTests {
 
     // MARK: Bars and menu inventory
 
-    @Test("the bottom bar mirrors iOS Mail: dismiss, move, reply menu, compose")
+    @Test("the one bottom bar offers archive, delete, move and reply")
     func bottomBarInventory() {
         #expect(CompactReaderChromePolicy.bottomBarActions(hasArchiveFolder: true, hasMoveTargets: true)
-            == [.archive, .move, .replyMenu, .compose])
+            == [.archive, .trash, .move, .replyMenu])
         #expect(CompactReaderChromePolicy.bottomBarActions(hasArchiveFolder: false, hasMoveTargets: true)
-            == [.trash, .move, .replyMenu, .compose])
+            == [.trash, .move, .replyMenu])
         #expect(CompactReaderChromePolicy.bottomBarActions(hasArchiveFolder: true, hasMoveTargets: false)
-            == [.archive, .replyMenu, .compose])
+            == [.archive, .trash, .replyMenu])
+    }
+
+    // MARK: Reply field on request
+
+    @Test("the iPhone reply field shows only when asked for, in use or holding text")
+    func replyFieldVisibility() {
+        func shows(
+            onDemand: Bool = true, open: Bool = false, draft: Bool = false, sending: Bool = false, attention: Bool = false
+        ) -> Bool {
+            ReaderQuickReplyDisclosurePolicy.showsField(
+                isOnDemand: onDemand, isOpen: open, hasDraft: draft, isSending: sending, needsAttention: attention
+            )
+        }
+        #expect(!shows())
+        #expect(shows(open: true))
+        #expect(shows(draft: true))
+        #expect(shows(sending: true))
+        #expect(shows(attention: true))
+        #expect(shows(onDemand: false))
+    }
+
+    @Test("leaving the reply field folds it away only when nothing would be hidden")
+    func replyFieldFolding() {
+        #expect(ReaderQuickReplyDisclosurePolicy.closesWhenFocusLeaves(hasDraft: false, isSending: false))
+        #expect(!ReaderQuickReplyDisclosurePolicy.closesWhenFocusLeaves(hasDraft: true, isSending: false))
+        #expect(!ReaderQuickReplyDisclosurePolicy.closesWhenFocusLeaves(hasDraft: false, isSending: true))
+    }
+
+    @Test("asking for the reply field again asks for focus again")
+    @MainActor
+    func replyFieldRequests() {
+        let disclosure = ReaderQuickReplyDisclosure()
+        #expect(!disclosure.isOpen)
+        disclosure.open()
+        let first = disclosure.focusRequest
+        disclosure.open()
+        #expect(disclosure.isOpen)
+        #expect(disclosure.focusRequest != first)
+        disclosure.close()
+        #expect(!disclosure.isOpen)
     }
 
     @Test("the reply menu offers reply, reply all and forward")

@@ -61,14 +61,19 @@ struct ReaderQuickReplyBottomFade: View {
                 MailWindowScrollEdgeBlur(fade: .top)
             }
             #else
-            LinearGradient(
-                colors: [
-                    Color.clear,
-                    theme.bgPrimary.color.opacity(0.85)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+            // The iPhone reader folds the dock away. Its empty footer must not
+            // leave a lone band of fade across the message.
+            GeometryReader { proxy in
+                LinearGradient(
+                    colors: [
+                        Color.clear,
+                        theme.bgPrimary.color.opacity(0.85)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .opacity(proxy.size.height > BrevSpacing.md + 1 ? 1 : 0)
+            }
             #endif
         }
         .padding(.top, -BrevSpacing.md)
@@ -389,6 +394,8 @@ struct ReaderQuickReplyBar: View {
     let onSend: (String) async -> Bool
     let onExpand: (String) -> Void
     let isDisabled: Bool
+    /// Set by the pushed iPhone reader, which shows the field on request; nil always shows it.
+    let disclosure: ReaderQuickReplyDisclosure?
 
     @Environment(\.brevTheme) private var theme
     /// Scales the send glyph with Dynamic Type; 44 pt targets hold it on iOS.
@@ -398,7 +405,11 @@ struct ReaderQuickReplyBar: View {
     @Environment(\.isStackedMailReader) private var isStackedMailReader
     @Environment(\.isBehindWorkspaceDrawer) private var hiddenByDrawer
     @FocusState private var isReplyFocused: Bool
+    /// The field was asked for, or lost the keyboard, while the bar was disabled.
+    @State private var waitsForFocus = false
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #else
     @ScaledMetric(relativeTo: .body) private var sendGlyphSize: CGFloat = 14
     #endif
@@ -422,6 +433,7 @@ struct ReaderQuickReplyBar: View {
         onSend: @escaping (String) async -> Bool,
         onExpand: @escaping (String) -> Void,
         isDisabled: Bool,
+        disclosure: ReaderQuickReplyDisclosure? = nil,
         failureMessage: Binding<String?> = .constant(nil),
         draft: Binding<String> = .constant("")
     ) {
@@ -432,6 +444,7 @@ struct ReaderQuickReplyBar: View {
         self.onSend = onSend
         self.onExpand = onExpand
         self.isDisabled = isDisabled
+        self.disclosure = disclosure
         _failureMessage = failureMessage
         _draftText = StableBinding(draft)
     }
@@ -487,12 +500,39 @@ struct ReaderQuickReplyBar: View {
         #endif
     }()
 
+    #if os(iOS)
+    /// Half an unfolded Duo or an iPhone on its side leaves little room above the keyboard.
+    private var hasShortReader: Bool {
+        isStackedMailReader || (disclosure != nil && verticalSizeClass == .compact)
+    }
+    #endif
+
     private var canSend: Bool {
         ReaderQuickReplyLayoutPolicy.canSend(
             draftText: draftText,
             isDisabled: isDisabled,
             isSending: isSending
         )
+    }
+
+    /// Whether the sender, the field and Send are on screen, see `ReaderQuickReplyDisclosure`.
+    private var showsField: Bool {
+        ReaderQuickReplyDisclosurePolicy.showsField(
+            isOnDemand: disclosure != nil,
+            isOpen: disclosure?.isOpen == true,
+            hasDraft: !draftText.isEmpty,
+            isSending: isSending,
+            needsAttention: status == .failed || status == .stoppedInBackground
+        )
+    }
+
+    /// Hands the reply to the full composer, which then owns the text and the keyboard.
+    private func expand() {
+        #if os(iOS)
+        if disclosure != nil { isReplyFocused = false }
+        #endif
+        onExpand(draftText)
+        disclosure?.close()
     }
 
     @ViewBuilder
@@ -514,10 +554,19 @@ struct ReaderQuickReplyBar: View {
         .onChange(of: isReplyFocused) { _, focused in
             if focused {
                 unfoldedEditor?.wrappedValue = .reply
-            } else if unfoldedEditor?.wrappedValue == .reply {
-                unfoldedEditor?.wrappedValue = nil
+            } else {
+                if unfoldedEditor?.wrappedValue == .reply { unfoldedEditor?.wrappedValue = nil }
+                if isDisabled, disclosure?.isOpen == true {
+                    // A refresh took the keyboard, so the user did not leave the field.
+                    waitsForFocus = true
+                } else if ReaderQuickReplyDisclosurePolicy.closesWhenFocusLeaves(
+                    hasDraft: !draftText.isEmpty, isSending: isSending
+                ) {
+                    disclosure?.close()
+                }
             }
         }
+        .onAppear(perform: focusRequestedField)
         .onDisappear {
             if unfoldedEditor?.wrappedValue == .reply { unfoldedEditor?.wrappedValue = nil }
         }
@@ -593,9 +642,7 @@ struct ReaderQuickReplyBar: View {
     }
 
     private func senderButton(_ address: String) -> some View {
-        Button {
-            onExpand(draftText)
-        } label: {
+        Button(action: expand) {
             HStack(spacing: BrevSpacing.xs) {
                 if let accountCategory {
                     Circle()
@@ -627,104 +674,118 @@ struct ReaderQuickReplyBar: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    var body: some View {
-        VStack(alignment: .center, spacing: BrevSpacing.xs) {
-            statusPill
-            if let fromAddress {
-                senderButton(fromAddress)
-            }
+    /// The field with its Expand button, and Send beside it.
+    private var replyDock: some View {
+        BrevGlassContainer(spacing: BrevSpacing.sm) {
+            HStack(alignment: .bottom, spacing: BrevSpacing.sm) {
+                HStack(alignment: .bottom, spacing: BrevSpacing.xs) {
+                    #if os(macOS)
+                    Image(systemName: "arrowshape.turn.up.left")
+                        .foregroundStyle(theme.textSecondary.color)
+                        .frame(height: Self.sendButtonSize)
+                        .padding(.leading, BrevSpacing.md)
+                        .accessibilityHidden(true)
+                    #endif
+                    quickReplyField
+                    #if os(macOS)
+                    .brevFont(.body, desktopSize: 15)
+                    .lineLimit(1 ... 5)
+                    #else
+                    .lineLimit(1 ... (hasShortReader && isReplyFocused ? 2 : 5))
+                    #endif
+                    .textFieldStyle(.plain)
+                    .foregroundStyle(theme.textPrimary.color)
+                    #if os(iOS)
+                        // Return sends, as the keyboard's label says; longer replies
+                        // use the expanded composer.
+                        .submitLabel(.send)
+                        .onSubmit(beginSend)
+                    #endif
+                        .padding(.leading, BrevSpacing.md)
+                        .padding(.vertical, Self.fieldVerticalPadding)
+                        .disabled(isDisabled || isSending)
+                    #if os(macOS)
+                        .focusEffectDisabled()
+                    #endif
 
-            BrevGlassContainer(spacing: BrevSpacing.sm) {
-                HStack(alignment: .bottom, spacing: BrevSpacing.sm) {
-                    HStack(alignment: .bottom, spacing: BrevSpacing.xs) {
-                        #if os(macOS)
-                        Image(systemName: "arrowshape.turn.up.left")
-                            .foregroundStyle(theme.textSecondary.color)
-                            .frame(height: Self.sendButtonSize)
-                            .padding(.leading, BrevSpacing.md)
-                            .accessibilityHidden(true)
-                        #endif
-                        quickReplyField
-                        #if os(macOS)
-                        .brevFont(.body, desktopSize: 15)
-                        .lineLimit(1 ... 5)
-                        #else
-                        .lineLimit(1 ... (isStackedMailReader && isReplyFocused ? 2 : 5))
-                        #endif
-                        .textFieldStyle(.plain)
-                        .foregroundStyle(theme.textPrimary.color)
-                        #if os(iOS)
-                            // Return sends, as the keyboard's label says; longer replies
-                            // use the expanded composer.
-                            .submitLabel(.send)
-                            .onSubmit(beginSend)
-                        #endif
-                            .padding(.leading, BrevSpacing.md)
-                            .padding(.vertical, Self.fieldVerticalPadding)
-                            .disabled(isDisabled || isSending)
-                        #if os(macOS)
-                            .focusEffectDisabled()
-                        #endif
-
-                        #if os(iOS)
-                        if unfoldedEditor != nil, isReplyFocused {
-                            Button { isReplyFocused = false } label: {
-                                Image(systemName: "keyboard.chevron.compact.down")
-                                    .foregroundStyle(theme.textSecondary.color)
-                                    .frame(width: Self.auxiliaryButtonSize, height: Self.auxiliaryButtonSize)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(String(localized: "Done", bundle: .module))
-                        }
-                        #endif
-                        Button {
-                            onExpand(draftText)
-                        } label: {
-                            Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                .font(.system(size: Self.expandGlyphSize, weight: .medium))
+                    #if os(iOS)
+                    if unfoldedEditor != nil || disclosure != nil, isReplyFocused {
+                        Button { isReplyFocused = false } label: {
+                            Image(systemName: "keyboard.chevron.compact.down")
                                 .foregroundStyle(theme.textSecondary.color)
                                 .frame(width: Self.auxiliaryButtonSize, height: Self.auxiliaryButtonSize)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .help(String(localized: "Expand reply", bundle: .module))
-                        .accessibilityLabel(String(localized: "Expand reply", bundle: .module))
-                        .disabled(isDisabled || isSending)
-                        .padding(.trailing, Self.expandInsetPadding)
-                        .padding(.bottom, Self.expandInsetPadding)
+                        .accessibilityLabel(String(localized: "Done", bundle: .module))
                     }
-                    .frame(minHeight: Self.sendButtonSize)
-                    .brevGlassSurface(
-                        cornerRadius: Self.isTouchPlatform ? ReaderQuickReplyLayoutPolicy.inputCornerRadius : BrevRadius.lg,
-                        interactive: true
-                    )
-
-                    Button(action: beginSend) {
-                        Image(systemName: "paperplane.fill")
-                            .font(.system(size: sendGlyphSize, weight: .semibold))
-                            .foregroundStyle(canSend ? theme.onAccent.color : theme.textTertiary.color)
-                            .frame(width: Self.sendButtonSize, height: Self.sendButtonSize)
-                            .contentShape(Circle())
-                    }
-                    .buttonBorderShape(.circle)
-                    .brevGlassButtonStyle(prominent: canSend, tint: theme.accent.color)
-                    .accessibilityLabel(String(localized: "Send reply", bundle: .module))
-                    .disabled(!canSend)
-                    #if os(macOS)
-                        .keyboardShortcut(.return, modifiers: .command)
                     #endif
+                    Button(action: expand) {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: Self.expandGlyphSize, weight: .medium))
+                            .foregroundStyle(theme.textSecondary.color)
+                            .frame(width: Self.auxiliaryButtonSize, height: Self.auxiliaryButtonSize)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(String(localized: "Expand reply", bundle: .module))
+                    .accessibilityLabel(String(localized: "Expand reply", bundle: .module))
+                    .disabled(isDisabled || isSending)
+                    .padding(.trailing, Self.expandInsetPadding)
+                    .padding(.bottom, Self.expandInsetPadding)
                 }
+                .frame(minHeight: Self.sendButtonSize)
+                .brevGlassSurface(
+                    cornerRadius: Self.isTouchPlatform ? ReaderQuickReplyLayoutPolicy.inputCornerRadius : BrevRadius.lg,
+                    interactive: true
+                )
+
+                Button(action: beginSend) {
+                    Image(systemName: "paperplane.fill")
+                        .font(.system(size: sendGlyphSize, weight: .semibold))
+                        .foregroundStyle(canSend ? theme.onAccent.color : theme.textTertiary.color)
+                        .frame(width: Self.sendButtonSize, height: Self.sendButtonSize)
+                        .contentShape(Circle())
+                }
+                .buttonBorderShape(.circle)
+                .brevGlassButtonStyle(prominent: canSend, tint: theme.accent.color)
+                .accessibilityLabel(String(localized: "Send reply", bundle: .module))
+                .disabled(!canSend)
+                #if os(macOS)
+                    .keyboardShortcut(.return, modifiers: .command)
+                #endif
             }
-            .padding(.horizontal, BrevSpacing.md)
-            .padding(.top, fromAddress == nil ? BrevSpacing.sm : 0)
-            .padding(.bottom, BrevSpacing.sm)
+        }
+        .padding(.horizontal, BrevSpacing.md)
+        .padding(.top, fromAddress == nil ? BrevSpacing.sm : 0)
+        .padding(.bottom, BrevSpacing.sm)
+    }
+
+    var body: some View {
+        VStack(alignment: .center, spacing: BrevSpacing.xs) {
+            statusPill
+                .padding(.bottom, showsField ? 0 : BrevSpacing.sm)
+            if showsField {
+                if let fromAddress {
+                    senderButton(fromAddress)
+                }
+                replyDock
+            }
         }
         #if os(iOS)
+        .animation(reduceMotion || disclosure == nil ? nil : .snappy(duration: 0.2), value: showsField)
+        // Reply was tapped again while the field was already open.
+        .onChange(of: disclosure?.focusRequest) { _, _ in focusRequestedField() }
+        .onChange(of: isDisabled) { _, disabled in
+            guard !disabled, waitsForFocus else { return }
+            waitsForFocus = false
+            focusRequestedField()
+        }
         // Countdown, "Sent" and failure are otherwise silent for VoiceOver.
         .onChange(of: status) { _, newStatus in
             switch newStatus {
             case .sent:
+                disclosure?.close()
                 announce(String(localized: "Sent", bundle: .module))
             case .failed:
                 announce(failureText)
@@ -777,6 +838,17 @@ struct ReaderQuickReplyBar: View {
     }
 
     #if os(iOS)
+    /// Gives the requested field the keyboard. A disabled field can't take it,
+    /// for example while an earlier reply is still being sent, so it waits.
+    private func focusRequestedField() {
+        guard disclosure?.isOpen == true else { return }
+        if isDisabled {
+            waitsForFocus = true
+        } else {
+            isReplyFocused = true
+        }
+    }
+
     private func announce(_ text: String) {
         AccessibilityNotification.Announcement(text).post()
     }

@@ -71,13 +71,13 @@ enum CompactReaderBottomBarAction: Hashable, Sendable {
     case archive
     case trash
     case move
+    /// Opens the reply field. A long press offers Reply, Reply All and Forward.
     case replyMenu
-    case compose
     /// Never part of the bottom bar; present so tests can prove the menu is not duplicated there.
     case overflow
 }
 
-/// An entry of the reply menu in the bottom bar.
+/// An entry of the menu behind a long press on the bottom bar's Reply.
 enum CompactReaderReplyMenuAction: Hashable, Sendable {
     case reply
     case replyAll
@@ -103,18 +103,18 @@ enum CompactReaderChromePolicy {
         .previousMessage, .nextMessage, .overflow
     ]
 
-    /// Reply, Reply All and Forward behind the bottom bar's reply button.
+    /// Reply, Reply All and Forward behind a long press on the bottom bar's Reply.
     static let replyMenuActions: [CompactReaderReplyMenuAction] = [.reply, .replyAll, .forward]
 
-    /// Archive when the account has an archive folder, otherwise Delete (the existing
-    /// swipe-action preference), then Move, the reply menu and Compose.
+    /// The reader's one bar: Archive when the account has an archive folder, Delete,
+    /// Move, then Reply on its own at the trailing edge. New messages start from the list.
     static func bottomBarActions(
         hasArchiveFolder: Bool,
         hasMoveTargets: Bool
     ) -> [CompactReaderBottomBarAction] {
-        var actions: [CompactReaderBottomBarAction] = [hasArchiveFolder ? .archive : .trash]
+        var actions: [CompactReaderBottomBarAction] = hasArchiveFolder ? [.archive, .trash] : [.trash]
         if hasMoveTargets { actions.append(.move) }
-        actions.append(contentsOf: [.replyMenu, .compose])
+        actions.append(.replyMenu)
         return actions
     }
 

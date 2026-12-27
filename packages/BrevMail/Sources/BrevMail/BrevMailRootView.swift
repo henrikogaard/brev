@@ -383,6 +383,8 @@ public struct BrevMailRootView: View {
     @State private var isCompactReaderDestinationPresented = false
     @State private var showsPortraitDrawer = true
     @State private var unfoldedEditor: MailPaneEditor?
+    /// The pushed iPhone reader's reply field. Only the reply bar reads it.
+    @State private var compactQuickReply = ReaderQuickReplyDisclosure()
     /// Active foldable-display hinge division observed in the regular reader pane (#384).
     @State private var readerHingeObservation: HingeDivisionObservation = .empty
     #endif
@@ -2961,8 +2963,19 @@ public struct BrevMailRootView: View {
         )
     }
 
+    /// The backend a quick reply to `target` goes through, or nil when that
+    /// account can't send one and Reply has to open the composer.
+    private func backendForQuickReply(to target: MailRootReplyTarget) -> (any MailBackend)? {
+        let accountID = target.routing.sendingSourceID?.accountID ?? selectedBackend.account.id
+        return connectedBackend(forAccountID: accountID).flatMap { $0.quickReplySenders == nil ? nil : $0 }
+    }
+
+    /// - Parameter quickReplyDisclosure: Set by the pushed iPhone reader, which shows the reply field on request.
     @ViewBuilder
-    private func readingPaneContent(fallbackHeader: MessageHeader? = nil) -> some View {
+    private func readingPaneContent(
+        fallbackHeader: MessageHeader? = nil,
+        quickReplyDisclosure: ReaderQuickReplyDisclosure? = nil
+    ) -> some View {
         VStack(spacing: 0) {
             let threadHeaders = relatedConversation.mergedThreadHeaders(
                 loaded: threadHeadersForSelection(fallbackHeader: fallbackHeader)
@@ -2971,11 +2984,11 @@ public struct BrevMailRootView: View {
             let anchor = navigation.selectedHeader ?? fallbackHeader
             let target = anchor.flatMap { readerReplyTarget(for: $0, thread: threadHeaders) }
             let quickReplyFooter: ReaderQuickReplyFooter? = {
-                guard let target, navigation.inlineReply == nil else { return nil }
-                let quickReplySourceID = target.routing.sendingSourceID
-                let accountID = quickReplySourceID?.accountID ?? selectedBackend.account.id
-                guard let quickReplyBackend = connectedBackend(forAccountID: accountID),
+                guard let target, navigation.inlineReply == nil,
+                      let quickReplyBackend = backendForQuickReply(to: target),
                       let senders = quickReplyBackend.quickReplySenders else { return nil }
+                let quickReplySourceID = target.routing.sendingSourceID
+                let accountID = quickReplyBackend.account.id
                 let reply = quickReplyDraft.resolvingSender(for: target, with: senders)
                 let category = quickReplySourceID.flatMap {
                     MailIdentityColorPolicy.sourceCategory(sourceID: $0, orderedSourceIDs: visibleSourceSections.map(\.id))
@@ -3031,6 +3044,7 @@ public struct BrevMailRootView: View {
                             draft.wrappedValue = ""
                         },
                         isDisabled: isCommandMutationBlocked || isComposePresentationBlocked || quickReplyDraft.isDelivering,
+                        disclosure: quickReplyDisclosure,
                         failureMessage: $quickReplyFailureMessage,
                         draft: draft
                     )
@@ -3868,7 +3882,8 @@ public struct BrevMailRootView: View {
         // Keep the reader mounted across prev/next and message switches so
         // `MessageDetailView` reuses its warm `HTMLBodyWebViewStore` /
         // `WKWebView` instead of tearing down WebKit on every tap.
-        readingPaneContent(fallbackHeader: fallbackHeader)
+        readingPaneContent(fallbackHeader: fallbackHeader, quickReplyDisclosure: compactQuickReply)
+            .environment(\.isPushedPhoneReader, true)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .brevFontSection(.reader)
             .brevMailPaneSurface(.content)
@@ -3896,6 +3911,7 @@ public struct BrevMailRootView: View {
     /// Pushes the reader for `header` onto the compact navigation stack.
     private func openCompactReader(_ header: MessageHeader) {
         unfoldedEditor = nil
+        compactQuickReply.close()
         compactReaderHeader = header
         preferredCompactColumn = .detail
         isCompactListPresented = true
@@ -3904,6 +3920,7 @@ public struct BrevMailRootView: View {
 
     /// Pops the pushed reader back to the message list.
     private func closeCompactReader() {
+        compactQuickReply.close()
         compactReaderHeader = nil
         isCompactReaderDestinationPresented = false
         preferredCompactColumn = .content
@@ -5432,8 +5449,8 @@ public struct BrevMailRootView: View {
     /// The pushed reader's chrome, mirroring iOS Mail (`CompactReaderChromePolicy`):
     /// an explicitly labeled Back chevron (avoiding the unlabeled system back
     /// element on iOS 27.2's folded iPhone Duo action rail, #385), previous/next
-    /// chevrons in the navigation bar, and Archive/Delete, Move, Reply and
-    /// Compose along the bottom. The one ••• menu is mounted by the reader
+    /// chevrons in the navigation bar, and one bottom bar with Archive, Delete,
+    /// Move and Reply. The one ••• menu is mounted by the reader
     /// itself (`MessageDetailView`, `ThreadConversationView`) because its
     /// inventory depends on that view.
     @ToolbarContentBuilder
@@ -5488,6 +5505,9 @@ public struct BrevMailRootView: View {
                     ),
                     id: \.self
                 ) { action in
+                    if action == .replyMenu, verticalSizeClass != .compact {
+                        Spacer()
+                    }
                     compactReaderBottomBarButton(action, header: header)
                 }
             }
@@ -5554,19 +5574,35 @@ public struct BrevMailRootView: View {
             } label: {
                 Label(String(localized: "Reply", bundle: .module), systemImage: "arrowshape.turn.up.left")
                     .labelStyle(.iconOnly)
+            } primaryAction: {
+                openCompactQuickReply(to: header)
             }
             .disabled(!canPresentCompose())
             .accessibilityLabel(String(localized: "Reply", bundle: .module))
-        case .compose:
-            composeToolbarButton
         case .overflow:
             EmptyView()
+        }
+    }
+
+    /// Opens the reply field above the bottom bar, or the composer when the
+    /// account rules out a quick reply.
+    private func openCompactQuickReply(to fallback: MessageHeader) {
+        guard canPresentCompose() else { return }
+        let anchor = navigation.selectedHeader ?? fallback
+        let thread = relatedConversation.mergedThreadHeaders(loaded: threadHeadersForSelection(fallbackHeader: anchor))
+        if navigation.inlineReply == nil,
+           let target = readerReplyTarget(for: anchor, thread: thread),
+           backendForQuickReply(to: target) != nil {
+            compactQuickReply.open()
+        } else {
+            presentReaderReply(to: fallback)
         }
     }
 
     /// Moves the pushed reader to a neighbouring loaded message (the chevrons).
     private func showCompactReaderMessage(_ id: MessageHeader.ID?) {
         guard let id else { return }
+        compactQuickReply.close()
         withAnimation(reduceMotion ? nil : .default) {
             navigation.readerExpansionSelectionID = id
             navigation.selectedMessageID = id
@@ -5593,6 +5629,9 @@ public struct BrevMailRootView: View {
             case .stay:
                 break
             case .show(let id):
+                #if os(iOS)
+                compactQuickReply.close()
+                #endif
                 compactReaderHeader = navigation.currentFolderHeaders.first { $0.id == id }
                 #if os(iOS)
                 isCompactReaderDestinationPresented = compactReaderHeader != nil

@@ -91,6 +91,23 @@ struct MessageCommandCompactLayoutTests {
         #expect(Self.menu(layout: .full).overflowSections.isEmpty)
     }
 
+    @Test("the pushed reader menu leaves out what the bottom bar shows and folds the rest under More")
+    func pushedReaderMenuSections() {
+        let full = Self.menu(layout: .full)
+        let menu = MessageCommandPresentation.pushedReaderMenu(full)
+        #expect(menu.sections.first?.actions.map(\.action) == [.replyAll, .forward])
+        for action in MessageCommandPresentation.pushedReaderBarActions {
+            #expect(menu.action(action) == nil, "\(action) is already in the bottom bar")
+        }
+        let shown = (menu.sections + menu.overflowSections).flatMap { $0.actions.map(\.action) }
+        let expected = Set(full.sections.flatMap { $0.actions.map(\.action) })
+            .subtracting(MessageCommandPresentation.pushedReaderBarActions)
+        #expect(Set(shown) == expected)
+        #expect(shown.count == expected.count)
+        #expect(menu.sections.flatMap(\.actions).count <= 7, "The menu no longer fits without scrolling")
+        #expect(menu.overflowSections.first?.actions.first?.action == .followUp)
+    }
+
     private static func menu(
         layout: MessageContextMenuLayout,
         canReply: Bool = true

@@ -510,22 +510,38 @@ public enum MessageCommandPresentation {
     /// Phone row menu: the actions people reach for most stay at the top level in
     /// iOS Mail's order, every other action moves under one "More" submenu.
     private static func compacted(_ full: MessageContextMenuPresentation) -> MessageContextMenuPresentation {
-        let primaryGroups: [[MessageContextMenuAction]] = [
-            [.reply, .replyAll, .forward],
-            [.toggleRead, .toggleFlag, .toggleSnooze],
-            [.move, .archive, .delete],
-            [.select]
-        ]
-        var placed: Set<MessageContextMenuAction> = []
+        folded(
+            full,
+            primaryGroups: [
+                [.reply, .replyAll, .forward],
+                [.toggleRead, .toggleFlag, .toggleSnooze],
+                [.move, .archive, .delete],
+                [.select]
+            ]
+        )
+    }
+
+    /// Keeps `primaryGroups` at the top level, drops `omitted`, and folds the rest
+    /// under More, starting with `overflowFirst`.
+    private static func folded(
+        _ full: MessageContextMenuPresentation,
+        primaryGroups: [[MessageContextMenuAction]],
+        omitting omitted: Set<MessageContextMenuAction> = [],
+        overflowFirst: [MessageContextMenuAction] = []
+    ) -> MessageContextMenuPresentation {
+        var placed = omitted
         var sections: [MessageContextMenuSection] = []
         for group in primaryGroups {
             let actions = group.compactMap { full.action($0) }
             placed.formUnion(actions.map(\.action))
             appendSection(&sections, actions: actions)
         }
-        let overflow = full.sections.compactMap { section -> MessageContextMenuSection? in
-            let remaining = section.actions.filter { !placed.contains($0.action) }
-            return remaining.isEmpty ? nil : MessageContextMenuSection(actions: remaining)
+        var overflow: [MessageContextMenuSection] = []
+        let leading = overflowFirst.filter { !placed.contains($0) }.compactMap { full.action($0) }
+        placed.formUnion(leading.map(\.action))
+        appendSection(&overflow, actions: leading)
+        for section in full.sections {
+            appendSection(&overflow, actions: section.actions.filter { !placed.contains($0.action) })
         }
         return MessageContextMenuPresentation(sections: sections, overflowSections: overflow)
     }
@@ -591,6 +607,25 @@ public enum MessageCommandPresentation {
             canShowProperties: canShowProperties,
             extendedCapabilities: extendedCapabilities,
             canExportEML: canExportEML
+        )
+    }
+
+    /// Actions the pushed iPhone reader's bottom bar offers, and its ••• menu therefore leaves out.
+    static let pushedReaderBarActions: Set<MessageContextMenuAction> = [.reply, .archive, .move, .delete]
+
+    /// The pushed iPhone reader's ••• menu, made from the full reader inventory:
+    /// everyday actions first, the rest under More, and nothing the bottom bar already shows.
+    /// With Ask AI, Translate and More it fits on the screen without scrolling.
+    static func pushedReaderMenu(_ full: MessageContextMenuPresentation) -> MessageContextMenuPresentation {
+        folded(
+            full,
+            primaryGroups: [
+                [.replyAll, .forward],
+                [.toggleRead, .toggleFlag, .toggleSnooze, .toggleDone],
+                [.setJunk]
+            ],
+            omitting: pushedReaderBarActions,
+            overflowFirst: [.followUp, .createTask, .createMeeting, .addNote, .createRule]
         )
     }
 
