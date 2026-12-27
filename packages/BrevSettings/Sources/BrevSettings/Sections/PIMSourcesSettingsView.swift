@@ -189,6 +189,20 @@ struct PIMSourcesSettingsView: View {
 
                 ForEach(Array(model.sources.enumerated()), id: \.element.id) { index, source in
                     sourceRow(PIMSourceRowPresentation(source: source))
+                        .sheet(item: reconnectSheetBinding(for: source)) { source in
+                            reconnectForm(source, isPushed: false)
+                        }
+                        .confirmationDialog(
+                            String(localized: "Remove source?", bundle: .module),
+                            isPresented: removalBinding(for: source)
+                        ) {
+                            removalButtons(for: source)
+                        } message: {
+                            Text(PIMSourceRemovalPresentation.message(
+                                for: source,
+                                unsyncedChangeCount: removalUnsyncedChangeCount
+                            ))
+                        }
                     // An iOS Form already separates rows; a Divider there
                     // becomes an empty row of its own.
                     #if os(macOS)
@@ -211,41 +225,21 @@ struct PIMSourcesSettingsView: View {
                     ))
                 }
                 .padding(.top, BrevSpacing.xxs)
-                // Pushed forms hang off this row, not the whole group: a
-                // destination on the group changes how its rows lay out.
+                // Forms hang off this row, not the whole group: a destination
+                // on the group changes how its rows lay out, and a sheet there
+                // closes Settings (see `SettingsGroup`).
                 .navigationDestination(isPresented: connectBinding(pushed: true)) {
                     connectForm(isPushed: true)
                 }
-                .navigationDestination(item: credentialBinding(pushed: true)) { source in
+                .navigationDestination(item: pushedReconnectBinding) { source in
                     reconnectForm(source, isPushed: true)
+                }
+                .sheet(isPresented: connectBinding(pushed: false)) {
+                    connectForm(isPushed: false)
                 }
 
                 googleRows
             }
-        }
-        .sheet(isPresented: connectBinding(pushed: false)) {
-            connectForm(isPushed: false)
-        }
-        .sheet(item: credentialBinding(pushed: false)) { source in
-            reconnectForm(source, isPushed: false)
-        }
-        .confirmationDialog(
-            String(localized: "Remove source?", bundle: .module),
-            isPresented: removalBinding,
-            presenting: removalCandidate
-        ) { source in
-            Button(String(localized: "Remove, keep cached copy", bundle: .module)) {
-                Task { await model.remove(sourceID: source.id, deleteCachedContent: false) }
-            }
-            Button(String(localized: "Remove and delete cached data", bundle: .module), role: .destructive) {
-                Task { await model.remove(sourceID: source.id, deleteCachedContent: true) }
-            }
-            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-        } message: { source in
-            Text(PIMSourceRemovalPresentation.message(
-                for: source,
-                unsyncedChangeCount: removalUnsyncedChangeCount
-            ))
         }
     }
 
@@ -256,9 +250,17 @@ struct PIMSourcesSettingsView: View {
         )
     }
 
-    private func credentialBinding(pushed: Bool) -> Binding<PIMSource?> {
+    private var pushedReconnectBinding: Binding<PIMSource?> {
         Binding(
-            get: { pushesForms == pushed ? model.credentialSheetSource : nil },
+            get: { pushesForms ? model.credentialSheetSource : nil },
+            set: { model.credentialSheetSource = $0 }
+        )
+    }
+
+    /// The source to reconnect in a sheet, for the row of that source only.
+    private func reconnectSheetBinding(for source: PIMSource) -> Binding<PIMSource?> {
+        Binding(
+            get: { !pushesForms && model.credentialSheetSource?.id == source.id ? model.credentialSheetSource : nil },
             set: { model.credentialSheetSource = $0 }
         )
     }
@@ -289,9 +291,21 @@ struct PIMSourcesSettingsView: View {
         }
     }
 
-    private var removalBinding: Binding<Bool> {
+    @ViewBuilder
+    private func removalButtons(for source: PIMSource) -> some View {
+        Button(String(localized: "Remove, keep cached copy", bundle: .module)) {
+            Task { await model.remove(sourceID: source.id, deleteCachedContent: false) }
+        }
+        Button(String(localized: "Remove and delete cached data", bundle: .module), role: .destructive) {
+            Task { await model.remove(sourceID: source.id, deleteCachedContent: true) }
+        }
+        Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+    }
+
+    /// Asks in the row of the source being removed only.
+    private func removalBinding(for source: PIMSource) -> Binding<Bool> {
         Binding(
-            get: { removalCandidate != nil },
+            get: { removalCandidate?.id == source.id },
             set: { isPresented in
                 if !isPresented {
                     removalCandidate = nil
