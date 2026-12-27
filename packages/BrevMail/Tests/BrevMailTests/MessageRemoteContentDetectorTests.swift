@@ -115,6 +115,25 @@ struct MessageRemoteContentDetectorTests {
         ) == false)
     }
 
+    @Test("An inline base64 payload does not mask another URL in the same element")
+    func inlineImageSourceCandidates() {
+        let data = "data:image/jpeg;base64,/9j/" + String(repeating: "Ab9+", count: 16384)
+        let inline = #"<img src="\#(data)">"#
+        #expect(!MessageRemoteContentDetector.hasRemoteAssets(inline))
+        #expect(MessageRemoteContentDetector.replacingBlockedRemoteImages(inline) == inline)
+        #expect(MessageRemoteContentDetector.strippingLikelyTrackers(inline).removedCount == 0)
+
+        for attributes in [
+            #"src="\#(data)" srcset="https://remote.test/a.png 2x""#,
+            #"srcset="\#(data) 1x, //remote.test/a.png 2x""#,
+            #"srcset="\#(data)&#44; &#104;ttps://remote.test/a.png 2x""#
+        ] {
+            let html = "<img \(attributes) width='1' height='1'>"
+            #expect(MessageRemoteContentDetector.remoteAssetHosts(html) == ["remote.test"])
+            #expect(MessageRemoteContentDetector.strippingLikelyTrackers(html).removedCount == 1)
+        }
+    }
+
     // Regression: a `>` inside an earlier quoted attribute used to terminate the
     // element scan before `src`, so the remote asset went undetected and the
     // NSAttributedString render path fetched it (a silent tracker load).
