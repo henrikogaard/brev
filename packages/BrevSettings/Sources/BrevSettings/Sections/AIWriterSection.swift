@@ -19,13 +19,15 @@ import SwiftUI
 /// One result per presented view. Avoid reading the system model in a view
 /// initializer, which SwiftUI can run on every unrelated session update.
 struct SettingsModelAvailability: DynamicProperty {
-    @Environment(\.scenePhase) var phase
+    @Environment(\.scenePhase) private var scenePhase
     @State private var resolved: AppleIntelligenceAvailability?
     private let fixed: AppleIntelligenceAvailability?
 
     init(_ fixed: AppleIntelligenceAvailability?) {
         self.fixed = fixed
     }
+
+    var phase: ScenePhase { scenePhase }
 
     var value: AppleIntelligenceAvailability {
         fixed ?? resolved ?? .unavailable(reason: String(localized: "Checking…", bundle: .module))
