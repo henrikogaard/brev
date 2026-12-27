@@ -10,8 +10,10 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevBackend
 import BrevCalendar
 import Foundation
+import SwiftUI
 #if canImport(AppKit)
 import AppKit
 #elseif canImport(UIKit)
@@ -101,5 +103,22 @@ enum PIMDeepLinkCopy {
         #elseif canImport(UIKit)
         UIPasteboard.general.string = url.absoluteString
         #endif
+    }
+}
+
+/// Copy only routing identifiers. The recipient needs this account in Brev.
+struct CopyMessageLinkButton: View {
+    let header: MessageHeader
+    let accountID: String
+    let sourceID: MailSourceID?
+
+    var body: some View {
+        if let url = MessageTaskDeepLinkBuilder.url(for: header, accountID: accountID, sourceID: sourceID) {
+            Button {
+                PIMDeepLinkCopy.copy(url)
+            } label: {
+                Label(String(localized: "Copy Message Link", bundle: .module), systemImage: "link")
+            }
+        }
     }
 }

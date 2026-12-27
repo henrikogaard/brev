@@ -1,6 +1,57 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Move by sender": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move by sender"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flytt etter avsender"
+          }
+        }
+      }
+    },
+    "These moves run separately when the inbox refreshes on this device.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These moves run separately when the inbox refreshes on this device."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disse flyttingene kjøres separat når innboksen oppdateres på denne enheten."
+          }
+        }
+      }
+    },
+    "Stop moving": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop moving"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slutt å flytte"
+          }
+        }
+      }
+    },
     "Brev saves a copy on this device and syncs now and in the background.": {
       "extractionState": "manual",
       "localizations": {

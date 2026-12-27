@@ -12,6 +12,7 @@
 
 import BrevBackend
 import BrevDesign
+import BrevThemes
 import SwiftUI
 
 enum ReaderQuickReplyLayoutPolicy {
@@ -106,7 +107,8 @@ final class ReaderReplyDraft {
     }
 
     private var drafts: [String: String] = [:]
-    /// Written while the bar renders, so not observed.
+    /// Keep the sending address that was visible when typing began, even if
+    /// a subsequent account refresh adds or removes an alias.
     @ObservationIgnored private var targets: [String: (reply: MailRootReplyTarget, accountID: String?)] = [:]
     @ObservationIgnored private var savedDrafts: [String: QuickReplySavedDraft] = [:]
     /// Saved drafts whose text moved to the full composer, by the
@@ -137,6 +139,15 @@ final class ReaderReplyDraft {
         threadDrafts[Conversation(owner: owner, threadID: anchor.threadID)]?.header
     }
 
+    func resolvingSender(for reply: MailRootReplyTarget, with senders: QuickReplySenders) -> MailRootReplyTarget {
+        if let pinned = targets[reply.draftID] { return pinned.reply }
+        var resolved = reply
+        resolved.senderAlias = ComposeSenderIdentity.replyAlias(
+            for: reply.header, mailboxEmail: reply.senderEmail, senders: senders
+        )
+        return resolved
+    }
+
     /// The text typed for `reply`.
     /// - Parameter accountID: The account the bar sends from, kept so the text
     ///   can be saved there if the window closes before it is sent.
@@ -146,15 +157,15 @@ final class ReaderReplyDraft {
         accountID: String? = nil
     ) -> Binding<String> {
         let key = reply.draftID
-        if let accountID {
-            targets[key] = (reply, accountID)
-        } else if targets[key] == nil {
-            targets[key] = (reply, nil)
-        }
         let conversation = Conversation(owner: reply.routing.quotedMessageSourceID, threadID: reply.header.threadID)
         return Binding(
             get: { self.drafts[key] ?? "" },
             set: { value in
+                if value.isEmpty {
+                    self.targets[key] = nil
+                } else if self.targets[key] == nil {
+                    self.targets[key] = (reply, accountID)
+                }
                 self.drafts[key] = value.isEmpty ? nil : value
                 // Text typed after this is a new reply. The cleared one stays in Drafts.
                 if Self.isBlank(value) { self.savedDrafts[key] = nil }
@@ -373,6 +384,8 @@ struct ReaderQuickReplyBar: View {
 
     let targetID: MessageHeader.ID?
     let recipientName: String
+    let fromAddress: String?
+    let accountCategory: BrevCategoryColor?
     let onSend: (String) async -> Bool
     let onExpand: (String) -> Void
     let isDisabled: Bool
@@ -404,6 +417,8 @@ struct ReaderQuickReplyBar: View {
     init(
         targetID: MessageHeader.ID? = nil,
         recipientName: String,
+        fromAddress: String? = nil,
+        accountCategory: BrevCategoryColor? = nil,
         onSend: @escaping (String) async -> Bool,
         onExpand: @escaping (String) -> Void,
         isDisabled: Bool,
@@ -412,6 +427,8 @@ struct ReaderQuickReplyBar: View {
     ) {
         self.targetID = targetID
         self.recipientName = recipientName
+        self.fromAddress = fromAddress
+        self.accountCategory = accountCategory
         self.onSend = onSend
         self.onExpand = onExpand
         self.isDisabled = isDisabled
@@ -575,9 +592,47 @@ struct ReaderQuickReplyBar: View {
         }
     }
 
+    private func senderButton(_ address: String) -> some View {
+        Button {
+            onExpand(draftText)
+        } label: {
+            HStack(spacing: BrevSpacing.xs) {
+                if let accountCategory {
+                    Circle()
+                        .fill(theme.categoryColor(accountCategory).color)
+                        .frame(width: 8, height: 8)
+                        .accessibilityHidden(true)
+                }
+                Text(String(localized: "From: \(address)", bundle: .module))
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Image(systemName: "chevron.forward")
+                    .font(.caption2)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, BrevSpacing.md)
+            .padding(.vertical, BrevSpacing.xs)
+            .brevGlassCapsule(interactive: true)
+            .frame(minHeight: Self.auxiliaryButtonSize)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(String(localized: "Expand reply to review the sender", bundle: .module))
+        .accessibilityHint(String(localized: "Expand reply to review the sender", bundle: .module))
+        .disabled(isDisabled || isSending)
+        .padding(.horizontal, BrevSpacing.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     var body: some View {
         VStack(alignment: .center, spacing: BrevSpacing.xs) {
             statusPill
+            if let fromAddress {
+                senderButton(fromAddress)
+            }
 
             BrevGlassContainer(spacing: BrevSpacing.sm) {
                 HStack(alignment: .bottom, spacing: BrevSpacing.sm) {
@@ -662,7 +717,8 @@ struct ReaderQuickReplyBar: View {
                 }
             }
             .padding(.horizontal, BrevSpacing.md)
-            .padding(.vertical, BrevSpacing.sm)
+            .padding(.top, fromAddress == nil ? BrevSpacing.sm : 0)
+            .padding(.bottom, BrevSpacing.sm)
         }
         #if os(iOS)
         // Countdown, "Sent" and failure are otherwise silent for VoiceOver.

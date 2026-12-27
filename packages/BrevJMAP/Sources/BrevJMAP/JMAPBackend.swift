@@ -200,6 +200,7 @@ public final class JMAPBackend: MailBackend,
 
     /// Exposes capability-gated optional provider services without concrete backend type checks.
     public func extensionService<Service>(_ type: Service.Type) -> Service? {
+        if type == QuickReplySenders.self { return quickReplySenders as? Service }
         if type == MailboxBackgroundRefreshing.self { return self as? Service }
         if type == CachedMessageHeaderProviding.self { return self as? Service }
         if type == BoundedCachedHeaderProviding.self { return self as? Service }
@@ -1712,6 +1713,10 @@ public final class JMAPBackend: MailBackend,
         } catch let error as JMAPError {
             throw error.asMailBackendError()
         }
+        return serverAliases(in: identities)
+    }
+
+    private func serverAliases(in identities: [JMAPIdentity]) -> [ServerAlias] {
         let defaultID = (ownIdentity(in: identities) ?? identities.first { !$0.isForDomain })?.id
         return identities.filter { !$0.isForDomain }.map { identity in
             ServerAlias(
@@ -1721,6 +1726,18 @@ public final class JMAPBackend: MailBackend,
                 isDefault: identity.id == defaultID
             )
         }
+    }
+
+    private var quickReplySenders: QuickReplySenders? {
+        let cached = lock.withLock { () -> [JMAPIdentity] in
+            guard isConnected, let session, let primaryAccountID,
+                  session.supportsSubmission(forAccountID: primaryAccountID) else { return [] }
+            return identities
+        }
+        let aliases = serverAliases(in: cached)
+        let hasOwnIdentity = ownIdentity(in: cached) != nil
+        guard hasOwnIdentity || !aliases.isEmpty else { return nil }
+        return QuickReplySenders(aliases: aliases, fallback: hasOwnIdentity ? nil : aliases.first)
     }
 
     /// The first identity with an address of its own, when none is for the account's own address.

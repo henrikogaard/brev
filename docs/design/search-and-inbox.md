@@ -17,6 +17,12 @@
 - Mobile Home is a collection inside Mail. It shares the Mac Today digest and keeps the originating mailbox on every row. Reading a message preserves Home as its parent in compact navigation, the Duo drawer and split layouts. The Today smart view remains a separate date filter. A device-local launch preference seeds Home only when there is no overriding handoff, notification, compose route or initial mailbox selection.
 - Today reads the cached Inbox and Sent folders together for each account. An account contributes only after both reads finish, so a missing Sent result cannot make a conversation appear unanswered. The digest marks incomplete results and offers a retry after loading.
 
+## Message actions
+
+- Copied message links carry the owning account, mailbox, folder and message identifiers. The Spotlight and Handoff navigation path resolves them within the visible profile. A scoped link must never fall through to another mailbox. Moving mail may invalidate a link if the provider changes its folder or ID.
+- The reader can translate one expanded message at a time on macOS 15 and iOS 18 or later. It passes the decoded text or stripped HTML and the subject to Apple Translation on demand. The translated text lives in the view. Attachments, warnings and the stored original stay intact.
+- The single-message Move sheet can remember an exact sender for the selected source after a successful move to Archive or a custom folder. A new destination replaces the earlier one. Both the single and unified inboxes check each page as it loads. A failed move leaves the page readable. Removing the account clears its sender rules. It uses the delivery time when available, otherwise the message date. It skips old messages, device-only drafts, missing folders and destinations whose role is no longer eligible. These instructions are separate from general local filters and are never exported to server rules.
+
 ## Inbox Classification & Subscriptions
 
 - **Two-way People / Updates split:** The inbox separates mail from real people (**People**) from receipts, notifications, and newsletters (**Updates**), plus an **All** tab with live unread/total counts.

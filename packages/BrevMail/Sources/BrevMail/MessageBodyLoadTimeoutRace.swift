@@ -107,8 +107,21 @@ enum MessageBodyLoadTimeoutRace {
         isolation: isolated (any Actor)? = #isolation,
         timeoutNanoseconds: UInt64,
         timeoutError: @escaping @Sendable () -> any Error,
-        operation: @escaping @Sendable () async throws -> T
+        operation fetchBody: @escaping @Sendable () async throws -> T
     ) async throws -> T {
+        // Cancellation can end a stream normally or make the provider throw its own error.
+        // Check the worker's cancellation before either outcome can reach the reader.
+        @Sendable func operation() async throws -> T {
+            let result: Result<T, Error>
+            do {
+                result = try await .success(fetchBody())
+            } catch {
+                result = .failure(error)
+            }
+            try Task.checkCancellation()
+            return try result.get()
+        }
+
         try Task.checkCancellation()
         let gate = RaceOutcomeGate<T>()
         let bodyTask = Task.detached(priority: .userInitiated) {

@@ -16,8 +16,8 @@ import Testing
 
 @Suite("Thread conversation render pool")
 struct ThreadConversationRenderPoolTests {
-    @Test("cancelling a reader stops an in-flight body lookup", .timeLimit(.minutes(1)))
-    func cancellingReaderStopsBodyLookup() async {
+    @Test("cancelling a reader stops an in-flight body lookup", .timeLimit(.minutes(1)), arguments: [false, true])
+    func cancellingReaderStopsBodyLookup(providerThrowsOnCancellation: Bool) async {
         let (started, signal) = AsyncStream<Void>.makeStream()
         let (cancelled, cancellationSignal) = AsyncStream<Bool>.makeStream()
         let (body, releaseBody) = AsyncStream<Void>.makeStream()
@@ -30,6 +30,7 @@ struct ThreadConversationRenderPoolTests {
                 defer { cancellationSignal.yield(Task.isCancelled); cancellationSignal.finish() }
                 signal.yield(())
                 for await _ in body {}
+                if providerThrowsOnCancellation { throw URLError(.cancelled) }
             }
         }
         for await _ in started {

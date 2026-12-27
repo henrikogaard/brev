@@ -12,6 +12,8 @@ Brev integrates provider-neutral **Calendar**, **Contacts**, and **Tasks** insid
 - **Calendar time format** is a device-local display preference. System respects the current locale. The 24-hour and 12-hour options override only the hour cycle for Calendar, timed tasks, mail invitations and the Today schedule. The grid, accessibility labels and event ranges use the same display calendar. All-day events store floating calendar dates at UTC midnight with an exclusive end. Grouping and grid placement compare those dates to local calendar days. Details and the editor show the last included date. Navigating to a different day keeps a selection only if the occurrence covers it.
 - **System calendars:** Device-local Apple EventKit calendars are not browsed inside Brev; EventKit stays scoped to one-off message-to-event creation.
 
+Home and the Mac menu offer Join for timed meetings from five minutes before the start until the end. The shortcut uses a structured HTTPS conference URL on a recognized meeting host. Cancelled meetings, known declines and pending or failed conference links are excluded. Other URLs remain in event details. Creating a timed event accepts a typed time in the editor's time zone and preserves the duration.
+
 ## Sync & Authoring Rules
 
 - **Collection integrity** — Reject incomplete DAV multistatus documents, failed members and multigets missing a requested payload before replacing a collection or advancing its cursor. Distinguish a response-level 404 from a missing property. A single CalDAV resource may own a series and several exceptions. Refetch it when cached versions disagree. Google listings with malformed identities or error envelopes fail the affected collection, including during recovery from an expired cursor.

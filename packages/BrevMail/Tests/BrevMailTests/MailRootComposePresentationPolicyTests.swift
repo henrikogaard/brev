@@ -122,6 +122,81 @@ struct MailRootQuickReplyPolicyTests {
         sections: [], owner: nil, defaultSourceID: nil, accountEmail: "henrik@example.org"
     )
 
+    @MainActor
+    @Test("Quick Reply keeps its displayed sender through refresh, draft save and expansion")
+    func quickReplyAlias() throws {
+        let alias = ServerAlias(id: "id-2", email: "team@example.org")
+        let header = Self.header(id: "inbound", sender: "alex@example.org", date: 1, recipients: [alias.email])
+        let target = try #require(policy.reply(to: header))
+        let bar = ReaderReplyDraft()
+        let senders = QuickReplySenders(aliases: [alias])
+        let reply = bar.resolvingSender(for: target, with: senders)
+        #expect(reply.fromAddress == alias.email)
+        let text = bar.binding(to: reply, isConversation: true, accountID: "account")
+        text.wrappedValue = "See you Tuesday"
+        let refreshed = bar.resolvingSender(for: target, with: QuickReplySenders())
+        #expect(refreshed.fromAddress == alias.email)
+        let draft = Draft(id: "local", identityID: alias.id)
+        #expect(reply.canSend(draft, with: senders))
+        #expect(!reply.canSend(Draft(id: "changed"), with: senders))
+        #expect(!refreshed.canSend(draft, with: QuickReplySenders()))
+        let different = ServerAlias(id: alias.id, email: "someone@example.org")
+        #expect(!reply.canSend(draft, with: QuickReplySenders(aliases: [different])))
+        let navigation = MailNavigationState()
+        navigation.presentReply(to: header, prefillBodyText: text.wrappedValue, quickReplyAlias: refreshed.senderAlias)
+        #expect(navigation.composePrefill?.quickReplyAlias == alias)
+        #expect(navigation.composePrefill?.bodyText == text.wrappedValue)
+        let dock = MailNavigationState()
+        dock.presentInlineReply(to: header, sourceID: nil, prefillBodyText: "", quickReplyAlias: refreshed.senderAlias)
+        #expect(dock.inlineReply?.prefill?.quickReplyAlias == alias)
+        #expect(bar.takeRepliesForTeardown().first?.target.senderAlias == alias)
+    }
+
+    @Test("an outgoing alias or fallback sender never becomes the conversation's Quick Reply target")
+    func threadEndingWithOwnAlias() {
+        let alias = ServerAlias(id: "team", email: "Team@example.org")
+        let fallback = ServerAlias(id: "desk", email: "desk@example.org")
+        var policy = policy
+        policy.ownAliases = QuickReplySenders(aliases: [alias], fallback: fallback).aliasAddresses
+        let inbound = Self.header(id: "in", sender: "alex@example.org", date: 1, recipients: [alias.email])
+        let sent = Self.header(id: "sent", sender: "TEAM@example.org", date: 2, recipients: ["alex@example.org"])
+        let latest = Self.header(id: "latest", sender: fallback.email, date: 3, recipients: ["alex@example.org"])
+        let thread = [inbound, sent, latest]
+        #expect(policy.target(in: thread, anchor: latest)?.header.id == inbound.id)
+        #expect(policy.target(in: thread, anchor: sent, explicitID: sent.id) == nil)
+        #expect(policy.target(in: [sent, latest], anchor: latest) == nil)
+    }
+
+    @MainActor
+    @Test("a mixed Reply-To keeps only the other participant when sent or expanded")
+    func mixedReplyToFiltersAliases() throws {
+        let alias = ServerAlias(id: "team", email: "team@example.org")
+        let senders = QuickReplySenders(aliases: [alias])
+        var policy = policy
+        policy.ownAliases = senders.aliasAddresses
+        let header = MessageHeader(
+            id: "list", threadID: "thread", folderID: "inbox",
+            from: Correspondent(email: "bounce@example.org"),
+            replyTo: [Correspondent(email: "TEAM@example.org"), Correspondent(email: "alex@example.org")],
+            to: [Correspondent(email: alias.email)],
+            subject: "News", snippet: "", date: .distantPast
+        )
+        let target = try #require(policy.reply(to: header))
+        let reply = ReaderReplyDraft().resolvingSender(for: target, with: senders)
+        #expect(reply.recipients == ["alex@example.org"])
+        let draft = try #require(reply.draft(id: "d", userText: "Yes", signatureBody: nil, securityMode: .none))
+        #expect(draft.to.map(\.email) == ["alex@example.org"])
+        #expect(draft.identityID == alias.id)
+        #expect(reply.canSend(draft, with: senders))
+        let refreshed = QuickReplySenders(aliases: [alias, ServerAlias(id: "new", email: "alex@example.org")])
+        #expect(!reply.canSend(draft, with: refreshed))
+        let navigation = MailNavigationState()
+        navigation.presentReply(
+            to: header, quickReplyAlias: reply.senderAlias, quickReplyRecipients: reply.recipients
+        )
+        #expect(navigation.composePrefill?.quickReplyRecipients == ["alex@example.org"])
+    }
+
     @Test("outbound-ended thread selects the newest replyable inbound message")
     func outboundEndedThreadSelectsPriorInbound() {
         let inbound = Self.header(

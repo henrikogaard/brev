@@ -116,6 +116,10 @@ struct JMAPSendOutcomeTests {
         #expect(await server.submissions.isEmpty)
 
         draft.identityID = await backend.fallbackIdentityID()
+        let senders = try #require(backend.extensionService(QuickReplySenders.self))
+        #expect(senders.fallback?.id == draft.identityID)
+        #expect(senders.fallback?.email == "team@example.org")
+        #expect(senders.aliases.map(\.id) == ["id-2", "id-3"])
         #expect(try await backend.listAliases().filter(\.isDefault).map(\.id) == ["id-2"])
         _ = try await backend.send(draft: draft)
         #expect(await Self.sender(on: server) == ["id-2", "team@example.org", "team@example.org"])
@@ -145,6 +149,9 @@ struct JMAPSendOutcomeTests {
 
         #expect(await backend.fallbackIdentityID() == nil)
         #expect(try await backend.listAliases().map(\.id) == ["id-2"])
+        let senders = try #require(backend.extensionService(QuickReplySenders.self))
+        #expect(senders.fallback == nil)
+        #expect(senders.aliases.map(\.email) == ["team@example.net"])
         _ = try await backend.send(draft: draft)
 
         #expect(await Self.sender(on: server) == ["id-4", "kari@example.org", "kari@example.org"])

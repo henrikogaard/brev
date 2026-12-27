@@ -12,6 +12,7 @@
 
 import BrevBackend
 import BrevDesign
+import BrevSettings
 import BrevThemes
 import SwiftUI
 
@@ -25,6 +26,9 @@ public struct MoveToSheet: View {
     @Environment(\.brevTheme) private var theme
     @State private var searchText = ""
     @State private var isMoving = false
+    @State private var moveFutureMail = false
+    private let ruleSender: String?
+    private let ruleStore: SettingsPersistenceStore
     @State private var moveError: String?
     @State private var recentFolderIDs: [Folder.ID]
     @State private var newFolderName = ""
@@ -53,12 +57,16 @@ public struct MoveToSheet: View {
         title: String? = nil,
         currentFolderID: Folder.ID? = nil,
         sourceID: MailSourceID? = nil,
+        ruleSender: String? = nil,
+        ruleStore: SettingsPersistenceStore = .standard,
         folderAliasPreferences: FolderAliasPreferences = .defaults,
         recentStore: MoveToRecentFolderStore = MoveToRecentFolderStore(),
         onMove: @escaping ([String], Folder) async throws -> Void,
         onCreateFolder: ((String) async throws -> Folder)? = nil,
         onClose: (() -> Void)? = nil
     ) {
+        self.ruleSender = ruleSender
+        self.ruleStore = ruleStore
         self.allFolders = allFolders
         self.messageIDs = messageIDs
         self.title = title ?? String(localized: "Move To", bundle: .module)
@@ -86,6 +94,7 @@ public struct MoveToSheet: View {
     private var nativeBody: some View {
         NavigationStack {
             List {
+                senderRuleToggle
                 Section {
                     let styles = folderStyles
                     let candidates = filteredFolders
@@ -210,6 +219,9 @@ public struct MoveToSheet: View {
             header
             BrevDivider()
             searchField
+            senderRuleToggle
+                .padding(.horizontal, BrevSpacing.md)
+                .padding(.bottom, BrevSpacing.sm)
             BrevDivider()
             folderList
             if onCreateFolder != nil {
@@ -400,6 +412,23 @@ public struct MoveToSheet: View {
 
     // MARK: - Helpers
 
+    @ViewBuilder
+    private var senderRuleToggle: some View {
+        if let ruleSender, sourceID != nil, messageIDs.count == 1,
+           ruleSender.contains("@"), !ruleSender.contains(where: \.isWhitespace),
+           allFolders.contains(where: { $0.id != currentFolderID && SenderMoveRule.isFilingDestination($0) }) {
+            Toggle(isOn: $moveFutureMail) {
+                Text("Also move future mail from \(ruleSender)", bundle: .module)
+                    .brevFont(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("On this device, when this inbox refreshes.", bundle: .module)
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.textSecondary.color)
+            }
+            .disabled(isMoving)
+        }
+    }
+
     private var filteredFolders: [Folder] {
         let query = searchText.trimmingCharacters(in: .whitespaces).lowercased()
         let candidates = MoveToRecentFolderStore.sortedMoveCandidates(
@@ -407,6 +436,7 @@ public struct MoveToSheet: View {
             currentFolderID: currentFolderID,
             recentFolderIDs: recentFolderIDs
         )
+        .filter { !moveFutureMail || SenderMoveRule.isFilingDestination($0) }
         guard !query.isEmpty else { return candidates }
         return candidates.filter { folder in
             displayName(for: folder).lowercased().contains(query)
@@ -423,10 +453,21 @@ public struct MoveToSheet: View {
     }
 
     private func performMove(to folder: Folder) async {
+        guard !isMoving else { return }
+        let rule: SenderMoveRule?
+        if moveFutureMail {
+            guard let sourceID, let ruleSender, messageIDs.count == 1,
+                  let validRule = SenderMoveRule(sourceID: sourceID, sender: ruleSender, destination: folder)
+            else { return }
+            rule = validRule
+        } else {
+            rule = nil
+        }
         isMoving = true
         moveError = nil
         do {
             try await onMove(messageIDs, folder)
+            rule?.save(to: ruleStore)
             if let sourceID {
                 recentStore.record(folderID: folder.id, sourceID: sourceID)
                 recentFolderIDs = recentStore.recentFolderIDs(for: sourceID)

@@ -98,6 +98,7 @@ public struct ProactiveScheduleItem: Identifiable, Equatable, Sendable {
     public let isAllDay: Bool
     public let location: String?
     public let hasConflict: Bool
+    var meeting: MeetingShortcut?
 
     /// Creates a schedule item for Today's briefing.
     public init(
@@ -660,7 +661,7 @@ public enum ProactiveAssistantEngine {
                       start < dayInterval.end,
                       end > now
                 else { return nil }
-                return ProactiveScheduleItem(
+                var item = ProactiveScheduleItem(
                     id: occ.id,
                     eventID: occ.event.id,
                     calendarName: calendarSnapshot.calendarNamesByCollectionID[occ.event.collectionID] ?? "",
@@ -671,6 +672,8 @@ public enum ProactiveAssistantEngine {
                     location: occ.event.location,
                     hasConflict: conflictingOccurrenceIDs.contains(occ.id)
                 )
+                item.meeting = MeetingShortcut(occurrence: occ, userEmails: calendarSnapshot.userEmails)
+                return item
             }
 
         let todayItems = (allDayItems + timedItems)

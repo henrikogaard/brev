@@ -66,6 +66,8 @@ keep the full target.
 - **macOS background presence:** Opt-in menu-bar/background mode with launch-at-login (`SMAppService`) keeps IMAP IDLE / Gmail sync, scheduled sends, actionable notifications (Archive / Mark as read / Reply), Dock badge updates, and the opt-in drop-down new-mail panel working when all windows are closed, with clean shutdown and no orphaned processes.
 - **Closed-app notifications (iOS & generic IMAP):** Brev will **never** operate a cloud mail-proxy server that holds user credentials. For real-time closed-app delivery without a Brev proxy, Brev supports macOS background IDLE and iOS background fetch (`BGAppRefreshTask`) with local arrival-diffed alerts. The optional self-hosted closed-app push relay (APNs wakes, JMAP WebPush, Gmail `users.watch`) was retired in #428 for strict zero-intermediary mail: no relay code, settings, or APNs entitlement ships, and `scripts/privacy-audit.sh` plus `scripts/test-remote-push-retired.sh` fail if any of it returns.
 
+The Mac menu shows inboxes from the visible profile and honors unread badge preferences. Open Inbox and New Message From reuse the mail window and wait for the selected source. The menu shows up to four imminent calls or later timed appointments today from the cached calendar, updating at the next start, join or end time. Sleep and disabling background mail suspend the menu's calendar work.
+
 ## iCloud Key-Value Preference Sync
 
 - Opt-in (`Settings → Sync & Storage → Preferences`), off by default, syncing only allowlisted lightweight preferences (snoozes, done markers, VIPs, inbox category overrides, pins, blocked senders, follow-up reminders, signatures, templates, smart mailboxes, compose/sidebar preferences) via `NSUbiquitousKeyValueStore`.

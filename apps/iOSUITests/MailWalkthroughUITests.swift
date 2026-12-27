@@ -283,7 +283,10 @@ final class MailWalkthroughUITests: XCTestCase {
         let home = app.descendants(matching: .any)["mail.home"].firstMatch
         if awaitingInitialRootScreen {
             awaitingInitialRootScreen = false
-            if home.waitForExistence(timeout: 30) { return }
+            // On iPhone the sidebar briefly exposes mail.home before the initial Inbox opens.
+            // Wait for that navigation before deciding whether we're already at Mailboxes.
+            let back = app.navigationBars.buttons["BackButton"].firstMatch
+            if back.waitForExistence(timeout: 30) { back.tap() }
         }
         if home.exists { return }
         for _ in 0 ..< 5 {

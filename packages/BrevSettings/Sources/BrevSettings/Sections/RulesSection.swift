@@ -126,6 +126,7 @@ public struct RulesSection: View {
                 settingsStore: settingsStore,
                 backend: backend
             )
+            .id(backend.account.id)
         }
     }
 }
@@ -534,6 +535,7 @@ private struct LocalRulesPane: View {
     let settingsStore: SettingsPersistenceStore
     let backend: any MailBackend
 
+    @State private var senderMoves: [SenderMoveRule]
     @State private var settings: LocalRulesSettings
     @State private var editorDraft: LocalRuleEditorDraft?
     @State private var statusMessage: String?
@@ -547,12 +549,38 @@ private struct LocalRulesPane: View {
     ) {
         self.settingsStore = settingsStore
         self.backend = backend
+        _senderMoves = State(initialValue: SenderMoveRule.load(accountID: backend.account.id, store: settingsStore))
         _settings = State(initialValue: settingsStore.localRulesSettings())
     }
 
     var body: some View {
         SettingsGroupStack {
             controlsGroup.id(RulesTab.local.title)
+            if !senderMoves.isEmpty {
+                SettingsGroup(
+                    title: String(localized: "Move by sender", bundle: .module),
+                    subtitle: String(
+                        localized: "These moves run separately when the inbox refreshes on this device.",
+                        bundle: .module
+                    ),
+                    symbolName: "folder"
+                ) {
+                    SettingsList(senderMoves) { rule in
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(verbatim: rule.sender)
+                                Label(rule.folderName, systemImage: "folder")
+                                    .brevFont(.caption)
+                                    .foregroundStyle(theme.textSecondary.color)
+                            }
+                            Spacer()
+                            Button(String(localized: "Stop moving", bundle: .module)) {
+                                rule.remove(from: settingsStore)
+                            }
+                        }
+                    }
+                }
+            }
             listGroup
         }
         .confirmationDialog(
@@ -567,6 +595,7 @@ private struct LocalRulesPane: View {
             Text("Local rule \"\(name)\" will be removed.", bundle: .module)
         }
         .onReceive(NotificationCenter.default.publisher(for: .brevLocalRulesDidChange)) { _ in
+            senderMoves = SenderMoveRule.load(accountID: backend.account.id, store: settingsStore)
             settings = settingsStore.localRulesSettings()
             statusMessage = String(localized: "Local rules refreshed.", bundle: .module)
             syncErrorMessage = nil

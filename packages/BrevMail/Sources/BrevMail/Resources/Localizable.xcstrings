@@ -1,6 +1,176 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Copy Message Link": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Message Link"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopier meldingslenke"
+          }
+        }
+      }
+    },
+    "Also move future mail from %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Also move future mail from %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flytt også fremtidig e-post fra %@"
+          }
+        }
+      }
+    },
+    "On this device, when this inbox refreshes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On this device, when this inbox refreshes."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "På denne enheten når innboksen oppdateres."
+          }
+        }
+      }
+    },
+    "Translate Message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Translate Message"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oversett melding"
+          }
+        }
+      }
+    },
+    "Show Original": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Original"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis originalen"
+          }
+        }
+      }
+    },
+    "Translating…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Translating…"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oversetter…"
+          }
+        }
+      }
+    },
+    "Translation unavailable. Check your language settings or show the original.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Translation unavailable. Check your language settings or show the original."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oversettelse er utilgjengelig. Sjekk språkinnstillingene eller vis originalen."
+          }
+        }
+      }
+    },
+    "Type a time, like Friday 3pm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Type a time, like Friday 3pm"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skriv et tidspunkt, f.eks. i morgen kl. 10"
+          }
+        }
+      }
+    },
+    "Try “tomorrow at 10” or pick a future time below.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try “tomorrow at 10” or pick a future time below."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prøv «fredag kl. 15» eller velg et tidspunkt frem i tid nedenfor."
+          }
+        }
+      }
+    },
+    "Use time": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use time"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruk tidspunktet"
+          }
+        }
+      }
+    },
     "Only this occurrence is deleted. The rest of the repeating task stays.": {
       "extractionState": "manual",
       "localizations": {
@@ -873,6 +1043,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Kunne ikke forhåndsvise %@."
+          }
+        }
+      }
+    },
+    "Expand reply to review the sender": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utvid svaret for å sjekke avsenderen"
           }
         }
       }
@@ -10458,6 +10639,40 @@
         }
       }
     },
+    "Join": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Join"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bli med"
+          }
+        }
+      }
+    },
+    "Join %@ on %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Join %@ on %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bli med på %1$@ via %2$@"
+          }
+        }
+      }
+    },
     "Join meeting": {
       "extractionState": "manual",
       "localizations": {
@@ -12122,6 +12337,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ny melding"
+          }
+        }
+      }
+    },
+    "New Message From": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Message From"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ny melding fra"
           }
         }
       }

@@ -32,6 +32,31 @@ public final class BackgroundMailCoordinator {
     public private(set) var lastFailureSummary: String?
     /// Whether a refresh is in flight right now.
     public private(set) var isRefreshing = false
+    #if os(macOS)
+    let menu = BackgroundMailMenu()
+
+    /// Hand an inbox request to the existing window, or to the next window after it loads.
+    public func requestInbox(_ source: MailSourceID) {
+        guard menu.inboxes.contains(where: { $0.id == source }) else { return }
+        menu.pendingRequest = .inbox(source)
+    }
+
+    /// Ask the frontmost mail window to use the normal compose command.
+    public func requestNewMessage(from source: MailSourceID? = nil) {
+        if let source {
+            guard menu.inboxes.contains(where: { $0.id == source }) else { return }
+            menu.pendingRequest = .composeFrom(source)
+        } else {
+            menu.pendingRequest = .newMessage
+        }
+    }
+
+    /// Show only counts from the visible profile and accounts included in badges.
+    public var menuUnreadCount: Int {
+        menu.inboxes.compactMap(\.unread).reduce(0, +)
+    }
+    #endif
+
     /// Latest unread count, pushed in by the root view's badge computation.
     public var unreadCount = 0
     /// Whether the background cadence is currently running.
@@ -91,6 +116,9 @@ public final class BackgroundMailCoordinator {
         intervalSeconds = interval
         isManualSchedule = interval == nil
         isActive = true
+        #if os(macOS)
+        menu.setActive(!isSuspendedForSleep)
+        #endif
         if let interval, !isSuspendedForSleep {
             startTickLoop(interval: interval)
         }
@@ -101,6 +129,10 @@ public final class BackgroundMailCoordinator {
         tickTask?.cancel()
         tickTask = nil
         isActive = false
+        #if os(macOS)
+        menu.pendingRequest = nil
+        menu.setActive(false)
+        #endif
     }
 
     /// Pauses the periodic tick loop while the system is asleep without
@@ -108,6 +140,9 @@ public final class BackgroundMailCoordinator {
     public func suspendForSleep() {
         guard !isSuspendedForSleep else { return }
         isSuspendedForSleep = true
+        #if os(macOS)
+        menu.setActive(false)
+        #endif
         tickTask?.cancel()
         tickTask = nil
     }
@@ -117,6 +152,9 @@ public final class BackgroundMailCoordinator {
     public func resumeAfterWake() {
         guard isSuspendedForSleep else { return }
         isSuspendedForSleep = false
+        #if os(macOS)
+        menu.setActive(isActive)
+        #endif
         if isActive, let interval = intervalSeconds {
             startTickLoop(interval: interval)
         }

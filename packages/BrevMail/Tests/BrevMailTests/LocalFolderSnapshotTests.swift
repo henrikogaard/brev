@@ -68,6 +68,23 @@ struct LocalFolderSnapshotTests {
         )
     }
 
+    @Test("Move To offers a local sender rule without enabling it by default")
+    func senderRule() {
+        let view = MoveToSheet(
+            allFolders: [Folder(id: "bills", name: "Bills", role: .custom)], messageIDs: ["m1"],
+            currentFolderID: "inbox", sourceID: MailSourceID(accountID: "work", mailboxID: "work"),
+            ruleSender: "billing@example.org", onMove: { _, _ in }
+        )
+        .frame(width: 380, height: 320)
+        .brevTheme(.brevPaper)
+        let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: .aqua)
+        assertSnapshot(
+            of: host, as: .image(size: CGSize(width: 380, height: 320)), named: "sender",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
+
     @Test("destination sheet lists local folders and a New Folder field", arguments: ["light", "dark"])
     func destinationSheet(_ mode: String) throws {
         let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight

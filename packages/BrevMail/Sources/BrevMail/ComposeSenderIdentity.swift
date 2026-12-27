@@ -106,6 +106,22 @@ struct ComposeReplyAccountRouting: Equatable, Sendable {
 }
 
 enum ComposeSenderIdentity {
+    /// Match only one provider-approved address, and only inside the account
+    /// already chosen by reply routing. A copy to the mailbox itself or to
+    /// several of its aliases leaves the normal sending address in place.
+    static func replyAlias(
+        for header: MessageHeader, mailboxEmail: String, senders: QuickReplySenders
+    ) -> ServerAlias? {
+        let addressed = Set((header.to + header.cc).map { normalizedEmail($0.email) })
+        guard !addressed.contains(normalizedEmail(mailboxEmail)) else { return senders.fallback }
+        let matches = senders.aliases.filter {
+            normalizedEmail($0.email) != normalizedEmail(mailboxEmail)
+                && addressed.contains(normalizedEmail($0.email))
+                && RecipientAddressValidator.isLikelyEmailAddress($0.email)
+        }
+        return matches.count == 1 ? matches.first : senders.fallback
+    }
+
     /// The address to show under From and use for read receipts: the chosen alias, otherwise the account's own.
     ///
     /// A chosen alias that is not in the list is gone or not loaded yet. When its ID is an address, that is shown,

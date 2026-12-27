@@ -801,6 +801,24 @@ struct GmailAPIDraftBackendTests {
         }
     }
 
+    @Test("Quick Reply offers only confirmed senders from the connected account")
+    func quickReplySenders() async throws {
+        let transport = DraftBackendTransport(sendAs: [
+            GmailSendAs(sendAsEmail: "primary@example.com", isPrimary: true),
+            GmailSendAs(sendAsEmail: "team@example.com", verificationStatus: "accepted"),
+            GmailSendAs(sendAsEmail: "unknown@example.com"),
+            GmailSendAs(sendAsEmail: "pending@example.com", verificationStatus: "pending")
+        ])
+        let backend = Self.backend(transport: transport, grantedScopes: ["https://mail.google.com/"])
+        #expect(backend.extensionService(QuickReplySenders.self) == nil)
+        try await backend.connect()
+        let senders = try #require(backend.extensionService(QuickReplySenders.self))
+        #expect(senders.fallback == nil)
+        #expect(senders.aliases.map(\.email) == ["team@example.com"])
+        await backend.disconnect()
+        #expect(backend.extensionService(QuickReplySenders.self) == nil)
+    }
+
     @Test("maps existing Gmail aliases and per-alias signatures")
     func mapsAliasesAndSignatures() async throws {
         let transport = DraftBackendTransport(sendAs: [
@@ -830,6 +848,8 @@ struct GmailAPIDraftBackendTests {
 
         #expect(aliases.map(\.email) == ["primary@example.com", "team@example.com"])
         #expect(aliases.first?.isDefault == true)
+        // The settings grant alone does not authorize mail submission.
+        #expect(backend.extensionService(QuickReplySenders.self) == nil)
         #expect(signatures.map(\.body) == ["<p>Primary</p>", "<p>Team</p>"])
         #expect(backend.extendedCapabilities.contains(.serverAliases))
         #expect(backend.extendedCapabilities.contains(.serverSignatures))

@@ -353,6 +353,21 @@ struct CoreSpotlightIndexerTests {
             messageID: "msg-99"
         ))
 
+        let otherMailbox = MailSourceID(accountID: account.id, mailboxID: "mb-2")
+        let pending = NotificationMailRoute(
+            accountID: account.id, folderID: archiveFolder.id, messageID: "msg-99", sourceID: otherMailbox
+        )
+        #expect(!MailActivityRoutingPolicy.isSourceLoaded(for: pending, in: [section]))
+        let ready = NotificationMailRoute(
+            accountID: account.id, folderID: archiveFolder.id, messageID: "msg-99", sourceID: section.id
+        )
+        #expect(MailActivityRoutingPolicy.isSourceLoaded(for: ready, in: [section]))
+        let hiddenMailbox = MailActivityRoutingPolicy.resolveMessageRoute(
+            accountID: account.id, folderID: archiveFolder.id, messageID: "msg-99",
+            availableAccountIDs: [account.id], visibleSections: [section], sourceID: otherMailbox
+        )
+        #expect(hiddenMailbox == nil)
+
         let missingAccount = MailActivityRoutingPolicy.resolveMessageRoute(
             accountID: "acct-other",
             folderID: archiveFolder.id,

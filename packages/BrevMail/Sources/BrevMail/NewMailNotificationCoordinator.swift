@@ -94,6 +94,10 @@ public final class NewMailNotificationCoordinator {
     private let canUseSystemNotificationCenter: () -> Bool
     private let now: @Sendable () -> Date
 
+    #if os(macOS)
+    /// Reuse the background badge reads for the menu when the mail window is closed.
+    var onBadgeSections: (([MailSourceSection], NotificationSettings) -> Void)?
+    #endif
     private var badgeSections: [ObjectIdentifier: MailSourceSection] = [:]
     private var pendingBadgeBackends: [any MailBackend] = []
     private var badgeRevision = 0
@@ -315,6 +319,9 @@ public final class NewMailNotificationCoordinator {
         }
         guard revision == badgeRevision, !Task.isCancelled else { return }
         badgeSections = sections
+        #if os(macOS)
+        onBadgeSections?(Array(sections.values), settings)
+        #endif
         let total = MailBadgePresentation.unreadCount(
             folders: [],
             sourceSections: Array(sections.values),

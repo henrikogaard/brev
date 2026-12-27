@@ -96,6 +96,7 @@ struct ThreadMessageCard: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.trustedSenderEvaluator) private var trustedSenderEvaluator
+    @Environment(ReaderTranslationSelection.self) private var translation: ReaderTranslationSelection?
 
     let header: MessageHeader
     let isExpanded: Bool
@@ -579,7 +580,15 @@ struct ThreadMessageCard: View {
             securitySummary
             SenderWarningBanner(header: header, authenticationResults: renderedBody?.authenticationResults)
             inviteContent
-            bodyContent
+            if #available(macOS 15, iOS 18, *), let translation, let renderedBody,
+               translation.target == .init(header, sourceID: sourceID, accountID: backend.account.id) {
+                ReaderTranslation(subject: header.subject, plainText: renderedBody.plainText, html: renderedBody.html) {
+                    translation.target = nil
+                }
+                .id(renderedBodyRevision)
+            } else {
+                bodyContent
+            }
             attachmentsContent
         }
     }

@@ -107,8 +107,10 @@ enum MessageTaskCreationError: LocalizedError, Equatable {
 enum MessageTaskDeepLinkBuilder {
     static func url(
         for header: MessageHeader,
-        accountID: String
+        accountID: String,
+        sourceID: MailSourceID? = nil
     ) -> URL? {
+        guard sourceID == nil || sourceID?.accountID == accountID else { return nil }
         var components = URLComponents()
         components.scheme = "brev"
         components.host = "message"
@@ -117,6 +119,10 @@ enum MessageTaskDeepLinkBuilder {
             URLQueryItem(name: "folderID", value: header.folderID),
             URLQueryItem(name: "messageID", value: header.id)
         ]
+        if let sourceID {
+            components.queryItems?.append(URLQueryItem(name: "sourceAccountID", value: sourceID.accountID))
+            components.queryItems?.append(URLQueryItem(name: "sourceMailboxID", value: sourceID.mailboxID))
+        }
         return components.url
     }
 }

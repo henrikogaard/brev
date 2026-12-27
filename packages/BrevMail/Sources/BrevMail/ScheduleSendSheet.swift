@@ -26,6 +26,7 @@ struct ScheduleSendSheet: View {
 
     @State private var selectedOption: ScheduleSendDateResolver.Option
     @State private var customDate: Date
+    @State private var phrase = SchedulePhrase()
 
     let initiallyScheduledDate: Date?
     let now: () -> Date
@@ -81,6 +82,7 @@ struct ScheduleSendSheet: View {
 
                 if selectedOption == .custom {
                     Section {
+                        timeField
                         customDatePicker
                     }
                     .listRowBackground(theme.bgSecondary.color)
@@ -111,12 +113,10 @@ struct ScheduleSendSheet: View {
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button {
-                        onConfirm(chosenDate)
-                        dismiss()
-                    } label: {
+                    Button(action: confirm) {
                         Text(confirmTitle, bundle: .module)
                     }
+                    .disabled(!canConfirm)
                 }
             }
         }
@@ -165,6 +165,9 @@ struct ScheduleSendSheet: View {
             optionsList
             if selectedOption == .custom {
                 BrevDivider()
+                timeField
+                    .padding(.horizontal, BrevSpacing.lg)
+                    .padding(.top, BrevSpacing.md)
                 customDatePicker
             }
             deliveryNotice
@@ -249,11 +252,13 @@ struct ScheduleSendSheet: View {
     }
 
     private func selectOption(_ option: ScheduleSendDateResolver.Option) {
+        phrase = SchedulePhrase()
         selectedOption = option
         if option == .custom, customDate < now() {
             customDate = ScheduleSendDateResolver.date(
                 for: .tomorrowNine,
-                now: now()
+                now: now(),
+                calendar: calendar
             ) ?? now().addingTimeInterval(60 * 60)
         }
     }
@@ -274,6 +279,13 @@ struct ScheduleSendSheet: View {
         #endif
     }
 
+    private var timeField: some View {
+        SchedulePhraseField(phrase: $phrase, now: now) { customDate = $0 }
+            .environment(\.calendar, calendar)
+            .environment(\.timeZone, calendar.timeZone)
+            .environment(\.locale, locale)
+    }
+
     private var customDatePicker: some View {
         DatePicker(
             String(localized: "Send at", bundle: .module),
@@ -281,8 +293,14 @@ struct ScheduleSendSheet: View {
             in: now()...,
             displayedComponents: [.date, .hourAndMinute]
         )
+        #if os(macOS)
+        .datePickerStyle(.compact)
+        #else
         .datePickerStyle(.graphical)
+        #endif
+        .onChange(of: customDate) { phrase = SchedulePhrase() }
         .environment(\.calendar, calendar)
+        .environment(\.timeZone, calendar.timeZone)
         .environment(\.locale, locale)
         .labelsHidden()
         .padding(.horizontal, BrevSpacing.lg)
@@ -309,11 +327,9 @@ struct ScheduleSendSheet: View {
 
             Spacer(minLength: BrevSpacing.sm)
 
-            BrevButton(confirmTitle, style: .primary, bundle: .module) {
-                onConfirm(chosenDate)
-                dismiss()
-            }
-            .keyboardShortcut(.defaultAction)
+            BrevButton(confirmTitle, style: .primary, bundle: .module, action: confirm)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!canConfirm)
         }
         .padding(.horizontal, BrevSpacing.lg)
         .padding(.vertical, BrevSpacing.md)
@@ -323,13 +339,21 @@ struct ScheduleSendSheet: View {
         selectedOption == .sendNow ? "Send now" : "Schedule"
     }
 
-    private var chosenDate: Date? {
+    private var canConfirm: Bool {
+        selectedOption != .custom || (!phrase.isPending && customDate > now())
+    }
+
+    private func confirm() {
+        // Outbox treats nil as Send Now. Never map a stale custom date to now.
+        guard canConfirm else { return }
         switch selectedOption {
-        case .sendNow: nil
-        case .custom: max(customDate, now())
+        case .sendNow: onConfirm(nil)
+        case .custom: onConfirm(customDate)
         case let option:
-            ScheduleSendDateResolver.date(for: option, now: now(), calendar: calendar)
+            guard let date = ScheduleSendDateResolver.date(for: option, now: now(), calendar: calendar) else { return }
+            onConfirm(date)
         }
+        dismiss()
     }
 
     private struct ResolvedInitialOption {

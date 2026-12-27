@@ -242,6 +242,9 @@ public struct BrevMailRootView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.networkMonitor) private var monitor
+    #if os(macOS)
+    @Environment(\.controlActiveState) private var controlActiveState
+    #endif
     #if os(iOS)
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -265,6 +268,7 @@ public struct BrevMailRootView: View {
     @State private var splitViewVisibility = MailRootSidebarTogglePolicy.initialVisibility
     #endif
     @State private var preferredCompactColumn: NavigationSplitViewColumn = .sidebar
+    @State private var pendingCompactActivity: MailActivityMessageRoute?
     /// Whether the macOS AI Sidebar column is open. Persisted so relaunching
     /// restores the sidebar exactly as the user left it, in step with the
     /// restored window frame (see `brevRestoresWindowFrame`).
@@ -985,6 +989,15 @@ public struct BrevMailRootView: View {
                 await refreshOutboxCount()
             }
         #if os(iOS)
+            // An uncached link may resolve only after its Inbox page arrives.
+            .onChange(of: pendingCompactActivity == nil ? nil : navigation.selectedHeader) { _, header in
+                guard let pendingCompactActivity, let header else { return }
+                self.pendingCompactActivity = nil
+                guard horizontalSizeClass == .compact, navigation.selectedSourceID == pendingCompactActivity.sourceID,
+                      header.folderID == pendingCompactActivity.folderID, header.id == pendingCompactActivity.messageID
+                else { return }
+                openCompactReader(header)
+            }
             // A back swipe or the Back button pops the detail column; the
             // system reports it by moving the preferred column off `.detail`.
             .onChange(of: preferredCompactColumn) { _, column in
@@ -1235,7 +1248,45 @@ public struct BrevMailRootView: View {
             .onChange(of: visibleSourceSections.map(\.id)) { _, _ in
                 onSettingsMailboxContextChange?(settingsMailboxContext)
             }
+        #if os(macOS)
+            .onChange(of: readyMenuRequest, initial: true) { _, request in
+                guard let request, let menu = backgroundMail?.menu, menu.pendingRequest == request else { return }
+                switch request {
+                case .newMessage:
+                    menu.pendingRequest = nil
+                    workspace?.open(.mail)
+                    presentNewMessage()
+                case .inbox, .composeFrom:
+                    guard let target = menu.takeTarget(in: sidebarSourceSections),
+                          currentBackendsProvider().contains(where: { $0.account.id == target.sourceID.accountID })
+                    else { return }
+                    workspace?.open(.mail)
+                    if case .composeFrom = request {
+                        navigation.presentNewMessage(prefill: ComposePrefill(), sourceID: target.sourceID)
+                    } else {
+                        navigation.searchText = ""
+                        navigation.selectFolder(target.folderID, in: target.sourceID)
+                    }
+                }
+            }
+            .onChange(of: briefingScope, initial: true) { _, scope in
+                backgroundMail?.menu.update(
+                    sections: sidebarSourceSections, settings: .load(), allowsCalendar: !scope.restricted
+                )
+            }
+        #endif
     }
+
+    #if os(macOS)
+    /// Wait for the target account when a new window loads several accounts in parallel.
+    private var readyMenuRequest: BackgroundMailMenu.Request? {
+        guard let request = backgroundMail?.menu.pendingRequest, controlActiveState == .key,
+              !isExternalModalPresented, canPresentCompose() else { return nil }
+        if let source = request.source, isLoadingSources,
+           !sourceSections.contains(where: { $0.id == source }) { return nil }
+        return request
+    }
+    #endif
 
     private var mailRootCoreObservedContent: some View {
         mailRootSettingsContextStage
@@ -2883,10 +2934,17 @@ public struct BrevMailRootView: View {
     #endif
 
     private func replyPolicy(owner: MailSourceID?) -> MailRootQuickReplyPolicy {
-        MailRootQuickReplyPolicy(
-            sections: visibleSourceSections, owner: owner,
-            defaultSourceID: preferredDefaultSection(in: visibleSourceSections)?.id,
-            accountEmail: backend(for: owner).account.emailAddress
+        let sections = visibleSourceSections
+        let ownerBackend = backend(for: owner)
+        let accounts = Set(sections.map(\.account.id)).union([ownerBackend.account.id])
+        var ownAliases = Set<String>()
+        for backend in backends where accounts.contains(backend.account.id) {
+            if let senders = backend.quickReplySenders { ownAliases.formUnion(senders.aliasAddresses) }
+        }
+        return MailRootQuickReplyPolicy(
+            sections: sections, owner: owner,
+            defaultSourceID: preferredDefaultSection(in: sections)?.id,
+            accountEmail: ownerBackend.account.emailAddress, ownAliases: ownAliases
         )
     }
 
@@ -2911,15 +2969,17 @@ public struct BrevMailRootView: View {
             )
             let usesThreadReader = selectedBackend.groupsMessagesIntoThreads && threadHeaders.count > 1
             let anchor = navigation.selectedHeader ?? fallbackHeader
-            let reply = anchor.flatMap { readerReplyTarget(for: $0, thread: threadHeaders) }
+            let target = anchor.flatMap { readerReplyTarget(for: $0, thread: threadHeaders) }
             let quickReplyFooter: ReaderQuickReplyFooter? = {
-                guard let reply, navigation.inlineReply == nil else { return nil }
-                let quickReplyTarget = reply.header
-                let quickReplySourceID = reply.routing.sendingSourceID
-                let quickReplyOwnerSourceID = reply.routing.quotedMessageSourceID
+                guard let target, navigation.inlineReply == nil else { return nil }
+                let quickReplySourceID = target.routing.sendingSourceID
                 let accountID = quickReplySourceID?.accountID ?? selectedBackend.account.id
                 guard let quickReplyBackend = connectedBackend(forAccountID: accountID),
-                      quickReplyBackend.capabilities.contains(.smtpOAuth) else { return nil }
+                      let senders = quickReplyBackend.quickReplySenders else { return nil }
+                let reply = quickReplyDraft.resolvingSender(for: target, with: senders)
+                let category = quickReplySourceID.flatMap {
+                    MailIdentityColorPolicy.sourceCategory(sourceID: $0, orderedSourceIDs: visibleSourceSections.map(\.id))
+                }
                 let draft = quickReplyDraft.binding(
                     to: reply,
                     isConversation: navigation.readerExpansionSelectionID != anchor?.id,
@@ -2930,6 +2990,8 @@ public struct BrevMailRootView: View {
                     bar: ReaderQuickReplyBar(
                         targetID: reply.draftID,
                         recipientName: quickReplyRecipientName(for: reply),
+                        fromAddress: reply.fromAddress,
+                        accountCategory: category,
                         onSend: { text in
                             guard quickReplyDraft.beginDelivery(of: reply.draftID) else { return false }
                             defer { quickReplyDraft.endDelivery() }
@@ -2953,10 +3015,12 @@ public struct BrevMailRootView: View {
                             // Pin both sending and message-owner accounts now so
                             // cross-account replies always quote from the owner.
                             navigation.presentInlineReply(
-                                to: quickReplyTarget,
+                                to: reply.header,
                                 sourceID: quickReplySourceID,
-                                quotedMessageSourceID: quickReplyOwnerSourceID,
-                                prefillBodyText: text
+                                quotedMessageSourceID: reply.routing.quotedMessageSourceID,
+                                prefillBodyText: text,
+                                quickReplyAlias: reply.senderAlias,
+                                quickReplyRecipients: reply.recipients
                             )
                             #else
                             presentResolvedReply(reply, mode: .sender, prefillBodyText: text)
@@ -3015,7 +3079,7 @@ public struct BrevMailRootView: View {
                     )
                 }
             }
-            if let anchor, navigation.readerExpansionSelectionID == anchor.id, reply == nil,
+            if let anchor, navigation.readerExpansionSelectionID == anchor.id, target == nil,
                navigation.inlineReply == nil, hasValidSelectedSourceBackend {
                 Text(MailRootQuickReplyPolicy.invalidRecipientMessage)
                     .brevFont(.caption)
@@ -5246,6 +5310,11 @@ public struct BrevMailRootView: View {
     private var detailToolbarOverflowMenuContent: some View {
         if let header = navigation.selectedHeader {
             #if os(macOS)
+            CopyMessageLinkButton(header: header, accountID: selectedBackend.account.id, sourceID: navigation.selectedSourceID)
+            TranslateMessageButton(
+                selection: navigation.translation,
+                target: .init(header, sourceID: navigation.selectedSourceID, accountID: selectedBackend.account.id)
+            )
             Button {
                 Task { await refreshVisibleMail() }
             } label: {
@@ -5630,19 +5699,24 @@ public struct BrevMailRootView: View {
     private func openActivityMessage(
         accountID: BrevAccount.ID,
         folderID: Folder.ID,
-        messageID: MessageHeader.ID
+        messageID: MessageHeader.ID,
+        sourceID: MailSourceID? = nil
     ) {
         guard let route = MailActivityRoutingPolicy.resolveMessageRoute(
             accountID: accountID,
             folderID: folderID,
             messageID: messageID,
             availableAccountIDs: Set(backends.map(\.account.id)),
-            visibleSections: visibleSourceSections
+            visibleSections: visibleSourceSections,
+            sourceID: sourceID
         ) else {
             return
         }
 
         workspace?.open(.mail)
+        #if os(iOS)
+        pendingCompactActivity = nil
+        #endif
         let isSameUnfilteredFolder = navigation.selectedSourceID == route.sourceID
             && navigation.selectedFolderID == route.folderID
             && navigation.selectedCollectionFolderID == nil
@@ -5666,15 +5740,24 @@ public struct BrevMailRootView: View {
         }
 
         let targetBackend = backend(for: route.sourceID)
+        guard targetBackend.account.id == route.sourceID.accountID else { return }
+        let folder = visibleSourceSections.first { $0.id == route.sourceID }?.folders.first { $0.id == route.folderID }
         let initialSourceID = navigation.selectedSourceID
         let initialFolderID = navigation.selectedFolderID
         let initialMessageID = navigation.selectedMessageID
         let initialSelectionRevision = navigation.readerSelectionRevision
 
         Task { @MainActor in
-            let cachedHeader = await targetBackend
-                .extensionService(CachedMessageHeaderProviding.self)?
-                .cachedMessageHeader(messageID: route.messageID, folderID: route.folderID)
+            let cachedHeader: MessageHeader?
+            if targetBackend.capabilities.contains(.multipleMailboxes) {
+                guard let folder else { return }
+                let headers = try? await targetBackend.cachedMessageHeaders(in: folder, sourceID: route.sourceID)
+                cachedHeader = headers?.first { $0.id == route.messageID }
+            } else {
+                cachedHeader = await targetBackend
+                    .extensionService(CachedMessageHeaderProviding.self)?
+                    .cachedMessageHeader(messageID: route.messageID, folderID: route.folderID)
+            }
             guard navigation.selectedSourceID == initialSourceID,
                   navigation.selectedFolderID == initialFolderID,
                   navigation.selectedMessageID == initialMessageID,
@@ -5689,8 +5772,13 @@ public struct BrevMailRootView: View {
                 resolvedHeader: cachedHeader
             )
             #if os(iOS)
-            if horizontalSizeClass == .compact, let cachedHeader {
-                openCompactReader(cachedHeader)
+            if horizontalSizeClass == .compact {
+                if let cachedHeader {
+                    openCompactReader(cachedHeader)
+                } else {
+                    closeCompactReader()
+                    pendingCompactActivity = route
+                }
             }
             #endif
         }
@@ -6285,7 +6373,8 @@ public struct BrevMailRootView: View {
         navigation.presentedSheet = .moveTo(
             messageIDs: [header.id],
             sourceID: navigation.selectedSourceID,
-            currentFolderID: header.folderID
+            currentFolderID: header.folderID,
+            sender: header.from.email
         )
     }
 
@@ -6295,7 +6384,11 @@ public struct BrevMailRootView: View {
         guard canPresentCompose(), !quickReplyDraft.isDelivering else { return }
         let anchor = navigation.selectedHeader ?? fallback
         let thread = relatedConversation.mergedThreadHeaders(loaded: threadHeadersForSelection(fallbackHeader: anchor))
-        let reply = readerReplyTarget(for: anchor, thread: thread, mode: mode)
+        let reply = readerReplyTarget(for: anchor, thread: thread, mode: mode).map { target in
+            guard mode == .sender,
+                  let senders = backend(for: target.routing.sendingSourceID).quickReplySenders else { return target }
+            return quickReplyDraft.resolvingSender(for: target, with: senders)
+        }
         // Carry text into Reply only when the full recipient identity matches.
         // Reply All must never inherit a private note intended for one person.
         let draft = mode == .sender ? reply.map { quickReplyDraft.binding(to: $0, isConversation: false) } : nil
@@ -6343,7 +6436,10 @@ public struct BrevMailRootView: View {
         if mode == .all {
             navigation.presentReplyAll(to: reply.header, sourceID: sourceID)
         } else {
-            navigation.presentReply(to: reply.header, sourceID: sourceID, prefillBodyText: prefillBodyText)
+            navigation.presentReply(
+                to: reply.header, sourceID: sourceID, prefillBodyText: prefillBodyText,
+                quickReplyAlias: reply.senderAlias, quickReplyRecipients: reply.recipients
+            )
         }
     }
 
@@ -6422,10 +6518,13 @@ public struct BrevMailRootView: View {
     }
 
     private func consumePendingNotificationRoute(_ route: NotificationMailRoute?) {
-        guard let route else { return }
-        workspace?.open(.mail)
-        openNotificationRoute(route)
+        // A URL can arrive before the first account snapshot during a cold start.
+        guard let route, MailActivityRoutingPolicy.isSourceLoaded(for: route, in: sourceSections) else { return }
         pendingNotificationRoute?.wrappedValue = nil
+        openActivityMessage(
+            accountID: route.accountID, folderID: route.folderID,
+            messageID: route.messageID, sourceID: route.sourceID
+        )
     }
 
     private func presentCreateSubfolderPrompt(for folder: Folder, sourceID: MailSourceID?) {
@@ -7127,7 +7226,7 @@ public struct BrevMailRootView: View {
                 onClose: onClose
             )
             .brevSheetAppearance(theme)
-        case .moveTo(let messageIDs, let sourceID, let currentFolderID):
+        case .moveTo(let messageIDs, let sourceID, let currentFolderID, let sender):
             let resolvedSourceID = sourceID ?? navigation.selectedSourceID
             let currentFolderID = currentFolderID ?? (sourceID == nil ? navigation.selectedFolderID : nil)
             MoveToSheet(
@@ -7135,9 +7234,12 @@ public struct BrevMailRootView: View {
                 messageIDs: messageIDs,
                 currentFolderID: currentFolderID,
                 sourceID: resolvedSourceID,
+                ruleSender: sender,
+                ruleStore: settingsStore,
                 onMove: { ids, folder in
-                    guard let resolvedSourceID else { return }
-                    try await backend(for: resolvedSourceID).move(messageIDs: ids, to: folder, sourceID: resolvedSourceID)
+                    guard let resolvedSourceID, let owner = connectedBackend(forAccountID: resolvedSourceID.accountID)
+                    else { throw MailBackendError.notConnected }
+                    try await owner.move(messageIDs: ids, to: folder, sourceID: resolvedSourceID)
                     navigation.presentedSheet = nil
                     finishMoveFromCompactReader(ids: ids, destination: folder)
                 },
@@ -7467,6 +7569,7 @@ public struct BrevMailRootView: View {
             }
         )
         advanceStartupPhaseAfterWorkspaceLoad()
+        consumePendingNotificationRoute(pendingNotificationRoute?.wrappedValue)
         if let readerCommandHandoff, let request = ReaderCommandHandoff.take(readerCommandHandoff) {
             if let sourceID = request.sourceID, backendAccountIDs.contains(sourceID.accountID) {
                 handleDetachedMessageCommand(request)
@@ -8110,6 +8213,7 @@ public struct BrevMailRootView: View {
     }
 
     private func applyLoadedSourceSections(_ sections: [MailSourceSection]) {
+        defer { consumePendingNotificationRoute(pendingNotificationRoute?.wrappedValue) }
         sourceSectionsRevision += 1
         sourceSections = sections
         presentInitialMailboxSelectionIfNeeded(for: sections)
@@ -8219,6 +8323,13 @@ public struct BrevMailRootView: View {
             settings: settings
         )
         backgroundMail?.unreadCount = badgeUpdater.lastAppliedCount
+        #if os(macOS)
+        backgroundMail?.menu.update(
+            sections: sidebarSourceSections,
+            settings: settings,
+            allowsCalendar: !briefingScope.restricted
+        )
+        #endif
         // Widgets render an App Group snapshot file, never our stores
         // (ADR-0083); coalesce publishes off the immediate selection/read path
         // so rapid navigation does not storm SQLite with repeated widget queries.
@@ -8421,7 +8532,8 @@ public struct BrevMailRootView: View {
             navigation.presentedSheet = .moveTo(
                 messageIDs: [header.id],
                 sourceID: sourceID,
-                currentFolderID: header.folderID
+                currentFolderID: header.folderID,
+                sender: header.from.email
             )
         case .copyToFolder:
             guard navigation.presentedSheet == nil else { return }
@@ -9292,7 +9404,7 @@ public struct BrevMailRootView: View {
         backend replyBackend: any MailBackend
     ) async -> NotificationInlineReplyOutcome {
         let sourceID = reply.routing.sendingSourceID
-        guard replyBackend.capabilities.contains(.smtpOAuth) else {
+        guard replyBackend.quickReplySenders != nil else {
             return .failed(draftWasSaved: false)
         }
 
@@ -9303,9 +9415,8 @@ public struct BrevMailRootView: View {
             return .failed(draftWasSaved: false)
         }
         let identity = await quickReplyDraft.draftIdentityForSend(of: reply.draftID, in: store)
-        let senderID = await replyBackend.fallbackIdentityID()
         guard var draft = quickReplyDraftValue(
-            id: identity.id, userText: userText, reply: reply, backend: replyBackend, senderID: senderID
+            id: identity.id, userText: userText, reply: reply, backend: replyBackend
         ) else {
             return .failed(draftWasSaved: false)
         }
@@ -9319,12 +9430,15 @@ public struct BrevMailRootView: View {
             save: { draft in
                 try await quickReplyDraft.saveForSend(draft, text: userText, for: reply.draftID, in: store) { id in
                     guard let draft = quickReplyDraftValue(
-                        id: id, userText: userText, reply: reply, backend: replyBackend, senderID: senderID
+                        id: id, userText: userText, reply: reply, backend: replyBackend
                     ) else { throw MailBackendError.notConnected }
                     return draft
                 }
             },
             send: { draft in
+                guard let senders = replyBackend.quickReplySenders, reply.canSend(draft, with: senders) else {
+                    throw DraftValidationError.senderUnavailable
+                }
                 if let sourceID {
                     return try await replyBackend.send(draft: draft, sourceID: sourceID)
                 } else {
@@ -9337,13 +9451,11 @@ public struct BrevMailRootView: View {
     }
 
     /// The plain-text reply draft the quick-reply bar sends or saves.
-    /// - Parameter senderID: From `fallbackIdentityID()`, for a reply that is sent. A composer finds it again.
     private func quickReplyDraftValue(
         id: String,
         userText: String,
         reply: MailRootReplyTarget,
-        backend replyBackend: any MailBackend,
-        senderID: String? = nil
+        backend replyBackend: any MailBackend
     ) -> Draft? {
         let securityDefaults = (composeSecurityDefaultsProvider?(replyBackend.account) ?? .disabled)
             .gated(by: replyBackend.extendedCapabilities)
@@ -9352,16 +9464,7 @@ public struct BrevMailRootView: View {
             encrypting: securityDefaults.shouldEncryptByDefault
         )
         let signatureBody = signatureContextProvider?(replyBackend.account).selectedSignature?.body
-        var draft = NotificationInlineReplyComposer.draft(
-            id: id,
-            userText: userText,
-            header: reply.header,
-            accountEmail: reply.senderEmail,
-            signatureBody: signatureBody,
-            securityMode: securityMode
-        )
-        draft?.identityID = senderID
-        return draft
+        return reply.draft(id: id, userText: userText, signatureBody: signatureBody, securityMode: securityMode)
     }
 
     #if os(macOS)

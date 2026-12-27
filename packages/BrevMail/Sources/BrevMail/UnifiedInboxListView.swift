@@ -38,7 +38,8 @@ private enum UnifiedInboxInitialLoadResult: Sendable {
         section: MailSourceSection,
         cursor: UnifiedInboxPageCursor,
         first: [MessageHeader],
-        headers: [MessageHeader]
+        headers: [MessageHeader],
+        filingError: (any Error)?
     )
     case failure(message: String)
     case skipped
@@ -52,7 +53,7 @@ private enum UnifiedInboxSearchLoadResult: Sendable {
 }
 
 private enum UnifiedInboxMoreLoadResult: Sendable {
-    case page(cursor: UnifiedInboxPageCursor, headers: [MessageHeader])
+    case page(cursor: UnifiedInboxPageCursor, headers: [MessageHeader], filingError: (any Error)?)
     case failure(String)
     case missing(String)
 }
@@ -2193,6 +2194,7 @@ struct UnifiedInboxListView: View {
 
         var body: some View {
             let menu = presentation(item)
+            CopyMessageLinkButton(header: item.header, accountID: item.sourceID.accountID, sourceID: item.sourceID)
             ForEach(menu.sections.indices, id: \.self) { sectionIndex in
                 if sectionIndex > 0 {
                     Divider()
@@ -2337,7 +2339,8 @@ struct UnifiedInboxListView: View {
                 navigation.presentedSheet = .moveTo(
                     messageIDs: [item.header.id],
                     sourceID: item.sourceID,
-                    currentFolderID: item.folder.id
+                    currentFolderID: item.folder.id,
+                    sender: item.header.from.email
                 )
             } label: {
                 Label(presentation.title, systemImage: presentation.symbolName)
@@ -2670,10 +2673,10 @@ struct UnifiedInboxListView: View {
                 return .skipped
             }
             do {
-                let page = try await backend.messages(
-                    in: inbox,
-                    sourceID: section.id,
-                    pageToken: nil
+                let initial = try await backend.messages(in: inbox, sourceID: section.id, pageToken: nil)
+                try Task.checkCancellation()
+                let (page, filingError) = try await SenderMoveRuntime.filePage(
+                    initial, token: nil, inbox: inbox, folders: section.folders, sourceID: section.id, backend: backend
                 )
                 try Task.checkCancellation()
                 let cursor = UnifiedInboxPageCursor(
@@ -2689,14 +2692,17 @@ struct UnifiedInboxListView: View {
                 ) { token in
                     try await backend.messages(in: inbox, sourceID: section.id, pageToken: token)
                 }
-                return .page(section: section, cursor: merged.cursor, first: page.headers, headers: merged.headers)
+                return .page(
+                    section: section, cursor: merged.cursor, first: page.headers,
+                    headers: merged.headers, filingError: filingError
+                )
             } catch {
                 return .failure(message: error.localizedDescription)
             }
         } receive: { _, result in
             guard loadOwnership.accepts(loadRequest) else { return }
             switch result {
-            case .page(let section, let cursor, let first, let headers):
+            case .page(let section, let cursor, let first, let headers, let filingError):
                 guard !Task.isCancelled,
                       let backend = backendsByAccountID[section.id.accountID],
                       acceptsInboxPageLoad(
@@ -2706,6 +2712,7 @@ struct UnifiedInboxListView: View {
                           folderIDs: Set(section.folders.map(\.id)),
                           sourceRevision: loadSourceRevision
                       ) else { return }
+                firstError = firstError ?? filingError
                 loadedInboxSourceIDs.insert(section.id)
                 recordRecentRecipients(first, account: section.account)
                 if let previous = previousHeaders[section.id], headers.sharesRetainedBuffer(with: previous),
@@ -3506,20 +3513,28 @@ struct UnifiedInboxListView: View {
             ids[item.sourceID, default: []].insert(item.header.id)
         }
         let backendsByAccountID = Dictionary(backends.map { ($0.account.id, $0) }) { _, latest in latest }
+        let folders = Dictionary(sourceSections.map { ($0.id, $0.folders) }) { _, latest in latest }
         let results = await MailConcurrentWork.map(orderedCursors) { cursor in
             guard let backend = backendsByAccountID[cursor.sourceID.accountID],
                   ObjectIdentifier(backend) == cursor.backendIdentity, let token = cursor.nextPageToken else {
                 return UnifiedInboxMoreLoadResult.missing(cursor.sourceID.accountID)
             }
             do {
+                var filingError: (any Error)?
                 let page = try await MessageListRefreshMerge.olderPage(
                     start: token, knownIDs: known[cursor.sourceID] ?? [], visited: cursor.visited,
                     fallbackStart: cursor.fallback
                 ) { token in
-                    try await backend.messages(in: cursor.inbox, sourceID: cursor.sourceID, pageToken: token)
+                    let initial = try await backend.messages(in: cursor.inbox, sourceID: cursor.sourceID, pageToken: token)
+                    let filed = try await SenderMoveRuntime.filePage(
+                        initial, token: token, inbox: cursor.inbox, folders: folders[cursor.sourceID] ?? [],
+                        sourceID: cursor.sourceID, backend: backend
+                    )
+                    filingError = filingError ?? filed.error
+                    return filed.page
                 }
                 let updated = cursor.advanced(to: page.next, lastStart: page.lastStart, visited: page.visited)
-                return UnifiedInboxMoreLoadResult.page(cursor: updated, headers: page.headers)
+                return UnifiedInboxMoreLoadResult.page(cursor: updated, headers: page.headers, filingError: filingError)
             } catch {
                 return UnifiedInboxMoreLoadResult.failure(error.localizedDescription)
             }
@@ -3527,7 +3542,8 @@ struct UnifiedInboxListView: View {
         guard loadOwnership.accepts(loadRequest) else { return }
         for result in results {
             switch result {
-            case .page(let cursor, let headers):
+            case .page(let cursor, let headers, let filingError):
+                firstError = firstError ?? filingError
                 let sourceID = cursor.sourceID
                 guard let section = sourceSections.first(where: { $0.id == sourceID }),
                       let identity = cursor.backendIdentity,

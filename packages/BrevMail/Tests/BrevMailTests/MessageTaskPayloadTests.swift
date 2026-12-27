@@ -33,6 +33,18 @@ struct MessageTaskPayloadTests {
         ))
     }
 
+    @Test("Copied links preserve mailbox scope without copying mail content")
+    func copyMessageLink() throws {
+        let source = MailSourceID(accountID: "a&b", mailboxID: "work / #1")
+        let url = try #require(MessageTaskDeepLinkBuilder.url(for: makeHeader(), accountID: source.accountID, sourceID: source))
+        let route = try #require(NotificationRoutingPolicy.route(from: url))
+        #expect(route.sourceID == source)
+        #expect(route.messageID == "message-1")
+        #expect(!url.absoluteString.contains("Alex"))
+        #expect(!url.absoluteString.contains("Review"))
+        #expect(MessageTaskDeepLinkBuilder.url(for: makeHeader(), accountID: "other", sourceID: source) == nil)
+    }
+
     @Test("default task draft includes subject sender deep link and optional due date")
     func defaultTaskDraftIncludesMailContext() throws {
         let header = makeHeader()

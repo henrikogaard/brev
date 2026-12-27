@@ -3496,14 +3496,30 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     public func listAliases() async throws -> [ServerAlias] {
         try requireConnected()
         let aliases = try await loadSendAs()
-        return aliases.filter(Self.isUsableSendAs).map { alias in
-            ServerAlias(
-                id: alias.sendAsEmail,
-                email: alias.sendAsEmail,
-                displayName: alias.displayName,
-                isDefault: alias.isDefault == true
-            )
+        return aliases.filter(Self.isUsableSendAs).map(Self.serverAlias)
+    }
+
+    private static func serverAlias(_ alias: GmailSendAs) -> ServerAlias {
+        ServerAlias(
+            id: alias.sendAsEmail,
+            email: alias.sendAsEmail,
+            displayName: alias.displayName,
+            isDefault: alias.isDefault == true
+        )
+    }
+
+    private var quickReplySenders: QuickReplySenders? {
+        guard grantedScopes.contains("https://mail.google.com/"),
+              let known = lock.withLock({ isConnected && sendAsProbeCompleted ? sendAsAliases : nil }),
+              let primary = known.first(where: { $0.isPrimary == true }) else { return nil }
+        // A manually selectable legacy address without a verification status
+        // is never an automatic choice based on an incoming message.
+        let confirmed = known.filter {
+            $0.isPrimary != true && $0.verificationStatus?.lowercased() == "accepted"
         }
+        let fallback = primary.sendAsEmail.caseInsensitiveCompare(account.emailAddress) == .orderedSame
+            ? nil : Self.serverAlias(primary)
+        return QuickReplySenders(aliases: confirmed.map(Self.serverAlias), fallback: fallback)
     }
 
     /// Maps Gmail's per-alias HTML signatures into provider-neutral signatures.
@@ -4087,6 +4103,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
 
     public func extensionService<Service>(_ type: Service.Type) -> Service? {
         switch ObjectIdentifier(type) {
+        case ObjectIdentifier(QuickReplySenders.self):
+            return quickReplySenders as? Service
         case ObjectIdentifier(MailboxAvailabilityProviding.self),
              ObjectIdentifier(SourceRetentionApplying.self), ObjectIdentifier(CachedMessageHeaderProviding.self),
              ObjectIdentifier(BoundedCachedHeaderProviding.self),

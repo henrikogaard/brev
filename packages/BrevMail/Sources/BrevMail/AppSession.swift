@@ -656,6 +656,15 @@ public final class AppSession {
         notificationPresenter.backgroundReextractor = { [weak self] route in
             await self?.reextractSignInCodeForNotificationAction(route: route)
         }
+        #if os(macOS)
+        backgroundMail.menu.calendarProvider = { [weak self] in
+            await self?.cachedCalendarSnapshot() ?? .empty
+        }
+        notificationCoordinator.onBadgeSections = { [weak self] sections, settings in
+            guard let self, openMailboxWindowCount == 0, backgroundMail.isActive else { return }
+            backgroundMail.menu.refreshCounts(from: sections, settings: settings)
+        }
+        #endif
         backgroundMail.backendsProvider = { [weak self] in self?.visibleBackends ?? [] }
         backgroundMail.onRefreshCompleted = { [weak self] in
             guard let self, !isSleepSuspended else { return }
@@ -2660,6 +2669,9 @@ public final class AppSession {
         accountRestoreErrors[account.id] = nil
         if authFailedAccount?.id == account.id { authFailedAccount = nil }
         let shouldRestoreNextAccount = backend?.account.id == account.id
+        #if os(macOS)
+        backgroundMail.menu.removeAccount(account.id)
+        #endif
         if let existing = backends.removeValue(forKey: account.id) {
             await existing.disconnect()
         }

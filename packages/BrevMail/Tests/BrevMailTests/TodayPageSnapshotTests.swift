@@ -137,7 +137,7 @@ struct TodayPageSnapshotTests {
         let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
-        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 13, minute: 30))!
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 13, minute: 55))!
         let source = MailSourceID(accountID: "acct", mailboxID: "box")
 
         let h14 = calendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 14, minute: 0))!
@@ -202,8 +202,7 @@ struct TodayPageSnapshotTests {
         digest.briefing = TodayProactiveBriefing(
             schedule: ProactiveScheduleBriefing(
                 todayEvents: [
-                    ProactiveScheduleItem(id: "e1", eventID: "e1", calendarName: "Work", title: "Product Sync",
-                                          start: h14, end: h15, isAllDay: false, location: nil, hasConflict: true),
+                    snapshotMeeting(title: "Product Sync", start: h14, end: h15, conflict: true),
                     ProactiveScheduleItem(id: "e2", eventID: "e2", calendarName: "Work", title: "Design Review",
                                           start: h1430, end: h1530, isAllDay: false, location: nil, hasConflict: true)
                 ],

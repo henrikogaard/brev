@@ -17,6 +17,30 @@ import Testing
 
 @Suite("ComposeSenderIdentity")
 struct ComposeSenderIdentityTests {
+    @Test("only one authorized alias addressed in To or Cc becomes the reply sender")
+    func uniqueAddressedAlias() {
+        let team = ServerAlias(id: "team", email: "team@example.org")
+        let desk = ServerAlias(id: "desk", email: "desk@example.org")
+        let own = "me@example.org"
+        func match(_ to: [String], cc: [String] = [], fallback: ServerAlias? = nil) -> ServerAlias? {
+            let header = MessageHeader(
+                id: "1", threadID: "t", folderID: "inbox", from: Correspondent(email: "friend@example.org"),
+                to: to.map { Correspondent(email: $0) }, cc: cc.map { Correspondent(email: $0) },
+                subject: "Subject", snippet: "", date: .distantPast
+            )
+            return ComposeSenderIdentity.replyAlias(
+                for: header, mailboxEmail: own, senders: QuickReplySenders(aliases: [team, desk], fallback: fallback)
+            )
+        }
+        #expect(match(["TEAM@example.org"]) == team)
+        #expect(match(["other@example.org"], cc: [desk.email]) == desk)
+        #expect(match([team.email], cc: [desk.email]) == nil)
+        #expect(match([team.email], cc: [own]) == nil)
+        #expect(match(["unknown@example.org"]) == nil)
+        #expect(match([], fallback: desk) == desk)
+        #expect(match([team.email], fallback: desk) == team)
+    }
+
     @Test("From shows the chosen alias, also when the account no longer lists it", arguments: [
         (nil, "me@example.org"), ("id-2", "team@example.org"),
         ("gone@example.org", "gone@example.org"), ("id-9", "me@example.org")
