@@ -980,7 +980,7 @@ public struct IMAPAccountSetupSheet: View {
                 .setupFieldSurface(theme: theme)
             #else
             content()
-                .textFieldStyle(.roundedBorder)
+                .brevTextField()
                 .accessibilityLabel(title)
             #endif
         }

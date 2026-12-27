@@ -106,6 +106,10 @@ struct MessageEventSheet: View {
                         .accessibilityLabel(Text("Notes", bundle: .module))
                 } header: {
                     sectionHeader("Notes")
+                } footer: {
+                    Text("A link back to the message is added.", bundle: .module)
+                        .brevFont(.footnote)
+                        .foregroundStyle(theme.textSecondary.color)
                 }
                 .brevSheetRow()
 
@@ -156,132 +160,92 @@ struct MessageEventSheet: View {
 
     #if os(macOS)
     private var desktopBody: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-            BrevDivider()
+        BrevDialog(String(localized: "Create Meeting", bundle: .module), systemImage: "calendar.badge.plus") {
             form
-            BrevDivider()
+        } footer: {
             footer
         }
         .frame(minWidth: 380, idealWidth: 460, minHeight: 460, idealHeight: 560)
-        .background(theme.bgPrimary.color)
         .presentationDetents([.medium, .large])
     }
 
-    private var header: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            Image(systemName: "calendar.badge.plus")
-                .foregroundStyle(theme.accent.color)
-            Text("Create Meeting", bundle: .module)
-                .brevFont(.headline)
-                .foregroundStyle(theme.textPrimary.color)
-            Spacer()
-            BrevIconButton(
-                systemName: "xmark.circle.fill",
-                accessibilityLabel: "Close",
-                bundle: .module,
-                iconSize: 18
-            ) {
-                onClose()
-            }
-        }
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.sm)
-    }
-
     private var form: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: BrevSpacing.md) {
-                fieldGroup("Title") {
-                    TextField(String(localized: "Meeting title", bundle: .module), text: $draft.title)
-                        .textFieldStyle(.roundedBorder)
-                }
+        VStack(alignment: .leading, spacing: BrevSpacing.lg) {
+            BrevFormField(String(localized: "Title", bundle: .module)) {
+                BrevTextField(String(localized: "Meeting title", bundle: .module), text: $draft.title)
+            }
 
-                fieldGroup("Starts") {
-                    timeField
-                    DatePicker(
-                        String(localized: "Starts", bundle: .module),
-                        selection: $draft.startDate,
-                        displayedComponents: [.date, .hourAndMinute]
-                    )
-                    .labelsHidden()
-                    .onChange(of: draft.startDate) { _, newValue in
-                        if draft.endDate < newValue {
-                            draft.endDate = newValue.addingTimeInterval(3600)
-                        }
+            BrevFormField(String(localized: "Starts", bundle: .module)) {
+                timeField
+                DatePicker(
+                    String(localized: "Starts", bundle: .module),
+                    selection: $draft.startDate,
+                    displayedComponents: [.date, .hourAndMinute]
+                )
+                .labelsHidden()
+                .onChange(of: draft.startDate) { _, newValue in
+                    if draft.endDate < newValue {
+                        draft.endDate = newValue.addingTimeInterval(3600)
                     }
-                }
-
-                fieldGroup("Ends") {
-                    DatePicker(
-                        String(localized: "Ends", bundle: .module),
-                        selection: $draft.endDate,
-                        in: draft.startDate...,
-                        displayedComponents: [.date, .hourAndMinute]
-                    )
-                    .labelsHidden()
-                }
-
-                if !draft.attendees.isEmpty {
-                    fieldGroup("Attendees") {
-                        Text(draft.attendees.joined(separator: ", "))
-                            .brevFont(.caption)
-                            .foregroundStyle(theme.textSecondary.color)
-                            .textSelection(.enabled)
-                    }
-                }
-
-                fieldGroup("Notes") {
-                    TextEditor(text: $draft.notes)
-                        .brevFont(.body)
-                        .foregroundStyle(theme.textPrimary.color)
-                        .scrollContentBackground(.hidden)
-                        .frame(minHeight: 120)
-                        .padding(BrevSpacing.xs)
-                        .background(theme.bgSecondary.color)
-                        .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous))
-                }
-
-                if let statusMessage {
-                    BrevInlineStatus(message: statusMessage, tone: .success)
-                }
-                if let errorMessage {
-                    BrevInlineStatus(message: errorMessage, tone: .danger)
                 }
             }
-            .padding(BrevSpacing.md)
+
+            BrevFormField(String(localized: "Ends", bundle: .module)) {
+                DatePicker(
+                    String(localized: "Ends", bundle: .module),
+                    selection: $draft.endDate,
+                    in: draft.startDate...,
+                    displayedComponents: [.date, .hourAndMinute]
+                )
+                .labelsHidden()
+            }
+
+            if !draft.attendees.isEmpty {
+                BrevFormField(String(localized: "Attendees", bundle: .module)) {
+                    Text(draft.attendees.joined(separator: ", "))
+                        .brevFont(.caption)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .textSelection(.enabled)
+                }
+            }
+
+            BrevFormField(String(localized: "Notes", bundle: .module)) {
+                TextEditor(text: $draft.notes)
+                    .brevTextArea(String(localized: "Notes", bundle: .module), minHeight: 110)
+            }
+
+            Label {
+                Text("A link back to the message is added.", bundle: .module)
+            } icon: {
+                Image(systemName: "link")
+            }
+            .brevFont(.caption)
+            .foregroundStyle(theme.textSecondary.color)
+
+            if let statusMessage {
+                BrevInlineStatus(message: statusMessage, tone: .success)
+            }
+            if let errorMessage {
+                BrevInlineStatus(message: errorMessage, tone: .danger)
+            }
         }
     }
 
     private var footer: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            Spacer()
-            BrevButton("Cancel", style: .secondary, bundle: .module) {
-                onClose()
-            }
-            .keyboardShortcut(.cancelAction)
-            BrevButton(isCreating ? "Creating..." : "Create Meeting", style: .primary, bundle: .module) {
-                Task { await createEvent() }
-            }
-            .keyboardShortcut(.defaultAction)
-            .disabled(isCreating || !draft.isCreateEnabled || phrase.isPending)
-        }
-        .padding(BrevSpacing.md)
-    }
-
-    private func fieldGroup<Content: View>(
-        _ title: LocalizedStringKey,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            Text(title, bundle: .module)
-                .brevFont(.caption)
-                .fontWeight(.semibold)
-                .foregroundStyle(theme.textSecondary.color)
-            content()
+        BrevDialogActions(
+            // Once the meeting exists there is nothing left to cancel.
+            cancelTitle: statusMessage == nil
+                ? String(localized: "Cancel", bundle: .module)
+                : String(localized: "Done", bundle: .module),
+            confirmTitle: isCreating
+                ? String(localized: "Creating...", bundle: .module)
+                : String(localized: "Create Meeting", bundle: .module),
+            canConfirm: !isCreating && draft.isCreateEnabled && !phrase.isPending,
+            onCancel: onClose
+        ) {
+            Task { await createEvent() }
         }
     }
-
     #endif
 
     private func createEvent() async {

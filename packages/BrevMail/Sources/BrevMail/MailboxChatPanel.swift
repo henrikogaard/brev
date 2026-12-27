@@ -613,7 +613,7 @@ struct MailboxChatPanel: View {
         )
         .textFieldStyle(.plain)
         .brevFont(.body)
-        .foregroundStyle(isComposerDisabled ? theme.textTertiary.color : theme.textPrimary.color)
+        .foregroundStyle(isComposerDisabled ? disabledQuestionColor : theme.textPrimary.color)
         .lineLimit(MailboxChatComposerPolicy.visibleLineLimit)
         .padding(.horizontal, BrevSpacing.sm)
         .padding(.vertical, BrevSpacing.xs)
@@ -647,6 +647,15 @@ struct MailboxChatPanel: View {
         .accessibilityHint(
             String(localized: "Press Command-Return to send.", bundle: .module)
         )
+        #endif
+    }
+
+    /// The disabled field says why it can't be used, so the Mac keeps it readable.
+    private var disabledQuestionColor: Color {
+        #if os(macOS)
+        theme.textSecondary.color
+        #else
+        theme.textTertiary.color
         #endif
     }
 
@@ -954,7 +963,7 @@ struct MailboxChatPanel: View {
 
                 HStack {
                     Button(presentation.cancelButtonTitle) {
-                        controller.actionConfirmations[plan.id] = nil
+                        controller.cancelActionReview(planID: plan.id)
                     }
                     .disabled(controller.isSending || isConfirmingCurrentPlan)
 
@@ -962,7 +971,9 @@ struct MailboxChatPanel: View {
 
                     if let confirmButtonTitle = presentation.confirmButtonTitle {
                         Button(confirmButtonTitle, role: presentation.isDestructive ? .destructive : nil) {
-                            let phrase = confirmationBinding.wrappedValue
+                            let phrase = presentation.requiredPhrase == nil
+                                ? plan.confirmationChallenge.requiredPhrase
+                                : confirmationBinding.wrappedValue
                             controller.actionConfirmations[plan.id] = nil
                             Task {
                                 await controller.confirmAction(planID: plan.id, phrase: phrase)

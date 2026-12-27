@@ -82,6 +82,16 @@ enum SettingsCalloutTone {
     }
 }
 
+/// Picks between the Mac's wording and the one iPhone and iPad use, for a page
+/// both share.
+func settingsText(mac: @autoclosure () -> String, phone: @autoclosure () -> String) -> String {
+    #if os(macOS)
+    mac()
+    #else
+    phone()
+    #endif
+}
+
 /// A titled group of settings rows. macOS draws it like System Settings: a
 /// plain heading and footnote above one rounded inset surface. iOS renders a
 /// native `Section` inside the pane's `Form`, with the subtitle as footer.
@@ -214,6 +224,50 @@ extension SettingsList where Element: Identifiable, ID == Element.ID {
         self.init(elements, id: \.id, row: row)
     }
 }
+
+#if os(macOS)
+extension View {
+    /// Lets a row be dragged onto another row of the same `SettingsList` to
+    /// take its place. Keep the row's move buttons: they are what the keyboard
+    /// and VoiceOver use.
+    /// - Parameters:
+    ///   - id: This row.
+    ///   - onDrop: Receives the row that was dropped on this one.
+    func settingsReorderableRow(id: String, onDrop: @escaping (_ movedID: String) -> Void) -> some View {
+        modifier(SettingsReorderableRow(id: id, onDrop: onDrop))
+    }
+}
+
+private struct SettingsReorderableRow: ViewModifier {
+    /// Tells a settings row apart from other text that can be dropped.
+    private static let prefix = "brev.settings-row.v1:"
+
+    @Environment(\.brevTheme) private var theme
+    @State private var isTargeted = false
+    let id: String
+    let onDrop: (String) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .contentShape(Rectangle())
+            .background {
+                RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous)
+                    .fill(theme.selection.color)
+                    .padding(.horizontal, -BrevSpacing.xs)
+                    .padding(.vertical, -BrevSpacing.xs)
+                    .opacity(isTargeted ? 1 : 0)
+            }
+            .draggable(Self.prefix + id)
+            .dropDestination(for: String.self) { items, _ in
+                guard let item = items.first, item.hasPrefix(Self.prefix) else { return false }
+                let moved = String(item.dropFirst(Self.prefix.count))
+                guard moved != id else { return false }
+                onDrop(moved)
+                return true
+            } isTargeted: { isTargeted = $0 }
+    }
+}
+#endif
 
 /// Settings uses compact buttons for inline actions and the regular button
 /// for primary actions. iOS draws a plain accent row (red for
@@ -1188,7 +1242,7 @@ private struct SettingsEditorSurface: ViewModifier {
             .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                    .strokeBorder(theme.controlBorder.color, lineWidth: 0.5)
+                    .strokeBorder(theme.controlBorder.color, lineWidth: 1)
             }
     }
 }

@@ -121,14 +121,15 @@ struct GoogleDriveOptInPrompt: View {
 }
 
 /// Shared chrome for the Drive sheets (attach, save, event attach). iOS gets a
-/// `NavigationStack` with an inline title and a Cancel button; macOS keeps the
-/// titled header and its minimum size. The 560 x 420 minimum must never apply
+/// `NavigationStack` with an inline title and a Cancel button; macOS uses the
+/// shared dialog frame with its own minimum size. The 560 x 420 minimum must never apply
 /// on iPhone, where it lays the sheet out wider than the screen.
 struct GoogleDriveSheetChrome<Content: View>: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.dismiss) private var dismiss
 
-    let title: LocalizedStringKey
+    /// Already localized.
+    let title: String
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -137,7 +138,7 @@ struct GoogleDriveSheetChrome<Content: View>: View {
             content()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(theme.bgPrimary.color)
-                .navigationTitle(Text(title, bundle: .module))
+                .navigationTitle(Text(verbatim: title))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -150,25 +151,7 @@ struct GoogleDriveSheetChrome<Content: View>: View {
                 }
         }
         #else
-        VStack(spacing: 0) {
-            HStack {
-                Text(title, bundle: .module)
-                    .brevFont(.title)
-                    .foregroundStyle(theme.textPrimary.color)
-                Spacer()
-                Button {
-                    dismiss()
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(theme.textTertiary.color)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel(
-                    String(localized: "Close", bundle: .module)
-                )
-            }
-            .padding(BrevSpacing.md)
-            BrevDivider()
+        BrevDialog(title, systemImage: "externaldrive", scrolls: false, onClose: { dismiss() }) {
             VStack(spacing: 0) { content() }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

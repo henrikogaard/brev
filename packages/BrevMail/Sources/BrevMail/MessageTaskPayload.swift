@@ -74,6 +74,27 @@ struct MessageTaskDraft: Equatable, Sendable {
     var isCreateEnabled: Bool {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
+
+    /// The notes as they are saved: the text the person edited, then the link
+    /// back to the message, which the editor does not show as raw text.
+    var savedNotes: String {
+        MessageHandoffNotes.appending(deepLink, to: notes)
+    }
+}
+
+/// Text shared by the task and meeting made from a message.
+enum MessageHandoffNotes {
+    /// Date and time as people write them, in their own language and time zone.
+    static func dateText(_ date: Date) -> String {
+        date.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    /// Adds the message link on its own line after the notes.
+    static func appending(_ link: URL, to notes: String) -> String {
+        let text = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        let line = String(localized: "Open in Brev: \(link.absoluteString)", bundle: .module)
+        return text.isEmpty ? line : text + "\n\n" + line
+    }
 }
 
 struct MessageTaskCreationResult: Equatable, Sendable {
@@ -142,7 +163,7 @@ enum MessageTaskDraftBuilder {
         }
         return MessageTaskDraft(
             title: title(for: header),
-            notes: notes(for: header, deepLink: deepLink),
+            notes: notes(for: header),
             dueDate: dueDate,
             deepLink: deepLink,
             target: target
@@ -154,25 +175,19 @@ enum MessageTaskDraftBuilder {
         if !subject.isEmpty {
             return subject
         }
-        return "Email from \(header.from.displayName)"
+        return String(localized: "Email from \(header.from.displayName)", bundle: .module)
     }
 
-    private static func notes(for header: MessageHeader, deepLink: URL) -> String {
-        [
-            "From: \(displayString(header.from))",
-            "Subject: \(title(for: header))",
-            "Date: \(ISO8601DateFormatter().string(from: header.date))",
-            previewLine(for: header),
-            "Brev link: \(deepLink.absoluteString)"
+    private static func notes(for header: MessageHeader) -> String {
+        let snippet = header.snippet.trimmingCharacters(in: .whitespacesAndNewlines)
+        return [
+            String(localized: "From: \(displayString(header.from))", bundle: .module),
+            String(localized: "Subject: \(title(for: header))", bundle: .module),
+            String(localized: "Received: \(MessageHandoffNotes.dateText(header.date))", bundle: .module),
+            snippet.isEmpty ? nil : "\n" + snippet
         ]
         .compactMap { $0 }
         .joined(separator: "\n")
-    }
-
-    private static func previewLine(for header: MessageHeader) -> String? {
-        let snippet = header.snippet.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !snippet.isEmpty else { return nil }
-        return "Preview: \(snippet)"
     }
 
     private static func displayString(_ correspondent: Correspondent) -> String {
@@ -187,12 +202,15 @@ enum MessageTaskDraftBuilder {
 enum MessageTaskSharePayload {
     static func text(for draft: MessageTaskDraft) -> String {
         var parts = [draft.title]
-        let notes = draft.notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        let notes = draft.savedNotes
         if !notes.isEmpty {
             parts.append(notes)
         }
         if let dueDate = draft.dueDate {
-            parts.append("Due: \(dueDate.formatted(date: .abbreviated, time: .shortened))")
+            parts.append(String(
+                format: String(localized: "messageHandoff.due", bundle: .module),
+                MessageHandoffNotes.dateText(dueDate)
+            ))
         }
         return parts.joined(separator: "\n\n")
     }
@@ -226,7 +244,7 @@ final class AppleReminderTaskCreator: MessageTaskCreating {
         let reminder = EKReminder(eventStore: eventStore)
         reminder.calendar = defaultCalendar
         reminder.title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        reminder.notes = draft.notes
+        reminder.notes = draft.savedNotes
         if let dueDate = draft.dueDate {
             reminder.dueDateComponents = calendar.dateComponents(
                 [.calendar, .timeZone, .year, .month, .day, .hour, .minute],
@@ -267,7 +285,7 @@ struct PIMTaskMessageCreator: MessageTaskCreating {
         }
         var taskDraft = TaskDraft()
         taskDraft.title = draft.title
-        taskDraft.notes = draft.notes
+        taskDraft.notes = draft.savedNotes
         taskDraft.due = draft.dueDate
         taskDraft.targetID = target.id
         taskDraft.links = [draft.deepLink.absoluteString]

@@ -215,52 +215,38 @@ public struct MoveToSheet: View {
 
     #if os(macOS)
     private var desktopBody: some View {
-        VStack(spacing: 0) {
-            header
-            BrevDivider()
-            searchField
-            senderRuleToggle
-                .padding(.horizontal, BrevSpacing.md)
-                .padding(.bottom, BrevSpacing.sm)
-            BrevDivider()
-            folderList
-            if onCreateFolder != nil {
-                newFolderFooter
-                    .fixedSize(horizontal: false, vertical: true)
-                    .layoutPriority(1)
+        BrevDialog(
+            title,
+            systemImage: "folder",
+            scrolls: false,
+            onClose: { onClose?() },
+            content: {
+                VStack(spacing: 0) {
+                    searchField
+                    senderRuleToggle
+                        .padding(.horizontal, BrevSpacing.lg)
+                        .padding(.bottom, BrevSpacing.sm)
+                    BrevDivider()
+                    folderList
+                    if onCreateFolder != nil {
+                        newFolderFooter
+                            .fixedSize(horizontal: false, vertical: true)
+                            .layoutPriority(1)
+                    }
+                    if let moveError {
+                        errorFooter(moveError)
+                    }
+                }
             }
-            if let moveError {
-                errorFooter(moveError)
-            }
-        }
+        )
         .frame(minWidth: 320, idealWidth: 380)
-        .background(theme.bgPrimary.color)
     }
 
     // MARK: - Sub-views
 
-    private var header: some View {
-        HStack {
-            Text(verbatim: title)
-                .brevFont(.headline)
-                .foregroundStyle(theme.textPrimary.color)
-            Spacer()
-            BrevIconButton(
-                systemName: "xmark.circle.fill",
-                accessibilityLabel: "Close",
-                bundle: .module,
-                iconSize: 18
-            ) {
-                onClose?()
-            }
-        }
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.sm)
-    }
-
     private var searchField: some View {
         BrevSearchField(text: $searchText, prompt: String(localized: "Search folders", bundle: .module))
-            .padding(.horizontal, BrevSpacing.md)
+            .padding(.horizontal, BrevSpacing.lg)
             .padding(.vertical, BrevSpacing.sm)
     }
 
@@ -276,13 +262,13 @@ public struct MoveToSheet: View {
                         folderRow(folder, appearance: styles[folder.id])
                         if folder.id != candidates.last?.id {
                             BrevDivider()
-                                .padding(.horizontal, BrevSpacing.md)
+                                .padding(.horizontal, BrevSpacing.lg)
                         }
                     }
                 }
             }
         }
-        .frame(maxHeight: 400)
+        .frame(maxHeight: .infinity)
     }
 
     #endif
@@ -335,7 +321,7 @@ public struct MoveToSheet: View {
                         .monospacedDigit()
                 }
             }
-            .padding(.horizontal, BrevSpacing.md)
+            .padding(.horizontal, BrevSpacing.lg)
             .padding(.vertical, BrevSpacing.sm)
             .contentShape(Rectangle())
         }
@@ -356,7 +342,7 @@ public struct MoveToSheet: View {
                 .foregroundStyle(theme.danger.color)
                 .lineLimit(2)
         }
-        .padding(.horizontal, BrevSpacing.md)
+        .padding(.horizontal, BrevSpacing.lg)
         .padding(.vertical, BrevSpacing.sm)
     }
 
@@ -388,7 +374,7 @@ public struct MoveToSheet: View {
                 .foregroundStyle(trimmed.isEmpty ? theme.textTertiary.color : theme.accent.color)
                 .disabled(trimmed.isEmpty || isMoving)
             }
-            .padding(.horizontal, BrevSpacing.md)
+            .padding(.horizontal, BrevSpacing.lg)
             .padding(.vertical, BrevSpacing.sm)
         }
     }

@@ -114,6 +114,7 @@ struct CalendarAgendaHeader: View {
         }
         .textCase(nil)
         .padding(.vertical, BrevSpacing.xs)
+        .pimSectionHeadingInset()
         .accessibilityElement(children: .combine)
     }
 

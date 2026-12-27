@@ -68,6 +68,16 @@ struct SettingsMailPreview: View {
         HStack(alignment: .top, spacing: BrevSpacing.sm) {
             if settings.showSenderAvatars {
                 avatar(for: sender)
+                #if os(macOS)
+                    // As in the list: the circle can have the selection's own colour.
+                    .overlay {
+                        if selected {
+                            Circle().strokeBorder(
+                                BrevSelectionPalette(theme: theme).detail.color.opacity(0.45), lineWidth: 1
+                            )
+                        }
+                    }
+                #endif
             }
             VStack(alignment: .leading, spacing: settings.listDensity == .compact ? BrevSpacing.xxs : BrevSpacing.xs) {
                 Text(sender)

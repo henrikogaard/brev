@@ -526,8 +526,13 @@ struct MessageBodyStyleTests {
                                               renderingMode: .original, bodyInsetPoints: 0)
         let large = MessageBodyStyle.resolve(theme: .brevMonoGrey, fontFamily: .system, textSize: .medium,
                                              renderingMode: .original, bodyInsetPoints: 0, bodyScale: 2)
+        #if os(macOS)
+        #expect(normal.maximumReadingWidth == 660)
+        #expect(large.maximumReadingWidth == 1320)
+        #else
         #expect(normal.maximumReadingWidth == 540)
         #expect(large.maximumReadingWidth == 1080)
+        #endif
         let plain = HTMLBodyDocument.wrap("Synthetic plain text", style: normal)
         #expect(plain.contains(#"<div class="brev-plain-text">Synthetic plain text</div>"#))
         let sender = #"<table width="1100"><tr><td>Sender HTML</td></tr></table>"#

@@ -33,20 +33,27 @@ struct SchedulePhraseField: View {
         return result
     }
 
+    private var field: some View {
+        let title = String(localized: "Type a time, like Friday 3pm", bundle: .module)
+        let text = Binding(
+            get: { phrase.text },
+            set: { phrase = SchedulePhrase($0, now: now(), calendar: calendar) }
+        )
+        #if os(macOS)
+        return BrevTextField(title, text: text)
+        #else
+        return TextField(title, text: text)
+            .textFieldStyle(.roundedBorder)
+        #endif
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
             HStack(spacing: BrevSpacing.xs) {
-                TextField(
-                    String(localized: "Type a time, like Friday 3pm", bundle: .module),
-                    text: Binding(
-                        get: { phrase.text },
-                        set: { phrase = SchedulePhrase($0, now: now(), calendar: calendar) }
-                    )
-                )
-                .textFieldStyle(.roundedBorder)
-                .autocorrectionDisabled()
-                .focused($focused)
-                .onSubmit { apply() }
+                field
+                    .autocorrectionDisabled()
+                    .focused($focused)
+                    .onSubmit { apply() }
 
                 if phrase.isPending {
                     Button {

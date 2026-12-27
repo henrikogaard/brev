@@ -89,6 +89,25 @@ public struct ContactEditorView: View {
     }
 
     public var body: some View {
+        platformBody
+            .onAppear {
+                if !draft.isEditing, draft.targetID == nil {
+                    draft.targetID = editing.defaultTarget?.id
+                }
+            }
+            .onChange(of: pickedPhotoItem) { _, item in
+                if let item { Task { await applyPickedPhoto(item) } }
+            }
+    }
+
+    private var editorTitle: String {
+        draft.isEditing
+            ? String(localized: "Edit Contact", bundle: .module)
+            : String(localized: "New Contact", bundle: .module)
+    }
+
+    #if os(iOS)
+    private var platformBody: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: BrevSpacing.lg) {
@@ -162,28 +181,12 @@ public struct ContactEditorView: View {
                 .padding(BrevSpacing.lg)
             }
             .background(theme.bgPrimary.color)
-            .navigationTitle(
-                draft.isEditing
-                    ? String(localized: "Edit Contact", bundle: .module)
-                    : String(localized: "New Contact", bundle: .module)
-            )
-            #if os(iOS)
+            .navigationTitle(editorTitle)
             .navigationBarTitleDisplayMode(.inline)
-            #endif
             .toolbar { toolbarContent }
         }
-        #if os(macOS)
-        .frame(minWidth: 460, minHeight: 560)
-        #endif
-        .onAppear {
-            if !draft.isEditing, draft.targetID == nil {
-                draft.targetID = editing.defaultTarget?.id
-            }
-        }
-        .onChange(of: pickedPhotoItem) { _, item in
-            if let item { Task { await applyPickedPhoto(item) } }
-        }
     }
+    #endif
 
     // MARK: - Sections
 
@@ -295,6 +298,7 @@ public struct ContactEditorView: View {
         #endif
     }
 
+    #if os(iOS)
     /// A labeled editable-date list: each row is a label field, a date
     /// picker, an "include year" toggle, and a remove button.
     private var datesSection: some View {
@@ -339,20 +343,7 @@ public struct ContactEditorView: View {
                 }
             }
             Button {
-                draft.dates.append(
-                    PIMContactDate(
-                        label: "birthday",
-                        year: nil,
-                        month: Calendar.current.component(
-                            .month,
-                            from: Date()
-                        ),
-                        day: Calendar.current.component(
-                            .day,
-                            from: Date()
-                        )
-                    )
-                )
+                addDate()
             } label: {
                 Label(
                     String(localized: "Add date", bundle: .module),
@@ -363,6 +354,19 @@ public struct ContactEditorView: View {
             }
             .buttonStyle(.plain)
         }
+    }
+
+    #endif
+
+    private func addDate() {
+        draft.dates.append(
+            PIMContactDate(
+                label: "birthday",
+                year: nil,
+                month: Calendar.current.component(.month, from: Date()),
+                day: Calendar.current.component(.day, from: Date())
+            )
+        )
     }
 
     private func dateLabelBinding(at index: Int) -> Binding<String> {
@@ -399,6 +403,7 @@ public struct ContactEditorView: View {
         )
     }
 
+    #if os(iOS)
     private var namesSection: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
             TextField(
@@ -507,6 +512,8 @@ public struct ContactEditorView: View {
         }
     }
 
+    #endif
+
     /// The address-book picker — explicit target selection for new
     /// contacts and moves between CardDAV books. Google has a single
     /// account-wide target, so the picker hides there; group
@@ -559,6 +566,7 @@ public struct ContactEditorView: View {
         )
     }
 
+    #if os(iOS)
     private var addressesSection: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
             Label(
@@ -637,6 +645,8 @@ public struct ContactEditorView: View {
         }
     }
 
+    #endif
+
     private func addressLabelBinding(at index: Int) -> Binding<String> {
         Binding(
             get: { draft.addresses[safe: index]?.label ?? "" },
@@ -662,12 +672,17 @@ public struct ContactEditorView: View {
         )
     }
 
+    /// The source whose groups the contact can join.
+    private var groupSource: PIMSource? {
+        draft.targetID == nil ? source : editing.target(for: draft.targetID)?.source
+    }
+
+    #if os(iOS)
     /// Group membership editing — Google contact groups as toggles,
     /// CardDAV categories as comma-separated text. Hidden when the
     /// source exposes no editable groups.
     @ViewBuilder
     private var groupsSection: some View {
-        let groupSource = draft.targetID == nil ? source : editing.target(for: draft.targetID)?.source
         if let groupSource, groupSource.provider == .google {
             let groups = editing.editableGroups(for: groupSource.id)
             if !groups.isEmpty {
@@ -703,6 +718,8 @@ public struct ContactEditorView: View {
         }
     }
 
+    #endif
+
     private func groupBinding(_ key: String) -> Binding<Bool> {
         Binding(
             get: { draft.groupKeys.contains(key) },
@@ -734,6 +751,7 @@ public struct ContactEditorView: View {
         )
     }
 
+    #if os(iOS)
     private var notesSection: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
             Label(
@@ -776,6 +794,8 @@ public struct ContactEditorView: View {
         }
     }
 
+    #endif
+
     private func commitSave() async {
         do {
             _ = try await editing.save(draft)
@@ -786,6 +806,235 @@ public struct ContactEditorView: View {
         }
     }
 }
+
+#if os(macOS)
+
+// MARK: - macOS
+
+private extension ContactEditorView {
+    var platformBody: some View {
+        BrevDialog(editorTitle, systemImage: "person.crop.circle") {
+            VStack(alignment: .leading, spacing: BrevSpacing.lg) {
+                // Save failures surface at the top of the form so a conflict on
+                // a long contact is visible without scrolling to the notes.
+                if let lastError = editing.lastError {
+                    BrevInlineStatus(message: lastError, tone: .danger, lineLimit: nil)
+                }
+                photoSection
+                nameFields
+                if editing.targets(for: draft).count > 1 {
+                    BrevFormField(String(localized: "Address book", bundle: .module)) {
+                        targetSection.labelsHidden()
+                    }
+                }
+                valueFields(
+                    title: String(localized: "Email", bundle: .module),
+                    placeholder: String(localized: "name@example.com", bundle: .module),
+                    addTitle: String(localized: "Add email", bundle: .module),
+                    fields: $draft.emails
+                )
+                valueFields(
+                    title: String(localized: "Phone", bundle: .module),
+                    placeholder: String(localized: "+47 000 00 000", bundle: .module),
+                    addTitle: String(localized: "Add phone", bundle: .module),
+                    fields: $draft.phones
+                )
+                valueFields(
+                    title: String(localized: "URLs", bundle: .module),
+                    placeholder: String(localized: "https://example.com", bundle: .module),
+                    addTitle: String(localized: "Add URL", bundle: .module),
+                    fields: $draft.urls
+                )
+                dateFields
+                addressFields
+                groupFields
+                BrevFormField(String(localized: "Notes", bundle: .module)) {
+                    TextEditor(text: $draft.note)
+                        .brevTextArea(String(localized: "Notes", bundle: .module))
+                }
+            }
+        } footer: {
+            BrevDialogActions(
+                cancelTitle: String(localized: "Cancel", bundle: .module),
+                confirmTitle: draft.isEditing
+                    ? String(localized: "Save", bundle: .module)
+                    : String(localized: "Add Contact", bundle: .module),
+                canConfirm: draft.isValid && !editing.isSaving,
+                canCancel: !editing.isSaving,
+                onCancel: { dismiss() },
+                onConfirm: { Task { await commitSave() } }
+            )
+        }
+        .frame(minWidth: 460, idealWidth: 500, minHeight: 520, idealHeight: 640)
+    }
+
+    var nameFields: some View {
+        Grid(alignment: .topLeading, horizontalSpacing: BrevSpacing.md, verticalSpacing: BrevSpacing.lg) {
+            GridRow {
+                textField(String(localized: "First name", bundle: .module), text: $draft.givenName)
+                textField(String(localized: "Last name", bundle: .module), text: $draft.familyName)
+            }
+            GridRow {
+                textField(
+                    String(localized: "Organization", bundle: .module),
+                    prompt: String(localized: "Company", bundle: .module),
+                    text: $draft.organization
+                )
+                textField(
+                    String(localized: "Job title", bundle: .module),
+                    prompt: String(localized: "Role", bundle: .module),
+                    text: $draft.jobTitle
+                )
+            }
+            GridRow {
+                textField(
+                    String(localized: "Nickname", bundle: .module),
+                    prompt: String(localized: "Optional", bundle: .module),
+                    text: $draft.nickname
+                )
+                Color.clear.frame(height: 1)
+            }
+        }
+    }
+
+    func textField(_ title: String, prompt: String? = nil, text: Binding<String>) -> some View {
+        BrevFormField(title) {
+            BrevTextField(title, text: text, prompt: prompt ?? "")
+                .labelsHidden()
+        }
+    }
+
+    /// Email addresses, phone numbers and links: a kind, a value and a remove
+    /// button per entry.
+    func valueFields(
+        title: String,
+        placeholder: String,
+        addTitle: String,
+        fields: Binding<[PIMContactField]>
+    ) -> some View {
+        BrevFormField(title) {
+            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                ForEach(Array(fields.wrappedValue.enumerated()), id: \.offset) { index, _ in
+                    BrevRemovableRow(removeLabel: removeLabel(title)) {
+                        fields.wrappedValue.remove(at: index)
+                    } content: {
+                        HStack(spacing: BrevSpacing.sm) {
+                            kindField(labelBinding(for: fields, at: index))
+                            BrevTextField(placeholder, text: valueBinding(for: fields, at: index))
+                                .disableAutocorrection(true)
+                                .accessibilityLabel(Text(verbatim: title))
+                        }
+                    }
+                }
+                BrevAddRowButton(addTitle) {
+                    fields.wrappedValue.append(PIMContactField(label: nil, value: ""))
+                }
+            }
+        }
+    }
+
+    var dateFields: some View {
+        BrevFormField(String(localized: "Dates", bundle: .module)) {
+            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                ForEach(Array(draft.dates.enumerated()), id: \.offset) { index, _ in
+                    BrevRemovableRow(removeLabel: removeLabel(String(localized: "Date", bundle: .module))) {
+                        draft.dates.remove(at: index)
+                    } content: {
+                        HStack(spacing: BrevSpacing.sm) {
+                            kindField(dateLabelBinding(at: index))
+                            DatePicker(
+                                String(localized: "Date", bundle: .module),
+                                selection: dateBinding(at: index),
+                                displayedComponents: .date
+                            )
+                            // PIMContactDate.date and withDate both use the current calendar.
+                            .environment(\.timeZone, Calendar.current.timeZone)
+                            .labelsHidden()
+                            Toggle(String(localized: "Year", bundle: .module), isOn: yearBinding(at: index))
+                        }
+                    }
+                }
+                BrevAddRowButton(String(localized: "Add date", bundle: .module), action: addDate)
+            }
+        }
+    }
+
+    var addressFields: some View {
+        BrevFormField(String(localized: "Addresses", bundle: .module)) {
+            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                ForEach(Array(draft.addresses.enumerated()), id: \.offset) { index, _ in
+                    VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                        BrevRemovableRow(
+                            removeLabel: removeLabel(String(localized: "Address", bundle: .module))
+                        ) {
+                            draft.addresses.remove(at: index)
+                        } content: {
+                            HStack(spacing: BrevSpacing.sm) {
+                                kindField(addressLabelBinding(at: index))
+                                addressField(String(localized: "Street", bundle: .module), index, \.street)
+                            }
+                        }
+                        HStack(spacing: BrevSpacing.sm) {
+                            addressField(String(localized: "Postal code", bundle: .module), index, \.postalCode)
+                                .frame(width: 110)
+                            addressField(String(localized: "City", bundle: .module), index, \.city)
+                        }
+                        HStack(spacing: BrevSpacing.sm) {
+                            addressField(String(localized: "Region", bundle: .module), index, \.region)
+                            addressField(String(localized: "Country", bundle: .module), index, \.country)
+                        }
+                    }
+                    if index < draft.addresses.count - 1 { BrevDivider() }
+                }
+                BrevAddRowButton(String(localized: "Add address", bundle: .module)) { draft.addresses.append(PIMContactAddress())
+                }
+            }
+        }
+    }
+
+    func addressField(
+        _ title: String,
+        _ index: Int,
+        _ keyPath: WritableKeyPath<PIMContactAddress, String?>
+    ) -> some View {
+        BrevTextField(title, text: addressBinding(at: index, keyPath))
+    }
+
+    /// Google groups are switches over the account's groups. CardDAV groups are
+    /// words separated by commas.
+    @ViewBuilder
+    var groupFields: some View {
+        if let groupSource, groupSource.provider == .google {
+            let groups = editing.editableGroups(for: groupSource.id)
+            if !groups.isEmpty {
+                BrevFormField(String(localized: "Groups", bundle: .module)) {
+                    VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                        ForEach(groups) { group in
+                            Toggle(group.displayName, isOn: groupBinding(group.providerKey))
+                        }
+                    }
+                }
+            }
+        } else if groupSource?.provider == .cardDAV {
+            textField(
+                String(localized: "Groups", bundle: .module),
+                prompt: String(localized: "Comma-separated", bundle: .module),
+                text: categoriesBinding
+            )
+        }
+    }
+
+    /// What kind of entry this is, such as “home” or “work”.
+    func kindField(_ text: Binding<String>) -> some View {
+        BrevTextField(String(localized: "Label", bundle: .module), text: text)
+            .frame(width: 96)
+    }
+
+    func removeLabel(_ title: String) -> String {
+        String(localized: "Remove \(title)", bundle: .module)
+    }
+}
+#endif
 
 private extension Array {
     /// Safe subscript for indexed editor rows — a stale index reads

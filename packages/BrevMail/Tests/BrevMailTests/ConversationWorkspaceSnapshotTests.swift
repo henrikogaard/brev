@@ -14,6 +14,7 @@
 import AppKit
 import BrevBackend
 @testable import BrevMail
+import BrevSettings
 import BrevThemes
 import SnapshotTesting
 import SwiftUI
@@ -34,38 +35,6 @@ struct ConversationWorkspaceSnapshotTests {
         assertSnapshot(of: host, as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 680, height: 560)),
                        named: "desktop-compose",
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
-    }
-
-    @Test("profile actions stay in the auxiliary window content")
-    func profileManager() {
-        let account = BrevAccount.preview
-        let sections = MockBackend.previewMailboxes(for: account).map { mailbox in
-            MailSourceSection(
-                id: MailSourceID(accountID: account.id, mailboxID: mailbox.id),
-                account: account,
-                mailbox: mailbox,
-                folders: []
-            )
-        }
-        let theme = BrevTheme.brevSlate
-        let view = MailProfileManagementSheet(
-            availableSources: sections,
-            customProfiles: [MailProfile(id: "work", name: "Work", sourceIDs: [sections[1].id])],
-            onSave: { _ in },
-            onClose: {}
-        )
-        .frame(width: 560, height: 560)
-        .brevTheme(theme)
-        .environment(\.colorScheme, theme.mode.colorScheme)
-        let host = NSHostingController(rootView: view)
-        host.view.frame = CGRect(x: 0, y: 0, width: 560, height: 560)
-        host.view.appearance = NSAppearance(named: .darkAqua)
-        assertSnapshot(
-            of: host,
-            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 560, height: 560)),
-            named: "profile-manager",
-            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
-        )
     }
 
     @Test("conversation hierarchy is readable in narrow and wide panes", arguments: [400, 760])

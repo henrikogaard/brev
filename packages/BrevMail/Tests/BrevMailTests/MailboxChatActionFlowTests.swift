@@ -109,6 +109,38 @@ struct MailboxChatActionFlowTests {
         ))
     }
 
+    @Test("cancelling a review takes the card away without running the action")
+    @MainActor
+    func cancellingAReviewRemovesTheCard() async throws {
+        let recorder = SearchRecorder(results: [
+            Self.header(id: "message-1", from: "ada@example.com", folderID: "inbox", subject: "Invoice")
+        ])
+        let executionSpy = ActionExecutionSpy()
+        let controller = MailboxChatController(
+            scope: .sender(email: "ada@example.com"),
+            sourceID: sourceID,
+            aiBackend: nil,
+            actionFolders: [inbox],
+            focusedFolder: nil,
+            actionSourceScope: sourceScope,
+            executeAction: { plan in
+                await executionSpy.execute(plan)
+            },
+            search: makeSearch(recorder)
+        )
+        await controller.send(userText: "delete all mail from ada@example.com")
+        let plan = try #require(actionReviewPlan(in: controller.turns))
+        controller.actionConfirmations[plan.id] = "DELETE"
+
+        controller.cancelActionReview(planID: plan.id)
+
+        #expect(actionReviewPlan(in: controller.turns) == nil)
+        #expect(controller.actionConfirmations[plan.id] == nil)
+        // A late confirmation finds no card to act on.
+        await controller.confirmAction(planID: plan.id, phrase: plan.confirmationChallenge.requiredPhrase)
+        #expect(await executionSpy.callCount == 0)
+    }
+
     @Test("successful action confirmation consumes the review card")
     @MainActor
     func successfulActionConfirmationConsumesTheReviewCard() async throws {

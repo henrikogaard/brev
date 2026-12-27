@@ -436,6 +436,8 @@ struct PIMNativeChromeSnapshotTests {
             layout: .contacts, hasSources: true, searchText: .constant(""), searchPrompt: "Search contacts", onDismiss: nil,
             selection: .constant(selected.id)
         ) {
+            EmptyView()
+        } list: {
             ContactsListView(sections: [.init(id: "people", letter: "A", contacts: contacts)],
                              selectedContactID: .constant(selected.id))
                 .navigationTitle("Contacts")

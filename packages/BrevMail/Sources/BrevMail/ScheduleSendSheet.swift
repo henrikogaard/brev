@@ -159,48 +159,38 @@ struct ScheduleSendSheet: View {
     }
     #endif
 
+    #if os(macOS)
     private var desktopBody: some View {
-        VStack(spacing: 0) {
-            header
-            optionsList
-            if selectedOption == .custom {
-                BrevDivider()
-                timeField
-                    .padding(.horizontal, BrevSpacing.lg)
-                    .padding(.top, BrevSpacing.md)
-                customDatePicker
+        BrevDialog(
+            String(localized: "Schedule send", bundle: .module),
+            systemImage: "calendar.badge.clock",
+            scrolls: false
+        ) {
+            VStack(spacing: 0) {
+                optionsList
+                if selectedOption == .custom {
+                    BrevDivider()
+                    timeField
+                        .padding(.horizontal, BrevSpacing.lg)
+                        .padding(.top, BrevSpacing.md)
+                    customDatePicker
+                }
+                deliveryNotice
             }
-            deliveryNotice
-            BrevDivider()
-            actions
+        } footer: {
+            BrevDialogActions(
+                cancelTitle: String(localized: "Cancel", bundle: .module),
+                confirmTitle: selectedOption == .sendNow
+                    ? String(localized: "Send now", bundle: .module)
+                    : String(localized: "Schedule", bundle: .module),
+                canConfirm: canConfirm,
+                onCancel: { dismiss() },
+                onConfirm: confirm
+            )
         }
-        #if os(macOS)
-        .frame(minWidth: 360, idealWidth: 400)
-        #endif
-        .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
+        .frame(minWidth: 380, idealWidth: 420)
+        .fixedSize(horizontal: false, vertical: true)
         .brevWindowTranslucency(windowRole: .utility)
-    }
-
-    private var header: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            Image(systemName: "calendar.badge.clock")
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(theme.accent.color)
-                .accessibilityHidden(true)
-            Text("Schedule send", bundle: .module)
-                .brevFont(.headline)
-                .foregroundStyle(theme.textPrimary.color)
-            Spacer(minLength: BrevSpacing.sm)
-            BrevIconButton(
-                systemName: "xmark",
-                accessibilityLabel: "Close schedule sheet",
-                bundle: .module
-            ) {
-                dismiss()
-            }
-        }
-        .padding(.horizontal, BrevSpacing.lg)
-        .padding(.vertical, BrevSpacing.md)
     }
 
     private var optionsList: some View {
@@ -251,6 +241,8 @@ struct ScheduleSendSheet: View {
         .accessibilityAddTraits(selectedOption == option ? .isSelected : [])
     }
 
+    #endif
+
     private func selectOption(_ option: ScheduleSendDateResolver.Option) {
         phrase = SchedulePhrase()
         selectedOption = option
@@ -275,7 +267,7 @@ struct ScheduleSendSheet: View {
         style.timeZone = calendar.timeZone
         return date.formatted(style)
         #else
-        return ScheduleSendDateResolver.formattedScheduleDate(date, calendar: calendar)
+        return ScheduleSendDateResolver.formattedScheduleDate(date, calendar: calendar, locale: locale)
         #endif
     }
 
@@ -308,36 +300,24 @@ struct ScheduleSendSheet: View {
         .tint(theme.accent.color)
     }
 
+    #if os(macOS)
     private var deliveryNotice: some View {
         BrevInlineStatus(
             message: ScheduleSendReliabilityPresentation.localDeliveryNotice,
             tone: .info,
-            lineLimit: 3
+            lineLimit: nil
         )
-        .padding(.horizontal, BrevSpacing.lg)
-        .padding(.bottom, BrevSpacing.md)
-    }
-
-    private var actions: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            BrevButton("Cancel", style: .secondary, bundle: .module) {
-                dismiss()
-            }
-            .keyboardShortcut(.cancelAction)
-
-            Spacer(minLength: BrevSpacing.sm)
-
-            BrevButton(confirmTitle, style: .primary, bundle: .module, action: confirm)
-                .keyboardShortcut(.defaultAction)
-                .disabled(!canConfirm)
-        }
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, BrevSpacing.lg)
         .padding(.vertical, BrevSpacing.md)
     }
+    #endif
 
+    #if os(iOS)
     private var confirmTitle: LocalizedStringKey {
         selectedOption == .sendNow ? "Send now" : "Schedule"
     }
+    #endif
 
     private var canConfirm: Bool {
         selectedOption != .custom || (!phrase.isPending && customDate > now())

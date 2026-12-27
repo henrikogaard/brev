@@ -1374,6 +1374,9 @@ enum ComposeRichHTMLAttributedBuilder {
         // inside the drawable bounds and never clip on the right edge.
         textTable.setContentWidth(99.5, type: .percentageValueType)
         textTable.setWidth(1, type: .absoluteValueType, for: .margin, edge: .maxX)
+        // Room to the text above. `ComposeBlockSpacing` adds the room below, where
+        // AppKit ignores a table's margin.
+        textTable.setWidth(ComposeBlockSpacing.tableSpacing, type: .absoluteValueType, for: .margin, edge: .minY)
         return textTable
     }
 

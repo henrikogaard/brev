@@ -79,6 +79,25 @@ struct MessageListRowSnapshotTests {
         )
     }
 
+    /// Every category stays in reach in a narrow list: the names go, never the tabs.
+    @Test("narrow category tabs drop names before tabs", arguments: [380, 220])
+    func narrowCategoryTabs(width: Int) {
+        let theme = BrevTheme.brevMonoLight
+        let size = CGSize(width: width, height: 34)
+        let view = InboxCategoryBar(activeCategory: .constant(.promotions))
+            .frame(width: size.width, height: size.height)
+            .background(theme.bgPrimary.color)
+            .brevTheme(theme)
+            .environment(\.colorScheme, .light)
+        let host = NSHostingController(rootView: view)
+        assertSnapshot(
+            of: host,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: size),
+            named: "category-tabs-\(width)",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
+
     @Test("mailbox header shows title and account context")
     func mailboxHeader() {
         let theme = BrevTheme.brevSlate

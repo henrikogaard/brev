@@ -2295,7 +2295,7 @@ public struct MessageListView: View {
             .disabled(!presentation.isEnabled)
         case .properties:
             Button {
-                navigation.presentedSheet = .messageProperties(header: header)
+                navigation.presentedSheet = .messageProperties(header: header, sourceID: sourceID)
             } label: {
                 Label(presentation.title, systemImage: presentation.symbolName)
             }
@@ -5165,6 +5165,10 @@ struct NaturalLanguageSearchChipStrip: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 10))
                 }
+                #if os(macOS)
+                // Tinted like every other filter that is on.
+                .brevChip(selected: true)
+                #else
                 .foregroundStyle(theme.textPrimary.color)
                 .padding(.horizontal, BrevSpacing.sm)
                 .padding(.vertical, BrevSpacing.xxs)
@@ -5174,6 +5178,7 @@ struct NaturalLanguageSearchChipStrip: View {
                 .overlay {
                     Capsule().stroke(theme.border.color, lineWidth: 0.5)
                 }
+                #endif
                 .fixedSize(horizontal: true, vertical: false)
             }
             .buttonStyle(.plain)
@@ -5219,15 +5224,8 @@ struct InboxCategoryBar: View {
     }
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: BrevSpacing.xs) {
-                ForEach(InboxCategory.selectableCases) { category in
-                    categoryButton(category)
-                }
-            }
-            .padding(.horizontal, BrevSpacing.md)
-        }
-        .frame(height: InboxCategoryBarPresentation.height(platform: platform))
+        tabs
+            .frame(height: InboxCategoryBarPresentation.height(platform: platform))
         #if os(iOS)
             .background(BrevWindowSurfaceBackground(role: .content))
         #endif
@@ -5239,7 +5237,35 @@ struct InboxCategoryBar: View {
             .mailDenseListChromeDynamicType()
     }
 
-    private func categoryButton(_ category: InboxCategory) -> some View {
+    /// Every category in a row.
+    @ViewBuilder
+    private var tabs: some View {
+        #if os(macOS)
+        // A mouse has no way to find a tab that is scrolled out of view, so a
+        // narrow column drops the names instead: first of the other tabs, then all.
+        ViewThatFits(in: .horizontal) {
+            tabRow { _ in true }
+            tabRow { $0 == activeCategory }
+            tabRow { _ in false }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        #else
+        ScrollView(.horizontal, showsIndicators: false) {
+            tabRow { _ in true }
+        }
+        #endif
+    }
+
+    private func tabRow(showsTitle: @escaping (InboxCategory) -> Bool) -> some View {
+        HStack(spacing: BrevSpacing.xs) {
+            ForEach(InboxCategory.selectableCases) { category in
+                categoryButton(category, showsTitle: showsTitle(category))
+            }
+        }
+        .padding(.horizontal, BrevSpacing.md)
+    }
+
+    private func categoryButton(_ category: InboxCategory, showsTitle: Bool) -> some View {
         let isSelected = activeCategory == category
         return Button {
             activeCategory = category
@@ -5247,10 +5273,16 @@ struct InboxCategoryBar: View {
             HStack(spacing: 4) {
                 Image(systemName: category.symbolName)
                     .font(.caption2)
-                Text(category.title)
-                    .brevFont(.caption).fontWeight(.medium)
-                    .lineLimit(1)
+                if showsTitle {
+                    Text(category.title)
+                        .brevFont(.caption).fontWeight(.medium)
+                        .lineLimit(1)
+                }
             }
+            #if os(macOS)
+            // The symbols differ in height, and a chip can show only its symbol.
+            .frame(minHeight: 14)
+            #endif
             // A soft pill marks the active tab on both platforms (#306), in
             // place of the macOS underline.
             .brevChip(selected: isSelected)
@@ -5900,6 +5932,14 @@ struct MessageListRow: View {
                     displayName: header.from.name,
                     size: rowAvatarSize
                 )
+                #if os(macOS)
+                // The initials' circle can have the selection's own colour.
+                .overlay {
+                    if isSelected {
+                        Circle().strokeBorder(selectionPalette.detail.color.opacity(0.45), lineWidth: 1)
+                    }
+                }
+                #endif
                 .overlay(alignment: .bottomTrailing) { accountDot }
                 // The initials would be read before the sender's name (audit L10).
                 // The account name is in the row's text, or, when the dot
@@ -5925,6 +5965,18 @@ struct MessageListRow: View {
                         rowStatusIcons
                     }
                 }
+                #if os(macOS)
+                // Under the arrival time, not beside it: every row's time then ends at
+                // the same edge, and the hover buttons never cover the chevron. An
+                // overlay keeps thread rows as tall as the others.
+                .padding(.trailing, threadCount > 1 ? threadControlSide + BrevSpacing.xs : 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .topTrailing) {
+                    if threadCount > 1 {
+                        threadControls
+                    }
+                }
+                #endif
                 if let signInCode {
                     SignInCodeListChip(code: signInCode)
                 }
@@ -6104,8 +6156,8 @@ struct MessageListRow: View {
     }
 
     #if os(macOS)
-    /// Hover quick-triage bar over the sender line's trailing date. It stops
-    /// short of the thread chevron so the disclosure stays clickable.
+    /// Hover quick-triage bar over the sender line's trailing date. The thread
+    /// chevron sits a line below, so the disclosure stays clickable.
     @ViewBuilder
     private var quickActionsBar: some View {
         if let quickActions {
@@ -6121,13 +6173,14 @@ struct MessageListRow: View {
                 controlSide: Self.quickActionControlSide
             )
             .padding(.top, max(0, rowVerticalPadding + (senderLineHeight - barHeight) / 2))
-            .padding(.trailing, BrevSpacing.md + (threadCount > 1 ? Self.threadControlSide + BrevSpacing.xs : 0))
+            .padding(.trailing, BrevSpacing.md)
         }
     }
 
     private static let quickActionControlSide: CGFloat = 20
-    /// Width of `MessageListRowThreadControlView` outside accessibility layouts.
-    private static let threadControlSide: CGFloat = 18
+    private var threadControlSide: CGFloat {
+        MessageListRowThreadControlView.side(usesAccessibilityLayout: usesAccessibilityLayout)
+    }
     #endif
 
     private var rowAccessibilityStatusValue: String {
@@ -6518,8 +6571,7 @@ struct MessageListRow: View {
         )
     }
 
-    /// The attachment clip, arrival time, and (macOS, on hover/selection) thread
-    /// toggle stay pinned flush-right at priority 1 so long sender names truncate
+    /// The attachment clip and arrival time stay pinned flush-right at priority 1 so long sender names truncate
     /// cleanly instead of clipping the timestamp.
     private func metadataTail(dateLabel: String, spokenDateLabel: String) -> some View {
         HStack(spacing: BrevSpacing.xs) {
@@ -6531,11 +6583,6 @@ struct MessageListRow: View {
                     .mailDenseListChromeDynamicType()
             }
             metadataDateLabel(dateLabel, spokenDateLabel: spokenDateLabel)
-            #if os(macOS)
-            if threadCount > 1 {
-                threadControls
-            }
-            #endif
         }
         .fixedSize(horizontal: true, vertical: false)
         .layoutPriority(1)
@@ -7038,12 +7085,16 @@ private struct MessageListRowThreadControlView: View {
     let foregroundColor: Color
     let coordinateSpaceName: String
 
+    static func side(usesAccessibilityLayout: Bool) -> CGFloat {
+        usesAccessibilityLayout ? 44 : 18
+    }
+
     var body: some View {
-        let side: CGFloat = usesAccessibilityLayout ? 44 : 18
+        let side = Self.side(usesAccessibilityLayout: usesAccessibilityLayout)
         Image(systemName: isThreadExpanded ? "chevron.down" : "chevron.right")
             .font(fontFamily.font(size: metadataPointSize, weight: .medium))
             .foregroundStyle(foregroundColor)
-            .frame(width: side, height: side)
+            .frame(width: side, height: side, alignment: .trailing)
             .contentShape(Rectangle())
             .background {
                 GeometryReader { proxy in

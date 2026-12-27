@@ -856,6 +856,11 @@ struct AssistantDestinationView: View {
             get: { confirmationPhrases[plan.id] ?? "" },
             set: { confirmationPhrases[plan.id] = $0 }
         )
+        let confirmTitle = plan.asksForTypedPhrase
+            ? String(localized: "Confirm", bundle: .module)
+            : MailboxActionAgentReviewPresentation.confirmButtonTitle(
+                for: plan.operation, count: plan.matchingMessageIDs.count
+            )
         return VStack(alignment: .leading, spacing: BrevSpacing.sm) {
             Text(verbatim: plan.request)
                 .brevFont(.callout)
@@ -874,10 +879,21 @@ struct AssistantDestinationView: View {
                 }
             }
             HStack(spacing: BrevSpacing.sm) {
-                TextField(plan.confirmationChallenge.requiredPhrase, text: phraseBinding)
-                    .textFieldStyle(.roundedBorder)
-                Button(String(localized: "Confirm", bundle: .module)) {
-                    let typed = confirmationPhrases[plan.id] ?? ""
+                if plan.asksForTypedPhrase {
+                    TextField(plan.confirmationChallenge.requiredPhrase, text: phraseBinding)
+                        .textFieldStyle(.roundedBorder)
+                } else {
+                    Button(String(localized: "Cancel", bundle: .module)) {
+                        controller.cancelActionReview(planID: plan.id)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(controller.confirmingPlanID == plan.id)
+                    Spacer(minLength: 0)
+                }
+                Button(confirmTitle) {
+                    let typed = plan.asksForTypedPhrase
+                        ? confirmationPhrases[plan.id] ?? ""
+                        : plan.confirmationChallenge.requiredPhrase
                     Task {
                         await controller.confirmAction(planID: plan.id, phrase: typed)
                     }
@@ -886,8 +902,9 @@ struct AssistantDestinationView: View {
                 .tint(theme.accent.color)
                 .disabled(
                     controller.confirmingPlanID == plan.id
-                        || phraseBinding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                        != plan.confirmationChallenge.requiredPhrase
+                        || (plan.asksForTypedPhrase
+                            && phraseBinding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                            != plan.confirmationChallenge.requiredPhrase)
                 )
             }
         }

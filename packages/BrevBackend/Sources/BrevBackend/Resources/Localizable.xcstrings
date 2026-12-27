@@ -683,17 +683,6 @@
         }
       }
     },
-    "IMAP transport failed: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "IMAP-transport mislyktes: %@"
-          }
-        }
-      }
-    },
     "Inbox": {
       "extractionState": "manual",
       "localizations": {
@@ -2585,6 +2574,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "grå"
+          }
+        }
+      }
+    },
+    "Couldn't reach the mail server. Check your internet connection and try again. (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fikk ikke kontakt med e-postserveren. Sjekk internettforbindelsen og prøv igjen. (%@)"
           }
         }
       }

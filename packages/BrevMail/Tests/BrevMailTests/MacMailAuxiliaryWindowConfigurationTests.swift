@@ -186,9 +186,8 @@ struct MacMailAuxiliaryWindowConfigurationTests {
         "auxiliary presentations use standard resizable windows",
         arguments: [
             MailNavigationState.Sheet.compose,
-            .profiles,
             .themePicker,
-            .mailboxAssistant
+            .outbox
         ]
     )
     func auxiliaryPresentationsUseStandardResizableWindows(
@@ -281,7 +280,7 @@ struct MacMailAuxiliaryWindowConfigurationTests {
     func switchingAuxiliarySheetsActivatesNewWindow() {
         #expect(MacMailAuxiliaryWindowActivationPolicy.shouldActivate(
             hasWindow: true,
-            activeSheet: .profiles,
+            activeSheet: .outbox,
             presentedSheet: .compose
         ))
     }

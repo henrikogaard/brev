@@ -68,7 +68,7 @@ extension SettingsSection {
         switch self {
         case .calendarContacts:
             let summary = CalendarContactsScopePresentation.summary
-            return baseSearchableControlTitles + [
+            return baseSearchableControlTitles.filter { $0 != CalendarClockFormat.settingTitle } + [
                 String(localized: "What works with your sources", bundle: .module),
                 String(localized: "Available now", bundle: .module),
                 String(localized: "Not available yet", bundle: .module)
@@ -77,13 +77,23 @@ extension SettingsSection {
             return baseSearchableControlTitles + [
                 String(localized: "Text and spacing", bundle: .module),
                 String(localized: "Text size", bundle: .module),
-                String(localized: "Interface density", bundle: .module)
+                String(localized: "Interface density", bundle: .module),
+                CalendarClockFormat.settingTitle
             ]
         case .mailboxView:
             return baseSearchableControlTitles.filter {
                 $0 != String(localized: "Text size", bundle: .module)
                     && $0 != String(localized: "List density", bundle: .module)
             }
+        // The Mac keeps these two on other pages than iPhone and iPad do.
+        case .vipAndReminders:
+            return baseSearchableControlTitles.filter { $0 != String(localized: "Blocked senders", bundle: .module) }
+        case .privacy:
+            return baseSearchableControlTitles + [String(localized: "Blocked senders", bundle: .module)]
+        case .importExport:
+            return baseSearchableControlTitles.filter { $0 != String(localized: "Brev backup", bundle: .module) }
+        case .preferenceSync:
+            return baseSearchableControlTitles + [String(localized: "Brev backup", bundle: .module)]
         default: return baseSearchableControlTitles
         }
         #else
@@ -133,7 +143,10 @@ extension SettingsSection {
                 String(localized: "Archive", bundle: .module),
                 String(localized: "Sidebar icons", bundle: .module),
                 String(localized: "Reading", bundle: .module),
-                String(localized: "Use rich HTML renderer", bundle: .module),
+                settingsText(
+                    mac: String(localized: "Show message formatting", bundle: .module),
+                    phone: String(localized: "Use rich HTML renderer", bundle: .module)
+                ),
                 String(localized: "Conversation order", bundle: .module),
                 String(localized: "Text size", bundle: .module),
                 String(localized: "Mailbox list", bundle: .module),
@@ -183,6 +196,10 @@ extension SettingsSection {
                 String(localized: "VIP senders", bundle: .module),
                 String(localized: "Blocked senders", bundle: .module),
                 String(localized: "Follow-up reminders", bundle: .module),
+            ]
+        case .profiles: return [
+                String(localized: "Your profiles", bundle: .module),
+                String(localized: "New Profile", bundle: .module),
             ]
         case .smartViews: return [
                 String(localized: "Show Smart Views in sidebar", bundle: .module),
@@ -256,15 +273,18 @@ extension SettingsSection {
         case .security: return [
                 String(localized: "Security", bundle: .module),
                 String(localized: "Message security", bundle: .module),
-                String(localized: "Compose defaults", bundle: .module),
+                settingsText(
+                    mac: String(localized: "Signing and encryption", bundle: .module),
+                    phone: String(localized: "Compose defaults", bundle: .module)
+                ),
                 String(localized: "Enable S/MIME", bundle: .module),
                 String(localized: "Prefer signing", bundle: .module),
                 String(localized: "Prefer encryption", bundle: .module),
-                String(localized: "Local key material", bundle: .module),
+                SecuritySection.certificatesTitle,
                 String(localized: "Import and export preferences", bundle: .module),
                 String(localized: "S/MIME export format", bundle: .module),
-                String(localized: "Allow private material in exports", bundle: .module),
-                String(localized: "Replace existing records on import", bundle: .module),
+                SecuritySection.privateKeysTitle,
+                SecuritySection.replaceTitle,
             ]
         case .preferenceSync: return [
                 String(localized: "iCloud sync", bundle: .module),
@@ -293,12 +313,12 @@ extension SettingsSection {
             ]
         case .agentAccess: return [
                 String(localized: "Agent access", bundle: .module),
-                String(localized: "Local MCP server", bundle: .module),
+                String(localized: "Access for AI agents", bundle: .module),
                 String(localized: "Allow local agents to access mail", bundle: .module),
                 String(localized: "Allowed accounts", bundle: .module),
-                String(localized: "Exposed tools", bundle: .module),
-                String(localized: "MCP client setup", bundle: .module),
-                String(localized: "Audit log", bundle: .module),
+                String(localized: "What agents can do", bundle: .module),
+                String(localized: "Connect an agent", bundle: .module),
+                String(localized: "Activity log", bundle: .module),
             ]
         case .notifications: return [
                 String(localized: "Notifications", bundle: .module),
@@ -355,6 +375,11 @@ extension SettingsSection {
         }
         #endif
         if self == .rules {
+            #if os(macOS)
+            if controlTitle == String(localized: "Configured rules", bundle: .module) {
+                return String(localized: "Local rules", bundle: .module)
+            }
+            #endif
             if controlTitle == String(localized: "Account support", bundle: .module) {
                 return String(localized: "Server rules", bundle: .module)
             }
@@ -379,7 +404,7 @@ extension SettingsSearchResult {
         return sections.flatMap { section in
             let controls = section.searchableControlTitles.filter { title in
                 title.localizedStandardContains(query)
-                    || (section == .calendarContacts && title == CalendarClockFormat.settingTitle
+                    || (title == CalendarClockFormat.settingTitle
                         && CalendarClockFormat.searchTerms.contains { $0.localizedStandardContains(query) })
             }
             if !controls.isEmpty {

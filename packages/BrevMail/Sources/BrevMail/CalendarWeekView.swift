@@ -93,6 +93,8 @@ public struct CalendarWeekView: View {
         .accessibilityLabel(String(localized: "Week view", bundle: .module))
         #else
         columns(days, compactHeader: false)
+            // Without a container the label replaces each day's own name.
+            .accessibilityElement(children: .contain)
             .accessibilityLabel(String(localized: "Week view", bundle: .module))
         #endif
     }

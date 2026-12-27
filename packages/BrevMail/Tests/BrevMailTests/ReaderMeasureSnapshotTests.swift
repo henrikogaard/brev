@@ -204,6 +204,32 @@ struct ReaderMeasureSnapshotTests {
         )
     }
 
+    @Test("a narrow reader shortens the date before a long sender name")
+    func narrowSenderRow() {
+        let theme = BrevTheme.brevMonoLight
+        let sent = Date(timeIntervalSince1970: 1_781_092_800) // June 10, 2026, midday
+        let header = MessageHeader(
+            id: "garage", threadID: "garage", folderID: "inbox",
+            from: Correspondent(name: "Harbour View Residents", email: "board@harbourview-residents.example"),
+            to: [Correspondent(email: "reader@example.test")],
+            subject: "Garage door remotes", snippet: "Bring your remote.",
+            date: sent, isRead: true
+        )
+        let body = MessageBody(messageID: header.id, plainText: "Bring your remote to the meeting on Thursday.")
+        let view = MessageDetailView(backend: MockBackend(), header: header, preloadedBody: body)
+            .environment(\.messageReaderReferenceDate, sent.addingTimeInterval(30 * 86400))
+            .frame(width: 520, height: 220)
+            .background(theme.bgPrimary.color).brevTheme(theme)
+            .environment(\.colorScheme, .light)
+        let host = NSHostingController(rootView: view)
+        assertSnapshot(
+            of: host,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 520, height: 220)),
+            named: "light",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : .never
+        )
+    }
+
     @Test("The actual plain reader stops widening at the font-scaled reading measure", arguments: [false, true])
     func plainBodyMeasure(compact: Bool) {
         let text = String(repeating: "A line of text that wraps across a wide mailbox. ", count: 30)

@@ -387,6 +387,11 @@ public final class TasksBrowsingModel {
                     ?? []
         }
         collectionsBySource = map
+        // A group or list that was hidden or removed can't stay chosen.
+        if let selectedCollectionID,
+           !map.values.joined().contains(where: { $0.id == selectedCollectionID && $0.isVisible }) {
+            self.selectedCollectionID = nil
+        }
     }
 
     private func loadTasks() async {
@@ -457,7 +462,7 @@ public final class TasksBrowsingModel {
         }
     }
 
-    private var cacheSourceIDs: [PIMSource.ID] {
+    var cacheSourceIDs: [PIMSource.ID] {
         var ids = sources.map(\.id)
         for id in retainedSourceIDs where !ids.contains(id) {
             ids.append(id)
@@ -465,7 +470,7 @@ public final class TasksBrowsingModel {
         return ids
     }
 
-    private func sourceName(for sourceID: PIMSource.ID) -> String {
+    func sourceName(for sourceID: PIMSource.ID) -> String {
         sources.first { $0.id == sourceID }?.displayName
             ?? String(localized: "Disconnected source", bundle: .module)
     }

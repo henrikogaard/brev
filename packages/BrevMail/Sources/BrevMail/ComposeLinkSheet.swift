@@ -150,93 +150,51 @@ struct ComposeLinkSheet: View {
     @FocusState private var focusedField: LinkField?
     #endif
 
+    #if os(macOS)
     private var desktopBody: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-            Text("Insert Link", bundle: .module)
-                .brevFont(.headline)
-                .foregroundStyle(theme.textPrimary.color)
-
-            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                fieldRow(label: "URL") {
-                    TextField(String(localized: "https://example.com or email@example.com", bundle: .module), text: $urlString)
-                        .textFieldStyle(.plain)
-                        .brevFont(.body)
-                        .foregroundStyle(theme.textPrimary.color)
-                        .onSubmit { attemptConfirm() }
+        BrevDialog(
+            String(localized: "Insert Link", bundle: .module),
+            systemImage: "link"
+        ) {
+            VStack(alignment: .leading, spacing: BrevSpacing.lg) {
+                BrevFormField(String(localized: "URL", bundle: .module)) {
+                    BrevTextField(
+                        String(localized: "https://example.com or email@example.com", bundle: .module),
+                        text: $urlString
+                    )
+                    .accessibilityLabel(Text("URL", bundle: .module))
                 }
-
-                fieldRow(label: "Display text") {
-                    TextField(String(localized: "Optional — uses URL if left blank", bundle: .module), text: $displayText)
-                        .textFieldStyle(.plain)
-                        .brevFont(.body)
-                        .foregroundStyle(theme.textPrimary.color)
-                        .onSubmit { attemptConfirm() }
+                BrevFormField(String(localized: "Display text", bundle: .module)) {
+                    BrevTextField(
+                        String(localized: "Optional — uses URL if left blank", bundle: .module),
+                        text: $displayText
+                    )
+                    .accessibilityLabel(Text("Display text", bundle: .module))
                 }
-
                 if let validationError {
-                    Text(validationError)
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.danger.color)
+                    BrevInlineStatus(message: validationError, tone: .danger, lineLimit: nil)
                 }
             }
-
-            HStack(spacing: BrevSpacing.sm) {
+        } footer: {
+            BrevDialogActions(
+                cancelTitle: String(localized: "Cancel", bundle: .module),
+                confirmTitle: String(localized: "Insert", bundle: .module),
+                canConfirm: !urlString.trimmingCharacters(in: .whitespaces).isEmpty,
+                onCancel: { dismiss() },
+                onConfirm: attemptConfirm
+            ) {
                 if input.hasExistingLink {
-                    Button(String(localized: "Remove Link", bundle: .module)) {
+                    BrevButton("Remove Link", style: .tertiary, bundle: .module) {
                         onRemove()
                         dismiss()
                     }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(theme.danger.color)
-                    #if os(iOS)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                    #endif
                 }
-
-                Spacer()
-
-                Button(String(localized: "Cancel", bundle: .module)) {
-                    dismiss()
-                }
-                .buttonStyle(.bordered)
-                .keyboardShortcut(.cancelAction)
-
-                Button(String(localized: "Insert", bundle: .module)) {
-                    attemptConfirm()
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(urlString.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
-        .padding(BrevSpacing.xl)
-        #if os(macOS)
-            .frame(minWidth: 380)
-        #endif
+        .frame(minWidth: 400, idealWidth: 440)
+        .fixedSize(horizontal: false, vertical: true)
     }
-
-    private func fieldRow<Content: View>(
-        label: LocalizedStringKey,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-            Text(label, bundle: .module)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
-            content()
-                .padding(.horizontal, BrevSpacing.sm)
-                .padding(.vertical, BrevSpacing.xs)
-                .background(
-                    RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous)
-                        .fill(theme.bgSecondary.color)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous)
-                        .stroke(theme.border.color, lineWidth: 1)
-                )
-        }
-    }
+    #endif
 
     private func attemptConfirm() {
         let raw = urlString.trimmingCharacters(in: .whitespaces)

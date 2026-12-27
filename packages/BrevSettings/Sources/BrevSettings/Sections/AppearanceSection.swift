@@ -944,6 +944,7 @@ struct DesktopInterfaceSettings: View {
                 segments: MailboxListDensity.allCases.map { SettingsSegment(title: $0.title, value: $0.rawValue) },
                 controlWidth: SettingsLayout.segmentedControlWidth
             )
+            ClockFormatSettingsRow(settingsStore: settingsStore)
             SettingsMailPreview(settings: previewSettings)
         }
     }

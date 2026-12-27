@@ -56,6 +56,7 @@ struct PrivacySection: View {
                 remoteImagesGroup
                 #if os(macOS)
                 remoteContentAllowlist
+                BlockedSendersSettingsGroup(settingsStore: settingsStore)
                 senderIconGroup
                 #else
                 senderIconGroup

@@ -165,10 +165,17 @@ enum ScheduleSendDateResolver {
     /// Foundation's weekday numbering is Sunday = 1, Monday = 2.
     private static let mondayWeekday = 2
 
-    /// Lightweight formatter for the inline status banner.
-    static func formattedScheduleDate(_ date: Date, calendar: Calendar = .current) -> String {
+    /// Lightweight formatter for the inline status banner and the quick picks.
+    /// A date formatter does not take its time zone from the calendar.
+    static func formattedScheduleDate(
+        _ date: Date,
+        calendar: Calendar = .current,
+        locale: Locale = .current
+    ) -> String {
         let formatter = DateFormatter()
+        formatter.locale = locale
         formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
         return formatter.string(from: date)

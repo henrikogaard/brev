@@ -40,7 +40,7 @@ struct ComposeSection: View {
     var body: some View {
         SectionScaffold(
             title: String(localized: "Compose", bundle: .module),
-            subtitle: String(localized: "Local defaults for replies, forwarding, formatting, and send safety.", bundle: .module)
+            subtitle: Self.subtitle
         ) {
             SettingsGroupStack {
                 defaultsGroup
@@ -51,19 +51,37 @@ struct ComposeSection: View {
         }
     }
 
+    /// The Mac's group headings already say this.
+    private static let subtitle: String? = {
+        #if os(macOS)
+        nil
+        #else
+        String(localized: "Local defaults for replies, forwarding, formatting, and send safety.", bundle: .module)
+        #endif
+    }()
+
     private var defaultsGroup: some View {
         SettingsGroup(
             title: String(localized: "Defaults", bundle: .module),
-            subtitle: String(localized: "Choose the behavior Brev should preselect in the composer.", bundle: .module),
+            subtitle: settingsText(
+                mac: "",
+                phone: String(localized: "Choose the behavior Brev should preselect in the composer.", bundle: .module)
+            ),
             symbolName: "square.and.pencil"
         ) {
             SettingsRowStack(spacing: BrevSpacing.md) {
                 SettingsPickerRow(
                     symbolName: "textformat",
                     title: String(localized: "Message format", bundle: .module),
-                    subtitle: String(
-                        localized: "Automatic uses rich text while Plain Text keeps outgoing markup escaped.",
-                        bundle: .module
+                    subtitle: settingsText(
+                        mac: String(
+                            localized: "Automatic sends rich text. Plain Text sends the words without styling.",
+                            bundle: .module
+                        ),
+                        phone: String(
+                            localized: "Automatic uses rich text while Plain Text keeps outgoing markup escaped.",
+                            bundle: .module
+                        )
                     ),
                     selection: binding(for: \.messageFormat)
                 ) {
@@ -75,7 +93,10 @@ struct ComposeSection: View {
                 SettingsPickerRow(
                     symbolName: "quote.bubble",
                     title: String(localized: "Quoted text", bundle: .module),
-                    subtitle: String(localized: "Choose where original message text appears in replies.", bundle: .module),
+                    subtitle: settingsText(
+                        mac: String(localized: "Where the original message goes in a reply.", bundle: .module),
+                        phone: String(localized: "Choose where original message text appears in replies.", bundle: .module)
+                    ),
                     selection: binding(for: \.quotePlacement)
                 ) {
                     ForEach(ComposeQuotePlacement.allCases, id: \.self) { placement in
@@ -86,9 +107,12 @@ struct ComposeSection: View {
                 SettingsToggleRow(
                     symbolName: "textformat.abc",
                     title: String(localized: "Check spelling while typing", bundle: .module),
-                    subtitle: String(
-                        localized: "Use the system spell-check, grammar, and autocorrect helpers in the compose body.",
-                        bundle: .module
+                    subtitle: settingsText(
+                        mac: String(localized: "Also checks grammar and corrects common typing mistakes.", bundle: .module),
+                        phone: String(
+                            localized: "Use the system spell-check, grammar, and autocorrect helpers in the compose body.",
+                            bundle: .module
+                        )
                     ),
                     isOn: binding(for: \.textCheckingEnabled)
                 )
@@ -99,16 +123,25 @@ struct ComposeSection: View {
     private var safetyGroup: some View {
         SettingsGroup(
             title: String(localized: "Send safety", bundle: .module),
-            subtitle: String(localized: "Keep small guardrails active while composing mail.", bundle: .module),
+            subtitle: settingsText(
+                mac: "",
+                phone: String(localized: "Keep small guardrails active while composing mail.", bundle: .module)
+            ),
             symbolName: "checkmark.shield"
         ) {
             SettingsRowStack(spacing: BrevSpacing.md) {
                 SettingsToggleRow(
                     symbolName: "paperclip.badge.ellipsis",
                     title: String(localized: "Attachment reminder", bundle: .module),
-                    subtitle: String(
-                        localized: "Warn before sending when the draft mentions attachments but none are added.",
-                        bundle: .module
+                    subtitle: settingsText(
+                        mac: String(
+                            localized: "Asks before sending when the text mentions an attachment but there is none.",
+                            bundle: .module
+                        ),
+                        phone: String(
+                            localized: "Warn before sending when the draft mentions attachments but none are added.",
+                            bundle: .module
+                        )
                     ),
                     isOn: binding(for: \.attachmentReminderEnabled)
                 )
@@ -116,9 +149,12 @@ struct ComposeSection: View {
                 SettingsToggleRow(
                     symbolName: "person.crop.circle.badge.exclamationmark",
                     title: String(localized: "External recipient warning", bundle: .module),
-                    subtitle: String(
-                        localized: "Warn before sending to recipients outside the current account domain.",
-                        bundle: .module
+                    subtitle: settingsText(
+                        mac: String(localized: "Asks before sending to someone outside your own domain.", bundle: .module),
+                        phone: String(
+                            localized: "Warn before sending to recipients outside the current account domain.",
+                            bundle: .module
+                        )
                     ),
                     isOn: binding(for: \.externalRecipientWarningEnabled)
                 )
@@ -154,9 +190,12 @@ struct ComposeSection: View {
     private var recipientSuggestionsGroup: some View {
         SettingsGroup(
             title: String(localized: "Recipient suggestions", bundle: .module),
-            subtitle: String(
-                localized: "Use device contacts and Brev's separate local correspondence list while addressing mail.",
-                bundle: .module
+            subtitle: settingsText(
+                mac: String(localized: "Names Brev suggests while you fill in To, Cc and Bcc.", bundle: .module),
+                phone: String(
+                    localized: "Use device contacts and Brev's separate local correspondence list while addressing mail.",
+                    bundle: .module
+                )
             ),
             symbolName: "person.crop.circle.badge.plus"
         ) {
@@ -164,9 +203,12 @@ struct ComposeSection: View {
                 SettingsToggleRow(
                     symbolName: "person.crop.circle",
                     title: String(localized: "Use Contacts app", bundle: .module),
-                    subtitle: String(
-                        localized: "Shows matching Apple Contacts in the composer. Brev never adds or edits Apple Contacts.",
-                        bundle: .module
+                    subtitle: settingsText(
+                        mac: String(localized: "Brev reads Apple Contacts but never changes them.", bundle: .module),
+                        phone: String(
+                            localized: "Shows matching Apple Contacts in the composer. Brev never adds or edits Apple Contacts.",
+                            bundle: .module
+                        )
                     ),
                     isOn: Binding(
                         get: { recipientSuggestionSettings.useAppleContacts },

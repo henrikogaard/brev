@@ -42,6 +42,9 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
     case aiWriter
     /// VIP senders and follow-up reminders.
     case vipAndReminders
+    /// Sets of mailboxes to switch between. Only the Mac has this as a page;
+    /// iPhone and iPad open a sheet from the mailbox list.
+    case profiles
     /// Saved search conditions, sidebar visibility, and display order.
     case smartViews
     /// Server-side and local mail rules.
@@ -84,13 +87,19 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
         case .compose: return String(localized: "Compose", bundle: .module)
         case .templates: return String(localized: "Templates", bundle: .module)
         case .vipAndReminders: return String(localized: "VIP & Reminders", bundle: .module)
+        case .profiles: return String(localized: "Profiles", bundle: .module)
         case .smartViews: return String(localized: "Smart Views", bundle: .module)
         case .rules: return String(localized: "Rules", bundle: .module)
         case .autoReply: return String(localized: "Auto-Reply", bundle: .module)
         case .folderSync: return String(localized: "Folder Sync", bundle: .module)
         case .mailStorage: return String(localized: "Mail Storage", bundle: .module)
         case .calendarContacts: return String(localized: "Calendar, Contacts & Tasks", bundle: .module)
-        case .preferenceSync: return String(localized: "Preferences", bundle: .module)
+        case .preferenceSync:
+            #if os(macOS)
+            return String(localized: "iCloud & Backup", bundle: .module)
+            #else
+            return String(localized: "Preferences", bundle: .module)
+            #endif
         case .importExport: return String(localized: "Import / Export", bundle: .module)
         case .security: return String(localized: "Security", bundle: .module)
         case .privacy: return String(localized: "Privacy", bundle: .module)
@@ -117,6 +126,7 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
         case .compose: return "square.and.pencil"
         case .templates: return "doc.text"
         case .vipAndReminders: return "star"
+        case .profiles: return "person.crop.rectangle.stack"
         case .smartViews: return "rectangle.stack"
         case .rules: return "line.3.horizontal.decrease.circle"
         case .autoReply: return "airplane.departure"
@@ -140,6 +150,12 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
         switch self {
         case .updates, .developer, .agentAccess:
             return .capabilityGated
+        case .profiles:
+            #if os(macOS)
+            return .shipped
+            #else
+            return .capabilityGated
+            #endif
         case .security:
             return .shipped
         case .accounts, .appearance, .mailboxView, .signature, .compose,
@@ -161,7 +177,7 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
         case .accounts, .appearance: return .app
         case .notifications, .mailboxView, .compose, .signature, .templates, .aiWriter:
             return .readingComposing
-        case .vipAndReminders, .smartViews, .rules, .autoReply, .calendarContacts:
+        case .vipAndReminders, .profiles, .smartViews, .rules, .autoReply, .calendarContacts:
             return .organization
         case .folderSync, .mailStorage, .importExport, .preferenceSync: return .syncStorage
         case .privacy, .security, .agentAccess: return .privacySecurity
@@ -177,6 +193,7 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
         case .appearance:
             #if os(macOS)
             return ["theme", "dark mode", "light mode", "color", "icon", "text size", "density", "compact"]
+                + CalendarClockFormat.searchTerms
             #else
             return ["theme", "dark mode", "light mode", "color", "icon"]
             #endif
@@ -192,14 +209,30 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
         case .templates: return ["snippets", "canned replies"]
         case .aiWriter: return ["writing", "assistant", "provider"]
         case .vipAndReminders: return ["important senders", "follow up", "reminders"]
+        case .profiles: return ["work", "personal", "mailboxes", "switch", "workspace", "sidebar"]
         case .smartViews: return ["saved search", "conditions", "filter", "display order", "hide", "sidebar"]
         case .rules: return ["filters", "automation", "sieve"]
         case .autoReply: return ["vacation", "out of office"]
-        case .calendarContacts: return ["invites", "address book", "autocomplete"] + CalendarClockFormat.searchTerms
+        case .calendarContacts:
+            #if os(macOS)
+            return ["invites", "address book", "autocomplete"]
+            #else
+            return ["invites", "address book", "autocomplete"] + CalendarClockFormat.searchTerms
+            #endif
         case .folderSync: return ["folders", "download", "offline", "retention"]
         case .mailStorage: return ["cache", "disk", "index", "download", "reset"]
-        case .importExport: return ["backup", "archive", "move mail"]
-        case .preferenceSync: return ["icloud", "sync preferences", "settings sync"]
+        case .importExport:
+            #if os(macOS)
+            return ["archive", "move mail", "mbox", "eml"]
+            #else
+            return ["backup", "archive", "move mail"]
+            #endif
+        case .preferenceSync:
+            #if os(macOS)
+            return ["icloud", "sync preferences", "settings sync", "backup", "restore"]
+            #else
+            return ["icloud", "sync preferences", "settings sync"]
+            #endif
         case .privacy: return ["remote images", "tracking", "avatars", "sender images"]
         case .security: return ["encryption", "certificates", "keys", "smime"]
         case .agentAccess: return ["mcp", "agent", "claude", "codex", "cursor", "audit log", "socket"]

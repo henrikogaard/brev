@@ -105,11 +105,19 @@ struct AllAttachmentsViewSnapshotTests {
             previewRecords: records,
             navigation: MailNavigationState(),
             filter: filter,
+            referenceDate: Date(timeIntervalSince1970: 1_800_030_000),
             onOpen: { _ in }
         )
+        // Rows show clock times, so a computer in another time zone needs the same ones.
+        let utc = try #require(TimeZone(identifier: "UTC"))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = utc
         let view = browser.frame(width: 390, height: 700)
             .background(theme.bgPrimary.color)
             .brevTheme(theme)
+            .environment(\.locale, Locale(identifier: "en_US"))
+            .environment(\.calendar, calendar)
+            .environment(\.timeZone, utc)
 
         #if canImport(UIKit)
         let host = UIHostingController(rootView: view)
@@ -148,7 +156,8 @@ struct AllAttachmentsViewSnapshotTests {
         host.cacheDisplay(in: host.bounds, to: rep)
         let image = NSImage(size: host.bounds.size)
         image.addRepresentation(rep)
-        assertSnapshot(of: image, as: .image(precision: 0.995, perceptualPrecision: 0.98), named: "mac-" + named,
+        assertSnapshot(of: image, as: .image(precision: 0.995, perceptualPrecision: 0.98),
+                       named: mailChromeSnapshotName("mac-" + named),
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
         if named == "noMatches" {
             #expect(firstControl.press())

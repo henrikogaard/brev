@@ -56,12 +56,13 @@ All notable changes to Brev are documented here.
 - Text typed right after a picture, or a signature added there, is no longer lost when the message is saved or sent.
 - A recipient name with a comma or other special characters, such as "Doe, John", is sent as one recipient.
 - An edit to an IMAP draft that couldn't be uploaded stays in Drafts, even if another device sent or deleted the server's copy.
+- Outbox shows who a scheduled message goes to.
 - Send Later holds a message for review if its draft changed or can't be verified. Canceling a schedule keeps newer edits, and the message is always back in Drafts. A Gmail message that is due while you are offline is tried again later. On IMAP accounts, Brev tells you at once if an attachment is missing.
 - Opening Brev without a network no longer leaves a Gmail account half working until the next start. Outbox lists your scheduled messages, they go out when the network is back, and your other sender addresses and signatures appear after the next sync.
 - The attachment reminder, the external recipient warning and S/MIME errors appear when you press Send, before the Undo Send countdown. The reminder also works in Norwegian.
 - Preview attachments before sending, insert images into the text, and pick recipients from contacts and recent mail.
 - Bulleted and numbered lists show their markers, and Return on an empty item ends the list.
-- On Mac, Escape dismisses an error in the compose window.
+- On Mac, Escape dismisses an error in the compose window. Quotes, code blocks and tables have room around them, and replies have a labeled Send button.
 - Opening a new message or reply on iPhone and iPad waits for the compose sheet to finish appearing before showing the keyboard, preventing a rare freeze on iOS 27.
 - Print opens the macOS print dialog, without an extra blank page for short messages.
 
@@ -69,6 +70,9 @@ All notable changes to Brev are documented here.
 
 - Search results stay visible while you type. On iPhone, use the filters above the list to narrow a search.
 - On IMAP accounts, a search for a phrase in quotation marks finds messages with exactly those words together. Before, it found almost nothing.
+- On Mac, lines in plain-text mail and conversations are as wide as in other messages, and all category tabs stay visible in a narrow list. All Attachments shows the file type, size and date.
+- On Mac, Brev no longer stops responding when you return to Mail after resizing the window in Calendar, Contacts or Tasks, or open Subscriptions in a narrow window with the AI Sidebar open. In a narrow window, the sender's name is shown before the address.
+- On Mac, one click confirms when the assistant archives messages, and Undo brings them back. For other bulk changes you still type a phrase.
 - On Mac, point at a message to archive, delete, flag or mark it. Arrow keys open and close conversations and step through replies.
 - Large folders open, scroll and refresh faster. The Mac window is ready sooner at launch.
 - On iPhone, an open message has one bar with Archive, Delete, Move and Reply, and the text gets the rest of the screen. Tap Reply to write under the message, or hold it for Reply All and Forward. The field folds away when it is empty and stays when you have written something.
@@ -129,6 +133,7 @@ All notable changes to Brev are documented here.
 - Attach from Google Drive only offers choices that work for the file you picked.
 - All-day events stay on the same dates across time zones.
 - Pick a 12-hour or 24-hour clock. Week, Month and Agenda have new layouts on every device.
+- On Mac, a sidebar lists your calendars, contact groups and task lists. Tick the calendars you want to see. The chosen day, open tasks and upcoming birthdays show until you select something.
 - Contact edits stay in the original account and address book and keep custom fields.
 - Repeating CalDAV events with moved dates sync without a crash. An incomplete server answer no longer hides events you already have.
 
@@ -138,6 +143,8 @@ All notable changes to Brev are documented here.
 - Removing one account no longer signs you out of another or deletes its drafts. When a sign-in expires, the account stays in Settings, and signing in again keeps its mail and drafts on this device.
 - Google calendars, contacts and tasks sync again after you sign in again, with your waiting changes kept. A Gmail account over IMAP says that you need to sign in when Google has revoked its access.
 - Settings is simpler, with search across every page and shorter text.
+- On Mac, all dialogs share one layout, with Cancel and the main button in the same place. Profiles moved from a separate window to Settings. Blocked senders are now in Privacy, and Brev backup is next to settings sync.
+- Settings shows the same folder names as the sidebar.
 - Norwegian now covers AI and agent settings, the mailbox assistant, automation, import and sign-in. Counts read correctly, and when a mail server refuses an action, Brev explains it in your language first.
 - Setup recognizes work addresses hosted by Microsoft 365 and explains why sign-in is unavailable when it is.
 - Automatic is the new default mail fetch schedule.

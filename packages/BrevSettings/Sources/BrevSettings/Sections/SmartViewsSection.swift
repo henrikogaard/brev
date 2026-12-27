@@ -149,7 +149,7 @@ public struct SmartViewsSection: View {
                 }
                 SettingsGroup(
                     title: String(localized: "Display order", bundle: .module),
-                    subtitle: "",
+                    subtitle: String(localized: "Drag a row, or use its arrows, to move it.", bundle: .module),
                     symbolName: "list.number"
                 ) {
                     SettingsList(settings.orderedEntries) { entry in
@@ -208,6 +208,15 @@ public struct SmartViewsSection: View {
         }
         .brevFont(.body)
         .foregroundStyle(theme.textPrimary.color)
+        #if os(macOS)
+            .settingsReorderableRow(id: entry.id) { moved in
+                update { settings in
+                    let ids = settings.orderedEntries.map(\.id)
+                    guard let from = ids.firstIndex(of: moved), let to = ids.firstIndex(of: entry.id) else { return }
+                    settings.moveEntries(from: IndexSet(integer: from), to: from < to ? to + 1 : to)
+                }
+            }
+        #endif
     }
 
     @ViewBuilder

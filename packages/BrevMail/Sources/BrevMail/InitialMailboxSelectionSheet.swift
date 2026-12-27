@@ -103,7 +103,7 @@ struct InitialMailboxSelectionPresentationModifier: ViewModifier {
     }
 }
 
-private struct InitialMailboxSelectionSheet: View {
+struct InitialMailboxSelectionSheet: View {
     @Environment(\.brevTheme) private var theme
 
     let sourceSections: [MailSourceSection]
@@ -250,101 +250,88 @@ private struct InitialMailboxSelectionSheet: View {
 
     #if os(macOS)
     private var desktopBody: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-            header
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                    ForEach(sourceSections) { section in
-                        mailboxRow(section)
+        BrevDialog(String(localized: "Choose Mailboxes", bundle: .module), systemImage: "tray.2") {
+            VStack(alignment: .leading, spacing: BrevSpacing.lg) {
+                Text(InitialMailboxSelectionPresentation.guidanceText)
+                    .brevFont(.body)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                BrevFormField(String(localized: "Show in Brev", bundle: .module)) {
+                    VStack(spacing: 0) {
+                        ForEach(sourceSections) { section in
+                            mailboxRow(section)
+                            if section.id != sourceSections.last?.id {
+                                BrevDivider().padding(.leading, BrevSpacing.md)
+                            }
+                        }
                     }
+                    .brevQuietSurface()
+                }
+                BrevFormField(String(localized: "Default mailbox", bundle: .module)) {
+                    Picker(String(localized: "Default mailbox", bundle: .module), selection: defaultSelection) {
+                        ForEach(sourceSections.filter { selectionState.selectedSourceIDs.contains($0.id) }) { section in
+                            Text(verbatim: menuTitle(section)).tag(Optional(section.id))
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
                 }
             }
-            .scrollIndicators(.visible, axes: .vertical)
-
-            HStack {
-                Spacer()
-                BrevButton("Continue", style: .primary, bundle: .module) {
-                    save()
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(!canContinue)
-            }
+        } footer: {
+            BrevDialogActions(
+                cancelTitle: String(localized: "Skip", bundle: .module),
+                confirmTitle: String(localized: "Continue", bundle: .module),
+                canConfirm: canContinue,
+                onCancel: onSkip,
+                onConfirm: save
+            )
         }
-        .padding(BrevSpacing.xl)
-        .frame(maxWidth: 560)
-        .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
+        .frame(width: 480, height: min(560, 330 + CGFloat(sourceSections.count) * 56))
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            Text("Choose Mailboxes", bundle: .module)
-                .brevFont(.headline)
-                .foregroundStyle(theme.textPrimary.color)
-            Text(InitialMailboxSelectionPresentation.guidanceText)
-                .brevFont(.body)
-                .foregroundStyle(theme.textSecondary.color)
-                .fixedSize(horizontal: false, vertical: true)
-        }
+    private var defaultSelection: Binding<MailSourceID?> {
+        Binding(
+            get: { selectionState.defaultSourceID },
+            set: { sourceID in
+                guard let sourceID else { return }
+                selectionState = InitialMailboxSelectionPresentation.makeDefault(sourceID, in: selectionState)
+            }
+        )
+    }
+
+    private func menuTitle(_ section: MailSourceSection) -> String {
+        section.subtitle.isEmpty || section.subtitle == section.title
+            ? section.title
+            : section.title + " – " + section.subtitle
     }
 
     private func mailboxRow(_ section: MailSourceSection) -> some View {
         let isEnabled = selectionState.selectedSourceIDs.contains(section.id)
-        let isDefault = selectionState.defaultSourceID == section.id
-        return HStack(alignment: .center, spacing: BrevSpacing.md) {
-            Toggle(isOn: Binding(
-                get: { isEnabled },
-                set: { setEnabled($0, for: section.id) }
-            )) {
-                VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                    Text(section.title)
-                        .brevFont(.subheadline)
-                        .foregroundStyle(theme.textPrimary.color)
-                        .lineLimit(1)
-                    Text(section.subtitle)
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.textTertiary.color)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
+        return Toggle(isOn: Binding(
+            get: { isEnabled },
+            set: { setEnabled($0, for: section.id) }
+        )) {
+            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                Text(section.title)
+                    .brevFont(.body)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .lineLimit(1)
+                Text(section.subtitle)
+                    .brevFont(.footnote)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
-            .toggleStyle(.switch)
-            .tint(theme.accent.color)
-            .disabled(isEnabled && selectionState.selectedSourceIDs.count == 1)
-
-            Spacer(minLength: BrevSpacing.md)
-
-            Button {
-                selectionState = InitialMailboxSelectionPresentation.makeDefault(
-                    section.id,
-                    in: selectionState
-                )
-            } label: {
-                Image(systemName: isDefault ? "checkmark.circle.fill" : "circle")
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(isDefault ? theme.accent.color : theme.textTertiary.color)
-                    .frame(minWidth: defaultButtonHitSize, minHeight: defaultButtonHitSize)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(!isEnabled && !isDefault)
-            .accessibilityLabel(
-                isDefault
-                    ? String(localized: "Default mailbox", bundle: .module)
-                    : String(localized: "Make default mailbox", bundle: .module)
-            )
-            .accessibilityAddTraits(isDefault ? .isSelected : [])
-            .help(
-                isDefault
-                    ? String(localized: "Default mailbox", bundle: .module)
-                    : String(localized: "Make default mailbox", bundle: .module)
-            )
+            // Pushes the switch to the trailing edge.
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(BrevSpacing.md)
-        .brevQuietSurface()
+        .toggleStyle(.switch)
+        .controlSize(.small)
+        .tint(theme.accent.color)
+        .disabled(isEnabled && selectionState.selectedSourceIDs.count == 1)
+        .padding(.horizontal, BrevSpacing.md)
+        .padding(.vertical, BrevSpacing.sm)
     }
-
-    private var defaultButtonHitSize: CGFloat { 30 }
     #endif
 
     private func setEnabled(_ isEnabled: Bool, for sourceID: MailSourceID) {

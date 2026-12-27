@@ -10,6 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevBackend
 import Foundation
 
 struct FolderPreferences: Equatable, Sendable, Codable {
@@ -104,5 +105,13 @@ struct FolderPreferences: Equatable, Sendable, Codable {
 
     private static func bool(for key: String, default defaultValue: Bool, defaults: UserDefaults) -> Bool {
         defaults.object(forKey: key) != nil ? defaults.bool(forKey: key) : defaultValue
+    }
+}
+
+extension Folder {
+    /// The name the sidebar shows: the reader's own name for the folder,
+    /// else the translated name of a standard folder.
+    func sidebarName(in sourceID: MailSourceID?, aliases: FolderAliasPreferences) -> String {
+        FolderAliasPreferencesPolicy.displayName(for: self, sourceID: sourceID, preferences: aliases)
     }
 }

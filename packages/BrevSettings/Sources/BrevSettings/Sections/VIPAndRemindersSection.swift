@@ -19,7 +19,6 @@ struct VIPAndRemindersSection: View {
     private let settingsStore: SettingsPersistenceStore
     @State private var vipSettings: VIPSenderSettings
     @State private var followUpSettings: FollowUpSettings
-    @State private var blockedSendersSettings: BlockedSendersSettings
     @State private var newVIPEmail = ""
     @State private var isAddingVIP = false
     @State private var vipErrorMessage: String?
@@ -28,7 +27,6 @@ struct VIPAndRemindersSection: View {
         self.settingsStore = settingsStore
         _vipSettings = State(initialValue: settingsStore.vipSenderSettings())
         _followUpSettings = State(initialValue: settingsStore.followUpSettings())
-        _blockedSendersSettings = State(initialValue: BlockedSendersSettings.load())
     }
 
     var body: some View {
@@ -41,7 +39,9 @@ struct VIPAndRemindersSection: View {
         ) {
             SettingsGroupStack {
                 vipSendersGroup
-                blockedSendersGroup
+                #if os(iOS)
+                BlockedSendersSettingsGroup(settingsStore: settingsStore)
+                #endif
                 followUpGroup
             }
         }
@@ -101,43 +101,6 @@ struct VIPAndRemindersSection: View {
                     symbolName: "info.circle",
                     message: String(
                         localized: "VIP senders are saved on this device, and in iCloud if you sync preferences. You can also mark a sender as VIP from the message header.",
-                        bundle: .module
-                    ),
-                    tone: .info
-                )
-            }
-        }
-    }
-
-    // MARK: - Blocked senders
-
-    /// Blocking is offered from the message header, but the list it writes
-    /// to had no reader anywhere in the app — the row view and the unblock
-    /// call below both existed and were never reachable, so blocking a
-    /// sender was a one-way door.
-    private var blockedSendersGroup: some View {
-        SettingsGroup(
-            title: String(localized: "Blocked senders", bundle: .module),
-            subtitle: String(localized: "Messages from these senders are filtered out of your mailbox.", bundle: .module),
-            symbolName: "nosign"
-        ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
-                if blockedSendersSettings.blockedEmails.isEmpty {
-                    Text("No blocked senders.", bundle: .module)
-                        .brevFont(.body)
-                        .foregroundStyle(theme.textSecondary.color)
-                } else {
-                    SettingsList(blockedSendersSettings.blockedEmails, id: \.self) { email in
-                        BlockedSenderRow(email: email) {
-                            unblockSender(email: email)
-                        }
-                    }
-                }
-
-                SettingsInfoCallout(
-                    symbolName: "info.circle",
-                    message: String(
-                        localized: "Block a sender from the message header. The list is saved on this device, and in iCloud if you sync preferences.",
                         bundle: .module
                     ),
                     tone: .info
@@ -217,40 +180,9 @@ struct VIPAndRemindersSection: View {
         settingsStore.save(followUpSettings)
         NotificationCenter.default.post(name: .brevFollowUpDidChange, object: nil)
     }
-
-    private func unblockSender(email: String) {
-        blockedSendersSettings.unblock(email)
-        blockedSendersSettings.save(to: .standard)
-    }
 }
 
 // MARK: - Row components
-
-private struct BlockedSenderRow: View {
-    @Environment(\.brevTheme) private var theme
-    let email: String
-    let onUnblock: () -> Void
-
-    var body: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            Image(systemName: "nosign")
-                .foregroundStyle(theme.danger.color)
-                .font(.system(size: 12))
-                .settingsListSymbol()
-            Text(email)
-                .settingsListTitle()
-                .foregroundStyle(theme.textPrimary.color)
-            Spacer()
-            SettingsButton(String(localized: "Unblock", bundle: .module), style: .tertiary) { onUnblock() }
-        }
-        #if os(iOS)
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.sm)
-        .background(theme.bgSecondary.color)
-        .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
-        #endif
-    }
-}
 
 private struct VIPSenderRow: View {
     @Environment(\.brevTheme) private var theme
@@ -312,6 +244,15 @@ private struct FollowUpReminderRow: View {
         return f
     }()
 
+    #if os(macOS)
+    private var detail: String {
+        let created = (reminder.noReplyMetadata?.sentAt ?? reminder.createdAt).formatted(date: .abbreviated, time: .omitted)
+        return reminder.isAutomaticNoReply
+            ? String(localized: "No reply yet to a message you sent \(created)", bundle: .module)
+            : String(localized: "Reminder set \(created)", bundle: .module)
+    }
+    #endif
+
     var body: some View {
         HStack(spacing: BrevSpacing.sm) {
             Image(systemName: reminder.isDue() ? "clock.badge.exclamationmark" : "clock")
@@ -320,12 +261,22 @@ private struct FollowUpReminderRow: View {
                 .settingsListSymbol()
 
             VStack(alignment: .leading, spacing: 2) {
+                #if os(macOS)
+                // A reminder stores no subject, so the dates tell them apart.
+                Text(verbatim: Self.dateFormatter.string(from: reminder.dueAt))
+                    .settingsListTitle()
+                    .foregroundStyle(reminder.isDue() ? theme.warning.color : theme.textPrimary.color)
+                Text(detail)
+                    .settingsListDetail()
+                    .foregroundStyle(theme.textSecondary.color)
+                #else
                 Text("Message \(String(reminder.messageID.prefix(8)))…", bundle: .module)
                     .settingsListTitle()
                     .foregroundStyle(theme.textPrimary.color)
                 Text("Due: \(Self.dateFormatter.string(from: reminder.dueAt))", bundle: .module)
                     .settingsListDetail()
                     .foregroundStyle(reminder.isDue() ? theme.warning.color : theme.textSecondary.color)
+                #endif
             }
 
             Spacer()

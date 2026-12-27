@@ -17,9 +17,8 @@ import SwiftUI
 
 // MARK: - RulesSection
 
-/// Top-level rules section. Shows a source picker switching
-/// between server-side rules (when the active account supports them)
-/// and the always-available local rules.
+/// Top-level rules section. The Mac lists the rules it runs itself and the
+/// ones the provider runs on one page. iPhone and iPad switch between them.
 ///
 /// The section needs access to a `MailBackend` so it can call the
 /// `ServerRuleManaging` extension service. The caller passes a
@@ -27,8 +26,10 @@ import SwiftUI
 /// id to look up the matching backend.
 public struct RulesSection: View {
     @Environment(\.brevTheme) private var theme
+    #if os(iOS)
     @Environment(\.settingsSearchTarget) private var searchTarget
     @State private var selectedTab: RulesTab = .local
+    #endif
 
     private let settingsStore: SettingsPersistenceStore
     private let accounts: [BrevAccount]
@@ -47,6 +48,32 @@ public struct RulesSection: View {
         self.backendProvider = backendProvider
     }
 
+    #if os(macOS)
+    public var body: some View {
+        SectionScaffold(
+            title: String(localized: "Rules", bundle: .module),
+            subtitle: String(
+                localized: "Let Brev or your mail provider sort new mail for you, such as moving newsletters to a folder.",
+                bundle: .module
+            )
+        ) {
+            SettingsGroupStack {
+                if let backend = activeBackend {
+                    LocalRulesPane(settingsStore: settingsStore, backend: backend)
+                        .id(backend.account.id)
+                    ServerRulesPane(
+                        backend: backend,
+                        accounts: accounts,
+                        currentAccountID: currentAccountID,
+                        backendProvider: backendProvider
+                    )
+                } else {
+                    signInCallout
+                }
+            }
+        }
+    }
+    #else
     public var body: some View {
         SectionScaffold(
             title: String(localized: "Rules", bundle: .module),
@@ -60,11 +87,7 @@ public struct RulesSection: View {
                 if let backend = activeBackend {
                     tabContent(for: backend)
                 } else {
-                    SettingsInfoCallout(
-                        symbolName: "person.crop.circle.badge.questionmark",
-                        message: String(localized: "Sign in to an account to manage rules.", bundle: .module),
-                        tone: .info
-                    )
+                    signInCallout
                 }
             }
         }
@@ -74,33 +97,29 @@ public struct RulesSection: View {
             }
         }
     }
+    #endif
+
+    private var signInCallout: some View {
+        SettingsInfoCallout(
+            symbolName: "person.crop.circle.badge.questionmark",
+            message: String(localized: "Sign in to an account to manage rules.", bundle: .module),
+            tone: .info
+        )
+    }
 
     private var activeBackend: (any MailBackend)? {
         guard let currentAccountID else { return nil }
         return backendProvider(currentAccountID)
     }
 
-    @ViewBuilder
+    #if os(iOS)
     private var tabPicker: some View {
-        #if os(iOS)
         Section {
             rulesSourcePicker
         }
         .listRowBackground(theme.bgPrimary.color)
-        #else
-        if activeBackend != nil {
-            SettingsChipPicker(
-                label: String(localized: "Rules source", bundle: .module),
-                options: RulesTab.allCases,
-                title: \.title,
-                selection: $selectedTab,
-                style: .inspector
-            )
-        }
-        #endif
     }
 
-    #if os(iOS)
     private var rulesSourcePicker: some View {
         Picker(String(localized: "Rules source", bundle: .module), selection: $selectedTab) {
             ForEach(RulesTab.allCases) { tab in
@@ -109,7 +128,6 @@ public struct RulesSection: View {
         }
         .pickerStyle(.segmented)
     }
-    #endif
 
     @ViewBuilder
     private func tabContent(for backend: any MailBackend) -> some View {
@@ -129,6 +147,7 @@ public struct RulesSection: View {
             .id(backend.account.id)
         }
     }
+    #endif
 }
 
 private enum RulesTab: String, CaseIterable, Identifiable, Hashable {
@@ -157,8 +176,8 @@ private struct ServerRulesPane: View {
     @State private var rules: [ServerRule] = []
     @State private var isLoading = false
     @State private var loadError: String?
-    @State private var editorDraft: ServerRuleEditorDraft?
-    @State private var newRuleDraft: ServerRuleEditorDraft?
+    @State private var editorDraft: RuleEditorDraft?
+    @State private var newRuleDraft: RuleEditorDraft?
     @State private var pendingDeleteID: ServerRule.ID?
     @State private var statusMessage: String?
     @State private var permissionRequirement: AccountPermissionRequiredError?
@@ -178,19 +197,15 @@ private struct ServerRulesPane: View {
 
     var body: some View {
         SettingsGroupStack {
+            #if os(iOS)
             capabilityGroup.id(RulesTab.server.title)
-            #if os(macOS)
-            if isServerRulesSupported {
-                listGroup
-            }
-            #else
-            listGroup
             #endif
+            listGroup
         }
         .task(id: backend.account.id) { await reload() }
     }
 
-    private func editor(for draft: ServerRuleEditorDraft, onClose: @escaping () -> Void) -> some View {
+    private func editor(for draft: RuleEditorDraft, onClose: @escaping () -> Void) -> some View {
         ServerRuleEditorView(
             draft: draft,
             backend: backend,
@@ -208,6 +223,7 @@ private struct ServerRulesPane: View {
         backend.capabilities.contains(.serverRules)
     }
 
+    #if os(iOS)
     private var capabilityGroup: some View {
         SettingsGroup(
             title: String(localized: "Account support", bundle: .module),
@@ -237,15 +253,56 @@ private struct ServerRulesPane: View {
         }
     }
 
-    private var listGroup: some View {
-        SettingsGroup(
-            title: String(localized: "Configured rules", bundle: .module),
-            subtitle: String(
-                localized: "Rules run from top to bottom. Change the order on your provider's website.",
+    #endif
+
+    #if os(macOS)
+    private var listTitle: String { RulesTab.server.title }
+
+    private var listSubtitle: String {
+        isServerRulesSupported
+            ? String(
+                localized: "\(backend.account.emailAddress) runs these before mail reaches this Mac, from top to bottom. Change the order on your provider's website.",
                 bundle: .module
-            ),
-            symbolName: "list.bullet.rectangle"
-        ) {
+            )
+            : String(
+                localized: "\(backend.account.emailAddress) does not let Brev manage rules on the server. Use local rules instead.",
+                bundle: .module
+            )
+    }
+    #else
+    private let listTitle = String(localized: "Configured rules", bundle: .module)
+    private let listSubtitle = String(
+        localized: "Rules run from top to bottom. Change the order on your provider's website.",
+        bundle: .module
+    )
+    #endif
+
+    @ViewBuilder
+    private var listGroup: some View {
+        #if os(macOS)
+        if isServerRulesSupported {
+            configuredRules
+        } else {
+            // One line is enough: there is nothing to do here.
+            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                Text(listTitle)
+                    .id(listTitle)
+                    .brevFont(.headline, desktopSize: SettingsLayout.groupTitleSize)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .accessibilityAddTraits(.isHeader)
+                Text(listSubtitle)
+                    .brevFont(.callout)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        #else
+        configuredRules
+        #endif
+    }
+
+    private var configuredRules: some View {
+        SettingsGroup(title: listTitle, subtitle: listSubtitle, symbolName: "list.bullet.rectangle") {
             SettingsRowStack(spacing: BrevSpacing.md) {
                 if !isServerRulesSupported {
                     notSupportedCallout
@@ -278,7 +335,7 @@ private struct ServerRulesPane: View {
                             showsEnabledToggle: backend.extensionService(ServerRuleManaging.self)?.ruleFeatures
                                 .contains(.disabling) ?? true,
                             onToggle: { isEnabled in toggle(rule: rule, isEnabled: isEnabled) },
-                            onEdit: { editorDraft = ServerRuleEditorDraft(rule: rule) },
+                            onEdit: { editorDraft = RuleEditorDraft(rule: rule) },
                             onDelete: { pendingDeleteID = rule.id }
                         )
                         .sheet(item: editorBinding(for: rule)) { draft in
@@ -308,7 +365,7 @@ private struct ServerRulesPane: View {
                         systemImage: SettingsButton.addSymbol,
                         style: .secondary
                     ) {
-                        newRuleDraft = ServerRuleEditorDraft.newRule()
+                        newRuleDraft = RuleEditorDraft.newServerRule()
                     }
                     .disabled(!isServerRulesSupported)
                     .sheet(item: $newRuleDraft) { draft in
@@ -363,7 +420,7 @@ private struct ServerRulesPane: View {
 
     // Each rule presents its own editor and dialogs, see `SettingsGroup`.
 
-    private func editorBinding(for rule: ServerRule) -> Binding<ServerRuleEditorDraft?> {
+    private func editorBinding(for rule: ServerRule) -> Binding<RuleEditorDraft?> {
         Binding(
             get: { editorDraft?.id == rule.id ? editorDraft : nil },
             set: { editorDraft = $0 }
@@ -573,8 +630,8 @@ private struct LocalRulesPane: View {
 
     @State private var senderMoves: [SenderMoveRule]
     @State private var settings: LocalRulesSettings
-    @State private var editorDraft: LocalRuleEditorDraft?
-    @State private var newRuleDraft: LocalRuleEditorDraft?
+    @State private var editorDraft: RuleEditorDraft?
+    @State private var newRuleDraft: RuleEditorDraft?
     @State private var statusMessage: String?
     @State private var syncErrorMessage: String?
     @State private var isSyncingServerRules = false
@@ -592,7 +649,11 @@ private struct LocalRulesPane: View {
 
     var body: some View {
         SettingsGroupStack {
+            #if os(iOS)
             controlsGroup.id(RulesTab.local.title)
+            #else
+            listGroup
+            #endif
             if !senderMoves.isEmpty {
                 SettingsGroup(
                     title: String(localized: "Move by sender", bundle: .module),
@@ -618,7 +679,9 @@ private struct LocalRulesPane: View {
                     }
                 }
             }
+            #if os(iOS)
             listGroup
+            #endif
         }
         .onReceive(NotificationCenter.default.publisher(for: .brevLocalRulesDidChange)) { _ in
             senderMoves = SenderMoveRule.load(accountID: backend.account.id, store: settingsStore)
@@ -628,6 +691,7 @@ private struct LocalRulesPane: View {
         }
     }
 
+    #if os(iOS)
     private var controlsGroup: some View {
         SettingsGroup(
             title: String(localized: "Automatic filtering", bundle: .module),
@@ -635,16 +699,27 @@ private struct LocalRulesPane: View {
             symbolName: "line.3.horizontal.decrease.circle"
         ) {
             SettingsRowStack(spacing: BrevSpacing.md) {
-                SettingsToggleRow(
-                    symbolName: "bolt.badge.clock",
-                    title: String(localized: "Run local rules automatically", bundle: .module),
-                    subtitle: String(localized: "Apply enabled local rules whenever a folder reloads.", bundle: .module),
-                    isOn: automaticExecutionBinding
-                )
+                automaticExecutionRow
                 manageSieveSyncControls
             }
         }
     }
+    #endif
+
+    private var automaticExecutionRow: some View {
+        SettingsToggleRow(
+            symbolName: "bolt.badge.clock",
+            title: String(localized: "Run local rules automatically", bundle: .module),
+            subtitle: String(localized: "Apply enabled local rules whenever a folder reloads.", bundle: .module),
+            isOn: automaticExecutionBinding
+        )
+    }
+
+    #if os(macOS)
+    private let listTitle = RulesTab.local.title
+    #else
+    private let listTitle = String(localized: "Configured rules", bundle: .module)
+    #endif
 
     @ViewBuilder
     private var manageSieveSyncControls: some View {
@@ -681,14 +756,27 @@ private struct LocalRulesPane: View {
 
     private var listGroup: some View {
         SettingsGroup(
-            title: String(localized: "Configured rules", bundle: .module),
+            title: listTitle,
             subtitle: String(
-                localized: "Local rules are evaluated in order. The first matching rule wins per message.",
+                localized: "Brev runs these on this device while it is open, from top to bottom. Every rule that matches applies, until one deletes the message.",
                 bundle: .module
             ),
             symbolName: "list.bullet.rectangle"
         ) {
             SettingsRowStack(spacing: BrevSpacing.md) {
+                #if os(macOS)
+                automaticExecutionRow
+                if settings.rules.isEmpty {
+                    SettingsInfoCallout(
+                        symbolName: "line.3.horizontal.decrease.circle",
+                        message: String(
+                            localized: "No rules yet. A rule looks at the sender, recipient or subject and then moves, archives, flags or marks the message.",
+                            bundle: .module
+                        ),
+                        tone: .info
+                    )
+                }
+                #endif
                 if !settings.rules.isEmpty {
                     SettingsList(settings.rules) { rule in
                         LocalRuleRow(
@@ -699,7 +787,7 @@ private struct LocalRulesPane: View {
                                 settings.setEnabled(isEnabled, id: rule.id)
                                 persist()
                             },
-                            onEdit: { editorDraft = LocalRuleEditorDraft(rule: rule) },
+                            onEdit: { editorDraft = RuleEditorDraft(rule: rule) },
                             onMoveUp: {
                                 settings.moveUp(id: rule.id)
                                 persist()
@@ -733,12 +821,15 @@ private struct LocalRulesPane: View {
                         systemImage: SettingsButton.addSymbol,
                         style: .secondary
                     ) {
-                        newRuleDraft = LocalRuleEditorDraft.newRule()
+                        newRuleDraft = RuleEditorDraft.newLocalRule()
                     }
                     .sheet(item: $newRuleDraft) { draft in
                         editor(for: draft) { newRuleDraft = nil }
                     }
                 }
+                #if os(macOS)
+                manageSieveSyncControls
+                #endif
 
                 if let statusMessage {
                     SettingsInfoCallout(
@@ -751,9 +842,10 @@ private struct LocalRulesPane: View {
         }
     }
 
-    private func editor(for draft: LocalRuleEditorDraft, onClose: @escaping () -> Void) -> some View {
+    private func editor(for draft: RuleEditorDraft, onClose: @escaping () -> Void) -> some View {
         LocalRuleEditorSheet(
             draft: draft,
+            loadFolders: { try await backend.folders(in: currentSourceID) },
             onSave: { rule in
                 if settings.rules.contains(where: { $0.id == rule.id }) {
                     settings.update(rule)
@@ -787,7 +879,7 @@ private struct LocalRulesPane: View {
 
     // Each rule presents its own editor and dialog, see `SettingsGroup`.
 
-    private func editorBinding(for rule: ServerRule) -> Binding<LocalRuleEditorDraft?> {
+    private func editorBinding(for rule: ServerRule) -> Binding<RuleEditorDraft?> {
         Binding(
             get: { editorDraft?.id == rule.id ? editorDraft : nil },
             set: { editorDraft = $0 }

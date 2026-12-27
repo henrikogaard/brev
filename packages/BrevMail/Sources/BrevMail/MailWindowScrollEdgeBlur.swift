@@ -111,6 +111,11 @@ private struct IOSSoftScrollEdgeModifier: ViewModifier {
 
 #if os(macOS)
 private struct MailToolbarScrollUnderModifier: ViewModifier {
+    private struct ToolbarEdge: Equatable {
+        let inset: CGFloat
+        let top: CGFloat
+    }
+
     @Environment(\.brevTheme) private var theme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var toolbarHeight: CGFloat = 0
@@ -139,10 +144,13 @@ private struct MailToolbarScrollUnderModifier: ViewModifier {
                     .allowsHitTesting(false)
                 }
             }
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                max(0, proxy.safeAreaInsets.top)
-            } action: { height in
-                toolbarHeight = height
+            // The position is part of the value. While a column is being built, its inset
+            // can rise and fall back in one update, and the way back was lost: the band
+            // then stayed over the search field above the list.
+            .onGeometryChange(for: ToolbarEdge.self) { proxy in
+                ToolbarEdge(inset: max(0, proxy.safeAreaInsets.top), top: proxy.frame(in: .global).minY)
+            } action: { edge in
+                toolbarHeight = edge.inset
             }
     }
 }

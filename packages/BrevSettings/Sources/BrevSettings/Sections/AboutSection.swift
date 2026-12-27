@@ -26,6 +26,7 @@ enum AboutSectionPresentation {
     static let providerName = "Ogard Labs AS"
     static let repositoryDisplayName = "henrikogaard/brev"
     static let repositoryURL = URL(string: "https://github.com/henrikogaard/brev")!
+    static let privacyURL = URL(string: "https://github.com/henrikogaard/brev/blob/main/PRIVACY.md")!
     static let newIssueURL = URL(string: "https://github.com/henrikogaard/brev/issues/new/choose")!
 
     /// Sparkle ships in the Mac app only, and its licence asks for the notice
@@ -49,6 +50,26 @@ enum AboutSectionPresentation {
         let build = infoDictionary?["CFBundleVersion"] as? String ?? "0"
         return "\(short) (\(build))"
     }
+
+    #if os(macOS)
+    /// The name this build goes by, such as "Brev Nightly".
+    static func appName(bundleIdentifier: String?, infoDictionary: [String: Any]?) -> String {
+        guard isApp(bundleIdentifier) else { return "Brev" }
+        return infoDictionary?["CFBundleDisplayName"] as? String
+            ?? infoDictionary?["CFBundleName"] as? String ?? "Brev"
+    }
+
+    /// The icon from the Dock, or nothing where another program hosts the view.
+    @MainActor
+    static func appIcon(bundleIdentifier: String?) -> NSImage? {
+        isApp(bundleIdentifier) ? NSApplication.shared.applicationIconImage : nil
+    }
+
+    private static func isApp(_ bundleIdentifier: String?) -> Bool {
+        guard let bundleIdentifier else { return false }
+        return !bundleIdentifier.hasPrefix("com.apple.")
+    }
+    #endif
 
     static func infoRows(version: String) -> [AboutSectionInfoRow] {
         [
@@ -76,9 +97,12 @@ struct AboutSection: View {
 
     var body: some View {
         SectionScaffold(title: String(localized: "About", bundle: .module)) {
-            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            VStack(alignment: .leading, spacing: Self.blockSpacing) {
+                #if os(macOS)
+                identity
+                #endif
                 VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                    ForEach(AboutSectionPresentation.infoRows(version: version), id: \.label) { item in
+                    ForEach(infoRows, id: \.label) { item in
                         row(label: item.label, value: item.value)
                         Rectangle().fill(theme.separator.color).frame(height: 1)
                     }
@@ -87,6 +111,14 @@ struct AboutSection: View {
                         title: AboutSectionPresentation.repositoryDisplayName,
                         destination: AboutSectionPresentation.repositoryURL
                     )
+                    #if os(macOS)
+                    Rectangle().fill(theme.separator.color).frame(height: 1)
+                    linkRow(
+                        label: String(localized: "Privacy promise", bundle: .module),
+                        title: "PRIVACY.md",
+                        destination: AboutSectionPresentation.privacyURL
+                    )
+                    #endif
                 }
                 .settingsGroupedSurface()
 
@@ -101,16 +133,70 @@ struct AboutSection: View {
                     #endif
                 }
 
+                #if os(iOS)
                 Text("Brev is free software. You can read the source code and the privacy promise on GitHub.", bundle: .module)
                     .brevFont(.footnote)
                     .foregroundStyle(theme.textSecondary.color)
                     .padding(.top, BrevSpacing.sm)
+                #endif
             }
         }
         #if os(macOS)
         .sheet(isPresented: $showsLicenses) { ThirdPartyLicensesSheet() }
         #endif
     }
+
+    #if os(macOS)
+    private static let blockSpacing = BrevSpacing.lg
+    #else
+    private static let blockSpacing = BrevSpacing.sm
+    #endif
+
+    /// The Mac shows the version beside the icon instead of in the list.
+    private var infoRows: [AboutSectionInfoRow] {
+        let rows = AboutSectionPresentation.infoRows(version: version)
+        #if os(macOS)
+        return Array(rows.dropFirst())
+        #else
+        return rows
+        #endif
+    }
+
+    #if os(macOS)
+    private var identity: some View {
+        HStack(alignment: .center, spacing: BrevSpacing.lg) {
+            Group {
+                if let icon = AboutSectionPresentation.appIcon(bundleIdentifier: Bundle.main.bundleIdentifier) {
+                    Image(nsImage: icon).resizable()
+                } else {
+                    Image(systemName: "envelope.fill")
+                        .resizable()
+                        .scaledToFit()
+                        .foregroundStyle(theme.accent.color)
+                        .padding(BrevSpacing.md)
+                }
+            }
+            .frame(width: 72, height: 72)
+            .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                Text(verbatim: AboutSectionPresentation.appName(
+                    bundleIdentifier: Bundle.main.bundleIdentifier, infoDictionary: Bundle.main.infoDictionary
+                ))
+                .brevFont(.title)
+                .foregroundStyle(theme.textPrimary.color)
+                Text(String(localized: "about.version", defaultValue: "Version \(version)", bundle: .module))
+                    .brevFont(.callout)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .textSelection(.enabled)
+                Text("Free software for reading and writing mail.", bundle: .module)
+                    .brevFont(.callout)
+                    .foregroundStyle(theme.textSecondary.color)
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+    #endif
 
     private func row(label: String, value: String) -> some View {
         HStack {
@@ -131,9 +217,16 @@ struct AboutSection: View {
                 .foregroundStyle(theme.textSecondary.color)
             Spacer()
             Link(destination: destination) {
-                Text(title)
-                    .brevFont(.subheadline)
-                    .foregroundStyle(theme.accent.color)
+                HStack(spacing: BrevSpacing.xxs) {
+                    Text(title)
+                    #if os(macOS)
+                    Image(systemName: "arrow.up.right")
+                        .imageScale(.small)
+                        .accessibilityHidden(true)
+                    #endif
+                }
+                .brevFont(.subheadline)
+                .foregroundStyle(theme.accent.color)
             }
         }
     }

@@ -88,20 +88,20 @@ struct AgentAccessSection: View {
         SectionScaffold(
             title: String(localized: "Agent access", bundle: .module),
             subtitle: String(
-                localized: "Let local AI agents on this Mac search and read cached mail through a private local socket, with no network ports and per-call approval in Brev for any change.",
+                localized: "Let AI agents on this Mac, such as Claude or Codex, search and read your downloaded mail. Every change they want to make waits for your approval.",
                 bundle: .module
             )
         ) {
             SettingsGroupStack {
                 masterAccessGroup
-                    .id(String(localized: "Local MCP server", bundle: .module))
+                    .id(String(localized: "Access for AI agents", bundle: .module))
                 accountScopeGroup
                 optionalReadScopesGroup
                 exposedToolsGroup
-                    .id(String(localized: "Exposed tools", bundle: .module))
+                    .id(String(localized: "What agents can do", bundle: .module))
                 clientSnippetGroup
                 auditLogGroup
-                    .id(String(localized: "Audit log", bundle: .module))
+                    .id(String(localized: "Activity log", bundle: .module))
             }
             .onReceive(NotificationCenter.default.publisher(for: .brevAgentAccessAuditLogDidChange)) { _ in
                 auditEntries = auditStore.entries()
@@ -111,9 +111,9 @@ struct AgentAccessSection: View {
 
     private var masterAccessGroup: some View {
         SettingsGroup(
-            title: String(localized: "Local MCP server", bundle: .module),
+            title: String(localized: "Access for AI agents", bundle: .module),
             subtitle: String(
-                localized: "Off by default and stored only on this Mac. Never synced via iCloud or included in settings backups.",
+                localized: "This choice stays on this Mac. It is not in iCloud or in backups.",
                 bundle: .module
             ),
             symbolName: "terminal"
@@ -122,7 +122,7 @@ struct AgentAccessSection: View {
                 symbolName: "bolt.shield",
                 title: String(localized: "Allow local agents to access mail", bundle: .module),
                 subtitle: String(
-                    localized: "Listens only on a user-private Unix socket while Brev is running. Zero TCP or UDP ports.",
+                    localized: "Works only for your user on this Mac, while Brev is open. Nothing can connect over the network.",
                     bundle: .module
                 ),
                 isOn: masterBinding
@@ -131,7 +131,7 @@ struct AgentAccessSection: View {
             SettingsInfoCallout(
                 symbolName: "exclamationmark.shield",
                 message: String(
-                    localized: "External agents you connect (such as Claude, Codex, or Cursor) may send email text they read to whichever AI provider those agents use. Only enable accounts you are comfortable sharing with your local agents.",
+                    localized: "An agent may send the mail it reads to its own AI provider. Turn on only the accounts you are willing to share.",
                     bundle: .module
                 ),
                 tone: .warning
@@ -143,7 +143,7 @@ struct AgentAccessSection: View {
         SettingsGroup(
             title: String(localized: "Allowed accounts", bundle: .module),
             subtitle: String(
-                localized: "Accounts left off are invisible to MCP clients.",
+                localized: "Agents cannot see accounts that are off.",
                 bundle: .module
             ),
             symbolName: "person.2"
@@ -171,9 +171,9 @@ struct AgentAccessSection: View {
 
     private var optionalReadScopesGroup: some View {
         SettingsGroup(
-            title: String(localized: "Optional read-only scopes", bundle: .module),
+            title: String(localized: "Calendar, tasks and memory", bundle: .module),
             subtitle: String(
-                localized: "Off by default on this Mac. Brev's built-in Assistant always has local access; enable these only if you want external MCP or ACP agents to read them.",
+                localized: "Brev's own Assistant can always read these. Turn them on to let other agents read them too.",
                 bundle: .module
             ),
             symbolName: "slider.horizontal.3"
@@ -181,9 +181,9 @@ struct AgentAccessSection: View {
             SettingsRowStack(spacing: BrevSpacing.sm) {
                 SettingsToggleRow(
                     symbolName: "calendar",
-                    title: String(localized: "Allow Calendar & Tasks read access", bundle: .module),
+                    title: String(localized: "Read calendar and tasks", bundle: .module),
                     subtitle: String(
-                        localized: "Exposes read-only calendar events, conflict/duplicate checks, free slots, and cached tasks.",
+                        localized: "Events, free times, conflicts and tasks.",
                         bundle: .module
                     ),
                     isOn: calendarAndTasksBinding,
@@ -191,9 +191,9 @@ struct AgentAccessSection: View {
                 )
                 SettingsToggleRow(
                     symbolName: "brain",
-                    title: String(localized: "Allow Agent Memory read access", bundle: .module),
+                    title: String(localized: "Read Agent Memory", bundle: .module),
                     subtitle: String(
-                        localized: "Exposes read-only user preferences from encrypted Agent Memory. External agents cannot modify memory.",
+                        localized: "What the Assistant remembers about your preferences. Other agents cannot change it.",
                         bundle: .module
                     ),
                     isOn: agentMemoryBinding,
@@ -205,9 +205,9 @@ struct AgentAccessSection: View {
 
     private var exposedToolsGroup: some View {
         SettingsGroup(
-            title: String(localized: "Exposed tools", bundle: .module),
+            title: String(localized: "What agents can do", bundle: .module),
             subtitle: String(
-                localized: "Sending mail, deleting or trashing mail, and credential or settings changes are permanently excluded.",
+                localized: "Agents can never send or delete mail, or change accounts, passwords or settings.",
                 bundle: .module
             ),
             symbolName: "wrench.and.screwdriver"
@@ -255,9 +255,9 @@ struct AgentAccessSection: View {
 
     private var clientSnippetGroup: some View {
         SettingsGroup(
-            title: String(localized: "MCP client setup", bundle: .module),
+            title: String(localized: "Connect an agent", bundle: .module),
             subtitle: String(
-                localized: "Configure Claude Desktop, Claude Code, Codex, or Cursor to launch the local stdio bridge.",
+                localized: "Copy this into the settings of Claude, Codex or Cursor. The method is called MCP.",
                 bundle: .module
             ),
             symbolName: "doc.on.clipboard"
@@ -311,9 +311,9 @@ struct AgentAccessSection: View {
 
     private var auditLogGroup: some View {
         SettingsGroup(
-            title: String(localized: "Audit log", bundle: .module),
+            title: String(localized: "Activity log", bundle: .module),
             subtitle: String(
-                localized: "Every request received by Brev is logged locally (up to 1,000 entries, never storing bodies or sign-in codes).",
+                localized: "The last 1,000 requests, kept on this Mac without message text or sign-in codes.",
                 bundle: .module
             ),
             symbolName: "list.bullet.clipboard"

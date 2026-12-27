@@ -24,6 +24,8 @@ struct AllAttachmentsView: View {
     let provider: any AttachmentSearchRecordProviding
     @Bindable var navigation: MailNavigationState
     let onOpen: (AttachmentSearchRoute) -> Void
+    /// The day dates are shown relative to; nil means now. Tests pin it.
+    private var referenceDate: Date?
 
     @State private var records: [AttachmentSearchRecord] = []
     @State private var filter = AttachmentSearchFilter.allAttachments
@@ -62,8 +64,10 @@ struct AllAttachmentsView: View {
         previewRecords: [AttachmentSearchRecord],
         navigation: MailNavigationState,
         filter: AttachmentSearchFilter = .allAttachments,
+        referenceDate: Date? = nil,
         onOpen: @escaping (AttachmentSearchRoute) -> Void
     ) {
+        self.referenceDate = referenceDate
         provider = StubAttachmentSearchRecordProvider(records: previewRecords)
         _navigation = Bindable(wrappedValue: navigation)
         self.onOpen = onOpen
@@ -94,7 +98,7 @@ struct AllAttachmentsView: View {
             } else {
                 List(rows) { row in
                     Button { onOpen(row.route) } label: {
-                        AttachmentSearchRowView(row: row)
+                        AttachmentSearchRowView(row: row, referenceDate: referenceDate)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .contentShape(Rectangle())
                     }
@@ -254,12 +258,31 @@ struct AttachmentSearchFilterBar: View {
 /// content-indexed.
 struct AttachmentSearchRowView: View {
     @Environment(\.brevTheme) private var theme
+    #if os(macOS)
+    @Environment(\.locale) private var locale
+    @Environment(\.calendar) private var calendar
+    @Environment(\.timeZone) private var timeZone
+    #endif
     let row: AttachmentSearchRow
+    /// The day dates are shown relative to; nil means now.
+    var referenceDate: Date?
 
     private var contextLine: String {
-        [row.subject, row.sender, row.folderName]
+        [sizeText, row.subject, row.sender, row.folderName]
             .filter { !$0.isEmpty }
             .joined(separator: " · ")
+    }
+
+    /// "PDF · 240 KB" on the Mac. An iPhone row has no room for it.
+    private var sizeText: String {
+        #if os(macOS)
+        MessageAttachmentCardPresentation.subtitle(
+            filename: row.filename,
+            sizeText: row.sizeBytes.map(MessageAttachmentsSection.formatSize) ?? ""
+        )
+        #else
+        ""
+        #endif
     }
 
     private var degradedMessage: String? {
@@ -274,18 +297,60 @@ struct AttachmentSearchRowView: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: BrevSpacing.md) {
+            #if os(macOS)
+            // The same tile an attachment has in the reader.
+            Image(systemName: MessageAttachmentsSection.fileTypeSymbol(for: row.filename))
+                .foregroundStyle(theme.textSecondary.color)
+                .frame(width: 32, height: 32)
+                .background(
+                    RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous)
+                        .fill(theme.bgTertiary.color)
+                )
+                .accessibilityHidden(true)
+            #else
             Image(systemName: "paperclip")
                 .foregroundStyle(theme.textSecondary.color)
                 .padding(.top, BrevSpacing.xxs)
+            #endif
 
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                #if os(macOS)
+                HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
+                    Text(verbatim: row.filename)
+                        .brevFont(.body, desktopSize: 15)
+                        .fontWeight(.medium)
+                        .foregroundStyle(theme.textPrimary.color)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: BrevSpacing.sm)
+                    Text(verbatim: MessageListDatePresentation.label(
+                        for: row.date,
+                        showsAbsoluteArrivalTime: false,
+                        relativeStyle: MessageListDatePresentation.rowStyle,
+                        referenceDate: referenceDate ?? Date(),
+                        calendar: calendar,
+                        locale: locale,
+                        timeZone: timeZone
+                    ))
+                    .brevFont(.callout, desktopSize: 13)
+                    .foregroundStyle(theme.textTertiary.color)
+                    .lineLimit(1)
+                    .fixedSize()
+                }
+                #else
                 Text(row.filename)
                     .brevFont(.headline)
                     .foregroundStyle(theme.textPrimary.color)
+                #endif
 
                 if !contextLine.isEmpty {
                     Text(contextLine)
+                    #if os(macOS)
+                        .brevFont(.callout, desktopSize: 13)
+                        .lineLimit(1)
+                    #else
                         .brevFont(.subheadline)
+                    #endif
                         .foregroundStyle(theme.textSecondary.color)
                 }
 
@@ -303,5 +368,9 @@ struct AttachmentSearchRowView: View {
             }
         }
         .padding(.vertical, BrevSpacing.xs)
+        #if os(macOS)
+            // In line with the search field above the list.
+            .padding(.horizontal, BrevSpacing.sm)
+        #endif
     }
 }

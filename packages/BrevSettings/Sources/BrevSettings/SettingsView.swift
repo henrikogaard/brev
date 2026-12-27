@@ -792,6 +792,13 @@ public struct SettingsView: View {
             TemplatesSection(settingsStore: settingsStore, accounts: accounts)
         case .vipAndReminders:
             VIPAndRemindersSection(settingsStore: settingsStore)
+        case .profiles:
+            #if os(macOS)
+            MailProfilesSection(mailboxes: mailboxContext.mailboxes, settingsStore: settingsStore)
+            #else
+            // Not in the iOS section list: the mailbox list opens its own sheet.
+            EmptyView()
+            #endif
         case .smartViews:
             SmartViewsSection(mailboxes: mailboxContext.mailboxes, settingsStore: settingsStore)
         case .rules:
@@ -851,7 +858,15 @@ public struct SettingsView: View {
                 accounts: accounts
             )
         case .preferenceSync:
+            #if os(macOS)
+            PreferenceSyncSection(
+                settingsStore: settingsStore,
+                accounts: accounts,
+                localBackendProvider: { backendProvider(LocalMailBackend.accountID) as? LocalMailBackend }
+            )
+            #else
             PreferenceSyncSection(settingsStore: settingsStore)
+            #endif
         case .privacy:
             PrivacySection(
                 settingsStore: settingsStore,
@@ -915,7 +930,7 @@ public struct SettingsView: View {
                 if sections.count > 1 {
                     VStack(alignment: .leading, spacing: BrevSpacing.md) {
                         #if os(macOS)
-                        SettingsPaneTitle(title: category.title)
+                        SettingsPaneTitle(title: category.sidebarTitle)
                         #endif
                         ViewThatFits(in: .horizontal) {
                             if !dynamicTypeSize.isAccessibilitySize {
@@ -932,11 +947,17 @@ public struct SettingsView: View {
                         }
                     }
                     .padding(.horizontal, SettingsLayout.paneHorizontalInset(interfaceDensity))
-                    .padding(.vertical, BrevSpacing.lg)
+                    #if os(iOS)
+                        .padding(.vertical, BrevSpacing.lg)
+                    #else
+                        // The page below adds its own margin above the first line.
+                        .padding(.top, BrevSpacing.lg)
+                        .padding(.bottom, BrevSpacing.sm)
+                    #endif
                     #if os(macOS)
-                        // Match the scroll pane’s tint over the window material, including behind the title bar.
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea(edges: .top))
+                    // Match the scroll pane’s tint over the window material, including behind the title bar.
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea(edges: .top))
                     #endif
                     #if os(iOS)
                     BrevDivider()

@@ -78,6 +78,7 @@ public struct TasksListView: View {
                         .foregroundStyle(theme.textSecondary.color)
                         #endif
                         .textCase(nil)
+                        .pimSectionHeadingInset()
                         .accessibilityElement(children: .combine)
                     }
                 }
@@ -146,9 +147,15 @@ public struct TaskRowView: View {
                 .accessibilityValue(TaskRowPresentation.toggleValue(for: task))
                 .accessibilityAddTraits(.isToggle)
             } else {
+                #if os(macOS)
+                symbol(task.isCompleted ? "checkmark.circle.fill" : "circle", color: theme.textTertiary)
+                    .accessibilityHidden(true)
+                    .help(String(localized: "Read-only", bundle: .module))
+                #else
                 symbol("lock")
                     .accessibilityHidden(true)
                     .help(String(localized: "Read-only", bundle: .module))
+                #endif
             }
             if let onSelect {
                 Button(action: onSelect) { textColumn }
@@ -166,7 +173,7 @@ public struct TaskRowView: View {
             .accessibilityElement(children: .contain)
     }
 
-    private func symbol(_ name: String) -> some View {
+    private func symbol(_ name: String, color: BrevColor? = nil) -> some View {
         let checked = task.isCompleted && onToggleCompleted != nil
         return Image(systemName: name)
         #if os(iOS)
@@ -176,7 +183,7 @@ public struct TaskRowView: View {
             .brevFont(.body, desktopSize: 17)
             .frame(width: 28, height: 32)
         #endif
-            .foregroundStyle(checked ? theme.semanticAccent.color : theme.textSecondary.color)
+            .foregroundStyle((color ?? (checked ? theme.semanticAccent : theme.textSecondary)).color)
             .contentShape(Rectangle())
     }
 
