@@ -106,6 +106,10 @@ struct MessageEventSheet: View {
                         .accessibilityLabel(Text("Notes", bundle: .module))
                 } header: {
                     sectionHeader("Notes")
+                } footer: {
+                    Text("A link back to the message is added.", bundle: .module)
+                        .brevFont(.footnote)
+                        .foregroundStyle(theme.textSecondary.color)
                 }
                 .brevSheetRow()
 
