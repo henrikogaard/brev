@@ -440,8 +440,8 @@ struct BottomControlsSurface: View {
             // Feather above the controls without taking space from the list.
             .padding(.top, -Self.feather)
             .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
+            // VoiceOver skips a plain drawing by itself. Hiding it here would add an empty element instead.
             .allowsHitTesting(false)
-            .accessibilityHidden(true)
     }
 }
 
