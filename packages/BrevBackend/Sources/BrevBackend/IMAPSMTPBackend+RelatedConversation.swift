@@ -106,11 +106,12 @@ extension IMAPSMTPBackend {
                     // Follow the result window's page cursor within the request
                     // budget so a hit-heavy search is not silently capped (§8).
                     var pageToken: String?
+                    let activeCredential = try await resolveCredential()
                     repeat {
                         guard frontier.queriedCount < Self.relatedSearchRequestBudget,
                               !Task.isCancelled else { break }
                         let page = try await searchRelatedHeaders(
-                            configuration, credential, folder.id, chunk,
+                            configuration, activeCredential, folder.id, chunk,
                             Self.relatedSearchResultLimit, pageToken
                         )
                         frontier.queriedCount += 1

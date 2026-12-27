@@ -198,6 +198,8 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             -> IMAPMessageListingPage
     public typealias SessionDisconnectOperation =
         @Sendable (IMAPAccountConfiguration) async -> Void
+    typealias CredentialLoadOperation =
+        @Sendable () async throws -> MailAccountCredential
 
     public let account: BrevAccount
     /// Capabilities fixed at construction from the injected operations, plus
@@ -218,8 +220,10 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
 
     let configuration: IMAPAccountConfiguration
     private let credentialLock = NSLock()
-    private var storedCredential: MailAccountCredential
-    var credential: MailAccountCredential {
+    private var storedCredential: MailAccountCredential?
+    private let credentialLoader: CredentialLoadOperation?
+    private let credentialLoadCoordinator = IMAPOAuthCredentialRefreshCoordinator()
+    var credential: MailAccountCredential? {
         credentialLock.withLock { storedCredential }
     }
 
@@ -364,7 +368,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         set { contactLookupProviderLock.withLock { _contactLookupProvider = newValue } }
     }
 
-    public init(
+    public convenience init(
         account: BrevAccount,
         configuration: IMAPAccountConfiguration,
         credential: MailAccountCredential,
@@ -413,10 +417,113 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         signInTrustReconnectTimeout: TimeInterval = 5,
         signInReceiverProvenance: IMAPSignInReceiverProvenance? = nil
     ) {
+        self.init(
+            account: account,
+            configuration: configuration,
+            initialCredential: credential,
+            credentialLoader: nil,
+            listFolders: listFolders,
+            createFolder: createFolder,
+            renameFolder: renameFolder,
+            deleteFolder: deleteFolder,
+            listMessages: listMessages,
+            searchMessages: searchMessages,
+            searchMessagePage: searchMessagePage,
+            fetchMessageSource: fetchMessageSource,
+            fetchMessageBody: fetchMessageBody,
+            fetchMessagePart: fetchMessagePart,
+            setMessageFlag: setMessageFlag,
+            setMessageKeyword: setMessageKeyword,
+            setMessageLabels: setMessageLabels,
+            moveMessages: moveMessages,
+            moveMessagesWithResult: moveMessagesWithResult,
+            copyMessages: copyMessages,
+            permanentlyDeleteMessages: permanentlyDeleteMessages,
+            sendMessage: sendMessage,
+            refreshOAuthCredential: refreshOAuthCredential,
+            appendSentMessage: appendSentMessage,
+            appendDraftMessage: appendDraftMessage,
+            appendDraftMessageWithResult: appendDraftMessageWithResult,
+            deleteDraft: deleteDraft,
+            idleEvents: idleEvents,
+            condstoreSync: condstoreSync,
+            manageSieveRuleSync: manageSieveRuleSync,
+            searchRelatedHeaders: searchRelatedHeaders,
+            relatedConversationConsent: relatedConversationConsent,
+            disconnectSession: disconnectSession,
+            folderCache: folderCache,
+            headerCache: headerCache,
+            sourceCache: sourceCache,
+            bodyCache: bodyCache,
+            localSearchIndex: localSearchIndex,
+            draftStagingStore: draftStagingStore,
+            offlineMutationQueue: offlineMutationQueue,
+            offlineMutationConflictStore: offlineMutationConflictStore,
+            outboundMessagePreparer: outboundMessagePreparer,
+            sentMessageLedger: sentMessageLedger,
+            attachmentIndexConsent: attachmentIndexConsent,
+            sentCopyCheckDelays: sentCopyCheckDelays,
+            signInTrustNow: signInTrustNow,
+            signInTrustReconnectTimeout: signInTrustReconnectTimeout,
+            signInReceiverProvenance: signInReceiverProvenance
+        )
+    }
+
+    init(
+        account: BrevAccount,
+        configuration: IMAPAccountConfiguration,
+        initialCredential: MailAccountCredential?,
+        credentialLoader: CredentialLoadOperation?,
+        listFolders: @escaping FolderListingOperation,
+        createFolder: FolderCreateOperation? = nil,
+        renameFolder: FolderRenameOperation? = nil,
+        deleteFolder: FolderDeleteOperation? = nil,
+        listMessages: MessageListingOperation? = nil,
+        searchMessages: MessageSearchOperation? = nil,
+        searchMessagePage: MessageSearchPageOperation? = nil,
+        fetchMessageSource: MessageSourceFetchOperation? = nil,
+        fetchMessageBody: MessageBodyFetchOperation? = nil,
+        fetchMessagePart: MessagePartFetchOperation? = nil,
+        setMessageFlag: MessageFlagOperation? = nil,
+        setMessageKeyword: MessageKeywordOperation? = nil,
+        setMessageLabels: MessageLabelOperation? = nil,
+        moveMessages: MessageMoveOperation? = nil,
+        moveMessagesWithResult: MessageMoveWithResultOperation? = nil,
+        copyMessages: MessageCopyOperation? = nil,
+        permanentlyDeleteMessages: MessagePermanentDeleteOperation? = nil,
+        sendMessage: MessageSendOperation? = nil,
+        refreshOAuthCredential: OAuthCredentialRefreshOperation? = nil,
+        appendSentMessage: MessageAppendOperation? = nil,
+        appendDraftMessage: DraftAppendOperation? = nil,
+        appendDraftMessageWithResult: DraftAppendWithResultOperation? = nil,
+        deleteDraft: DraftDeleteOperation? = nil,
+        idleEvents: IdleEventOperation? = nil,
+        condstoreSync: CONDSTORESyncOperation? = nil,
+        manageSieveRuleSync: ManageSieveRuleSyncOperation? = nil,
+        searchRelatedHeaders: RelatedHeaderSearchOperation? = nil,
+        relatedConversationConsent: (any RelatedConversationConsenting)? = nil,
+        disconnectSession: SessionDisconnectOperation? = nil,
+        folderCache: (any IMAPFolderSnapshotCache)? = nil,
+        headerCache: (any IMAPMailboxHeaderCache)? = nil,
+        sourceCache: (any IMAPMessageSourceCache)? = nil,
+        bodyCache: (any IMAPMessageBodyCache)? = nil,
+        localSearchIndex: (any MailLocalSearchIndex)? = nil,
+        draftStagingStore: (any IMAPDraftStagingStore)? = nil,
+        offlineMutationQueue: (any OfflineMutationQueue)? = nil,
+        offlineMutationConflictStore: (any OfflineMutationConflictStore)? = nil,
+        outboundMessagePreparer: (any OutboundMessagePreparing)? = nil,
+        sentMessageLedger: SentMessageLedger? = nil,
+        attachmentIndexConsent: AttachmentIndexConsentStore? = nil,
+        sentCopyCheckDelays: [TimeInterval] = [0, 1, 2, 3, 4],
+        signInTrustNow: @escaping @Sendable () -> Date = { Date() },
+        signInTrustReconnectTimeout: TimeInterval = 5,
+        signInReceiverProvenance: IMAPSignInReceiverProvenance? = nil
+    ) {
         self.account = account
         scheduledWorkGate = ScheduledSendWorkGate.forAccount(account.id)
         self.configuration = configuration
-        storedCredential = credential
+        storedCredential = initialCredential
+        self.credentialLoader = credentialLoader
         listFoldersOperation = listFolders
         createFolderOperation = createFolder
         renameFolderOperation = renameFolder
@@ -586,7 +693,9 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     private func connect(retryOAuthCredential: Bool) async throws {
         do {
             try Task.checkCancellation()
-            let listings = try await listFoldersOperation(configuration, credential)
+            let activeCredential = try await resolveCredential()
+            try Task.checkCancellation()
+            let listings = try await listFoldersOperation(configuration, activeCredential)
             try Task.checkCancellation()
             let folders = Self.folders(from: listings)
             let folderDelimitersByID = Self.folderDelimiters(from: listings)
@@ -619,7 +728,8 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             }
             var error = connectError
             if retryOAuthCredential,
-               credential.authentication == .xoauth2,
+               let currentCredential = credentialLock.withLock({ storedCredential }),
+               currentCredential.authentication == .xoauth2,
                Self.isAuthenticationFailure(connectError),
                let refreshOAuthCredentialOperation {
                 var refreshedCredential: MailAccountCredential?
@@ -627,7 +737,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                     refreshedCredential = try await refreshOAuthCredentialOperation(
                         account.id,
                         configuration,
-                        credential
+                        currentCredential
                     )
                 } catch let refreshError {
                     if refreshError is CancellationError {
@@ -678,8 +788,16 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     /// Installs a persisted, non-empty folder snapshot for immediate local
     /// startup while the connector validates the IMAP session in background.
     /// Returns false for fresh accounts and empty or unavailable snapshots.
-    func restoreCachedFoldersForStartup() async -> Bool {
-        guard let snapshot = await folderCache?.snapshot(accountID: account.id),
+    func restoreCachedFoldersForStartup(
+        using preloadedSnapshot: IMAPFolderCacheSnapshot? = nil
+    ) async -> Bool {
+        let snapshot: IMAPFolderCacheSnapshot?
+        if let preloadedSnapshot {
+            snapshot = preloadedSnapshot
+        } else {
+            snapshot = await folderCache?.snapshot(accountID: account.id)
+        }
+        guard let snapshot,
               !snapshot.folders.isEmpty
         else {
             return false
@@ -692,6 +810,25 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             folderDelimitersByID: snapshot.folderDelimitersByID
         )
         return true
+    }
+
+    /// Resolves the IMAP/SMTP credential on demand when warm startup deferred
+    /// Keychain access off the launch path. Concurrent callers share one lookup.
+    func resolveCredential() async throws -> MailAccountCredential {
+        if let existing = credentialLock.withLock({ storedCredential }) {
+            return existing
+        }
+        guard let credentialLoader else {
+            throw MailBackendError.authenticationRequired
+        }
+        return try await credentialLoadCoordinator.run { [self, credentialLoader] in
+            if let existing = credentialLock.withLock({ self.storedCredential }) {
+                return existing
+            }
+            let loaded = try await credentialLoader()
+            replaceCredentialForReconnect(loaded)
+            return loaded
+        }
     }
 
     /// Replaces an expiring OAuth credential before retrying the same backend.
@@ -3085,7 +3222,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         }
         var lastResult = SendResult(sentMessageID: nil, scheduledFor: nil)
         var accumulatedWarnings: [SendResultWarning] = []
-        var activeCredential = credential
+        var activeCredential = try await resolveCredential()
 
         for plan in sendPlan.envelopes {
             let preparedData = try await preparedSingleEnvelopeData(
@@ -4769,7 +4906,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             return IMAPManageSieveRuleSyncService(
                 accountID: account.id,
                 configuration: configuration,
-                credential: credential,
+                resolveCredential: { [self] in try await resolveCredential() },
                 syncOperation: manageSieveRuleSyncOperation
             ) as? Service
         default:
@@ -6204,7 +6341,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     private func withAuthenticatedOAuthRetry<Result: Sendable>(
         _ operation: @escaping @Sendable (MailAccountCredential) async throws -> Result
     ) async throws -> Result {
-        let attemptedCredential = credential
+        let attemptedCredential = try await resolveCredential()
         do {
             return try await operation(attemptedCredential)
         } catch {
@@ -6216,7 +6353,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             }
 
             let retryCredential = try await oauthCredentialRefreshCoordinator.run {
-                let latestCredential = self.credential
+                let latestCredential = try await self.resolveCredential()
                 guard latestCredential == attemptedCredential else {
                     return latestCredential
                 }
@@ -6492,11 +6629,13 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                 continue
             }
 
-            let attemptedCredential = credential
-            let stream = await idleEventsOperation(configuration, attemptedCredential, folder.id)
             var receivedEvent = false
             var streamFailed = false
+            var attemptedCredential: MailAccountCredential?
             do {
+                let resolvedCredential = try await resolveCredential()
+                attemptedCredential = resolvedCredential
+                let stream = await idleEventsOperation(configuration, resolvedCredential, folder.id)
                 for try await event in stream {
                     guard !Task.isCancelled else { return }
                     if case .selected(let uidValidity) = event {
@@ -6525,14 +6664,15 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             } catch let imapError as IMAPClientError {
                 guard !Task.isCancelled else { return }
                 if case .authenticationFailed = imapError,
-                   attemptedCredential.authentication == .xoauth2,
+                   let failedCredential = attemptedCredential,
+                   failedCredential.authentication == .xoauth2,
                    !didRefreshOAuthCredentialSinceHealthyStream,
                    let refreshOAuthCredentialOperation {
                     didRefreshOAuthCredentialSinceHealthyStream = true
                     do {
                         let refreshedCredential = try await oauthCredentialRefreshCoordinator.run {
-                            let latestCredential = self.credential
-                            guard latestCredential == attemptedCredential else {
+                            let latestCredential = try await self.resolveCredential()
+                            guard latestCredential == failedCredential else {
                                 return latestCredential
                             }
                             let refreshedCredential = try await refreshOAuthCredentialOperation(
@@ -7475,7 +7615,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
 private struct IMAPManageSieveRuleSyncService: ManageSieveRuleSyncing {
     let accountID: BrevAccount.ID
     let configuration: IMAPAccountConfiguration
-    let credential: MailAccountCredential
+    let resolveCredential: IMAPSMTPBackend.CredentialLoadOperation
     let syncOperation: IMAPSMTPBackend.ManageSieveRuleSyncOperation
 
     func syncLocalRulesToServer(
@@ -7489,6 +7629,7 @@ private struct IMAPManageSieveRuleSyncService: ManageSieveRuleSyncing {
         guard configuration.manageSieve != nil else {
             throw MailBackendError.notSupported(.manageSieve)
         }
+        let credential = try await resolveCredential()
         return try await syncOperation(
             configuration,
             credential,

@@ -1018,6 +1018,41 @@ public struct IMAPAccountConnector: Sendable {
         ) else {
             return nil
         }
+        if includeLocalStores,
+           let cachedSnapshot = await folderCache?.snapshot(accountID: account.id),
+           !cachedSnapshot.folders.isEmpty {
+            let credentialID = configuration.credentialID
+            let store = credentialStore
+            let backend = makeBackend(
+                account: account,
+                configuration: configuration,
+                credential: nil,
+                credentialLoader: {
+                    guard let resolved = await store.credential(for: credentialID) else {
+                        if await store.isTemporarilyUnavailable() {
+                            throw MailBackendError.credentialStoreUnavailable
+                        }
+                        throw MailBackendError.authenticationRequired
+                    }
+                    return resolved
+                },
+                includeLocalStores: true
+            )
+            if await backend.restoreCachedFoldersForStartup(using: cachedSnapshot) {
+                MailPerformanceDiagnostics.logStartupRestore(
+                    path: .cache,
+                    durationMilliseconds: MailPerformanceDiagnostics.durationMilliseconds(since: startedAt)
+                )
+                backend.trackBackgroundWork { [self, backend] in
+                    // Yield once so the cache-restored backend is returned to the
+                    // session/UI before remote reconciliation can update health.
+                    await Task.yield()
+                    await reconnectCachedStartupBackend(backend)
+                }
+                return backend
+            }
+        }
+
         guard let credential = await credentialStore.credential(
             for: configuration.credentialID
         ) else {
@@ -1077,7 +1112,8 @@ public struct IMAPAccountConnector: Sendable {
     private func makeBackend(
         account: BrevAccount,
         configuration: IMAPAccountConfiguration,
-        credential: MailAccountCredential,
+        credential: MailAccountCredential?,
+        credentialLoader: IMAPSMTPBackend.CredentialLoadOperation? = nil,
         includeLocalStores: Bool
     ) -> IMAPSMTPBackend {
         let refreshOAuthCredential: IMAPSMTPBackend.OAuthCredentialRefreshOperation?
@@ -1122,7 +1158,8 @@ public struct IMAPAccountConnector: Sendable {
         return IMAPSMTPBackend(
             account: account,
             configuration: configuration,
-            credential: credential,
+            initialCredential: credential,
+            credentialLoader: credentialLoader,
             listFolders: listFolders,
             createFolder: createFolder,
             renameFolder: renameFolder,
