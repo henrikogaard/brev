@@ -171,7 +171,7 @@ public struct JMAPAccountConnector: Sendable {
                 transport: transport,
                 store: accountStoreBox.resolve()
             )
-            try await backend.connect()
+            try await backend.connect(allowCacheFirst: false)
 
             let session = backend.currentSession
             let persistedConfiguration = JMAPAccountConfiguration(
@@ -208,9 +208,6 @@ public struct JMAPAccountConnector: Sendable {
         else {
             throw JMAPError.invalidConfiguration
         }
-        guard await tokenStore.token(for: configuration.credentialID) != nil else {
-            throw MailBackendError.authenticationRequired
-        }
         let tokenProvider = JMAPTokenStoreAccessTokenProvider(
             credentialID: configuration.credentialID,
             tokenStore: tokenStore
@@ -222,6 +219,11 @@ public struct JMAPAccountConnector: Sendable {
             transport: transport,
             store: accountStoreBox.resolve()
         )
+        if await !backend.hasWarmCachedBootstrap() {
+            guard await tokenStore.token(for: configuration.credentialID) != nil else {
+                throw MailBackendError.authenticationRequired
+            }
+        }
         try await backend.connect()
         return JMAPConnectedAccount(account: account, backend: backend)
     }
