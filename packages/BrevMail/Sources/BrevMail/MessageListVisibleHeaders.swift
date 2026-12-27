@@ -256,11 +256,14 @@ struct MessageListPresentationSnapshot {
         unreadHeaderCount = sourceHeaders.reduce(into: 0) { count, header in
             count += header.isRead ? 0 : 1
         }
-        pinnedHeaderCount = sourceHeaders.reduce(into: 0) { count, header in
+        pinnedHeaderCount = pinnedMessageIDs.isEmpty ? 0 : sourceHeaders.reduce(into: 0) { count, header in
             count += pinnedMessageIDs.contains(header.id) ? 1 : 0
         }
-        headersByThreadID = Dictionary(grouping: sourceHeaders, by: \.threadID)
-            .mapValues { $0.sorted { $0.date < $1.date } }
+        var threads = Dictionary(grouping: sourceHeaders, by: \.threadID)
+        for index in threads.indices where threads.values[index].count > 1 {
+            threads.values[index].sort { $0.date < $1.date }
+        }
+        headersByThreadID = threads
         visibleIndexesByHeaderID = Dictionary(
             headers.enumerated().map { ($0.element.id, $0.offset) },
             uniquingKeysWith: { first, _ in first }
@@ -279,7 +282,8 @@ struct MessageListPresentationSnapshot {
             : []
         selectionProjection = MessageListSelectionProjection(
             sourceRows: sourceHeaders,
-            visibleRows: groupByDate ? dateSections.flatMap(\.visibleHeaders) : headers,
+            visibleRows: groupByDate && (!pinnedMessageIDs.isEmpty || !collapsedDateSectionIDs.isEmpty)
+                ? dateSections.flatMap(\.visibleHeaders) : headers,
             id: { $0.id }, threadKey: { groupsThreads ? $0.threadID : nil }
         )
     }
