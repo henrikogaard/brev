@@ -95,7 +95,10 @@ public enum IMAPClientError: Error, Equatable, LocalizedError, Sendable {
         case .malformedResponse(let response):
             String(localized: "IMAP server returned an unreadable response: \(response)", bundle: .module)
         case .transport(let message):
-            String(localized: "IMAP transport failed: \(message)", bundle: .module)
+            String(
+                localized: "Couldn't reach the mail server. Check your internet connection and try again. (\(message))",
+                bundle: .module
+            )
         case .serverBye(let reason):
             String(localized: "IMAP server closed the connection: \(reason)", bundle: .module)
         case .idleNotSupported(let response):

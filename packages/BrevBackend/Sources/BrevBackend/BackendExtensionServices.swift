@@ -290,6 +290,9 @@ public struct PendingScheduledSend: Sendable, Hashable, Identifiable {
     public let scheduledFor: Date
     /// Submitted subject, without loading message bodies for the list.
     public let subject: String
+    /// Names or addresses the message goes to; empty when the adapter does not
+    /// know them yet.
+    public let recipients: [String]
     /// Whether automatic delivery is permitted or held for review.
     public let state: ScheduledSendState
     /// Safe user-facing failure detail when delivery needs attention.
@@ -304,6 +307,7 @@ public struct PendingScheduledSend: Sendable, Hashable, Identifiable {
         id: String? = nil,
         sourceID: MailSourceID? = nil,
         subject: String = "",
+        recipients: [String] = [],
         state: ScheduledSendState = .waiting,
         lastError: String? = nil,
         nextAttemptAt: Date? = nil
@@ -313,9 +317,15 @@ public struct PendingScheduledSend: Sendable, Hashable, Identifiable {
         self.sourceID = sourceID
         self.scheduledFor = scheduledFor
         self.subject = subject
+        self.recipients = recipients
         self.state = state
         self.lastError = lastError
         self.nextAttemptAt = nextAttemptAt
+    }
+
+    /// Names, or addresses without a name, of everyone a draft goes to.
+    public static func recipientNames(in draft: Draft) -> [String] {
+        (draft.to + draft.cc + draft.bcc).map { $0.name ?? $0.email }
     }
 }
 

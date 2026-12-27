@@ -2155,8 +2155,15 @@ public extension SQLiteGmailAccountStore {
     }
 }
 
-private struct GmailDraftSubjectProjection: Decodable {
+private struct GmailDraftSummaryProjection: Decodable {
     let subject: String?
+    let to: [Correspondent]?
+    let cc: [Correspondent]?
+    let bcc: [Correspondent]?
+
+    var recipients: [String] {
+        ((to ?? []) + (cc ?? []) + (bcc ?? [])).map { $0.name ?? $0.email }
+    }
 }
 
 public extension SQLiteGmailAccountStore {
@@ -2181,8 +2188,9 @@ public extension SQLiteGmailAccountStore {
                     throw GmailAccountStoreError.malformedStoredMessage
                 }
                 let plaintext = try openPayload(draftBytes)
-                let subject = (try? decoder.decode(GmailDraftSubjectProjection.self, from: plaintext))?.subject ?? ""
-                result.append(PendingScheduledSend(draftID: id, scheduledFor: due, subject: subject,
+                let summary = try? decoder.decode(GmailDraftSummaryProjection.self, from: plaintext)
+                result.append(PendingScheduledSend(draftID: id, scheduledFor: due, subject: summary?.subject ?? "",
+                                                   recipients: summary?.recipients ?? [],
                                                    state: state, lastError: string(statement, column: 4),
                                                    nextAttemptAt: date(statement, column: 5)))
                 status = sqlite3_step(statement)
