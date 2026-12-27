@@ -43,12 +43,21 @@ struct PIMNativeChromePresentationTests {
         #expect(placement(1100, 250, pad: true) == .bottom)
     }
 
+    @Test("New Message sits beside the dock everywhere except on the Duo's system edge")
+    func dockActionPlacement() {
+        #expect(WorkspaceDockAction.fits(.bottom))
+        #expect(WorkspaceDockAction.fits(.side))
+        #expect(!WorkspaceDockAction.fits(.systemEdge))
+    }
+
     @Test("Every section button offers an enlarged label at large text sizes")
     @MainActor
     func sectionButtonsShowLargeContent() {
         // Only a held finger opens the viewer, so check that the buttons carry the modifier.
         let body = BrevSectionSwitcher(selection: .constant(.mail)).body
         #expect(String(reflecting: type(of: body)).contains("LargeContentView"))
+        let action = WorkspaceDockAction(title: "Compose", symbol: "square.and.pencil", isEnabled: true, perform: {})
+        #expect(String(reflecting: type(of: WorkspaceDockButton(action: action).body)).contains("LargeContentView"))
     }
     #endif
 

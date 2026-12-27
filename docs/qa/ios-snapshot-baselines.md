@@ -431,3 +431,36 @@ rest matched. A second comparison without recording passed.
 
 The reader bar, the folded reply field and the menu depend on the running
 app. `testReplyOpensAboveTheReaderBarAndFoldsAway` covers them.
+
+### New Message beside the dock, selection and search (2026-12-27)
+
+Xcode 27.2, iOS 27.2, iPhone 17 Pro, en_US. Compared the BrevMail
+selections in `.github/snapshots/ios.txt` with the references from
+`abaed612b`. 12 of them changed, for the three reasons below, and the rest
+matched. A second comparison without recording passed.
+
+- New Message moved from the toolbars to the dock:
+  `BrevMailRootViewSnapshotTests` root-compact and
+  `PIMNativeChromeSnapshotTests` dock-envelope. The dock is narrower there.
+  In root-compact the button is dimmed, because the account is still being
+  set up.
+- Compose shows where to write while the message is empty, and its toolbar
+  icons are larger and use the primary text color:
+  `ComposeViewSnapshotTests` empty, reply and long-recipient,
+  `ComposeNativeSheetsSnapshotTests` cc-bcc, `BrevMailSnapshotTests`
+  signature-picker, `PhoneMailboxSnapshotTests` narrow-compose, standard and
+  accessibility. In the accessibility reference the title has its own line.
+- The mailbox heading has more room at the largest text sizes:
+  `PhoneMailboxSnapshotTests` nb-ax3 and nb-ax5. The fixture now has the
+  buttons that the app shows: Back, Search and the filter menu.
+
+New references cover the dock with its button in light, dark and large text,
+the wide iPad dock and side rail, the selection bar at 280 and 390 pt, Select All
+and Cancel over search results at 320 and 390 pt, and the search count and scope
+in light and dark.
+
+The place of the button across Mail, the selection bar, the More list and
+selecting in search results depend on the running app.
+`testListActionsStayWithinReach` covers them on iPhone. The iPad sidebar that
+closes and the place of Undo were checked in a rendered build on iPad Pro
+11-inch.

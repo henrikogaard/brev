@@ -477,18 +477,10 @@ struct UnifiedInboxListView: View {
         #if os(iOS)
             .toolbar {
                 if isInSelectionMode {
-                    selectionToolbar(visibleIDs: presentationSnapshot.visibleBulkRowIDs(expandedThreadKeys: expandedThreadKeys))
+                    selectionToolbar
                 }
             }
         #endif
-            .confirmationDialog(
-                swipeMoreItem?.header.subject ?? "",
-                isPresented: isSwipeMorePresented,
-                titleVisibility: .visible,
-                presenting: swipeMoreItem
-            ) { item in
-                swipeMoreActionButtons(for: item)
-            }
     }
 
     @ViewBuilder
@@ -533,8 +525,17 @@ struct UnifiedInboxListView: View {
                 InboxCategoryBar(activeCategory: $activeInboxCategory)
             }
             #endif
-            // iOS keeps search chrome in the system search field and reports status in a
-            // footnote under the results (audit Q2); macOS keeps its bands.
+            // iOS keeps scope and tokens with the search field and reports status in a
+            // footnote under the results. Only the count sits above the list (audit Q2).
+            #if os(iOS)
+            if !trimmedSearchText.isEmpty || isInSelectionMode {
+                MailSearchResultHeader(
+                    resultCount: trimmedSearchText.isEmpty ? 0 : presentation.visibleItems.count,
+                    isSearching: searchProgress.isSearching,
+                    selection: isInSelectionMode ? selectionToolbar : nil
+                )
+            }
+            #endif
             #if os(macOS)
             if !trimmedSearchText.isEmpty {
                 unifiedSearchExecutionBar(resultCount: presentation.visibleItems.count)
@@ -642,7 +643,11 @@ struct UnifiedInboxListView: View {
                             #endif
                                 .refreshable { await pullToRefresh() }
                                 .brevIOSSoftScrollEdge()
-                                .brevBottomBarScrollInset(selecting: isInSelectionMode)
+                                .brevBottomControls {
+                                    #if os(iOS)
+                                    if isInSelectionMode { selectionActionBar }
+                                    #endif
+                                }
                                 // A selection step re-renders the two rows whose flags
                                 // change, not this list (#269).
                                 .modifier(ListRowSelectionTracking(
@@ -1667,57 +1672,63 @@ struct UnifiedInboxListView: View {
     }
 
     #if os(iOS)
-    /// Select All / Cancel in the navigation bar and Mark, Move, Archive and Delete in the
-    /// bottom bar while the list is in selection mode (audit L1).
-    @ToolbarContentBuilder
-    private func selectionToolbar(visibleIDs allVisible: Set<UnifiedInboxItem.ID>) -> some ToolbarContent {
-        if isInSelectionMode {
-            let selected = selectedItems
-            let moveSourceID = singleMoveSourceID(for: selected)
-            MailSelectionToolbar(
-                selectionCount: selectedItemIDs.count,
-                allSelected: !allVisible.isEmpty && allVisible.isSubset(of: selectedItemIDs),
-                canSelectAll: !allVisible.isEmpty,
-                isDisabled: isMutationActionBlocked,
-                showsArchive: true,
-                // Unified rows mix sources: Archive stays visible but disables
-                // unless every selected item has an archive folder.
-                isArchiveEnabled: selected.allSatisfy { $0.archiveFolder != nil },
-                canMove: moveSourceID != nil,
-                onToggleSelectAll: {
-                    if allVisible.isSubset(of: selectedItemIDs) {
-                        selectedItemIDs.subtract(allVisible)
-                    } else {
-                        selectedItemIDs.formUnion(allVisible)
-                    }
-                },
-                onCancel: {
-                    selectedItemIDs.removeAll()
-                    navigation.endSelection()
-                },
-                onMove: {
-                    guard !blocksFiling(selected) else { return }
-                    performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .move))
-                    navigation.presentedSheet = .moveTo(
-                        messageIDs: selected.map(\.header.id),
-                        sourceID: moveSourceID,
-                        currentFolderID: singleCurrentFolderID(for: selected)
-                    )
-                },
-                onArchive: {
-                    performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .archive))
-                    Task { await bulkArchive() }
-                },
-                onDelete: {
-                    performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .delete))
-                    Task { await bulkDelete() }
-                },
-                markMenu: { selectionMarkMenu(selectedItems: selected) }
-            )
-        }
+    /// Select All, the count and Cancel at the top while the list is in
+    /// selection mode (audit L1).
+    private var selectionToolbar: MailSelectionToolbar {
+        let allVisible = presentationSnapshot.visibleBulkRowIDs(expandedThreadKeys: expandedThreadKeys)
+        return MailSelectionToolbar(
+            selectionCount: selectedItemIDs.count,
+            allSelected: !allVisible.isEmpty && allVisible.isSubset(of: selectedItemIDs),
+            canSelectAll: !allVisible.isEmpty,
+            isDisabled: isMutationActionBlocked,
+            onToggleSelectAll: {
+                if allVisible.isSubset(of: selectedItemIDs) {
+                    selectedItemIDs.subtract(allVisible)
+                } else {
+                    selectedItemIDs.formUnion(allVisible)
+                }
+            },
+            onCancel: {
+                selectedItemIDs.removeAll()
+                navigation.endSelection()
+            }
+        )
     }
 
-    /// The Mark menu in the selection bottom bar. Each action ends selection mode, as in iOS Mail.
+    /// Mark, Move, Archive and Delete for the selected messages.
+    private var selectionActionBar: some View {
+        let selected = selectedItems
+        let moveSourceID = singleMoveSourceID(for: selected)
+        return MailSelectionActionBar(
+            selectionCount: selectedItemIDs.count,
+            isDisabled: isMutationActionBlocked,
+            showsArchive: true,
+            // Unified rows mix sources: Archive stays visible but disables
+            // unless every selected item has an archive folder.
+            isArchiveEnabled: selected.allSatisfy { $0.archiveFolder != nil },
+            canMove: moveSourceID != nil,
+            onMove: {
+                guard !blocksFiling(selected) else { return }
+                performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .move))
+                navigation.presentedSheet = .moveTo(
+                    messageIDs: selected.map(\.header.id),
+                    sourceID: moveSourceID,
+                    currentFolderID: singleCurrentFolderID(for: selected)
+                )
+            },
+            onArchive: {
+                performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .archive))
+                Task { await bulkArchive() }
+            },
+            onDelete: {
+                performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .delete))
+                Task { await bulkDelete() }
+            },
+            markMenu: { selectionMarkMenu(selectedItems: selected) }
+        )
+    }
+
+    /// The Mark menu in the selection bar. Each action ends selection mode, as in iOS Mail.
     @ViewBuilder
     private func selectionMarkMenu(selectedItems: [UnifiedInboxItem]) -> some View {
         Button(String(localized: "Mark as Read", bundle: .module), systemImage: "envelope.open") {
@@ -1942,6 +1953,13 @@ struct UnifiedInboxListView: View {
                 accountDotColor: accountDotColor,
                 signInCodeSettings: signInCodeSettings
             )
+            #if os(iOS)
+            .background {
+                MessageRowMoreDialog(subject: item.header.subject, isPresented: isSwipeMorePresented(for: item.id)) {
+                    swipeMoreActionButtons(for: item)
+                }
+            }
+            #endif
         }
         .messageListRowContent()
         .draggable(item.dragRepresentation)
@@ -3882,11 +3900,11 @@ struct UnifiedInboxListView: View {
         }
     }
 
-    private var isSwipeMorePresented: Binding<Bool> {
+    private func isSwipeMorePresented(for id: UnifiedInboxItem.ID) -> Binding<Bool> {
         Binding(
-            get: { swipeMoreItem != nil },
+            get: { swipeMoreItem?.id == id },
             set: { isPresented in
-                if !isPresented {
+                if !isPresented, swipeMoreItem?.id == id {
                     swipeMoreItem = nil
                 }
             }

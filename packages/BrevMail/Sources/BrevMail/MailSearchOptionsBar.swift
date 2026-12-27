@@ -14,6 +14,9 @@ import BrevBackend
 import BrevDesign
 import BrevThemes
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 /// Keeps mailbox scope visible while grouping optional search controls in one menu.
 struct MailSearchOptionsBar: View {
@@ -201,6 +204,8 @@ struct MailSearchResultCountRow: View {
     @Environment(\.brevTheme) private var theme
     let resultCount: Int
     let isSearching: Bool
+    /// The server has more matches than the ones loaded so far.
+    var hasMore = false
 
     var body: some View {
         HStack(spacing: BrevSpacing.xs) {
@@ -209,15 +214,16 @@ struct MailSearchResultCountRow: View {
                     .controlSize(.mini)
             }
             if !isSearching || resultCount > 0 {
-                Text(Self.label(for: resultCount))
+                Text(Self.label(for: resultCount, hasMore: hasMore))
                     .monospacedDigit()
                     .foregroundStyle(theme.textSecondary.color)
             }
         }
     }
 
-    static func label(for count: Int) -> String {
-        switch count {
+    static func label(for count: Int, hasMore: Bool = false) -> String {
+        if hasMore, count > 0 { return String(localized: "\(count) or more results", bundle: .module) }
+        return switch count {
         case 0:
             String(localized: "No results", bundle: .module)
         case 1:
@@ -227,6 +233,41 @@ struct MailSearchResultCountRow: View {
         }
     }
 }
+
+#if os(iOS)
+/// The number of matches above the first one on iPhone and iPad. The empty state
+/// already says when there are none. While selecting on iPhone the row holds
+/// Select All and Cancel, because an open search hides the navigation bar there.
+struct MailSearchResultHeader: View {
+    let resultCount: Int
+    let isSearching: Bool
+    var hasMore = false
+    var selection: MailSelectionToolbar?
+
+    @Environment(\.isSearching) private var isSearchOpen
+    @Environment(\.hasVerticalToolbar) private var hasVerticalToolbar
+
+    var body: some View {
+        Group {
+            if let selection, hidesNavigationBar {
+                selection.searchRow
+            } else if resultCount > 0 {
+                MailSearchResultCountRow(resultCount: resultCount, isSearching: isSearching, hasMore: hasMore)
+                    .brevFont(.footnote)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, BrevSpacing.xs)
+                    .accessibilityElement(children: .combine)
+            }
+        }
+        // The date headings below start here too.
+        .padding(.horizontal, BrevSpacing.md)
+    }
+
+    private var hidesNavigationBar: Bool {
+        isSearchOpen && !hasVerticalToolbar && UIDevice.current.userInterfaceIdiom == .phone
+    }
+}
+#endif
 
 private extension View {
     func searchOptionsTouchTarget() -> some View {

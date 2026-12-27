@@ -439,7 +439,7 @@ public struct ComposeView: View {
     @State private var selectedAttachmentPhotos: [PhotosPickerItem] = []
     @State private var isCameraPresented = false
     @State private var isDocumentScannerPresented = false
-    @ScaledMetric(relativeTo: .body) private var toolbarIconPointSize: CGFloat = 14
+    @ScaledMetric(relativeTo: .body) private var toolbarIconPointSize: CGFloat = 17
     @ScaledMetric(relativeTo: .body) private var toolbarButtonScale: CGFloat = 1
     #endif
 
@@ -1253,6 +1253,9 @@ public struct ComposeView: View {
                 let scrolls = usesScrollableFieldLayout || recipientSuggestions != nil
                 ScrollView {
                     VStack(spacing: 0) {
+                        if isAccessibilityFieldLayout {
+                            accessibilityTitle
+                        }
                         fieldPanel
                             .fixedSize(horizontal: false, vertical: recipientSuggestions != nil)
                             .disabled(isBusy)
@@ -2556,9 +2559,8 @@ public struct ComposeView: View {
     private func toolbarIcon(_ systemImage: String) -> some View {
         #if os(iOS)
         Image(systemName: systemImage)
-            .font(.system(size: toolbarIconSize, weight: .regular))
-            .symbolRenderingMode(.hierarchical)
-            .foregroundStyle(theme.textSecondary.color)
+            .font(.system(size: toolbarIconSize, weight: .medium))
+            .foregroundStyle(theme.textPrimary.color)
             .frame(
                 minWidth: toolbarMetrics.buttonSize * toolbarIconScale,
                 minHeight: toolbarMetrics.buttonSize * toolbarIconScale
@@ -2790,6 +2792,21 @@ public struct ComposeView: View {
                 .padding(.leading, horizontalInset)
         }
     }
+
+    #if os(iOS)
+    /// The bar has no room for the title beside its buttons at the largest text
+    /// sizes, so it wraps on its own line above the fields and scrolls with them.
+    private var accessibilityTitle: some View {
+        Text(composeTitle)
+            .brevFont(.headline)
+            .foregroundStyle(theme.textPrimary.color)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, contentHorizontalInset)
+            .padding(.vertical, BrevSpacing.xs)
+            .accessibilityAddTraits(.isHeader)
+    }
+    #endif
 
     private var isAccessibilityFieldLayout: Bool {
         composeLayoutPlatform == .compactIOSAccessibility
@@ -3508,6 +3525,13 @@ public struct ComposeView: View {
             restoredAttributedText: restoredBody?.attributedText,
             bottomContentInset: composeBodyBottomContentInset
         )
+        #if os(iOS)
+        .overlay(alignment: .topLeading) {
+            if editorBody.text.isEmpty {
+                bodyPlaceholder
+            }
+        }
+        #endif
         .padding(.horizontal, contentHorizontalInset)
         .padding(.vertical, BrevSpacing.lg)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -3524,6 +3548,22 @@ public struct ComposeView: View {
             selectedTextAIContextMenu
         }
     }
+
+    #if os(iOS)
+    /// Shows where the text goes while the body is empty, in the editor's own
+    /// font. The text view already says "Message body" to VoiceOver.
+    private var bodyPlaceholder: some View {
+        Text("Write your message", bundle: .module)
+            .font(Font(ComposeEditorTypography.uiFont(
+                family: composeFontFamily,
+                textSize: MailboxTextSize(rawValue: mailboxTextSizeRaw) ?? .medium,
+                compatibleWith: UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize))
+            )))
+            .foregroundStyle(bodyAppearance.editorTheme.textSecondary.color)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+    #endif
 
     #if os(macOS)
     private var composeHTMLPreview: some View {

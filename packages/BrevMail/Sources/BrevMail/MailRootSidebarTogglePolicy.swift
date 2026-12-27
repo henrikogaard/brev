@@ -39,6 +39,12 @@ enum MailRootSidebarTogglePolicy {
         idiom == .pad ? .doubleColumn : .automatic
     }
 
+    /// Whether an open sidebar lies over the messages instead of beside them. A
+    /// balanced iPad split view has room for all three columns only in landscape.
+    static func sidebarCoversMessages(in containerSize: CGSize) -> Bool {
+        containerSize.width > 0 && containerSize.width < containerSize.height
+    }
+
     /// Whether `visibility` hides the mailbox sidebar. Expects an explicit
     /// value (see `initialVisibility`).
     static func isSidebarHidden(_ visibility: NavigationSplitViewVisibility, columnCount: Int) -> Bool {

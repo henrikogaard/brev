@@ -141,6 +141,63 @@ final class MailWalkthroughUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Forward"].firstMatch.exists)
     }
 
+    func testListActionsStayWithinReach() throws {
+        launch()
+        try openFolder("Inbox")
+        let message = row(containing: "Your July electricity bill")
+        XCTAssertTrue(message.waitForExistence(timeout: 15))
+        let compose = app.buttons["Compose"].firstMatch
+        XCTAssertTrue(compose.waitForExistence(timeout: 5), "The inbox has no Compose button")
+        let place = compose.frame
+        let middle = app.windows.firstMatch.frame.midY
+        XCTAssertGreaterThan(place.minY, middle, "Compose is not at the bottom")
+
+        let menu = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sort and filter'")).firstMatch
+        menu.tap()
+        app.buttons["Select Messages"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Select All"].firstMatch.waitForExistence(timeout: 5), "The menu does not start selecting")
+        message.tap()
+        for label in ["Mark", "Move", "Archive", "Delete"] {
+            let action = app.buttons[label].firstMatch
+            XCTAssertTrue(action.waitForExistence(timeout: 5), "\(label) is missing while selecting")
+            XCTAssertGreaterThan(action.frame.minY, middle, "\(label) is not at the bottom")
+        }
+        XCTAssertLessThan(app.buttons["Search"].firstMatch.frame.maxY, middle, "Search takes room below the actions")
+        try capture("selection")
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(compose.waitForExistence(timeout: 5), "Compose does not come back after selecting")
+        XCTAssertEqual(compose.frame, place)
+
+        message.swipeLeft(velocity: .slow)
+        app.buttons["More"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Reply All"].firstMatch.waitForExistence(timeout: 5), "More opens no list")
+        try capture("swipe-more")
+        app.buttons["Reply All"].firstMatch.tap()
+        XCTAssertTrue(field("Subject").waitForExistence(timeout: 15), "The list does not start a reply")
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(field("Subject").waitForNonExistence(timeout: 10))
+
+        try showMailboxes()
+        XCTAssertTrue(compose.waitForExistence(timeout: 5), "Mailboxes has no Compose button")
+        XCTAssertEqual(compose.frame, place, "Compose moves between the inbox and Mailboxes")
+        app.descendants(matching: .any)["mail.home"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Home"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(compose.frame, place, "Compose moves between the inbox and Home")
+
+        // An open search hides the navigation bar, which otherwise holds Select All and Cancel.
+        try openFolder("Inbox")
+        menu.tap()
+        app.buttons["Select Messages"].firstMatch.tap()
+        try search(for: "electricity")
+        XCTAssertTrue(row(containing: Self.threadSubject).waitForNonExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["Select All"].firstMatch.waitForExistence(timeout: 5), "No Select All over the results")
+        message.tap()
+        XCTAssertTrue(app.buttons["Deselect All"].firstMatch.waitForExistence(timeout: 5))
+        try capture("search-selection")
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Delete"].firstMatch.waitForNonExistence(timeout: 5), "Selecting in a search does not end")
+    }
+
     func testMessageIsSentOnceAcrossBackgroundAndRelaunch() throws {
         let subject = "Walkthrough \(UUID().uuidString.prefix(8))"
         launch()

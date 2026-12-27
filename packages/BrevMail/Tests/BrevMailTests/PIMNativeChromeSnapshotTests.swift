@@ -228,6 +228,43 @@ struct PIMNativeChromeSnapshotTests {
         )
     }
 
+    @Test("New Message sits beside the dock, and rows fade out under both", arguments: Variant.allCases)
+    func composeBesideDock(variant: Variant) {
+        Self.snapshot(
+            Self.dockedRows(placement: .bottom)
+                .environment(\.dynamicTypeSize, variant == .ax3 ? .accessibility3 : .large),
+            variant: variant, named: "compose-dock"
+        )
+    }
+
+    @Test("A wide iPad centers the dock with New Message beside it, or above the side rail", arguments: [false, true])
+    func composeBesideWideDock(landscape: Bool) {
+        let size = landscape ? CGSize(width: 1194, height: 420) : CGSize(width: 834, height: 420)
+        let host = UIHostingController(
+            rootView: Self.dockedRows(placement: landscape ? .side : .bottom)
+                .brevTheme(.paper)
+                .background(BrevTheme.paper.bgPrimary.color.ignoresSafeArea())
+        )
+        host.overrideUserInterfaceStyle = .light
+        assertSnapshot(
+            of: host, as: .image(size: size, traits: .init(displayScale: 2)),
+            named: landscape ? "rail" : "wide",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
+
+    private static func dockedRows(placement: WorkspaceDockPlacement) -> some View {
+        List(0 ..< 30, id: \.self) { row in
+            Text(verbatim: "Mailbox \(row + 1)").listRowBackground(Color.clear)
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .workspaceDock(
+            selection: .constant(.mail), placement: placement,
+            action: WorkspaceDockAction(title: "Compose", symbol: "square.and.pencil", isEnabled: true, perform: {})
+        )
+    }
+
     @Test("Mailbox and organizer toolbars keep one bottom edge for all four modes")
     func workspacePositions() {
         for section in BrevSection.allCases {
@@ -247,22 +284,18 @@ struct PIMNativeChromeSnapshotTests {
                             .mailboxStatus("Up to date")
                             .navigationTitle("Mailboxes")
                             .navigationBarTitleDisplayMode(.inline)
-                            .toolbar {
-                                ToolbarItem(placement: .topBarTrailing) {
-                                    Button {} label: {
-                                        Image(systemName: "square.and.pencil")
-                                            .foregroundStyle(BrevTheme.brevMonoLight.accent.color)
-                                            .frame(minWidth: 44, minHeight: 44)
-                                    }
-                                }
-                            }
                     }
                 case .calendar: CalendarRootView(model: CalendarBrowsingModel(), onOpenSettings: { _ in })
                 case .contacts: ContactsRootView(model: ContactsBrowsingModel(), onOpenSettings: { _ in })
                 case .tasks: TasksRootView(model: TasksBrowsingModel(), onOpenSettings: { _ in })
                 }
             }
-            .workspaceDock(selection: .constant(section), placement: .bottom)
+            .workspaceDock(
+                selection: .constant(section), placement: .bottom,
+                action: section == .mail
+                    ? WorkspaceDockAction(title: "Compose", symbol: "square.and.pencil", isEnabled: true, perform: {})
+                    : nil
+            )
             .brevTheme(.brevMonoLight)
             // Render each selection from the same phone viewport, including
             // the Mailboxes toolbar and the shared switcher.

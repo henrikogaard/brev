@@ -252,7 +252,7 @@ public struct MessageDetailView: View {
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.isSideBySideMailReader) private var isSideBySideMailReader
-    @Environment(\.isPushedPhoneReader) private var isPushedPhoneReader
+    @Environment(\.readerBarActions) private var readerBarActions
     #endif
 
     /// Creates a source-owned message reader with capability-driven actions.
@@ -1055,8 +1055,8 @@ public struct MessageDetailView: View {
                 #if os(iOS)
                 // The single unified reader overflow menu on iOS (both compact
                 // and regular widths, #385) — the shared capability-gated
-                // inventory (`MessageCommandPresentation.readerMenu`) plus
-                // related mail, the Original toggle, and Ask AI, in the order
+                // inventory (`MessageCommandPresentation.readerOverflowMenu`) plus
+                // related mail and the Original toggle, in the order
                 // `CompactReaderChromePolicy.overflowSections` defines.
                 // `BrevMailRootView.toolbarDetail` delegates the iOS overflow
                 // menu here so iPad and unfolded iPhone Duo never stack two
@@ -1067,8 +1067,7 @@ public struct MessageDetailView: View {
                             ForEach(
                                 CompactReaderChromePolicy.overflowSections(
                                     hasRelatedMail: relatedConversation != nil,
-                                    showsRenderingToggle: showsHTMLRenderingToggle(for: header),
-                                    canAskAI: askAIAction != nil && !isPushedPhoneReader
+                                    showsRenderingToggle: showsHTMLRenderingToggle(for: header)
                                 ),
                                 id: \.self
                             ) { section in
@@ -1081,16 +1080,7 @@ public struct MessageDetailView: View {
                                     htmlRenderingModeMenuButton(for: header)
                                     Divider()
                                 case .messageActions:
-                                    if isPushedPhoneReader {
-                                        pushedReaderMenu(for: header)
-                                    } else {
-                                        readerMenuButtons(for: header)
-                                    }
-                                case .askAI:
-                                    if let askAIAction {
-                                        Divider()
-                                        ReaderAskAIMenuButton(action: askAIAction)
-                                    }
+                                    readerOverflowMenu(for: header)
                                 }
                             }
                         } label: {
@@ -1321,8 +1311,10 @@ public struct MessageDetailView: View {
     }
 
     #if os(iOS)
-    private func pushedReaderMenu(for header: MessageHeader) -> some View {
-        PushedReaderMenu(menu: MessageCommandPresentation.pushedReaderMenu(readerMenuPresentation(for: header))) { action in
+    private func readerOverflowMenu(for header: MessageHeader) -> some View {
+        ReaderOverflowMenu(menu: MessageCommandPresentation.readerOverflowMenu(
+            readerMenuPresentation(for: header), barActions: readerBarActions
+        )) { action in
             readerMenuButton(action, for: header)
         } assist: {
             if let askAIAction {

@@ -168,7 +168,7 @@ public struct ThreadConversationView: View {
     @Environment(\.relatedConversationController) private var relatedConversation
     @Environment(\.readerAskAIAction) private var askAIAction
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.isPushedPhoneReader) private var isPushedPhoneReader
+    @Environment(\.readerBarActions) private var readerBarActions
     #endif
 
     /// All headers in the thread, sorted oldest → newest.
@@ -1347,23 +1347,9 @@ public struct ThreadConversationView: View {
             // iPhone/iPad thread overflow: surface the same capability-gated
             // inventory acting on the thread's latest (or active) message,
             // omitting Print/PDF/Open-in-New-Window because
-            // `threadPrintExportMenuItems` renders those once below.
+            // `threadPrintExportMenuItems` renders those once under More.
             if let target = activeHandoffHeader ?? threadHeaders.last {
-                if isPushedPhoneReader {
-                    pushedReaderMenu(for: target)
-                } else {
-                    cardMenuButtons(for: target, includePrintExportAndWindow: false)
-                    Divider()
-                }
-            }
-            if !isPushedPhoneReader {
-                threadControlMenuItems
-                Divider()
-                threadPrintExportMenuItems
-                if let askAIAction {
-                    Divider()
-                    ReaderAskAIMenuButton(action: askAIAction)
-                }
+                readerOverflowMenu(for: target)
             }
             #else
             threadControlMenuItems
@@ -1433,10 +1419,11 @@ public struct ThreadConversationView: View {
     }
 
     #if os(iOS)
-    private func pushedReaderMenu(for header: MessageHeader) -> some View {
-        PushedReaderMenu(
-            menu: MessageCommandPresentation.pushedReaderMenu(
-                cardMenuPresentation(for: header, includePrintExportAndWindow: false)
+    private func readerOverflowMenu(for header: MessageHeader) -> some View {
+        ReaderOverflowMenu(
+            menu: MessageCommandPresentation.readerOverflowMenu(
+                cardMenuPresentation(for: header, includePrintExportAndWindow: false),
+                barActions: readerBarActions
             )
         ) { action in
             cardMenuButton(action, for: header)

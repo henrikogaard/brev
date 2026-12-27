@@ -255,6 +255,8 @@ struct BrevSectionSwitcher: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @Binding var selection: BrevSection
     var vertical = false
+    /// The trailing space narrows when the dock's own button follows.
+    var trailingInset = BrevSpacing.md
     #if os(macOS)
     @State private var hovered: BrevSection?
     private static let buttonHeight: CGFloat = 36
@@ -262,6 +264,9 @@ struct BrevSectionSwitcher: View {
     private let symbolSize: CGFloat = 18
     #else
     static let railWidth: CGFloat = 44 + 2 * BrevSpacing.xxs
+    /// The height of the horizontal track, which the dock's own button matches.
+    static let trackHeight: CGFloat = 44 + 2 * BrevSpacing.xs
+    static let maximumWidth: CGFloat = 420
     private static let buttonHeight: CGFloat = 44
     private let symbolSize: CGFloat = 19
     #endif
@@ -272,7 +277,7 @@ struct BrevSectionSwitcher: View {
             .frame(height: Self.desktopHeight)
         #else
         track
-            .frame(maxWidth: vertical ? Self.railWidth : 420)
+            .frame(maxWidth: vertical ? Self.railWidth : Self.maximumWidth)
         #endif
     }
 
@@ -299,7 +304,8 @@ struct BrevSectionSwitcher: View {
                 Capsule().fill(theme.textPrimary.color.opacity(0.055))
             }
         }
-        .padding(.horizontal, vertical ? 0 : BrevSpacing.md)
+        .padding(.leading, vertical ? 0 : BrevSpacing.md)
+        .padding(.trailing, vertical ? 0 : trailingInset)
         .padding(.vertical, vertical ? 0 : BrevSpacing.sm)
     }
 
@@ -410,6 +416,85 @@ enum WorkspaceDockPlacement {
     }
 }
 
+/// The surface behind controls at the bottom edge: the dock, the selection actions
+/// and the search scope. Its top feathers into the rows above, so they dissolve
+/// under the controls instead of being cut off.
+struct BottomControlsSurface: View {
+    @Environment(\.brevTheme) private var theme
+
+    private static let feather = BrevSpacing.lg
+
+    var body: some View {
+        BrevWindowSurfaceBackground(role: .content)
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(
+                        colors: [.clear, theme.textPrimary.color],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: Self.feather)
+                    theme.textPrimary.color
+                }
+            }
+            // Feather above the controls without taking space from the list.
+            .padding(.top, -Self.feather)
+            .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
+            // VoiceOver skips a plain drawing by itself. Hiding it here would add an empty element instead.
+            .allowsHitTesting(false)
+    }
+}
+
+/// What the window's dock can start, shown as a round button beside the sections.
+struct WorkspaceDockAction {
+    let title: String
+    let symbol: String
+    let isEnabled: Bool
+    let perform: () -> Void
+
+    /// The Duo's system edge has no room for a sixth target below its status
+    /// and message actions, so New Message stays in the list's toolbar there.
+    static func fits(_ placement: WorkspaceDockPlacement) -> Bool {
+        placement != .systemEdge
+    }
+}
+
+/// The dock's round button. It keeps its place on every Mail screen that shows the dock.
+struct WorkspaceDockButton: View {
+    @Environment(\.brevTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let action: WorkspaceDockAction
+    var size = BrevSectionSwitcher.trackHeight
+
+    var body: some View {
+        Button(action: action.perform) {
+            Image(systemName: action.symbol)
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(theme.onAccent.color)
+                .frame(width: size, height: size)
+                .background(Circle().fill(theme.accent.color))
+                .overlay {
+                    if contrast == .increased {
+                        Circle().strokeBorder(theme.textPrimary.color, lineWidth: 1)
+                    }
+                }
+                .contentShape(Circle())
+                .opacity(action.isEnabled ? 1 : 0.45)
+                // Mail blocks the composer for a moment at every refresh. Only a longer wait dims the button.
+                .animation(
+                    reduceMotion ? nil : .easeOut(duration: 0.2).delay(action.isEnabled ? 0 : 0.5),
+                    value: action.isEnabled
+                )
+        }
+        .buttonStyle(.plain)
+        .disabled(!action.isEnabled)
+        .accessibilityLabel(Text(verbatim: action.title))
+        .accessibilityShowsLargeContentViewer { Label(action.title, systemImage: action.symbol) }
+        .help(action.title)
+    }
+}
+
 /// Follow presentation through empty suggestions and submitted results, even with no keyboard.
 struct WorkspaceSearchPresented: PreferenceKey {
     static let defaultValue = false
@@ -417,14 +502,17 @@ struct WorkspaceSearchPresented: PreferenceKey {
 }
 
 extension View {
-    func workspaceDock(selection: Binding<BrevSection>?, placement: WorkspaceDockPlacement) -> some View {
-        modifier(WorkspaceDock(selection: selection, placement: placement))
+    func workspaceDock(
+        selection: Binding<BrevSection>?, placement: WorkspaceDockPlacement, action: WorkspaceDockAction? = nil
+    ) -> some View {
+        modifier(WorkspaceDock(selection: selection, placement: placement, action: action))
     }
 }
 
 private struct WorkspaceDock: ViewModifier {
     let selection: Binding<BrevSection>?
     let placement: WorkspaceDockPlacement
+    let action: WorkspaceDockAction?
     @State private var searching = false
 
     func body(content: Content) -> some View {
@@ -439,22 +527,52 @@ private struct WorkspaceDock: ViewModifier {
                     }
                 }
             if let selection, placement == .bottom, !searching {
-                BrevSectionSwitcher(selection: selection)
+                bottomDock(selection)
                     .frame(maxWidth: .infinity)
-                    .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
+                    .background { BottomControlsSurface() }
             }
         }
         .onPreferenceChange(WorkspaceSearchPresented.self) { searching = $0 }
         .overlay {
             // Phone search can raise the rail into the system toolbar when the keyboard appears.
             if let selection, placement != .bottom, !searching {
-                BrevSectionSwitcher(selection: selection, vertical: true)
-                    .padding(.trailing, placement == .systemEdge ? BrevSpacing.xl : BrevSpacing.md)
-                    // The Duo gutter extends past the bottom home indicator inset.
-                    .padding(.bottom, placement == .systemEdge ? BrevSpacing.md : BrevSpacing.xxl)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                    .ignoresSafeArea(.container, edges: placement == .systemEdge ? [.trailing, .bottom] : .trailing)
+                // The button sits above the rail, so the sections stay put when it comes and goes.
+                VStack(spacing: BrevSpacing.md) {
+                    if let action, WorkspaceDockAction.fits(placement) {
+                        WorkspaceDockButton(action: action, size: BrevSectionSwitcher.railWidth)
+                    }
+                    BrevSectionSwitcher(selection: selection, vertical: true)
+                }
+                .padding(.trailing, placement == .systemEdge ? BrevSpacing.xl : BrevSpacing.md)
+                // The Duo gutter extends past the bottom home indicator inset.
+                .padding(.bottom, placement == .systemEdge ? BrevSpacing.md : BrevSpacing.xxl)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .ignoresSafeArea(.container, edges: placement == .systemEdge ? [.trailing, .bottom] : .trailing)
             }
+        }
+    }
+
+    /// A wide window keeps the sections centered and in place with the button
+    /// beside them. A phone shares one row between the two.
+    @ViewBuilder
+    private func bottomDock(_ selection: Binding<BrevSection>) -> some View {
+        if let action {
+            ViewThatFits(in: .horizontal) {
+                BrevSectionSwitcher(selection: selection)
+                    .frame(width: BrevSectionSwitcher.maximumWidth)
+                    .overlay(alignment: .trailing) {
+                        WorkspaceDockButton(action: action)
+                            .alignmentGuide(.trailing) { $0[.leading] }
+                    }
+                    .padding(.horizontal, BrevSectionSwitcher.trackHeight + BrevSpacing.md)
+                HStack(spacing: 0) {
+                    BrevSectionSwitcher(selection: selection, trailingInset: BrevSpacing.sm)
+                    WorkspaceDockButton(action: action)
+                        .padding(.trailing, BrevSpacing.md)
+                }
+            }
+        } else {
+            BrevSectionSwitcher(selection: selection)
         }
     }
 }

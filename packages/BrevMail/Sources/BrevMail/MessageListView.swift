@@ -410,7 +410,7 @@ public struct MessageListView: View {
         #if os(iOS)
             .toolbar {
                 if navigation.isInSelectionMode {
-                    selectionToolbar(visibleIDs: visibleBulkRowIDs)
+                    selectionToolbar
                 }
             }
         #endif
@@ -538,9 +538,6 @@ public struct MessageListView: View {
                     },
                     onConfirmNewLabel: { header, name in
                         Task { await createAndApplyLabel(named: name, to: header) }
-                    },
-                    swipeMoreActions: { header in
-                        swipeMoreActionButtons(for: header)
                     }
                 )
             }
@@ -564,9 +561,18 @@ public struct MessageListView: View {
             MessageListMutationErrorBanner(statusState: statusBannerState) {
                 Task { await reloadVisibleMessages() }
             }
-            // iOS keeps search chrome in the system search field (scope bar, tokens)
-            // and reports status in a footnote under the results, so no bands stack
-            // above the list (audit Q2).
+            // iOS keeps scope and tokens with the search field and reports status in a
+            // footnote under the results. Only the count sits above the list (audit Q2).
+            #if os(iOS)
+            if !trimmedSearchText.isEmpty || navigation.isInSelectionMode {
+                MailSearchResultHeader(
+                    resultCount: trimmedSearchText.isEmpty ? 0 : presentation.headers.count,
+                    isSearching: searchProgress.isSearching,
+                    hasMore: hasMore,
+                    selection: navigation.isInSelectionMode ? selectionToolbar : nil
+                )
+            }
+            #endif
             #if os(macOS)
             if !trimmedSearchText.isEmpty {
                 searchScopeBar(resultCount: presentation.headers.count)
@@ -1020,45 +1026,51 @@ public struct MessageListView: View {
     }
 
     #if os(iOS)
-    /// Select All / Cancel in the navigation bar and Mark, Move, Archive and Delete in the
-    /// bottom bar while the list is in selection mode (audit L1).
-    @ToolbarContentBuilder
-    private func selectionToolbar(visibleIDs allVisible: Set<MessageHeader.ID>) -> some ToolbarContent {
-        if navigation.isInSelectionMode {
-            MailSelectionToolbar(
-                selectionCount: navigation.bulkSelection.count,
-                allSelected: !allVisible.isEmpty && allVisible.isSubset(of: navigation.bulkSelection),
-                canSelectAll: !allVisible.isEmpty,
-                isDisabled: isMutationActionBlocked,
-                showsArchive: canBulkArchive,
-                isArchiveEnabled: true,
-                canMove: !MessageCommandPresentation.moveFolderCandidates(
-                    from: allFolders,
-                    currentFolderID: folder?.id
-                ).isEmpty,
-                onToggleSelectAll: {
-                    if allVisible.isSubset(of: navigation.bulkSelection) {
-                        navigation.bulkSelection.subtract(allVisible)
-                    } else {
-                        navigation.bulkSelection.formUnion(allVisible)
-                    }
-                },
-                onCancel: { navigation.endSelection() },
-                onMove: presentBulkMove,
-                onArchive: {
-                    performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .archive))
-                    Task { await bulkArchive() }
-                },
-                onDelete: {
-                    performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .delete))
-                    Task { await bulkDelete() }
-                },
-                markMenu: { selectionMarkMenu }
-            )
-        }
+    /// Select All, the count and Cancel at the top while the list is in
+    /// selection mode (audit L1).
+    private var selectionToolbar: MailSelectionToolbar {
+        let allVisible = visibleBulkRowIDs
+        return MailSelectionToolbar(
+            selectionCount: navigation.bulkSelection.count,
+            allSelected: !allVisible.isEmpty && allVisible.isSubset(of: navigation.bulkSelection),
+            canSelectAll: !allVisible.isEmpty,
+            isDisabled: isMutationActionBlocked,
+            onToggleSelectAll: {
+                if allVisible.isSubset(of: navigation.bulkSelection) {
+                    navigation.bulkSelection.subtract(allVisible)
+                } else {
+                    navigation.bulkSelection.formUnion(allVisible)
+                }
+            },
+            onCancel: { navigation.endSelection() }
+        )
     }
 
-    /// The Mark menu in the selection bottom bar. Each action ends selection mode, as in iOS Mail.
+    /// Mark, Move, Archive and Delete for the selected messages.
+    private var selectionActionBar: some View {
+        MailSelectionActionBar(
+            selectionCount: navigation.bulkSelection.count,
+            isDisabled: isMutationActionBlocked,
+            showsArchive: canBulkArchive,
+            isArchiveEnabled: true,
+            canMove: !MessageCommandPresentation.moveFolderCandidates(
+                from: allFolders,
+                currentFolderID: folder?.id
+            ).isEmpty,
+            onMove: presentBulkMove,
+            onArchive: {
+                performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .archive))
+                Task { await bulkArchive() }
+            },
+            onDelete: {
+                performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .delete))
+                Task { await bulkDelete() }
+            },
+            markMenu: { selectionMarkMenu }
+        )
+    }
+
+    /// The Mark menu in the selection bar. Each action ends selection mode, as in iOS Mail.
     @ViewBuilder
     private var selectionMarkMenu: some View {
         let selectedHeaders = selectedBulkHeaders
@@ -1334,7 +1346,11 @@ public struct MessageListView: View {
                         .environment(\.defaultMinListRowHeight, 26)
                         .refreshable { await pullToRefresh() }
                         .brevIOSSoftScrollEdge()
-                        .brevBottomBarScrollInset(selecting: navigation.isInSelectionMode)
+                        .brevBottomControls {
+                            #if os(iOS)
+                            if navigation.isInSelectionMode { selectionActionBar }
+                            #endif
+                        }
                         // Reads the selection in its own body, so a selection step re-renders
                         // the two rows whose flags change instead of this whole list (#269).
                         .modifier(ListRowSelectionTracking(
@@ -1603,6 +1619,13 @@ public struct MessageListView: View {
                 signInCodeSettings: signInCodeSettings,
                 rowThreadCount: rowThreadCount
             )
+            #if os(iOS)
+            .background {
+                MessageRowMoreDialog(subject: header.subject, isPresented: isSwipeMorePresented(for: header.id)) {
+                    swipeMoreActionButtons(for: header)
+                }
+            }
+            #endif
         }
         .messageListRowContent(
             isArrival: MessageListRefreshArrivalPolicy.shouldAnimate(
@@ -1915,6 +1938,16 @@ public struct MessageListView: View {
             }
         }
         pluginMessageContextMenuItems
+    }
+
+    private func isSwipeMorePresented(for id: MessageHeader.ID) -> Binding<Bool> {
+        let state = dialogState
+        return Binding(
+            get: { state.swipeMoreHeader?.id == id },
+            set: { isPresented in
+                if !isPresented, state.swipeMoreHeader?.id == id { state.clearSwipeMore() }
+            }
+        )
     }
 
     /// Actions behind the phone's trailing "More" swipe button.
@@ -5291,6 +5324,8 @@ struct MailboxFilterMenu: View {
     let navigation: MailNavigationState
     var lockedFilters: Set<MailboxQuickFilter> = []
     var homeNavigation: MailNavigationState?
+    /// iPhone and iPad start selecting from here. The Mac selects with the pointer and keyboard.
+    var offersSelection = false
     private static let visibleFilters = MailboxQuickFilterPresentation.primaryFilters
 
     private var sortOrder: MailboxSortOrder {
@@ -5303,6 +5338,13 @@ struct MailboxFilterMenu: View {
 
     private var filterMenu: some View {
         Menu {
+            if offersSelection {
+                Button {
+                    navigation.beginSelection()
+                } label: {
+                    Label(String(localized: "Select Messages", bundle: .module), systemImage: "checkmark.circle")
+                }
+            }
             if let homeNavigation {
                 Button {
                     homeNavigation.selectHome()
@@ -5612,15 +5654,12 @@ private extension View {
 }
 
 extension View {
-    /// iOS renders the bottom-bar toolbar as a floating glass pill the List
-    /// doesn't inset for inside a split-view column, so at rest the pill covers
-    /// the last visible row. Reserve real layout space for it and paint a soft
-    /// theme-aware bottom fade behind the glass dock so rows dissolve smoothly
-    /// underneath without sender or snippet collision.
+    /// Hosts a list's own bottom controls on iPhone and iPad. They take real layout
+    /// space, so the last row always scrolls clear of them.
     @ViewBuilder
-    func brevBottomBarScrollInset(selecting: Bool) -> some View {
+    func brevBottomControls(@ViewBuilder _ controls: () -> some View) -> some View {
         #if os(iOS)
-        // Stacking the system blur with our dock fade obscures an entire
+        // Stacking the system blur with our own fade obscures an entire
         // message in the short pane above a horizontal hinge.
         Group {
             #if compiler(>=6.2)
@@ -5633,43 +5672,12 @@ extension View {
             self
             #endif
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            // The window-level switcher already sits outside the scroll view.
-            // Only the floating selection actions overlap its last row.
-            if selecting { MessageListBottomBarFade() }
-        }
+        .safeAreaInset(edge: .bottom, spacing: 0, content: controls)
         #else
         self
         #endif
     }
 }
-
-#if os(iOS)
-private struct MessageListBottomBarFade: View {
-    @Environment(\.brevTheme) private var theme
-
-    var body: some View {
-        BrevWindowSurfaceBackground(role: .content)
-            .mask {
-                VStack(spacing: 0) {
-                    LinearGradient(
-                        colors: [.clear, theme.textPrimary.color],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: BrevSpacing.md)
-                    theme.textPrimary.color
-                }
-            }
-            // Feather above the controls without reducing the scroll viewport.
-            .frame(height: MessageListPresentation.bottomBarScrollInset + BrevSpacing.md)
-            .frame(height: MessageListPresentation.bottomBarScrollInset, alignment: .bottom)
-            .ignoresSafeArea(.container, edges: .bottom)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
-}
-#endif
 
 struct MessageListRow: View {
     @Environment(\.brevTheme) private var theme
