@@ -218,6 +218,26 @@ struct PrivacyOnboardingTests {
         #expect((try? store.aiProviderConfigurations())?.isEmpty ?? true)
     }
 
+    @Test("Saving other choices while checking availability preserves enabled on-device AI")
+    func pendingAvailabilityPreservesAI() throws {
+        let (defaults, suite) = try makeDefaults("pending-ai")
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsPersistenceStore(defaults: defaults)
+        var draft = PrivacyOnboardingChoices.allOff
+        draft.onDeviceAIEnabled = true
+        draft.proactiveOnDeviceTriageEnabled = true
+        draft.apply(to: store, relativeTo: .allOff, appleIntelligenceAvailability: .available)
+
+        let initial = PrivacyOnboardingChoices.load(from: store, appleIntelligenceAvailability: .available)
+        draft.backgroundIndexingEnabled = true
+        let result = draft.apply(to: store, relativeTo: initial, appleIntelligenceAvailability: .modelNotReady)
+
+        #expect(!result.aiConfigurationChanged)
+        #expect(store.backgroundIndexingSettings().isEnabled)
+        #expect(store.aiWriterSettings().isAvailable)
+        #expect(store.aiWriterSettings().proactiveOnDeviceTriageEnabled)
+    }
+
     @Test("disabling on-device AI during Settings review disables Apple Intelligence and proactive triage")
     func disablingOnDeviceAIClearsProactiveTriage() throws {
         let (defaults, suite) = try makeDefaults("disable-ai")

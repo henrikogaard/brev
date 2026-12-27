@@ -17,6 +17,19 @@ import Testing
 
 @Suite("AI provider settings")
 struct AIProviderSettingsTests {
+    @Test("Settings reads the system model off the main thread and sees availability changes")
+    @MainActor
+    func modelProbe() async {
+        let ready = await SettingsModelAvailability.read {
+            Thread.isMainThread ? .unsupportedOS : .available
+        }
+        let disabled = await SettingsModelAvailability.read {
+            Thread.isMainThread ? .unsupportedOS : .appleIntelligenceNotEnabled
+        }
+        #expect(ready == .available)
+        #expect(disabled == .appleIntelligenceNotEnabled)
+    }
+
     @Test("cancelling Add provider restores an existing selection")
     func cancellingAddProviderRestoresExistingSelection() {
         let first = AIProviderID("first")

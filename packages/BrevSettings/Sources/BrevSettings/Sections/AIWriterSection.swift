@@ -16,6 +16,36 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
+/// One result per presented view. Avoid reading the system model in a view
+/// initializer, which SwiftUI can run on every unrelated session update.
+struct SettingsModelAvailability: DynamicProperty {
+    @Environment(\.scenePhase) var phase
+    @State private var resolved: AppleIntelligenceAvailability?
+    private let fixed: AppleIntelligenceAvailability?
+
+    init(_ fixed: AppleIntelligenceAvailability?) {
+        self.fixed = fixed
+    }
+
+    var value: AppleIntelligenceAvailability {
+        fixed ?? resolved ?? .unavailable(reason: String(localized: "Checking…", bundle: .module))
+    }
+
+    @MainActor
+    func refresh() async {
+        guard fixed == nil, phase == .active else { return }
+        let result = await Self.read()
+        guard !Task.isCancelled else { return }
+        resolved = result
+    }
+
+    static func read(
+        using probe: @escaping @Sendable () -> AppleIntelligenceAvailability = { .current() }
+    ) async -> AppleIntelligenceAvailability {
+        await Task.detached(priority: .userInitiated) { probe() }.value
+    }
+}
+
 struct AIWriterSection: View {
     @Environment(\.brevTheme) private var theme
     @State private var settings: AIWriterSettings
@@ -29,7 +59,7 @@ struct AIWriterSection: View {
     private let settingsStore: SettingsPersistenceStore
     private let providerSecretStore: any AIProviderSecretStore
     private let accounts: [BrevAccount]
-    private let appleIntelligenceAvailability: AppleIntelligenceAvailability
+    private var modelAvailability: SettingsModelAvailability
     private let localModelDownloadManager: LocalModelDownloadManager
     private let isLocalModelPlatformSupported: Bool
     private let isLocalInferenceRuntimeInstalled: Bool
@@ -43,7 +73,7 @@ struct AIWriterSection: View {
         settingsStore: SettingsPersistenceStore = .standard,
         providerSecretStore: any AIProviderSecretStore = AIProviderKeychainSecretStore(),
         accounts: [BrevAccount] = [],
-        appleIntelligenceAvailability: AppleIntelligenceAvailability = .current(),
+        appleIntelligenceAvailability: AppleIntelligenceAvailability? = nil,
         localModelDownloadManager: LocalModelDownloadManager = .shared,
         isLocalModelPlatformSupported: Bool = DefaultLocalModelInferenceRuntime.isPlatformSupported,
         isLocalInferenceRuntimeInstalled: Bool = LocalDownloadedModelAIBackend.isInferenceRuntimeInstalled,
@@ -54,7 +84,7 @@ struct AIWriterSection: View {
         self.settingsStore = settingsStore
         self.providerSecretStore = providerSecretStore
         self.accounts = accounts
-        self.appleIntelligenceAvailability = appleIntelligenceAvailability
+        modelAvailability = SettingsModelAvailability(appleIntelligenceAvailability)
         self.localModelDownloadManager = localModelDownloadManager
         self.isLocalModelPlatformSupported = isLocalModelPlatformSupported
         self.isLocalInferenceRuntimeInstalled = isLocalInferenceRuntimeInstalled
@@ -70,7 +100,7 @@ struct AIWriterSection: View {
             initialValue: AIWriterSectionProviderSummary.load(
                 from: settingsStore,
                 accounts: accounts,
-                appleIntelligenceAvailability: appleIntelligenceAvailability,
+                appleIntelligenceAvailability: appleIntelligenceAvailability ?? .modelNotReady,
                 isLocalInferenceRuntimeInstalled: isLocalInferenceRuntimeInstalled
             )
         )
@@ -159,7 +189,7 @@ struct AIWriterSection: View {
                     settingsStore: settingsStore,
                     secretStore: providerSecretStore,
                     accounts: accounts,
-                    appleIntelligenceAvailability: appleIntelligenceAvailability,
+                    appleIntelligenceAvailability: modelAvailability.value,
                     localModelDownloadManager: localModelDownloadManager,
                     isLocalModelPlatformSupported: isLocalModelPlatformSupported,
                     refreshRevision: providerRefreshRevision,
@@ -219,7 +249,11 @@ struct AIWriterSection: View {
                 }
                 #endif
             }
-            .task { await refreshConfiguredProvider() }
+            .task(id: modelAvailability.phase) {
+                await modelAvailability.refresh()
+                guard !Task.isCancelled else { return }
+                await refreshConfiguredProvider()
+            }
         }
     }
 
@@ -402,7 +436,7 @@ struct AIWriterSection: View {
         providerSummary = AIWriterSectionProviderSummary.load(
             from: settingsStore,
             accounts: accounts,
-            appleIntelligenceAvailability: appleIntelligenceAvailability,
+            appleIntelligenceAvailability: modelAvailability.value,
             isLocalInferenceRuntimeInstalled: isLocalInferenceRuntimeInstalled
         )
     }

@@ -52,7 +52,7 @@ struct AIProviderSettingsPanel: View {
         settingsStore: SettingsPersistenceStore,
         secretStore: any AIProviderSecretStore,
         accounts: [BrevAccount] = [],
-        appleIntelligenceAvailability: AppleIntelligenceAvailability = .current(),
+        appleIntelligenceAvailability: AppleIntelligenceAvailability,
         localModelDownloadManager: LocalModelDownloadManager = .shared,
         isLocalModelPlatformSupported: Bool = DefaultLocalModelInferenceRuntime.isPlatformSupported,
         refreshRevision: Int = 0,

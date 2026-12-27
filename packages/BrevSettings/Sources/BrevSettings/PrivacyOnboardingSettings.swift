@@ -413,10 +413,12 @@ public struct PrivacyOnboardingChoices: Equatable, Sendable {
         relativeTo initial: PrivacyOnboardingChoices,
         appleIntelligenceAvailability: AppleIntelligenceAvailability
     ) -> Bool {
-        guard Self.onDeviceAIBlockReason(in: settingsStore) == nil else {
+        // Saving other choices during a probe must never disable an existing provider.
+        guard appleIntelligenceAvailability.isSelectable,
+              Self.onDeviceAIBlockReason(in: settingsStore) == nil else {
             return false
         }
-        let effectiveOnDeviceAI = appleIntelligenceAvailability.isSelectable && onDeviceAIEnabled
+        let effectiveOnDeviceAI = onDeviceAIEnabled
         let effectiveProactive = effectiveOnDeviceAI && proactiveOnDeviceTriageEnabled
         let initialProactive = initial.onDeviceAIEnabled && initial.proactiveOnDeviceTriageEnabled
 
