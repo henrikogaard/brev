@@ -156,7 +156,8 @@ struct AllAttachmentsViewSnapshotTests {
         host.cacheDisplay(in: host.bounds, to: rep)
         let image = NSImage(size: host.bounds.size)
         image.addRepresentation(rep)
-        assertSnapshot(of: image, as: .image(precision: 0.995, perceptualPrecision: 0.98), named: "mac-" + named,
+        assertSnapshot(of: image, as: .image(precision: 0.995, perceptualPrecision: 0.98),
+                       named: mailChromeSnapshotName("mac-" + named),
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
         if named == "noMatches" {
             #expect(firstControl.press())
