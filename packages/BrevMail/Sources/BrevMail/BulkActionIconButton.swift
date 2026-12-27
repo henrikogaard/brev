@@ -170,14 +170,14 @@ struct MailSelectionActionBar<MarkMenu: View>: View {
                 )
             }
             .disabled(!canAct)
-            action(String(localized: "Move", bundle: .module), "folder", labelled, isEnabled: canMove, perform: onMove)
+            actionButton(String(localized: "Move", bundle: .module), "folder", labelled, isEnabled: canMove, perform: onMove)
             if showsArchive {
-                action(
+                actionButton(
                     String(localized: "Archive", bundle: .module), "archivebox", labelled,
                     isEnabled: isArchiveEnabled, perform: onArchive
                 )
             }
-            action(
+            actionButton(
                 String(localized: "Delete", bundle: .module), "trash", labelled,
                 isDestructive: true, perform: onDelete
             )
@@ -185,7 +185,7 @@ struct MailSelectionActionBar<MarkMenu: View>: View {
         .buttonStyle(.plain)
     }
 
-    private func action(
+    private func actionButton(
         _ title: String,
         _ symbol: String,
         _ labelled: Bool,
