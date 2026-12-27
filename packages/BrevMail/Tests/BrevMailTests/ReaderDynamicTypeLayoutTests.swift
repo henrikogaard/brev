@@ -28,7 +28,7 @@ struct ReaderDynamicTypeLayoutTests {
             #expect(measurement.dynamicTypeSize == size)
             #expect(abs(measurement.frame.minX - 24) < 1)
             #expect(abs(measurement.frame.minY - 24) < 1)
-            #expect(abs(measurement.frame.width - min(540, width - 48)) < 1)
+            #expect(abs(measurement.frame.width - min(660, width - 48)) < 1)
             #expect(measurement.frame.maxX <= width - 24 + 1)
             #expect(measurement.frame.height > 0)
             #expect(measurement.bodyPointSize == 15)

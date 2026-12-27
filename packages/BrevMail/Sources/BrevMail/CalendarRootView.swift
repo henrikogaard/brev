@@ -120,6 +120,16 @@ public struct CalendarRootView: View {
             onDismiss: onDismiss,
             selection: Binding(get: { model.selectedOccurrence?.id }, set: { model.selectedOccurrenceID = $0 })
         ) {
+            #if os(macOS)
+            PIMSourceSidebar(
+                title: String(localized: "Calendars", bundle: .module),
+                sections: model.sidebarSections,
+                mode: .visibility { collection, isVisible in
+                    Task { await model.setVisible(isVisible, collection: collection) }
+                }
+            )
+            #endif
+        } list: {
             leadingColumn
             #if os(macOS)
             .navigationTitle(
@@ -380,7 +390,35 @@ public struct CalendarRootView: View {
                 )
             }
             .id(occurrence.id)
-        } else if hasSelectableEvents {
+        } else {
+            #if os(macOS)
+            CalendarDayOverview(
+                day: model.selectedDay,
+                // The agenda already lists the days beside this pane.
+                events: model.viewMode == .agenda ? nil : model.events(onDay: model.selectedDay),
+                upcoming: model.viewMode == .agenda ? [] : Array(model.visibleOccurrences.lazy.filter { occurrence in
+                    CalendarEventPresentation.dayStart(for: occurrence, calendar: calendar)
+                        .map { $0 > model.selectedDay } ?? false
+                }.prefix(3)),
+                collectionFor: { model.collection(for: $0) },
+                onNewEvent: canAddEvent ? { _ = Task { await presentNewEvent() } } : nil,
+                onSelect: { model.selectedOccurrenceID = $0 }
+            )
+            #else
+            emptyDetail
+            #endif
+        }
+    }
+
+    private var canAddEvent: Bool {
+        guard let editing else { return false }
+        return editing.canAuthor && editing.defaultTarget != nil
+    }
+
+    #if os(iOS)
+    @ViewBuilder
+    private var emptyDetail: some View {
+        if hasSelectableEvents {
             ContentUnavailableView(
                 String(localized: "No event selected", bundle: .module),
                 systemImage: "calendar",
@@ -393,18 +431,15 @@ public struct CalendarRootView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
         } else {
-            #if os(iOS)
             // The agenda can be entirely hidden on the inner display.
             noEvents.toolbar {
                 if columnVisibility == .detailOnly {
                     ToolbarItem(placement: .primaryAction) { syncButton }
                 }
             }
-            #else
-            BrevWindowSurfaceBackground(role: .content).ignoresSafeArea()
-            #endif
         }
     }
+    #endif
 
     private func saveAction(
         for event: PIMEvent
@@ -518,9 +553,11 @@ public struct CalendarRootView: View {
             && request.resolved.attachment == request.attachment
     }
 
+    #if os(iOS)
     private var hasSelectableEvents: Bool {
         model.hasSources && !model.events.isEmpty
     }
+    #endif
 
     // MARK: - Banners
 
@@ -694,8 +731,9 @@ public struct CalendarRootView: View {
         #if os(iOS)
         iOSToolbarContent
         #else
-        if model.hasSources, usesAgendaToolbar {
+        if model.hasSources {
             ToolbarItemGroup(placement: .primaryAction) { calendarActions }
+                .macFlatToolbarItems()
         }
         if let onDismiss {
             ToolbarItem(placement: .cancellationAction) {
@@ -739,18 +777,13 @@ public struct CalendarRootView: View {
         }
     }
 
-    private var showsAddEvent: Bool {
-        guard let editing else { return false }
-        return editing.canAuthor && editing.defaultTarget != nil
-    }
-
     /// Keep sync beside the add action, as in Contacts and Tasks.
     @ToolbarContentBuilder
     private var iOSToolbarContent: some ToolbarContent {
         if model.hasSources {
             ToolbarItem(placement: .principal) { layoutMenu }
         }
-        if model.hasSources, showsAddEvent {
+        if model.hasSources, canAddEvent {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     Task { await presentNewEvent() }
@@ -862,12 +895,6 @@ public struct CalendarRootView: View {
 
     #if os(macOS)
 
-    /// macOS only forwards sidebar toolbar items to the title bar for a List.
-    /// Keep actions inline on grids and empty agendas so they stay reachable.
-    private var usesAgendaToolbar: Bool {
-        model.viewMode == .agenda && !model.days.isEmpty
-    }
-
     private var navigationHeader: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: BrevSpacing.md) {
@@ -877,14 +904,17 @@ public struct CalendarRootView: View {
                     rangeTitle.fixedSize()
                 }
                 Spacer(minLength: 0)
-                if !usesAgendaToolbar { calendarActions }
+            }
+            HStack(spacing: BrevSpacing.sm) {
+                layoutPicker.pickerStyle(.menu).fixedSize()
+                if model.showsDateNavigation {
+                    dateControls
+                    rangeTitle.fixedSize()
+                }
+                Spacer(minLength: 0)
             }
             VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                HStack(spacing: BrevSpacing.sm) {
-                    layoutPicker.pickerStyle(.menu).fixedSize()
-                    Spacer(minLength: 0)
-                    if !usesAgendaToolbar { calendarActions }
-                }
+                layoutPicker.pickerStyle(.menu).fixedSize()
                 if model.showsDateNavigation {
                     HStack(spacing: BrevSpacing.sm) {
                         dateControls
@@ -893,8 +923,9 @@ public struct CalendarRootView: View {
                 }
             }
         }
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.sm)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, BrevSpacing.lg)
+        .padding(.bottom, BrevSpacing.sm)
     }
 
     private var rangeTitle: some View {
@@ -934,18 +965,16 @@ public struct CalendarRootView: View {
 
     @ViewBuilder
     private var calendarActions: some View {
-        if let editing,
-           editing.canAuthor, editing.defaultTarget != nil {
+        if canAddEvent {
             Button {
                 Task { await presentNewEvent() }
             } label: {
-                Image(systemName: "plus")
+                Label(String(localized: "New Event", bundle: .module), systemImage: "plus")
             }
-            .accessibilityLabel(
-                String(localized: "newEvent.lower", bundle: .module)
-            )
+            .help(String(localized: "New Event", bundle: .module))
+            .accessibilityLabel(String(localized: "newEvent.lower", bundle: .module))
         }
-        syncButton.labelStyle(.iconOnly)
+        syncButton
     }
 
     private var layoutPicker: some View {

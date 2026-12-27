@@ -398,7 +398,12 @@ public struct ThreadConversationView: View {
         MailDenseChromeDynamicType.compactRange
     }
 
+    #if os(macOS)
+    /// The width a single message gets, so a thread doesn't change the line length.
+    private static let columnWidth: CGFloat = 760
+    #else
     private static let columnWidth: CGFloat = 840
+    #endif
 
     /// The left edge of the subject, the notes under it and the cards. On iPhone
     /// it is the edge a single message uses, see `MessageReaderLayoutPolicy`.

@@ -136,20 +136,13 @@ public final class ContactsBrowsingModel {
             return cached
         }
         let collections = collectionsBySource.values.joined()
-        let hidden = collections.filter { !$0.isVisible }
-        let hiddenIDs = Set(hidden.map(\.id))
-        let hiddenKeys = Dictionary(grouping: hidden, by: \.sourceID).mapValues { Set($0.map(\.providerKey)) }
         let selected = selectedCollectionID.flatMap { id in collections.first { $0.id == id } }
-        let computed = contacts.filter { contact in
+        let computed = shownContacts.filter { contact in
             // CardDAV records bind to one collection; Google records
-            // carry group memberships. A record is hidden only when
-            // every group/collection it belongs to is hidden.
+            // carry group memberships.
             if let collectionID = contact.collectionID {
                 if let selectedCollectionID, collectionID != selectedCollectionID { return false }
-                if hiddenIDs.contains(collectionID) { return false }
             } else {
-                if let hidden = hiddenKeys[contact.sourceID], !contact.groupKeys.isEmpty,
-                   contact.groupKeys.allSatisfy(hidden.contains) { return false }
                 if selectedCollectionID != nil {
                     guard let selected, selected.sourceID == contact.sourceID,
                           contact.groupKeys.contains(selected.providerKey) else { return false }
@@ -162,6 +155,21 @@ public final class ContactsBrowsingModel {
         }
         memoizedVisibleContacts = computed
         return computed
+    }
+
+    /// Every contact outside hidden groups and address books, before the
+    /// filter and the search. A record is hidden only when every group or
+    /// collection it belongs to is hidden.
+    var shownContacts: [PIMContact] {
+        let hidden = collectionsBySource.values.joined().filter { !$0.isVisible }
+        guard !hidden.isEmpty else { return contacts }
+        let hiddenIDs = Set(hidden.map(\.id))
+        let hiddenKeys = Dictionary(grouping: hidden, by: \.sourceID).mapValues { Set($0.map(\.providerKey)) }
+        return contacts.filter { contact in
+            if let collectionID = contact.collectionID { return !hiddenIDs.contains(collectionID) }
+            guard let keys = hiddenKeys[contact.sourceID], !contact.groupKeys.isEmpty else { return true }
+            return !contact.groupKeys.allSatisfy(keys.contains)
+        }
     }
 
     /// Alphabetical sections for the list, "#" last.
@@ -361,6 +369,11 @@ public final class ContactsBrowsingModel {
                     ?? []
         }
         collectionsBySource = map
+        // A group or list that was hidden or removed can't stay chosen.
+        if let selectedCollectionID,
+           !map.values.joined().contains(where: { $0.id == selectedCollectionID && $0.isVisible }) {
+            self.selectedCollectionID = nil
+        }
     }
 
     private func loadContacts() async {
@@ -436,7 +449,7 @@ public final class ContactsBrowsingModel {
         }
     }
 
-    private var cacheSourceIDs: [PIMSource.ID] {
+    var cacheSourceIDs: [PIMSource.ID] {
         var ids = sources.map(\.id)
         for id in retainedSourceIDs where !ids.contains(id) {
             ids.append(id)
@@ -444,7 +457,7 @@ public final class ContactsBrowsingModel {
         return ids
     }
 
-    private func sourceName(for sourceID: PIMSource.ID) -> String {
+    func sourceName(for sourceID: PIMSource.ID) -> String {
         sources.first { $0.id == sourceID }?.displayName
             ?? String(localized: "Disconnected source", bundle: .module)
     }

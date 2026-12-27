@@ -219,8 +219,9 @@ struct ThreadMessageCard: View {
     #if os(macOS)
     private var headerLayoutAlignment: VerticalAlignment { .firstTextBaseline }
     private var headerLayoutSpacing: CGFloat { BrevSpacing.sm }
+    /// Lines the message up with the sender's name above it.
     private var bodyLeadingInset: CGFloat {
-        showsAvatar ? 32 + 2 * BrevSpacing.sm : BrevSpacing.md
+        showsAvatar ? Self.desktopAvatarSize + 2 * BrevSpacing.md : BrevSpacing.md
     }
     #else
     private var headerLayoutAlignment: VerticalAlignment { .threadCardHeaderMetadata }
@@ -486,13 +487,16 @@ struct ThreadMessageCard: View {
     }
     #endif
 
+    /// One size for open and closed messages, so names and text share one edge.
+    private static let desktopAvatarSize: CGFloat = 32
+
     private var desktopCardHeader: some View {
         HStack(alignment: .top, spacing: BrevSpacing.md) {
             if showsAvatar {
                 BrevAvatarView(
                     email: header.from.email,
                     displayName: header.from.name,
-                    size: isExpanded ? 48 : 32
+                    size: Self.desktopAvatarSize
                 )
             }
 
@@ -501,39 +505,45 @@ struct ThreadMessageCard: View {
                     // Expanded cards share the reader's sender pattern —
                     // display name with the address inline — while collapsed
                     // rows keep the compact name-only line.
-                    if isExpanded {
-                        Text(header.from.displayName)
-                            .font(mailboxFontFamily.font(
-                                size: mailboxTextSize.bodyPointSize + 2,
-                                weight: .semibold
-                            ))
-                            .foregroundStyle(theme.textPrimary.color)
-                            .lineLimit(1)
-                        Text(verbatim: "<\(header.from.email)>")
-                            .truncationMode(.middle)
-                            .help(header.from.email)
-                            .font(mailboxFontFamily.font(size: mailboxTextSize.listDetailPointSize))
-                            .foregroundStyle(theme.textTertiary.color)
-                            .lineLimit(1)
-                    } else {
-                        Text(header.from.name ?? header.from.email)
-                            .brevFont(.subheadline, desktopSize: 15)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(theme.textPrimary.color)
-                            .lineLimit(1)
+                    Group {
+                        if isExpanded {
+                            // A narrow card drops the address before it cuts the name.
+                            ViewThatFits(in: .horizontal) {
+                                HStack(alignment: .firstTextBaseline) {
+                                    expandedSenderName.layoutPriority(1)
+                                    let narrowest = MessageReaderHeaderPresentation.minimumAddressWidth
+                                    Text(verbatim: "<\(header.from.email)>")
+                                        .truncationMode(.middle)
+                                        .help(header.from.email)
+                                        .font(mailboxFontFamily.font(size: mailboxTextSize.listDetailPointSize))
+                                        .foregroundStyle(theme.textTertiary.color)
+                                        .lineLimit(1)
+                                        .frame(minWidth: narrowest, idealWidth: narrowest, alignment: .leading)
+                                }
+                                expandedSenderName.help(header.from.email)
+                            }
+                        } else {
+                            Text(header.from.name ?? header.from.email)
+                                .brevFont(.subheadline, desktopSize: 15)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(theme.textPrimary.color)
+                                .lineLimit(1)
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                    Spacer()
-
-                    if let dateTextOverride {
-                        Text(dateTextOverride)
-                            .brevFont(.callout, desktopSize: 13)
-                            .foregroundStyle(theme.textTertiary.color)
-                    } else {
-                        Text(MessageListDatePresentation.label(for: header.date, showsAbsoluteArrivalTime: true))
-                            .brevFont(.callout, desktopSize: 13)
-                            .foregroundStyle(theme.textTertiary.color)
-                    }
+                    Text(dateTextOverride
+                        ?? MessageListDatePresentation.label(for: header.date, showsAbsoluteArrivalTime: true))
+                        .brevFont(.callout, desktopSize: 13)
+                        .foregroundStyle(theme.textTertiary.color)
+                        .lineLimit(1)
+                        .fixedSize()
+                    #if os(macOS)
+                    // Mouse users have no other cue that the header is a control.
+                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.textSecondary.color)
+                    #endif
                 }
 
                 if !isExpanded {
@@ -546,18 +556,21 @@ struct ThreadMessageCard: View {
                 }
             }
 
+            #if os(iOS)
             Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-            #if os(macOS)
-                // Mouse users have no other cue that the header is a control.
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(theme.textSecondary.color)
-            #else
                 .font(.caption2)
                 .foregroundStyle(theme.textTertiary.color)
             #endif
         }
         .padding(.horizontal, BrevSpacing.md)
         .padding(.vertical, interfaceDensity.desktopSpacing(BrevSpacing.sm))
+    }
+
+    private var expandedSenderName: some View {
+        Text(header.from.displayName)
+            .font(mailboxFontFamily.font(size: mailboxTextSize.bodyPointSize + 2, weight: .semibold))
+            .foregroundStyle(theme.textPrimary.color)
+            .lineLimit(1)
     }
 
     @ViewBuilder

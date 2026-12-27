@@ -45,8 +45,10 @@ public final class MailNavigationState {
     public enum Sheet: Hashable, Sendable {
         case themePicker
         case compose
+        #if os(iOS)
+        /// The profile editor. On the Mac it is a page in Settings.
         case profiles
-        case mailboxAssistant
+        #endif
         /// Pending offline mutations (outbox) — retry or discard.
         case outbox
         /// Editable system task handoff for a message.
@@ -68,7 +70,7 @@ public final class MailNavigationState {
         /// Local-folder destination chooser for a Move to Local Folder run.
         case moveToLocal(messageIDs: [String], sourceID: MailSourceID?, fromFolderID: Folder.ID?)
         /// Read-only metadata inspector for a single message.
-        case messageProperties(header: MessageHeader)
+        case messageProperties(header: MessageHeader, sourceID: MailSourceID?)
         /// Read-only raw RFC 822 source viewer for a single message.
         case viewSource(header: MessageHeader, sourceID: MailSourceID?)
         /// Read-only header block viewer for a single message.

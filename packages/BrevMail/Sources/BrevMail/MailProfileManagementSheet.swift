@@ -12,6 +12,7 @@
 
 import BrevBackend
 import BrevDesign
+import BrevSettings
 import BrevThemes
 import SwiftUI
 
@@ -57,13 +58,13 @@ enum MailProfileManagementLayoutPolicy {
     }
 }
 
+#if os(iOS)
+/// Creates and edits profiles on iPhone and iPad. The Mac does this in Settings.
 struct MailProfileManagementSheet: View {
     @Environment(\.brevTheme) private var theme
-    #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var excludedSources: Set<MailSourceID> = []
-    #endif
 
     private let availableSources: [MailSourceSection]
     private let onSave: ([MailProfile]) -> Void
@@ -87,24 +88,6 @@ struct MailProfileManagementSheet: View {
     }
 
     var body: some View {
-        #if os(macOS)
-        // Keep auxiliary-window actions in its content. NavigationStack toolbars
-        // can remain attached to the owner's window when this hosting controller closes.
-        VStack(spacing: 0) {
-            HStack {
-                Spacer()
-                Button(String(localized: "Cancel", bundle: .module)) { onClose?() }
-                    .keyboardShortcut(.cancelAction)
-                Button(String(localized: "Done", bundle: .module)) { saveAndClose() }
-                    .keyboardShortcut(.defaultAction)
-            }
-            .buttonStyle(.bordered)
-            .padding(.horizontal, BrevSpacing.lg)
-            .padding(.top, BrevSpacing.md)
-            profileForm
-        }
-        .background(theme.bgPrimary.color)
-        #else
         NavigationStack {
             profileForm
                 .navigationTitle(String(localized: "Profiles", bundle: .module))
@@ -121,16 +104,13 @@ struct MailProfileManagementSheet: View {
                     }
                 }
         }
-        #endif
     }
 
     private func saveAndClose() {
-        #if os(iOS)
         guard canSave else { return }
         if draftProfiles.isEmpty, !newProfileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             addProfile()
         }
-        #endif
         onSave(normalizedDraftProfiles)
         onClose?()
     }
@@ -138,17 +118,7 @@ struct MailProfileManagementSheet: View {
     private var profileForm: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-                #if os(iOS)
                 mobileEditor
-                #else
-                profileCreator
-                BrevDivider()
-                if draftProfiles.isEmpty {
-                    emptyState
-                } else {
-                    profileEditor
-                }
-                #endif
             }
             .padding(BrevSpacing.lg)
             .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -159,7 +129,6 @@ struct MailProfileManagementSheet: View {
         .background(theme.bgPrimary.color)
     }
 
-    #if os(iOS)
     private var canSave: Bool {
         if draftProfiles.isEmpty {
             return newProfileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !newSourceIDs.isEmpty
@@ -202,48 +171,6 @@ struct MailProfileManagementSheet: View {
             .disabled(availableSources.isEmpty || !canSave)
         }
     }
-    #else
-    @ViewBuilder
-    private var profileCreator: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            Text("Profiles", bundle: .module)
-                .brevFont(.headline)
-                .foregroundStyle(theme.textPrimary.color)
-            HStack(spacing: BrevSpacing.sm) {
-                themedTextField(String(localized: "New profile name", bundle: .module), text: $newProfileName)
-                Button {
-                    addProfile()
-                } label: {
-                    Image(systemName: "plus")
-                        .brevFont(.headline)
-                        .foregroundStyle(theme.accent.color)
-                        .frame(width: profileIconButtonSize, height: profileIconButtonSize)
-                        .background(BrevWindowSurfaceBackground(role: .card))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: BrevRadius.md)
-                                .stroke(theme.border.color, lineWidth: 1)
-                        }
-                        .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md))
-                        .contentShape(Rectangle())
-                }
-                .brevPlainButtonStyle(disabledOpacity: 0.5)
-                .disabled(availableSources.isEmpty)
-                .accessibilityLabel(String(localized: "Add profile", bundle: .module))
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            let helpText = String(
-                localized: "All Mailboxes is always available. Custom profiles choose which mailboxes appear in the sidebar and Unified Inbox.",
-                bundle: .module
-            )
-            Text(helpText)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textTertiary.color)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    #endif
 
     @ViewBuilder
     private var emptyState: some View {
@@ -306,31 +233,23 @@ struct MailProfileManagementSheet: View {
                                     : theme.textTertiary.color
                             )
                         Text(profile.name)
-                        #if os(iOS)
                             .brevFont(.body)
-                        #else
-                            .brevFont(.footnote)
-                        #endif
                             .foregroundStyle(theme.textPrimary.color)
                             .lineLimit(1)
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, BrevSpacing.sm)
                     .padding(.vertical, BrevSpacing.xs)
-                    #if os(iOS)
-                        .frame(minHeight: 44)
-                    #endif
-                        .background(
-                            RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous)
-                                .fill(selectedProfileID == profile.id ? theme.selection.color : Color.clear)
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous))
+                    .frame(minHeight: 44)
+                    .background(
+                        RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous)
+                            .fill(selectedProfileID == profile.id ? theme.selection.color : Color.clear)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selectedProfileID == profile.id ? .isSelected : [])
-                #if os(iOS)
-                    .disabled(selectedProfile?.isValidForSaving == false && selectedProfileID != profile.id)
-                #endif
+                .disabled(selectedProfile?.isValidForSaving == false && selectedProfileID != profile.id)
             }
         }
     }
@@ -339,11 +258,9 @@ struct MailProfileManagementSheet: View {
     private var selectedProfileEditor: some View {
         if let selectedProfile {
             VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-                #if os(iOS)
                 Text("Profile name", bundle: .module)
                     .brevFont(.subheadline)
                     .foregroundStyle(theme.textSecondary.color)
-                #endif
                 HStack(alignment: .center, spacing: BrevSpacing.sm) {
                     themedTextField(
                         String(localized: "Profile name", bundle: .module),
@@ -352,19 +269,13 @@ struct MailProfileManagementSheet: View {
                             set: { renameSelectedProfile($0) }
                         )
                     )
-                    #if os(iOS)
                     if draftProfiles.count > 1 { reorderButtons }
-                    #else
-                    reorderButtons
-                    #endif
                 }
-                #if os(iOS)
                 if selectedProfile.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Text("Enter a profile name.", bundle: .module)
                         .brevFont(.footnote)
                         .foregroundStyle(theme.warning.color)
                 }
-                #endif
 
                 mailboxChoices
 
@@ -382,24 +293,15 @@ struct MailProfileManagementSheet: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(theme.accent.color)
-                    #if os(iOS)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                    #endif
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
-                #if os(iOS)
                 Button(role: .destructive, action: deleteSelectedProfile) {
                     Label(String(localized: "Delete Profile", bundle: .module), systemImage: "trash")
                         .frame(minHeight: 44)
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(theme.danger.color)
-                #else
-                Spacer(minLength: 0)
-                BrevButton("Delete Profile", style: .destructive, bundle: .module) {
-                    deleteSelectedProfile()
-                }
-                #endif
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
@@ -407,15 +309,9 @@ struct MailProfileManagementSheet: View {
 
     private var mailboxChoices: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            #if os(iOS)
             Text("profiles.visibleMailboxes", bundle: .module)
                 .brevFont(.subheadline)
                 .foregroundStyle(theme.textSecondary.color)
-            #else
-            Text("VISIBLE MAILBOXES", bundle: .module)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
-            #endif
             VStack(alignment: .leading, spacing: BrevSpacing.sm) {
                 ForEach(availableSources) { source in
                     Toggle(
@@ -423,11 +319,7 @@ struct MailProfileManagementSheet: View {
                         label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(source.title)
-                                #if os(iOS)
                                     .brevFont(.body)
-                                #else
-                                    .brevFont(.footnote)
-                                #endif
                                     .foregroundStyle(theme.textPrimary.color)
                                 Text(source.subtitle)
                                     .brevFont(.caption)
@@ -437,12 +329,8 @@ struct MailProfileManagementSheet: View {
                             }
                         }
                     )
-                    #if os(macOS)
-                    .toggleStyle(.checkbox)
-                    #else
                     .frame(minHeight: BrevHitTarget.minimum)
                     .tint(theme.semanticAccent.color)
-                    #endif
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
@@ -456,7 +344,6 @@ struct MailProfileManagementSheet: View {
                 RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
                     .stroke(theme.border.color, lineWidth: 1)
             )
-            #if os(iOS)
             if selectedProfile?.sourceIDs.isEmpty ?? newSourceIDs.isEmpty {
                 Text("Select at least one mailbox.", bundle: .module)
                     .foregroundStyle(theme.warning.color)
@@ -469,7 +356,6 @@ struct MailProfileManagementSheet: View {
                 .foregroundStyle(theme.textSecondary.color)
                 .brevFont(.footnote)
             }
-            #endif
         }
     }
 
@@ -519,11 +405,7 @@ struct MailProfileManagementSheet: View {
     }
 
     private var presentationSize: MailProfileManagementPresentationSize {
-        #if os(iOS)
         horizontalSizeClass == .compact ? .compact : .regular
-        #else
-        .regular
-        #endif
     }
 
     private var sheetFrame: MailProfileManagementSheetFrame {
@@ -531,9 +413,7 @@ struct MailProfileManagementSheet: View {
     }
 
     private var editorLayout: MailProfileManagementEditorLayout {
-        #if os(iOS)
         if dynamicTypeSize.isAccessibilitySize { return .stacked }
-        #endif
         return switch presentationSize {
         case .compact:
             .stacked
@@ -580,12 +460,8 @@ struct MailProfileManagementSheet: View {
         let name = trimmedName.isEmpty
             ? String(localized: "New Profile", bundle: .module)
             : trimmedName
-        #if os(iOS)
         let sourceIDs = newSourceIDs
         excludedSources.removeAll()
-        #else
-        let sourceIDs = availableSources.map(\.id)
-        #endif
         let profile = MailProfile(name: name, sourceIDs: sourceIDs)
         draftProfiles.append(profile)
         selectedProfileID = profile.id
@@ -609,7 +485,6 @@ struct MailProfileManagementSheet: View {
     }
 
     private func membershipBinding(for sourceID: MailSourceID) -> Binding<Bool> {
-        #if os(iOS)
         if draftProfiles.isEmpty {
             return Binding(
                 get: { !excludedSources.contains(sourceID) },
@@ -618,7 +493,6 @@ struct MailProfileManagementSheet: View {
                 }
             )
         }
-        #endif
         return Binding(
             get: {
                 guard let selectedProfile else { return false }
@@ -646,19 +520,11 @@ struct MailProfileManagementSheet: View {
     }
 
     private var profileIconButtonSize: CGFloat {
-        #if os(iOS)
         44
-        #else
-        40
-        #endif
     }
 
     private var textFieldMinHeight: CGFloat {
-        #if os(iOS)
         44
-        #else
-        40
-        #endif
     }
 
     @ViewBuilder
@@ -682,20 +548,13 @@ struct MailProfileManagementSheet: View {
 private extension View {
     @ViewBuilder
     func profileSheetNavigationTitleStyle() -> some View {
-        #if os(iOS)
         navigationBarTitleDisplayMode(.inline)
-        #else
-        self
-        #endif
     }
 
     @ViewBuilder
     func profileSheetNavigationBackground(theme: BrevTheme) -> some View {
-        #if os(iOS)
         toolbarBackground(theme.bgPrimary.color, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
-        #else
-        self
-        #endif
     }
 }
+#endif

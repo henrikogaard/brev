@@ -2371,6 +2371,7 @@ private actor Store {
                 id: id,
                 sourceID: record.sourceID,
                 subject: draft.subject,
+                recipients: PendingScheduledSend.recipientNames(in: draft),
                 state: .waiting,
                 lastError: nil,
                 nextAttemptAt: record.nextAttemptAt

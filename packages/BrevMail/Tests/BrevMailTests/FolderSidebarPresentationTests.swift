@@ -13,6 +13,7 @@
 import BrevBackend
 import BrevDesign
 @testable import BrevMail
+import BrevSettings
 import Foundation
 import Testing
 

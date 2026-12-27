@@ -65,6 +65,19 @@ struct PeopleUpdatesTabBar: View {
         return Button {
             activeTab = tab
         } label: {
+            #if os(macOS)
+            HStack(spacing: 4) {
+                Text(verbatim: tab.title)
+                    .fontWeight(.medium)
+                if tab != .all || tabCount > 0 {
+                    Text(verbatim: "\(tabCount)")
+                        .monospacedDigit()
+                }
+            }
+            .brevFont(.caption)
+            .brevChip(selected: isSelected)
+            .contentShape(Capsule())
+            #else
             HStack(spacing: 4) {
                 Text(verbatim: tab.title)
                     .brevFont(.caption)
@@ -83,6 +96,7 @@ struct PeopleUpdatesTabBar: View {
                 Capsule().fill(isSelected ? theme.bgTertiary.color : Color.clear)
             )
             .contentShape(Capsule())
+            #endif
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(tab.title), \(tabCount)")

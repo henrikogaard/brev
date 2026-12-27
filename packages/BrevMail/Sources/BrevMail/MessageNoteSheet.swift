@@ -130,88 +130,36 @@ struct MessageNoteSheet: View {
 
     #if os(macOS)
     private var desktopBody: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            headerView
-            BrevDivider()
-            form
-            BrevDivider()
-            footer
-        }
-        .frame(minWidth: 380, idealWidth: 460, minHeight: 340, idealHeight: 420)
-        .background(theme.bgPrimary.color)
-        .presentationDetents([.medium, .large])
-    }
-
-    private var headerView: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            Image(systemName: note == nil ? "note.text.badge.plus" : "note.text")
-                .foregroundStyle(theme.accent.color)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(
-                    note == nil
-                        ? String(localized: "addNote.action", bundle: .module)
-                        : String(localized: "editNote.action", bundle: .module)
-                )
-                .brevFont(.headline)
-                .foregroundStyle(theme.textPrimary.color)
-                Text(verbatim: subjectText)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .lineLimit(1)
-            }
-            Spacer()
-            BrevIconButton(
-                systemName: "xmark.circle.fill",
-                accessibilityLabel: "Close",
-                bundle: .module,
-                iconSize: 18
-            ) {
-                onClose()
-            }
-        }
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.sm)
-    }
-
-    private var form: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            Text("Note", bundle: .module)
-                .brevFont(.caption)
-                .fontWeight(.semibold)
-                .foregroundStyle(theme.textSecondary.color)
+        BrevDialog(
+            note == nil
+                ? String(localized: "addNote.action", bundle: .module)
+                : String(localized: "editNote.action", bundle: .module),
+            subtitle: subjectText,
+            systemImage: note == nil ? "note.text.badge.plus" : "note.text"
+        ) {
             TextEditor(text: $bodyText)
-                .brevFont(.body)
-                .foregroundStyle(theme.textPrimary.color)
-                .scrollContentBackground(.hidden)
-                .frame(minHeight: 180)
-                .padding(BrevSpacing.xs)
-                .background(theme.bgSecondary.color)
-                .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous))
-                .accessibilityLabel(String(localized: "Note body", bundle: .module))
-        }
-        .padding(BrevSpacing.md)
-    }
-
-    private var footer: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            if note != nil {
-                BrevButton("Delete Note", style: .secondary, bundle: .module) {
-                    deleteNote()
+                .brevTextArea(String(localized: "Note body", bundle: .module), minHeight: 180)
+        } footer: {
+            BrevDialogActions(
+                cancelTitle: String(localized: "Cancel", bundle: .module),
+                confirmTitle: String(localized: "Save", bundle: .module),
+                onCancel: onClose,
+                onConfirm: {
+                    onSave(bodyText)
+                    onClose()
+                },
+                leading: {
+                    if note != nil {
+                        BrevButton("Delete Note", style: .destructive, size: .compact, bundle: .module) {
+                            deleteNote()
+                        }
+                        .accessibilityHint(String(localized: "Removes the local note from this message", bundle: .module))
+                    }
                 }
-                .accessibilityHint(String(localized: "Removes the local note from this message", bundle: .module))
-            }
-            Spacer()
-            BrevButton("Cancel", style: .secondary, bundle: .module) {
-                onClose()
-            }
-            .keyboardShortcut(.cancelAction)
-            BrevButton("Save", style: .primary, bundle: .module) {
-                onSave(bodyText)
-                onClose()
-            }
-            .accessibilityHint(String(localized: "Saves the note body to local message workflow state", bundle: .module))
+            )
         }
-        .padding(BrevSpacing.md)
+        .frame(minWidth: 380, idealWidth: 460, minHeight: 320, idealHeight: 360)
+        .presentationDetents([.medium, .large])
     }
     #endif
 }

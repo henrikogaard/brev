@@ -48,9 +48,12 @@ struct SecuritySection: View {
     var body: some View {
         SectionScaffold(
             title: String(localized: "Security", bundle: .module),
-            subtitle: String(
-                localized: "Manage local signing and encryption defaults plus key/certificate material.",
-                bundle: .module
+            subtitle: settingsText(
+                mac: String(localized: "Sign and encrypt mail with S/MIME certificates stored on this Mac.", bundle: .module),
+                phone: String(
+                    localized: "Manage local signing and encryption defaults plus key/certificate material.",
+                    bundle: .module
+                )
             )
         ) {
             SettingsGroupStack {
@@ -98,17 +101,26 @@ struct SecuritySection: View {
 
     private var defaultsGroup: some View {
         SettingsGroup(
-            title: String(localized: "Compose defaults", bundle: .module),
-            subtitle: String(localized: "Apply security defaults when trusted local material is available.", bundle: .module),
+            title: settingsText(
+                mac: String(localized: "Signing and encryption", bundle: .module),
+                phone: String(localized: "Compose defaults", bundle: .module)
+            ),
+            subtitle: settingsText(
+                mac: "",
+                phone: String(localized: "Apply security defaults when trusted local material is available.", bundle: .module)
+            ),
             symbolName: "lock.shield"
         ) {
             SettingsRowStack(spacing: BrevSpacing.md) {
                 SettingsToggleRow(
                     symbolName: "checkmark.shield",
                     title: String(localized: "Enable S/MIME", bundle: .module),
-                    subtitle: String(
-                        localized: "Allow S/MIME signing and encryption when local certificates exist.",
-                        bundle: .module
+                    subtitle: settingsText(
+                        mac: String(localized: "Needs a certificate, which you can add below.", bundle: .module),
+                        phone: String(
+                            localized: "Allow S/MIME signing and encryption when local certificates exist.",
+                            bundle: .module
+                        )
                     ),
                     isOn: binding(for: \.smimeEnabled)
                 )
@@ -116,9 +128,12 @@ struct SecuritySection: View {
                 SettingsToggleRow(
                     symbolName: "signature",
                     title: String(localized: "Prefer signing", bundle: .module),
-                    subtitle: String(
-                        localized: "Preselect signed sends when trusted signing identities are available.",
-                        bundle: .module
+                    subtitle: settingsText(
+                        mac: String(localized: "Sign new messages when you have a certificate for the address.", bundle: .module),
+                        phone: String(
+                            localized: "Preselect signed sends when trusted signing identities are available.",
+                            bundle: .module
+                        )
                     ),
                     isOn: binding(for: \.preferSign),
                     isEnabled: encryptionSettings.smimeEnabled
@@ -127,9 +142,15 @@ struct SecuritySection: View {
                 SettingsToggleRow(
                     symbolName: "lock",
                     title: String(localized: "Prefer encryption", bundle: .module),
-                    subtitle: String(
-                        localized: "Preselect encrypted sends when trusted recipient identities are available.",
-                        bundle: .module
+                    subtitle: settingsText(
+                        mac: String(
+                            localized: "Encrypt new messages when you have a certificate for every recipient.",
+                            bundle: .module
+                        ),
+                        phone: String(
+                            localized: "Preselect encrypted sends when trusted recipient identities are available.",
+                            bundle: .module
+                        )
                     ),
                     isOn: binding(for: \.preferEncrypt),
                     isEnabled: encryptionSettings.smimeEnabled
@@ -147,12 +168,18 @@ struct SecuritySection: View {
         }
     }
 
+    /// Also the name settings search finds the group by.
+    static let certificatesTitle = settingsText(
+        mac: String(localized: "Certificates", bundle: .module),
+        phone: String(localized: "Local key material", bundle: .module)
+    )
+
     private var keyCatalogGroup: some View {
         SettingsGroup(
-            title: String(localized: "Local key material", bundle: .module),
-            subtitle: String(
-                localized: "Certificates Brev can use for signing and encryption.",
-                bundle: .module
+            title: Self.certificatesTitle,
+            subtitle: settingsText(
+                mac: "",
+                phone: String(localized: "Certificates Brev can use for signing and encryption.", bundle: .module)
             ),
             symbolName: "key.viewfinder"
         ) {
@@ -160,7 +187,10 @@ struct SecuritySection: View {
                 if keyMaterialSettings.records.isEmpty {
                     SettingsInfoCallout(
                         symbolName: "key.slash",
-                        message: String(localized: "No local key material records yet.", bundle: .module),
+                        message: settingsText(
+                            mac: String(localized: "No certificates yet.", bundle: .module),
+                            phone: String(localized: "No local key material records yet.", bundle: .module)
+                        ),
                         tone: .info
                     )
                 } else {
@@ -172,7 +202,7 @@ struct SecuritySection: View {
                 #if os(macOS)
                 SettingsDisclosureRow(
                     symbolName: "key",
-                    title: String(localized: "Manage key material", bundle: .module),
+                    title: String(localized: "Manage certificates", bundle: .module),
                     isExpanded: $showsKeyMaterialDetails
                 )
                 if showsKeyMaterialDetails {
@@ -229,14 +259,20 @@ struct SecuritySection: View {
     private var importExportGroup: some View {
         SettingsGroup(
             title: String(localized: "Import and export preferences", bundle: .module),
-            subtitle: String(localized: "Control preferred export formats and replacement behavior.", bundle: .module),
+            subtitle: settingsText(
+                mac: "",
+                phone: String(localized: "Control preferred export formats and replacement behavior.", bundle: .module)
+            ),
             symbolName: "square.and.arrow.up.on.square"
         ) {
             SettingsRowStack(spacing: BrevSpacing.md) {
                 SettingsPickerRow(
                     symbolName: "doc.badge.gearshape",
                     title: String(localized: "S/MIME export format", bundle: .module),
-                    subtitle: String(localized: "Pick certificate archive format for export actions.", bundle: .module),
+                    subtitle: settingsText(
+                        mac: String(localized: "The file type used when you export a certificate.", bundle: .module),
+                        phone: String(localized: "Pick certificate archive format for export actions.", bundle: .module)
+                    ),
                     selection: importExportBinding(for: \.smimeExportFormat)
                 ) {
                     ForEach(SecuritySMIMEExportFormat.allCases, id: \.self) { format in
@@ -271,20 +307,29 @@ struct SecuritySection: View {
         VStack(alignment: .leading, spacing: BrevSpacing.md) {
             SettingsToggleRow(
                 symbolName: "lock.open",
-                title: String(localized: "Allow private material in exports", bundle: .module),
-                subtitle: String(
-                    localized: "When enabled, exports may include private key material. Use only on secure devices.",
-                    bundle: .module
+                title: Self.privateKeysTitle,
+                subtitle: settingsText(
+                    mac: String(
+                        localized: "An exported file can then sign as you and read your encrypted mail. Keep it safe.",
+                        bundle: .module
+                    ),
+                    phone: String(
+                        localized: "When enabled, exports may include private key material. Use only on secure devices.",
+                        bundle: .module
+                    )
                 ),
                 isOn: importExportBinding(for: \.includePrivateMaterialInExport)
             )
 
             SettingsToggleRow(
                 symbolName: "arrow.triangle.2.circlepath",
-                title: String(localized: "Replace existing records on import", bundle: .module),
-                subtitle: String(
-                    localized: "Allow importing over existing fingerprints instead of skipping duplicates.",
-                    bundle: .module
+                title: Self.replaceTitle,
+                subtitle: settingsText(
+                    mac: String(localized: "Otherwise a certificate you already have is skipped.", bundle: .module),
+                    phone: String(
+                        localized: "Allow importing over existing fingerprints instead of skipping duplicates.",
+                        bundle: .module
+                    )
                 ),
                 isOn: importExportBinding(for: \.allowReplacingExistingMaterialOnImport)
             )
@@ -465,10 +510,17 @@ struct SecuritySection: View {
         }
     }
 
-    private static let importExportDetailTitles = [
-        String(localized: "Allow private material in exports", bundle: .module),
-        String(localized: "Replace existing records on import", bundle: .module),
-    ]
+    private static let importExportDetailTitles = [privateKeysTitle, replaceTitle]
+
+    /// Also the names settings search finds the two switches by.
+    static let privateKeysTitle = settingsText(
+        mac: String(localized: "Include private keys in exports", bundle: .module),
+        phone: String(localized: "Allow private material in exports", bundle: .module)
+    )
+    static let replaceTitle = settingsText(
+        mac: String(localized: "Replace certificates on import", bundle: .module),
+        phone: String(localized: "Replace existing records on import", bundle: .module)
+    )
 
     private var sortedRecords: [SecurityKeyMaterialSettings.Record] {
         keyMaterialSettings.records.sorted {

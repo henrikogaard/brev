@@ -284,6 +284,47 @@ struct MacListSearchBarTests {
         #expect(MailHostedControl.find(in: host.view, containing: "Choose a conversation from the list") == nil)
     }
 
+    @Test("Mail settles after its window was resized in Calendar", arguments: [(960, 1440), (1440, 960)] as [(CGFloat, CGFloat)])
+    func resizedOutsideMail(before: CGFloat, after: CGFloat) async throws {
+        let suiteName = "ResizedOutsideMail-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let navigation = MailNavigationState()
+        let route = BrevWorkspaceRoute()
+        let workspace = BrevWorkspace(
+            route: route, selection: Binding(get: { route.section }, set: { route.open($0) }),
+            organizer: { _ in AnyView(Color.clear) }
+        )
+        let root = BrevMailRootView(testingBackend: MockBackend(), navigation: navigation,
+                                    settingsStore: SettingsPersistenceStore(defaults: defaults), onChangeTheme: { _ in })
+            .environment(\.brevWorkspace, workspace)
+            .brevTheme(.brevMonoDark).defaultAppStorage(defaults)
+        let host = NSHostingController(rootView: root)
+        host.sceneBridgingOptions = [.toolbars]
+        let window = NSWindow(contentViewController: host)
+        window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
+        window.titleVisibility = .hidden
+        window.setContentSize(NSSize(width: before, height: 740))
+        window.setFrameOrigin(CGPoint(x: -4000, y: 0))
+        window.isReleasedWhenClosed = false
+        window.orderBack(nil)
+        defer { window.close() }
+        await Self
+            .waitUntil(in: window) { Self.sortedMailColumns(in: host.view).count == 3 && navigation.selectedMessageID != nil }
+        #expect(navigation.selectedMessageID != nil)
+        route.open(.calendar)
+        await Self.waitUntil(in: window) { Self.sortedMailColumns(in: host.view).isEmpty }
+        window.setContentSize(NSSize(width: after, height: 740))
+        try await Task.sleep(for: .milliseconds(200))
+        route.open(.mail)
+        await Self.waitUntil(in: window) { Self.sortedMailColumns(in: host.view).count >= 3 }
+        try await Task.sleep(for: .milliseconds(700))
+
+        // The AI Sidebar changed mode while the columns were being built. The system reported
+        // that as the user's own choice, and in the app the two kept undoing each other.
+        #expect(defaults.object(forKey: "mail.aiSidebar.presented") == nil)
+    }
+
     @Test("Mailboxes that finish loading leave Subscriptions and the assistant open", arguments: [
         MailNavigationState.subscriptionsSmartViewFolderID, MailNavigationState.assistantDestinationFolderID
     ])

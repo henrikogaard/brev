@@ -14,6 +14,7 @@
 import AppKit
 import BrevBackend
 @testable import BrevMail
+import BrevSettings
 import BrevThemes
 import SnapshotTesting
 import SwiftUI

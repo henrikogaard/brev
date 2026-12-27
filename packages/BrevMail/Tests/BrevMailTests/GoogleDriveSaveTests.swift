@@ -36,7 +36,7 @@ struct GoogleDriveSaveTests {
         window.contentView = host
         window.orderBack(nil)
         defer { window.close() }
-        let title = try await MailHostedControl.element(in: window, containing: "Save to Google Drive", role: .staticText)
+        let title = try await MailHostedControl.element(in: window, containing: "Save to Google Drive")
         let topInset = window.frame.maxY - title.frame.maxY
         #expect(title.frame.height > 0)
         #expect((0 ..< 48).contains(topInset))

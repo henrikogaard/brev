@@ -188,31 +188,13 @@ struct FollowUpDatePickerView: View {
 
     #if os(macOS)
     private var desktopBody: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Image(systemName: "flag").foregroundStyle(theme.accent.color)
-                Text(String(localized: "Follow Up", bundle: .module))
-                    .brevFont(.headline)
-                    .foregroundStyle(theme.textPrimary.color)
-                Spacer()
-                Button(String(localized: "Cancel", bundle: .module), action: onCancel)
-                    .buttonStyle(.plain)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .keyboardShortcut(.cancelAction)
-            }
-            .padding(BrevSpacing.md)
-
-            BrevDivider()
-
-            Text(header.subject)
-                .brevFont(.body)
-                .foregroundStyle(theme.textSecondary.color)
-                .lineLimit(2)
-                .padding(.horizontal, BrevSpacing.md)
-                .padding(.vertical, BrevSpacing.sm)
-
-            BrevDivider()
-
+        BrevDialog(
+            String(localized: "Follow Up", bundle: .module),
+            subtitle: header.subject,
+            systemImage: "flag",
+            scrolls: false,
+            onClose: onCancel
+        ) {
             VStack(spacing: 0) {
                 ForEach(FollowUpReminderPreset.allCases) { preset in
                     Button {
@@ -229,9 +211,9 @@ struct FollowUpDatePickerView: View {
                             Text(FollowUpReminderPresentation.dueAt(for: preset)
                                 .formatted(.dateTime.weekday(.abbreviated).hour().minute()))
                                 .brevFont(.caption)
-                                .foregroundStyle(theme.textTertiary.color)
+                                .foregroundStyle(theme.textSecondary.color)
                         }
-                        .padding(.horizontal, BrevSpacing.md)
+                        .padding(.horizontal, BrevSpacing.lg)
                         .padding(.vertical, BrevSpacing.sm)
                         .contentShape(Rectangle())
                     }
@@ -257,10 +239,10 @@ struct FollowUpDatePickerView: View {
                             .foregroundStyle(theme.textPrimary.color)
                         Spacer()
                         Image(systemName: isCustomExpanded ? "chevron.up" : "chevron.down")
-                            .foregroundStyle(theme.textTertiary.color)
+                            .foregroundStyle(theme.textSecondary.color)
                             .font(.system(size: 12))
                     }
-                    .padding(.horizontal, BrevSpacing.md)
+                    .padding(.horizontal, BrevSpacing.lg)
                     .padding(.vertical, BrevSpacing.sm)
                     .contentShape(Rectangle())
                 }
@@ -282,13 +264,14 @@ struct FollowUpDatePickerView: View {
                         displayedComponents: [.date, .hourAndMinute]
                     )
                     .datePickerStyle(.compact)
-                    .padding(BrevSpacing.md)
+                    .padding(.horizontal, BrevSpacing.lg)
+                    .padding(.vertical, BrevSpacing.md)
 
                     BrevButton("Set Follow-Up Reminder", style: .primary, bundle: .module) {
                         onConfirm(customDate)
                     }
                     .keyboardShortcut(.defaultAction)
-                    .padding(.horizontal, BrevSpacing.md)
+                    .padding(.horizontal, BrevSpacing.lg)
                     .padding(.bottom, BrevSpacing.md)
                 }
 
@@ -296,13 +279,13 @@ struct FollowUpDatePickerView: View {
                     BrevButton(String(localized: "Remove Follow-Up Reminder", bundle: .module), style: .tertiary) {
                         onRemove()
                     }
-                    .padding(.horizontal, BrevSpacing.md)
+                    .padding(.horizontal, BrevSpacing.lg)
                     .padding(.bottom, BrevSpacing.md)
                 }
             }
+            .padding(.vertical, BrevSpacing.xs)
         }
-        .background(theme.bgPrimary.color)
-        .presentationDetents([.medium, .large])
+        .frame(minWidth: 340, idealWidth: 400)
     }
 
     #endif

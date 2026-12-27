@@ -13,9 +13,13 @@
 import Foundation
 import SwiftUI
 
-/// Compact header text for the phone reader (Apple Mail style): a short,
+/// Compact header text for the phone reader and a narrow desktop reader: a short,
 /// locale-aware date beside the sender and a combined VoiceOver summary.
 enum MessageReaderHeaderPresentation {
+    /// The narrowest a desktop header shows the sender's address. With less room
+    /// than this the address goes, so the name can stay whole.
+    static let minimumAddressWidth: CGFloat = 96
+
     /// Short reader date: today shows the time, the previous six days show the
     /// weekday, earlier dates this year show day and month, and older dates
     /// add the year. Future dates (clock skew) never render as a weekday.

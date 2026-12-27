@@ -105,8 +105,13 @@ struct CompactSettingsViewSmokeTests {
         #expect(securityControls.contains("Enable S/MIME"))
         #expect(securityControls.contains("Prefer signing"))
         #expect(securityControls.contains("Prefer encryption"))
+        #if os(macOS)
+        #expect(securityControls.contains("Certificates"))
+        #expect(securityControls.contains("Include private keys in exports"))
+        #else
         #expect(securityControls.contains("Local key material"))
         #expect(securityControls.contains("Allow private material in exports"))
+        #endif
 
         let view = CompactSettingsViewContainer(
             accountStore: InMemoryAccountStore(),

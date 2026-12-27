@@ -40,21 +40,9 @@ struct MacMailAuxiliaryWindowConfiguration: Equatable {
                 toolbarStyle: .unified,
                 isMovableByWindowBackground: false
             )
-        case .profiles:
-            return Self(
-                title: "Profiles",
-                defaultSize: CGSize(width: 620, height: 520),
-                minimumSize: CGSize(width: 520, height: 420),
-                frameAutosaveName: "BrevProfilesWindow",
-                styleMask: standardStyleMask,
-                titleVisibility: .visible,
-                titlebarAppearsTransparent: false,
-                toolbarStyle: .automatic,
-                isMovableByWindowBackground: false
-            )
         case .themePicker:
             return Self(
-                title: "Theme",
+                title: String(localized: "Theme", bundle: .module),
                 defaultSize: CGSize(width: 400, height: 520),
                 minimumSize: CGSize(width: 340, height: 420),
                 frameAutosaveName: "BrevThemeWindow",
@@ -64,21 +52,9 @@ struct MacMailAuxiliaryWindowConfiguration: Equatable {
                 toolbarStyle: .automatic,
                 isMovableByWindowBackground: false
             )
-        case .mailboxAssistant:
-            return Self(
-                title: "Mailbox Assistant",
-                defaultSize: CGSize(width: 460, height: 520),
-                minimumSize: CGSize(width: 360, height: 360),
-                frameAutosaveName: "BrevMailboxAssistantWindow",
-                styleMask: standardStyleMask,
-                titleVisibility: .hidden,
-                titlebarAppearsTransparent: true,
-                toolbarStyle: .unifiedCompact,
-                isMovableByWindowBackground: true
-            )
         case .createTask:
             return Self(
-                title: "Create Task",
+                title: String(localized: "Create Task", bundle: .module),
                 defaultSize: CGSize(width: 460, height: 520),
                 minimumSize: CGSize(width: 380, height: 440),
                 frameAutosaveName: "BrevCreateTaskWindow",
@@ -90,7 +66,7 @@ struct MacMailAuxiliaryWindowConfiguration: Equatable {
             )
         case .createRule:
             return Self(
-                title: "Create Rule",
+                title: String(localized: "Create Rule", bundle: .module),
                 defaultSize: CGSize(width: 460, height: 560),
                 minimumSize: CGSize(width: 380, height: 460),
                 frameAutosaveName: "BrevCreateRuleWindow",
@@ -102,7 +78,7 @@ struct MacMailAuxiliaryWindowConfiguration: Equatable {
             )
         case .createMeeting:
             return Self(
-                title: "Create Meeting",
+                title: String(localized: "Create Meeting", bundle: .module),
                 defaultSize: CGSize(width: 460, height: 600),
                 minimumSize: CGSize(width: 380, height: 480),
                 frameAutosaveName: "BrevCreateMeetingWindow",
@@ -114,7 +90,7 @@ struct MacMailAuxiliaryWindowConfiguration: Equatable {
             )
         case .messageNote:
             return Self(
-                title: "Message Note",
+                title: String(localized: "Message Note", bundle: .module),
                 defaultSize: CGSize(width: 460, height: 420),
                 minimumSize: CGSize(width: 380, height: 340),
                 frameAutosaveName: "BrevMessageNoteWindow",
@@ -138,8 +114,8 @@ struct MacMailAuxiliaryWindowConfiguration: Equatable {
             )
         case .moveTo:
             return Self(
-                title: "Move To",
-                defaultSize: CGSize(width: 380, height: 480),
+                title: String(localized: "Move To", bundle: .module),
+                defaultSize: CGSize(width: 380, height: 440),
                 minimumSize: CGSize(width: 320, height: 360),
                 frameAutosaveName: "BrevMoveToWindow",
                 styleMask: standardStyleMask,
@@ -150,8 +126,8 @@ struct MacMailAuxiliaryWindowConfiguration: Equatable {
             )
         case .copyTo:
             return Self(
-                title: "Copy To",
-                defaultSize: CGSize(width: 380, height: 480),
+                title: String(localized: "Copy To", bundle: .module),
+                defaultSize: CGSize(width: 380, height: 440),
                 minimumSize: CGSize(width: 320, height: 360),
                 frameAutosaveName: "BrevCopyToWindow",
                 styleMask: standardStyleMask,
@@ -162,8 +138,8 @@ struct MacMailAuxiliaryWindowConfiguration: Equatable {
             )
         case .copyToLocal, .moveToLocal:
             return Self(
-                title: "Local Folder",
-                defaultSize: CGSize(width: 380, height: 480),
+                title: String(localized: "Local Folder", bundle: .module),
+                defaultSize: CGSize(width: 380, height: 440),
                 minimumSize: CGSize(width: 320, height: 360),
                 frameAutosaveName: "BrevLocalFolderWindow",
                 styleMask: standardStyleMask,
@@ -172,24 +148,12 @@ struct MacMailAuxiliaryWindowConfiguration: Equatable {
                 toolbarStyle: .unifiedCompact,
                 isMovableByWindowBackground: true
             )
-        case .messageProperties:
+        case .messageProperties, .viewSource, .showHeaders:
             return Self(
-                title: "Message Properties",
-                defaultSize: CGSize(width: 440, height: 420),
-                minimumSize: CGSize(width: 360, height: 320),
-                frameAutosaveName: "BrevMessagePropertiesWindow",
-                styleMask: standardStyleMask,
-                titleVisibility: .hidden,
-                titlebarAppearsTransparent: true,
-                toolbarStyle: .unifiedCompact,
-                isMovableByWindowBackground: true
-            )
-        case .viewSource, .showHeaders:
-            return Self(
-                title: "Message Source",
-                defaultSize: CGSize(width: 600, height: 560),
+                title: String(localized: "Message Details", bundle: .module),
+                defaultSize: CGSize(width: 600, height: 540),
                 minimumSize: CGSize(width: 440, height: 360),
-                frameAutosaveName: "BrevMessageSourceWindow",
+                frameAutosaveName: "BrevMessageDetailsWindow",
                 styleMask: standardStyleMask,
                 titleVisibility: .hidden,
                 titlebarAppearsTransparent: true,
@@ -198,7 +162,7 @@ struct MacMailAuxiliaryWindowConfiguration: Equatable {
             )
         case .outbox:
             return Self(
-                title: "Outbox",
+                title: String(localized: "Outbox", bundle: .module),
                 defaultSize: CGSize(width: 420, height: 480),
                 minimumSize: CGSize(width: 340, height: 360),
                 frameAutosaveName: "BrevOutboxWindow",
@@ -259,7 +223,7 @@ enum MacComposeToolbarItemIdentifier {
     ]
 
     static func itemWidth(for identifier: NSToolbarItem.Identifier) -> CGFloat {
-        if identifier == attachment { return 84 }
+        if identifier == attachment || identifier == send { return 84 }
         return identifier == scheduleSend || identifier == format ? 92 : 42
     }
 }

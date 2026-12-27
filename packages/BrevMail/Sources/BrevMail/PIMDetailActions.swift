@@ -52,12 +52,14 @@ struct PIMDetailActions: View {
                     .foregroundStyle(theme.danger.color)
             }
         }
+        #if os(iOS)
         if let link {
             Button { PIMDeepLinkCopy.copy(link) } label: {
                 label(String(localized: "Copy Link", bundle: .module), "link")
             }
             .accessibilityHint(linkHint)
         }
+        #endif
     }
 
     private func label(_ title: String, _ image: String) -> some View {
@@ -72,3 +74,49 @@ struct PIMDetailActions: View {
             .contentShape(Rectangle())
     }
 }
+
+extension View {
+    /// Puts the link of an event, contact or task in a menu beside its title on
+    /// the Mac. iOS keeps Copy Link among the buttons below.
+    @ViewBuilder
+    func pimDetailMenu(link: URL?, hint: String = "") -> some View {
+        #if os(macOS)
+        if let link {
+            HStack(alignment: .top, spacing: BrevSpacing.md) {
+                frame(maxWidth: .infinity, alignment: .leading)
+                PIMDetailMenu(link: link, linkHint: hint)
+            }
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+}
+
+#if os(macOS)
+private struct PIMDetailMenu: View {
+    @Environment(\.brevTheme) private var theme
+    let link: URL
+    let linkHint: String
+
+    var body: some View {
+        Menu {
+            Button { PIMDeepLinkCopy.copy(link) } label: {
+                Label(String(localized: "Copy Link", bundle: .module), systemImage: "link")
+            }
+            .accessibilityHint(linkHint)
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .brevFont(.body, desktopSize: 16)
+                .foregroundStyle(theme.textSecondary.color)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(String(localized: "More actions", bundle: .module))
+        .accessibilityLabel(String(localized: "More actions", bundle: .module))
+    }
+}
+#endif

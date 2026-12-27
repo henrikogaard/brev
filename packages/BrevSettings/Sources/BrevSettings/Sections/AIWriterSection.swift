@@ -88,47 +88,72 @@ struct AIWriterSection: View {
         providerSummary.isProactiveTriageSwitchInteractive(for: settings)
     }
 
+    /// The Mac shows this after the provider, which has to be chosen first.
+    private var availabilityGroup: some View {
+        SettingsGroup(
+            title: String(localized: "Availability", bundle: .module),
+            subtitle: settingsText(
+                mac: "",
+                phone: String(localized: "Turn the compose shortcuts on or off.", bundle: .module)
+            ),
+            symbolName: "wand.and.stars"
+        ) {
+            SettingsToggleRow(
+                symbolName: "sparkles",
+                title: String(localized: "Enable AI Writer", bundle: .module),
+                subtitle: settingsText(
+                    mac: String(localized: "Rewrites, translates and polishes drafts from the composer.", bundle: .module),
+                    phone: String(
+                        localized: "Compose shortcuts for rewriting, translating, and polishing drafts.",
+                        bundle: .module
+                    )
+                ),
+                isOn: enabledBinding
+            )
+
+            providerStatus
+
+            SettingsToggleRow(
+                symbolName: "text.badge.star",
+                title: String(localized: "Automatic on-device summaries & priority", bundle: .module),
+                subtitle: settingsText(
+                    mac: String(
+                        localized: "Short summaries, and Urgent or Needs reply badges. Works only with a provider on this Mac, so no mail leaves it.",
+                        bundle: .module
+                    ),
+                    phone: String(
+                        localized: "Generates short thread summaries and Urgent or Needs reply badges automatically only when an on-device AI provider is active. Never sends mail to cloud providers.",
+                        bundle: .module
+                    )
+                ),
+                isOn: proactiveOnDeviceBinding,
+                isEnabled: canInteractWithProactiveOnDeviceTriage
+            )
+
+            if let proactiveStatusNote {
+                statusNote(Text(proactiveStatusNote))
+            }
+        }
+    }
+
     var body: some View {
         SectionScaffold(
             title: String(localized: "AI Writer", bundle: .module),
-            subtitle: String(
-                localized: "Brev sends text only when you invoke it, directly to the provider you choose. Brev does not proxy requests, sell credits, or meter usage.",
-                bundle: .module
+            subtitle: settingsText(
+                mac: String(
+                    localized: "Choose who does the writing first. Brev sends text only when you ask it to, straight to that provider.",
+                    bundle: .module
+                ),
+                phone: String(
+                    localized: "Brev sends text only when you invoke it, directly to the provider you choose. Brev does not proxy requests, sell credits, or meter usage.",
+                    bundle: .module
+                )
             )
         ) {
             SettingsGroupStack {
-                SettingsGroup(
-                    title: String(localized: "Availability", bundle: .module),
-                    subtitle: String(localized: "Turn the compose shortcuts on or off.", bundle: .module),
-                    symbolName: "wand.and.stars"
-                ) {
-                    SettingsToggleRow(
-                        symbolName: "sparkles",
-                        title: String(localized: "Enable AI Writer", bundle: .module),
-                        subtitle: String(
-                            localized: "Compose shortcuts for rewriting, translating, and polishing drafts.",
-                            bundle: .module
-                        ),
-                        isOn: enabledBinding
-                    )
-
-                    providerStatus
-
-                    SettingsToggleRow(
-                        symbolName: "text.badge.star",
-                        title: String(localized: "Automatic on-device summaries & priority", bundle: .module),
-                        subtitle: String(
-                            localized: "Generates short thread summaries and Urgent or Needs reply badges automatically only when an on-device AI provider is active. Never sends mail to cloud providers.",
-                            bundle: .module
-                        ),
-                        isOn: proactiveOnDeviceBinding,
-                        isEnabled: canInteractWithProactiveOnDeviceTriage
-                    )
-
-                    if let proactiveStatusNote {
-                        statusNote(Text(proactiveStatusNote))
-                    }
-                }
+                #if os(iOS)
+                availabilityGroup
+                #endif
 
                 AIProviderSettingsPanel(
                     settingsStore: settingsStore,
@@ -144,6 +169,10 @@ struct AIWriterSection: View {
                         await onProviderConfigurationChanged()
                     }
                 )
+
+                #if os(macOS)
+                availabilityGroup
+                #endif
 
                 LocalModelsSettingsGroup(
                     downloadManager: localModelDownloadManager,

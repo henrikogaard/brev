@@ -207,7 +207,11 @@ enum SubscriptionsActions {
 struct SubscriptionsView: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.locale) private var locale
+    #if os(macOS)
+    @ScaledMetric(relativeTo: .body) private var avatarSize: CGFloat = 36
+    #else
     @ScaledMetric(relativeTo: .body) private var avatarSize: CGFloat = 30
+    #endif
 
     let refreshKey: Int
     let load: () async -> [SubscriptionSenderGroup]
@@ -251,7 +255,7 @@ struct SubscriptionsView: View {
                     VStack(spacing: 0) {
                         ForEach(groups) { group in
                             row(for: group)
-                                .padding(.horizontal, BrevSpacing.md)
+                                .padding(.horizontal, Self.horizontalPadding)
                                 .overlay(alignment: .bottom) {
                                     Rectangle()
                                         .fill(BrevSeparator.color(for: theme))
@@ -259,6 +263,12 @@ struct SubscriptionsView: View {
                                 }
                         }
                     }
+                    #if os(macOS)
+                    // Under the page's title, with the buttons near the sender they
+                    // belong to in a wide window.
+                    .frame(maxWidth: 820)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    #endif
                 }
                 .scrollContentBackground(.hidden)
             }
@@ -295,6 +305,12 @@ struct SubscriptionsView: View {
             }
         }
     }
+
+    #if os(macOS)
+    private static let horizontalPadding = BrevSpacing.lg
+    #else
+    private static let horizontalPadding = BrevSpacing.md
+    #endif
 
     private var emptyState: some View {
         VStack(spacing: BrevSpacing.sm) {
@@ -336,7 +352,11 @@ struct SubscriptionsView: View {
                     .padding(.leading, avatarSize + BrevSpacing.md)
             }
         }
+        #if os(macOS)
+        .padding(.vertical, BrevSpacing.md)
+        #else
         .padding(.vertical, BrevSpacing.sm)
+        #endif
     }
 
     private func sender(for group: SubscriptionSenderGroup) -> some View {
@@ -356,12 +376,12 @@ struct SubscriptionsView: View {
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: group.senderName)
-                        .brevFont(.body)
+                        .brevFont(.body, desktopSize: 15)
                         .fontWeight(.medium)
                         .foregroundStyle(theme.textPrimary.color)
                         .lineLimit(1)
                     Text(verbatim: subtitle(for: group))
-                        .brevFont(.caption)
+                        .brevFont(.caption, desktopSize: 13)
                         .foregroundStyle(theme.textSecondary.color)
                         .lineLimit(1)
                 }
@@ -374,40 +394,41 @@ struct SubscriptionsView: View {
 
     private func actions(for group: SubscriptionSenderGroup) -> some View {
         HStack(spacing: BrevSpacing.xs) {
-            Button {
-                pendingConfirmationGroup = group
-            } label: {
-                Text("Unsubscribe", bundle: .module)
-                    .brevFont(.caption)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .disabled(group.primaryUnsubscribeAction == nil)
-
+            action("Unsubscribe") { pendingConfirmationGroup = group }
+                .disabled(group.primaryUnsubscribeAction == nil)
             if canArchive(group) {
-                Button {
-                    Task {
-                        archiveErrorGroupID = nil
-                        let succeeded = await onArchiveAll(group)
-                        if succeeded {
-                            groups.removeAll { $0.id == group.id }
-                        } else {
-                            archiveErrorGroupID = group.id
-                            let reloaded = await load()
-                            guard !Task.isCancelled else { return }
-                            groups = reloaded
-                        }
-                    }
-                } label: {
-                    Text("Archive all", bundle: .module)
-                        .brevFont(.caption)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                action("Archive all") { archiveAll(group) }
+            }
+        }
+    }
+
+    private func action(_ title: LocalizedStringKey, perform: @escaping () -> Void) -> some View {
+        #if os(macOS)
+        BrevButton(title, style: .secondary, size: .compact, bundle: .module, action: perform)
+            .fixedSize()
+        #else
+        Button(action: perform) {
+            Text(title, bundle: .module)
+                .brevFont(.caption)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        #endif
+    }
+
+    private func archiveAll(_ group: SubscriptionSenderGroup) {
+        Task {
+            archiveErrorGroupID = nil
+            let succeeded = await onArchiveAll(group)
+            if succeeded {
+                groups.removeAll { $0.id == group.id }
+            } else {
+                archiveErrorGroupID = group.id
+                let reloaded = await load()
+                guard !Task.isCancelled else { return }
+                groups = reloaded
             }
         }
     }

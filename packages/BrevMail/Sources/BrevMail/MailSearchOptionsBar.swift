@@ -170,8 +170,7 @@ struct MailSearchOptionsBar: View {
                     .accessibilityHidden(true)
                 Text(filterTitle)
             }
-            .brevFont(.body)
-            .padding(.vertical, BrevSpacing.xxs)
+            .brevFont(.caption)
             .brevChip(selected: execution != .cacheThenServer || (fieldScope?.wrappedValue ?? .all) != .all)
             #else
             Label(filterTitle, systemImage: "line.3.horizontal.decrease.circle")

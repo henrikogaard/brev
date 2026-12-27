@@ -28,6 +28,9 @@ import SwiftUI
 /// Edit / Delete affordances that run through ContactsEditingModel.
 public struct ContactsRootView: View {
     @Environment(\.brevTheme) private var theme
+    #if os(macOS)
+    @Environment(\.calendar) private var calendar
+    #endif
 
     @State private var model: ContactsBrowsingModel
     /// Contact authoring; nil keeps the surface read-only.
@@ -91,6 +94,18 @@ public struct ContactsRootView: View {
             onDismiss: onDismiss,
             selection: Bindable(model).selectedContactID
         ) {
+            #if os(macOS)
+            PIMSourceSidebar(
+                title: String(localized: "Groups", bundle: .module),
+                sections: model.sidebarSections,
+                mode: .filter(Bindable(model).selectedCollectionID, all: .init(
+                    title: String(localized: "All contacts", bundle: .module),
+                    symbol: "person.crop.circle",
+                    count: model.shownContacts.count
+                ))
+            )
+            #endif
+        } list: {
             listColumn
                 .navigationTitle(
                     String(localized: "Contacts", bundle: .module)
@@ -169,10 +184,15 @@ public struct ContactsRootView: View {
             if let deepLinkNotice = model.deepLinkNotice {
                 errorBanner(deepLinkNotice)
             }
+            #if os(macOS)
+            if model.hasSources {
+                PIMListHeader(title: listTitle, count: model.visibleContacts.count) {}
+            }
+            #endif
             content
         }
         .toolbar {
-            if model.hasSources { toolbarContent }
+            if model.hasSources { toolbarContent.macFlatToolbarItems() }
             #if os(macOS)
             if let onDismiss {
                 ToolbarItem(placement: .cancellationAction) {
@@ -257,6 +277,17 @@ public struct ContactsRootView: View {
             }
             .id(contact.id)
         } else {
+            #if os(macOS)
+            ContactsOverview(
+                title: listTitle,
+                count: model.visibleContacts.count,
+                birthdays: ContactPresentation.upcomingBirthdays(
+                    in: model.visibleContacts, now: Date(), timeZone: calendar.timeZone
+                ),
+                onNewContact: canAddContact ? { _ = Task { await presentNewContact() } } : nil,
+                onSelect: { model.selectedContactID = $0 }
+            )
+            #else
             ContentUnavailableView(
                 String(localized: "No contact selected", bundle: .module),
                 systemImage: "person.crop.circle",
@@ -268,8 +299,22 @@ public struct ContactsRootView: View {
             .foregroundStyle(theme.textSecondary.color)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
+            #endif
         }
     }
+
+    private var canAddContact: Bool {
+        guard let editing else { return false }
+        return editing.canAuthor && editing.defaultTarget != nil
+    }
+
+    #if os(macOS)
+    /// The chosen group, or everyone.
+    private var listTitle: String {
+        model.allCollections.first { $0.id == model.selectedCollectionID }?.displayName
+            ?? String(localized: "All contacts", bundle: .module)
+    }
+    #endif
 
     /// Resolves a contact's group keys to display names from the
     /// source's discovered collections; unknown keys are dropped. Keys
@@ -406,6 +451,7 @@ public struct ContactsRootView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
+        #if os(iOS)
         // Share the system More menu with Jump to Letter, leaving room for the
         // directory title between Search and New Contact in a narrow split.
         if !model.allCollections.isEmpty {
@@ -444,12 +490,10 @@ public struct ContactsRootView: View {
                         }
                     }
                 } label: {
-                    #if os(iOS)
-                    let title = String(localized: "Filter by group", bundle: .module)
-                    #else
-                    let title = String(localized: "Filter", bundle: .module)
-                    #endif
-                    Label(title, systemImage: "line.3.horizontal.decrease.circle")
+                    Label(
+                        String(localized: "Filter by group", bundle: .module),
+                        systemImage: "line.3.horizontal.decrease.circle"
+                    )
                 }
                 .accessibilityLabel(
                     String(
@@ -459,8 +503,8 @@ public struct ContactsRootView: View {
                 )
             }
         }
-        if let editing,
-           editing.canAuthor, editing.defaultTarget != nil {
+        #endif
+        if canAddContact {
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     Task { await presentNewContact() }
@@ -473,6 +517,7 @@ public struct ContactsRootView: View {
                         systemImage: "plus"
                     )
                 }
+                .help(String(localized: "New Contact", bundle: .module))
                 .accessibilityLabel(
                     String(localized: "newContact.lower", bundle: .module)
                 )

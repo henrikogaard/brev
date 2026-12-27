@@ -47,8 +47,15 @@ struct MessageBodyStyle: Equatable, Sendable {
 
     static let defaultLineHeight = 1.55
 
-    /// Roughly 72 average-width characters, scaled with the reader's resolved font size.
-    var maximumReadingWidth: CGFloat { bodyPointSize * 36 }
+    /// How wide plain text gets, scaled with the reader's resolved font size. The Mac's
+    /// measure matches the 72 characters an HTML plain-text body gets in the same reader.
+    var maximumReadingWidth: CGFloat {
+        #if os(macOS)
+        bodyPointSize * 44
+        #else
+        bodyPointSize * 36
+        #endif
+    }
 
     /// Extra line spacing for native SwiftUI plain-text bodies so their
     /// vertical rhythm aligns with the HTML reader's `line-height`.

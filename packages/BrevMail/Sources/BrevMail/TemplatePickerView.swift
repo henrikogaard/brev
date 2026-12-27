@@ -170,21 +170,22 @@ struct TemplatePickerView: View {
         }
     }
 
-    private func saveCurrentAsTemplate() {
-        guard !saveAsName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        onSaveAsTemplate(saveAsName)
-        saveAsName = ""
-        showSaveAsField = false
-        templateSettings = MessageTemplateSettings.load()
-    }
     #endif
 
+    #if os(macOS)
     private var desktopBody: some View {
-        NavigationStack {
+        BrevDialog(
+            String(localized: "Templates", bundle: .module),
+            systemImage: "doc.on.doc",
+            scrolls: false,
+            onClose: { dismiss() }
+        ) {
             VStack(spacing: 0) {
-                searchBar
+                BrevSearchField(text: $searchText, prompt: String(localized: "Search templates", bundle: .module))
+                    .padding(.horizontal, BrevSpacing.lg)
+                    .padding(.vertical, BrevSpacing.md)
                 BrevDivider()
-                if filteredTemplates.isEmpty && !showSaveAsField {
+                if filteredTemplates.isEmpty {
                     emptyState
                 } else {
                     templateList
@@ -192,34 +193,11 @@ struct TemplatePickerView: View {
                 BrevDivider()
                 saveAsBar
             }
-            .navigationTitle(String(localized: "Templates", bundle: .module))
-            #if os(macOS)
-                .navigationSubtitle(String(localized: "\(filteredTemplates.count) template(s)", bundle: .module))
-            #endif
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(String(localized: "Done", bundle: .module)) { dismiss() }
-                    }
-                }
         }
-        #if os(macOS)
-        .frame(minWidth: 400, minHeight: 360)
-        #endif
+        .frame(width: 480, height: 460)
     }
 
     // MARK: - Sub-views
-
-    private var searchBar: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(theme.textTertiary.color)
-            TextField(String(localized: "Search templates", bundle: .module), text: $searchText)
-                .brevFont(.body)
-                .foregroundStyle(theme.textPrimary.color)
-        }
-        .padding(.horizontal, BrevSpacing.lg)
-        .padding(.vertical, BrevSpacing.sm)
-    }
 
     private var emptyState: some View {
         VStack(spacing: BrevSpacing.md) {
@@ -227,6 +205,7 @@ struct TemplatePickerView: View {
                 .font(.system(size: 40))
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(theme.textTertiary.color)
+                .accessibilityHidden(true)
             Text(
                 searchText.isEmpty
                     ? String(localized: "No Templates", bundle: .module)
@@ -234,105 +213,96 @@ struct TemplatePickerView: View {
             )
             .brevFont(.headline)
             .foregroundStyle(theme.textPrimary.color)
-            Text("Save the current message as a template\nto reuse it in future conversations.", bundle: .module)
-                .brevFont(.subheadline)
-                .foregroundStyle(theme.textSecondary.color)
-                .multilineTextAlignment(.center)
+            if searchText.isEmpty {
+                Text("Save the current message as a template\nto reuse it in future conversations.", bundle: .module)
+                    .brevFont(.subheadline)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .multilineTextAlignment(.center)
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(BrevSpacing.xl)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var templateList: some View {
-        List(filteredTemplates) { template in
-            Button {
-                onInsert(template)
-                dismiss()
-            } label: {
-                HStack(spacing: BrevSpacing.md) {
-                    VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                        Text(verbatim: template.name)
-                            .brevFont(.body)
-                            .foregroundStyle(theme.textPrimary.color)
-                            .lineLimit(1)
-                        if let subject = template.subject, !subject.isEmpty {
-                            Text("Subject: \(subject)", bundle: .module)
-                                .brevFont(.caption)
-                                .foregroundStyle(theme.textTertiary.color)
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(filteredTemplates) { template in
+                    Button {
+                        onInsert(template)
+                        dismiss()
+                    } label: {
+                        HStack(spacing: BrevSpacing.md) {
+                            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                                Text(verbatim: template.name)
+                                    .brevFont(.body)
+                                    .foregroundStyle(theme.textPrimary.color)
+                                    .lineLimit(1)
+                                if let subject = template.subject, !subject.isEmpty {
+                                    Text("Subject: \(subject)", bundle: .module)
+                                        .brevFont(.caption)
+                                        .foregroundStyle(theme.textSecondary.color)
+                                }
+                                Text(verbatim: template.body)
+                                    .brevFont(.footnote)
+                                    .foregroundStyle(theme.textSecondary.color)
+                                    .lineLimit(2)
+                            }
+                            Spacer(minLength: BrevSpacing.sm)
+                            if template.isPinned {
+                                Image(systemName: "pin.fill")
+                                    .foregroundStyle(theme.accent.color)
+                                    .brevFont(.caption)
+                                    .accessibilityLabel(String(localized: "Pinned", bundle: .module))
+                            }
                         }
-                        Text(verbatim: template.body)
-                            .brevFont(.footnote)
-                            .foregroundStyle(theme.textSecondary.color)
-                            .lineLimit(2)
+                        .padding(.horizontal, BrevSpacing.lg)
+                        .padding(.vertical, BrevSpacing.sm)
+                        .contentShape(Rectangle())
                     }
-                    Spacer()
-                    if template.isPinned {
-                        Image(systemName: "pin.fill")
-                            .foregroundStyle(theme.accent.color)
-                            .brevFont(.caption)
-                    }
+                    .brevPlainButtonStyle()
+                    BrevDivider()
                 }
             }
-            .buttonStyle(.plain)
         }
-        .listStyle(.plain)
     }
 
     private var saveAsBar: some View {
-        Group {
+        HStack(spacing: BrevSpacing.sm) {
             if showSaveAsField {
-                HStack(spacing: BrevSpacing.sm) {
-                    TextField(String(localized: "Template name", bundle: .module), text: $saveAsName)
-                        .textFieldStyle(.plain)
-                        .brevFont(.body)
-                        .foregroundStyle(theme.textPrimary.color)
-                        .frame(maxWidth: .infinity)
-                    Button(String(localized: "Save", bundle: .module)) {
-                        onSaveAsTemplate(saveAsName)
-                        saveAsName = ""
-                        showSaveAsField = false
-                        templateSettings = MessageTemplateSettings.load()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-                    #if os(iOS)
-                        .frame(minHeight: 44)
-                    #endif
-                        .disabled(saveAsName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    Button(String(localized: "Cancel", bundle: .module)) {
-                        saveAsName = ""
-                        showSaveAsField = false
-                    }
-                    .buttonStyle(.bordered)
-                    #if os(iOS)
-                        .frame(minHeight: 44)
-                    #endif
-                        .keyboardShortcut(.cancelAction)
+                BrevTextField(
+                    String(localized: "Template name", bundle: .module),
+                    text: $saveAsName,
+                    prompt: String(localized: "Template name", bundle: .module)
+                )
+                .onSubmit { saveCurrentAsTemplate() }
+                BrevButton("Cancel", style: .secondary, bundle: .module) {
+                    saveAsName = ""
+                    showSaveAsField = false
                 }
-                .padding(.horizontal, BrevSpacing.lg)
-                .padding(.vertical, BrevSpacing.md)
+                BrevButton("Save", style: .primary, bundle: .module) { saveCurrentAsTemplate() }
+                    .disabled(saveAsName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } else {
-                Button {
+                BrevAddRowButton(String(localized: "Save current message as template…", bundle: .module)) {
                     showSaveAsField = true
-                } label: {
-                    Label(String(localized: "Save current message as template…", bundle: .module), systemImage: "plus")
-                        .brevFont(.subheadline)
-                        .foregroundStyle(theme.accent.color)
-                    #if os(iOS)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                    #endif
                 }
-                .buttonStyle(.plain)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, BrevSpacing.lg)
-                .padding(.vertical, BrevSpacing.md)
+                Spacer(minLength: 0)
             }
         }
-        .background(BrevWindowSurfaceBackground(role: .utility))
+        .padding(.horizontal, BrevSpacing.lg)
+        .padding(.vertical, BrevSpacing.md)
     }
+    #endif
 
     // MARK: - Helpers
+
+    private func saveCurrentAsTemplate() {
+        guard !saveAsName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        onSaveAsTemplate(saveAsName)
+        saveAsName = ""
+        showSaveAsField = false
+        templateSettings = MessageTemplateSettings.load()
+    }
 
     private var filteredTemplates: [MessageTemplate] {
         TemplatePickerPresentation.visibleTemplates(

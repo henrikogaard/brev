@@ -121,11 +121,10 @@ public struct JMAPAccountSetupView: View {
         }
         #else
         VStack(spacing: 0) {
-            ScrollView {
-                scrollableContent
-                    .padding(.horizontal, BrevSpacing.xl)
-                    .padding(.top, hidesHeader ? BrevSpacing.xs : BrevSpacing.xl)
-                    .padding(.bottom, BrevSpacing.lg)
+            // The form fits at its own height. Only a short window scrolls it.
+            ViewThatFits(in: .vertical) {
+                paddedContent
+                ScrollView { paddedContent }
             }
 
             if let errorMessage = activeErrorMessage {
@@ -144,9 +143,18 @@ public struct JMAPAccountSetupView: View {
                 .padding(.horizontal, BrevSpacing.xl)
                 .padding(.vertical, BrevSpacing.md)
         }
-        .frame(minWidth: 520, idealWidth: 560, minHeight: 420)
+        .frame(minWidth: 520, idealWidth: 560)
         #endif
     }
+
+    #if os(macOS)
+    private var paddedContent: some View {
+        scrollableContent
+            .padding(.horizontal, BrevSpacing.xl)
+            .padding(.top, hidesHeader ? BrevSpacing.xs : BrevSpacing.xl)
+            .padding(.bottom, BrevSpacing.lg)
+    }
+    #endif
 
     private var scrollableContent: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.lg) {
@@ -194,7 +202,7 @@ public struct JMAPAccountSetupView: View {
                     bundle: .module
                 )
                 .brevFont(.caption)
-                .foregroundStyle(theme.textTertiary.color)
+                .foregroundStyle(theme.textSecondary.color)
                 .fixedSize(horizontal: false, vertical: true)
             } icon: {
                 Image(systemName: "lock")
@@ -228,7 +236,7 @@ public struct JMAPAccountSetupView: View {
                         String("https://mail.example.org/.well-known/jmap"),
                         text: $sessionURLString
                     )
-                    .textFieldStyle(.roundedBorder)
+                    .setupTextField()
                     #if os(iOS)
                         .textInputAutocapitalization(.never)
                         .keyboardType(.URL)
@@ -241,7 +249,7 @@ public struct JMAPAccountSetupView: View {
                     bundle: .module
                 )
                 .brevFont(.caption)
-                .foregroundStyle(theme.textTertiary.color)
+                .foregroundStyle(theme.textSecondary.color)
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -299,7 +307,7 @@ public struct JMAPAccountSetupView: View {
                             : String("name@example.org"),
                         text: $emailAddress
                     )
-                    .textFieldStyle(.roundedBorder)
+                    .setupTextField()
                     .disabled(isReauthentication)
                     #if os(iOS)
                         .textInputAutocapitalization(.never)
@@ -314,7 +322,7 @@ public struct JMAPAccountSetupView: View {
                         String(localized: "Name shown on the account", bundle: .module),
                         text: $displayName
                     )
-                    .textFieldStyle(.roundedBorder)
+                    .setupTextField()
                 }
 
                 setupField(String(localized: "API token", bundle: .module)) {
@@ -322,7 +330,7 @@ public struct JMAPAccountSetupView: View {
                         String(localized: "Stored locally in Keychain", bundle: .module),
                         text: $bearerToken
                     )
-                    .textFieldStyle(.roundedBorder)
+                    .setupTextField()
                     #if os(iOS)
                         .textContentType(.password)
                     #endif
@@ -333,7 +341,7 @@ public struct JMAPAccountSetupView: View {
                     bundle: .module
                 )
                 .brevFont(.caption)
-                .foregroundStyle(theme.textTertiary.color)
+                .foregroundStyle(theme.textSecondary.color)
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -447,5 +455,17 @@ public struct JMAPAccountSetupView: View {
                 onClose()
             }
         }
+    }
+}
+
+private extension View {
+    /// The dialog's text field on macOS, the native one on iOS.
+    @ViewBuilder
+    func setupTextField() -> some View {
+        #if os(macOS)
+        brevTextField()
+        #else
+        textFieldStyle(.roundedBorder)
+        #endif
     }
 }

@@ -45,7 +45,7 @@ struct GoogleDriveEventSaveSheet: View {
     }
 
     var body: some View {
-        GoogleDriveSheetChrome(title: "Save to Google Drive") {
+        GoogleDriveSheetChrome(title: String(localized: "Save to Google Drive", bundle: .module)) {
             content
         }
         .onDisappear { model.cancel() }

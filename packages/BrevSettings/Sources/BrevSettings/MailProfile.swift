@@ -24,8 +24,10 @@ public struct MailProfile: Identifiable, Equatable, Hashable, Codable, Sendable 
     public var id: String
     public var name: String
     public var sourceIDs: [MailSourceID]
+    /// `true` for the built-in All Mailboxes profile, which is never saved.
     public var isSystem: Bool
 
+    /// Creates a profile that shows `sourceIDs`.
     public init(
         id: String = UUID().uuidString,
         name: String,
@@ -38,10 +40,12 @@ public struct MailProfile: Identifiable, Equatable, Hashable, Codable, Sendable 
         self.isSystem = isSystem
     }
 
-    var isValidForSaving: Bool {
+    /// A saved profile has a name and at least one mailbox.
+    public var isValidForSaving: Bool {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !sourceIDs.isEmpty
     }
 
+    /// The built-in profile that shows every mailbox.
     public static func allMailboxes(sourceIDs: [MailSourceID]) -> MailProfile {
         MailProfile(
             id: allMailboxesID,
@@ -52,23 +56,27 @@ public struct MailProfile: Identifiable, Equatable, Hashable, Codable, Sendable 
     }
 }
 
-enum MailProfileStorage {
-    static let storageKey = "mail.profiles.custom.v1"
+/// Reads and writes the profiles a person has made.
+public enum MailProfileStorage {
+    /// The preference that holds the encoded profiles.
+    public static let storageKey = "mail.profiles.custom.v1"
 
     /// Reads the persisted custom-profile payload. Used to seed the root
     /// view's cached decode before `AppStorage` values are readable.
-    static func load(from defaults: UserDefaults = .standard) -> [MailProfile] {
+    public static func load(from defaults: UserDefaults = .standard) -> [MailProfile] {
         decode(defaults.string(forKey: storageKey) ?? "")
     }
 
-    static func decode(_ rawValue: String) -> [MailProfile] {
+    /// Decodes a stored payload. Anything unreadable counts as no profiles.
+    public static func decode(_ rawValue: String) -> [MailProfile] {
         guard let data = rawValue.data(using: .utf8),
               let decoded = try? JSONDecoder().decode([MailProfile].self, from: data)
         else { return [] }
         return decoded.filter { !$0.isSystem }
     }
 
-    static func encode(_ profiles: [MailProfile]) -> String {
+    /// Encodes the profiles a person has made, without the built-in one.
+    public static func encode(_ profiles: [MailProfile]) -> String {
         let customProfiles = profiles.filter { !$0.isSystem }
         guard let data = try? JSONEncoder().encode(customProfiles),
               let rawValue = String(data: data, encoding: .utf8)
@@ -77,13 +85,16 @@ enum MailProfileStorage {
     }
 }
 
-enum MailProfileMoveDirection: Sendable {
+/// Which way a profile moves in the list.
+public enum MailProfileMoveDirection: Sendable {
     case up
     case down
 }
 
-enum MailProfileSelectionPolicy {
-    static func resolvedProfiles(
+/// Which profiles exist, which one is active and what it shows.
+public enum MailProfileSelectionPolicy {
+    /// The built-in profile followed by the valid custom ones.
+    public static func resolvedProfiles(
         customProfiles: [MailProfile],
         availableSourceIDs: [MailSourceID]
     ) -> [MailProfile] {
@@ -96,7 +107,8 @@ enum MailProfileSelectionPolicy {
         ] + normalizedCustomProfiles
     }
 
-    static func normalizedCustomProfiles(
+    /// Trims names, drops duplicates and leaves out profiles that cannot be saved.
+    public static func normalizedCustomProfiles(
         _ customProfiles: [MailProfile],
         availableSourceIDs _: [MailSourceID]
     ) -> [MailProfile] {
@@ -116,7 +128,8 @@ enum MailProfileSelectionPolicy {
             }
     }
 
-    static func selectedProfileID(
+    /// The proposed profile if it still exists, otherwise All Mailboxes.
+    public static func selectedProfileID(
         _ proposedID: MailProfile.ID,
         profiles: [MailProfile]
     ) -> MailProfile.ID {
@@ -125,23 +138,8 @@ enum MailProfileSelectionPolicy {
             : MailProfile.allMailboxesID
     }
 
-    static func visibleSections(
-        from sourceSections: [MailSourceSection],
-        activeProfileID: MailProfile.ID,
-        profiles: [MailProfile]
-    ) -> [MailSourceSection] {
-        let selectedID = selectedProfileID(activeProfileID, profiles: profiles)
-        guard let profile = profiles.first(where: { $0.id == selectedID }) else {
-            return sourceSections
-        }
-        if profile.isSystem {
-            return sourceSections
-        }
-        let visibleIDs = Set(profile.sourceIDs)
-        return sourceSections.filter { visibleIDs.contains($0.id) }
-    }
-
-    static func sourceIDs(
+    /// The mailboxes a custom profile shows, or `nil` when all are shown.
+    public static func sourceIDs(
         for activeProfileID: MailProfile.ID,
         profiles: [MailProfile]
     ) -> Set<MailSourceID>? {
@@ -152,7 +150,8 @@ enum MailProfileSelectionPolicy {
         return Set(profile.sourceIDs)
     }
 
-    static func moveCustomProfile(
+    /// Moves a custom profile one step in the list.
+    public static func moveCustomProfile(
         id: MailProfile.ID,
         direction: MailProfileMoveDirection,
         in profiles: [MailProfile]

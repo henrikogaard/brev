@@ -802,6 +802,99 @@ public struct MessageDetailView: View {
         #endif
     }
 
+    #if os(macOS)
+    /// How much of the sender's address the header shows.
+    private enum SenderAddress { case whole, shortened, hidden }
+
+    /// The sender, the recipients and the date above a single message.
+    private func desktopSenderRow(_ header: MessageHeader, address: SenderAddress, date: String) -> some View {
+        HStack(spacing: BrevSpacing.sm) {
+            if showSenderAvatars {
+                BrevAvatarView(
+                    email: header.from.email,
+                    displayName: header.from.name,
+                    size: mailboxListDensity.avatarSize + BrevSpacing.lg
+                )
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: BrevSpacing.xs) {
+                    Group {
+                        if let openReaderSender {
+                            Button(header.from.displayName, action: openReaderSender.perform)
+                                .buttonStyle(.plain)
+                                .help(Text("Show sender details", bundle: .module))
+                        } else {
+                            Text(header.from.displayName)
+                        }
+                    }
+                    .font(mailboxFontFamily.font(size: mailboxTextSize.bodyPointSize + 2, weight: .semibold))
+                    .foregroundStyle(theme.textPrimary.color)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                    if address != .hidden {
+                        let narrowest = MessageReaderHeaderPresentation.minimumAddressWidth
+                        Text(verbatim: "<\(header.from.email)>")
+                            .truncationMode(.middle)
+                            .help(header.from.email)
+                            .font(mailboxFontFamily.font(size: mailboxTextSize.listDetailPointSize))
+                            .foregroundStyle(contrast == .increased ? theme.textPrimary.color : theme.textTertiary
+                                .color)
+                            .lineLimit(1)
+                            .frame(minWidth: narrowest, idealWidth: address == .shortened ? narrowest : nil, alignment: .leading)
+                    }
+                }
+                if !header.to.isEmpty || !header.cc.isEmpty {
+                    Button {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
+                            isRecipientsExpanded.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(recipientLine(header.to))
+                                .lineLimit(1)
+                            Image(systemName: isRecipientsExpanded
+                                ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 9))
+                        }
+                        .font(mailboxFontFamily.font(size: mailboxTextSize.listDetailPointSize))
+                        .foregroundStyle(contrast == .increased ? theme.textPrimary.color : theme.textTertiary
+                            .color)
+                    }
+                    .buttonStyle(.plain)
+                    // A long recipient line never decides which date fits.
+                    .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: BrevSpacing.sm) {
+                Text(date)
+                    .font(mailboxFontFamily.font(size: mailboxTextSize.listDetailPointSize))
+                    .foregroundStyle(contrast == .increased ? theme.textPrimary.color : theme.textTertiary.color)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .help(dateLabel)
+                    .accessibilityLabel(dateLabel)
+                if showsHTMLRenderingToggle(for: header) {
+                    let mode = htmlRenderingMode(for: header)
+                    Button {
+                        toggleHTMLRenderingMode(for: header)
+                    } label: {
+                        Image(systemName: mode == .dark ? "sun.max" : "moon.stars")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(contrast == .increased ? theme.textPrimary.color : theme.textTertiary
+                                .color)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(mode.toggleAccessibilityLabel)
+                    .accessibilityLabel(mode.toggleAccessibilityLabel)
+                }
+            }
+        }
+    }
+    #endif
+
     // Keep the full message's generic view type out of both branches of the
     // reader, including a first unfold with no selected message.
     private func messageContent(for header: MessageHeader) -> some View {
@@ -824,77 +917,16 @@ public struct MessageDetailView: View {
                                 weight: .semibold
                             ))
                             .foregroundStyle(theme.textPrimary.color)
-                        HStack(spacing: BrevSpacing.sm) {
-                            if showSenderAvatars {
-                                BrevAvatarView(
-                                    email: header.from.email,
-                                    displayName: header.from.name,
-                                    size: mailboxListDensity.avatarSize + BrevSpacing.lg
-                                )
-                            }
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: BrevSpacing.xs) {
-                                    Group {
-                                        if let openReaderSender {
-                                            Button(header.from.displayName, action: openReaderSender.perform)
-                                                .buttonStyle(.plain)
-                                                .help(Text("Show sender details", bundle: .module))
-                                        } else {
-                                            Text(header.from.displayName)
-                                        }
-                                    }
-                                    .font(mailboxFontFamily.font(size: mailboxTextSize.bodyPointSize + 2, weight: .semibold))
-                                    .foregroundStyle(theme.textPrimary.color)
-                                    Text(verbatim: "<\(header.from.email)>")
-                                        .truncationMode(.middle)
-                                        .help(header.from.email)
-                                        .font(mailboxFontFamily.font(size: mailboxTextSize.listDetailPointSize))
-                                        .foregroundStyle(contrast == .increased ? theme.textPrimary.color : theme.textTertiary
-                                            .color)
-                                        .lineLimit(1)
-                                }
-                                if !header.to.isEmpty || !header.cc.isEmpty {
-                                    Button {
-                                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
-                                            isRecipientsExpanded.toggle()
-                                        }
-                                    } label: {
-                                        HStack(spacing: 4) {
-                                            Text(recipientLine(header.to))
-                                                .lineLimit(1)
-                                            Image(systemName: isRecipientsExpanded
-                                                ? "chevron.up" : "chevron.down")
-                                                .font(.system(size: 9))
-                                        }
-                                        .font(mailboxFontFamily.font(size: mailboxTextSize.listDetailPointSize))
-                                        .foregroundStyle(contrast == .increased ? theme.textPrimary.color : theme.textTertiary
-                                            .color)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                            Spacer()
-                            HStack(spacing: BrevSpacing.sm) {
-                                Text(dateLabel)
-                                    .font(mailboxFontFamily.font(size: mailboxTextSize.listDetailPointSize))
-                                    .foregroundStyle(contrast == .increased ? theme.textPrimary.color : theme.textTertiary.color)
-                                if showsHTMLRenderingToggle(for: header) {
-                                    let mode = htmlRenderingMode(for: header)
-                                    Button {
-                                        toggleHTMLRenderingMode(for: header)
-                                    } label: {
-                                        Image(systemName: mode == .dark ? "sun.max" : "moon.stars")
-                                            .font(.system(size: 12, weight: .medium))
-                                            .foregroundStyle(contrast == .increased ? theme.textPrimary.color : theme.textTertiary
-                                                .color)
-                                            .frame(width: 24, height: 24)
-                                            .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .help(mode.toggleAccessibilityLabel)
-                                    .accessibilityLabel(mode.toggleAccessibilityLabel)
-                                }
-                            }
+                        // With little room the date gets shorter first, then the
+                        // address. The sender's name is the last to give way.
+                        let shortDate = MessageReaderHeaderPresentation.shortDate(
+                            for: header.date, now: referenceDate ?? Date()
+                        )
+                        ViewThatFits(in: .horizontal) {
+                            desktopSenderRow(header, address: .whole, date: dateLabel)
+                            desktopSenderRow(header, address: .shortened, date: shortDate)
+                            desktopSenderRow(header, address: .hidden, date: shortDate)
+                                .help(header.from.email)
                         }
                         if isRecipientsExpanded {
                             recipientDetail(header: header)

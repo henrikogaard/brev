@@ -436,7 +436,7 @@ struct AIWriterSectionMacSnapshotTests {
             onRetryConflict: { _ in }, onRetryAll: {}
         )
         capture(sheet, theme: mode == "dark" ? .brevMonoDark : .brevMonoLight,
-                name: "conflict-review-" + mode, size: CGSize(width: 460, height: 360))
+                name: "conflict-review-" + mode, size: CGSize(width: 480, height: 420))
     }
 
     @Test("Accounts present fetch guidance once", arguments: ["light", "dark"])

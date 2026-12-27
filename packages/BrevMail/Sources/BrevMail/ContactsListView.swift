@@ -35,23 +35,20 @@ public struct ContactsListView: View {
         ScrollViewReader { proxy in
             List {
                 ForEach(sections) { section in
-                    ForEach(section.contacts) { contact in
-                        let selected = selectedContactID == contact.id
-                        Button { selectedContactID = contact.id } label: {
-                            ContactRowView(contact: contact, isSelected: selected)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                        .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
-                        #if os(iOS)
-                            .listRowSeparator(selected ? .hidden : .visible)
-                            .listRowSeparatorTint(theme.separator.color)
-                            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] + 32 + BrevSpacing.md }
-                        #else
-                            .listRowSeparator(.hidden)
-                        #endif
-                            .listRowBackground(PIMSelectionRowBackground(isSelected: selected))
+                    #if os(macOS)
+                    Section {
+                        rows(of: section)
+                    } header: {
+                        Text(verbatim: section.letter)
+                            .brevFont(.caption, desktopSize: 12)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(theme.textSecondary.color)
+                            .textCase(nil)
+                            .pimSectionHeadingInset()
                     }
+                    #else
+                    rows(of: section)
+                    #endif
                 }
             }
             .listStyle(.plain)
@@ -75,6 +72,26 @@ public struct ContactsListView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func rows(of section: ContactsBrowsingModel.LetterSection) -> some View {
+        ForEach(section.contacts) { contact in
+            let selected = selectedContactID == contact.id
+            Button { selectedContactID = contact.id } label: {
+                ContactRowView(contact: contact, isSelected: selected)
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
+            #if os(iOS)
+                .listRowSeparator(selected ? .hidden : .visible)
+                .listRowSeparatorTint(theme.separator.color)
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] + 32 + BrevSpacing.md }
+            #else
+                .listRowSeparator(.hidden)
+            #endif
+                .listRowBackground(PIMSelectionRowBackground(isSelected: selected))
         }
     }
 }

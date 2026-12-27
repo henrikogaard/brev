@@ -34,6 +34,12 @@ struct MessageEventDraft: Equatable, Sendable {
     var isCreateEnabled: Bool {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && endDate >= startDate
     }
+
+    /// The notes as they are saved: the text the person edited, then the link
+    /// back to the message, which the editor does not show as raw text.
+    var savedNotes: String {
+        MessageHandoffNotes.appending(deepLink, to: notes)
+    }
 }
 
 struct MessageEventCreationResult: Equatable, Sendable {
@@ -59,11 +65,6 @@ enum MessageEventCreationError: LocalizedError, Equatable {
 }
 
 enum MessageEventDraftBuilder {
-    /// Reused formatter for the "Received" notes line; `ISO8601DateFormatter` is
-    /// thread-safe for formatting, so a single shared instance avoids allocating
-    /// one per draft.
-    private static let receivedDateFormatter = ISO8601DateFormatter()
-
     /// Builds an event draft from a message. The start defaults to
     /// `referenceDate` for a `defaultDuration`-long event; the user adjusts the
     /// time in the editor. Attendees are the deduplicated sender + recipients.
@@ -79,7 +80,7 @@ enum MessageEventDraftBuilder {
         let attendees = attendees(for: header)
         return MessageEventDraft(
             title: title(for: header),
-            notes: notes(for: header, attendees: attendees, deepLink: deepLink),
+            notes: notes(for: header, attendees: attendees),
             startDate: referenceDate,
             endDate: referenceDate.addingTimeInterval(defaultDuration),
             attendees: attendees,
@@ -108,14 +109,17 @@ enum MessageEventDraftBuilder {
             duration: defaultDuration
         )
         draft.summary = title(for: header)
-        draft.notes = notes(for: header, attendees: attendees, deepLink: deepLink)
+        // The shared editor saves its notes as they are, so the link is part of them.
+        draft.notes = MessageHandoffNotes.appending(deepLink, to: notes(for: header, attendees: attendees))
         draft.attendeeEmails = attendees
         return draft
     }
 
     static func title(for header: MessageHeader) -> String {
         let subject = header.subject.trimmingCharacters(in: .whitespacesAndNewlines)
-        return subject.isEmpty ? "Meeting about email from \(header.from.displayName)" : subject
+        return subject.isEmpty
+            ? String(localized: "Meeting about email from \(header.from.displayName)", bundle: .module)
+            : subject
     }
 
     /// Sender + To + Cc emails, deduplicated case-insensitively, order preserved.
@@ -130,13 +134,14 @@ enum MessageEventDraftBuilder {
         return result
     }
 
-    private static func notes(for header: MessageHeader, attendees: [String], deepLink: URL) -> String {
+    private static func notes(for header: MessageHeader, attendees: [String]) -> String {
         let subject = header.subject.trimmingCharacters(in: .whitespacesAndNewlines)
         return [
-            attendees.isEmpty ? nil : "Attendees: \(attendees.joined(separator: ", "))",
-            subject.isEmpty ? nil : "Subject: \(subject)",
-            "Received: \(receivedDateFormatter.string(from: header.date))",
-            "Brev link: \(deepLink.absoluteString)",
+            attendees.isEmpty
+                ? nil
+                : String(localized: "Attendees: \(attendees.joined(separator: ", "))", bundle: .module),
+            subject.isEmpty ? nil : String(localized: "Subject: \(subject)", bundle: .module),
+            String(localized: "Received: \(MessageHandoffNotes.dateText(header.date))", bundle: .module)
         ]
         .compactMap { $0 }
         .joined(separator: "\n")
@@ -162,7 +167,8 @@ final class AppleCalendarEventCreator: MessageEventCreating {
         let event = EKEvent(eventStore: eventStore)
         event.calendar = calendar
         event.title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        event.notes = draft.notes
+        event.notes = draft.savedNotes
+        event.url = draft.deepLink
         event.startDate = draft.startDate
         event.endDate = draft.endDate
         try eventStore.save(event, span: .thisEvent, commit: true)

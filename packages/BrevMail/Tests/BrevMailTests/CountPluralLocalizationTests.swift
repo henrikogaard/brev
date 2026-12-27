@@ -37,7 +37,6 @@ struct CountPluralLocalizationTests {
         "%lld months ago",
         "%lld years ago",
         "%lld times",
-        "%lld template(s)",
         "Couldn't load mailboxes for %lld accounts.",
         "%lld scheduled messages remain in Outbox. Waiting mail is checked when Brev is next opened; messages needing review will not retry automatically.",
         "%lld unavailable mailboxes are still part of this profile. Reconnect them in Accounts, or remove their membership here."

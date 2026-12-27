@@ -190,8 +190,6 @@ struct CalendarContactsSection: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.settingsSearchTarget) private var searchTarget
 
-    @AppStorage(CalendarClockFormat.key) private var clockFormat = CalendarClockFormat.system
-
     /// Live source-list model; nil in previews and tests that only render
     /// the capability summary.
     let model: PIMSourceSettingsModel?
@@ -214,19 +212,11 @@ struct CalendarContactsSection: View {
     var body: some View {
         SectionScaffold(title: SettingsSection.calendarContacts.title) {
             SettingsGroupStack {
+                #if os(iOS)
                 SettingsGroup(title: String(localized: "Calendar", bundle: .module), subtitle: "", symbolName: "calendar") {
-                    SettingsPickerRow(
-                        symbolName: "clock",
-                        title: CalendarClockFormat.settingTitle,
-                        subtitle: String(localized: "System follows your device’s clock.", bundle: .module),
-                        selection: $clockFormat,
-                        selectionTitle: clockFormat.title
-                    ) {
-                        ForEach(CalendarClockFormat.allCases, id: \.self) { format in
-                            Text(format.title).tag(format)
-                        }
-                    }
+                    ClockFormatSettingsRow()
                 }
+                #endif
 
                 if let model {
                     PIMSourcesSettingsView(
@@ -380,6 +370,41 @@ struct CalendarContactsSection: View {
             return theme.success
         case .notAvailableYet, .outOfScope:
             return theme.textTertiary
+        }
+    }
+}
+
+/// Picks 12 or 24 hours. The Mac shows it with text and spacing in Appearance,
+/// iPhone and iPad with their calendar sources.
+struct ClockFormatSettingsRow: View {
+    @AppStorage private var clockFormat: CalendarClockFormat
+
+    /// The Mac's menu shows the choice itself.
+    private static func selectionTitle(_ format: CalendarClockFormat) -> String? {
+        #if os(macOS)
+        nil
+        #else
+        format.title
+        #endif
+    }
+
+    init(settingsStore: SettingsPersistenceStore = .standard) {
+        _clockFormat = AppStorage(
+            wrappedValue: .system, CalendarClockFormat.key, store: settingsStore.defaults
+        )
+    }
+
+    var body: some View {
+        SettingsPickerRow(
+            symbolName: "clock",
+            title: CalendarClockFormat.settingTitle,
+            subtitle: String(localized: "System follows your device’s clock.", bundle: .module),
+            selection: $clockFormat,
+            selectionTitle: Self.selectionTitle(clockFormat)
+        ) {
+            ForEach(CalendarClockFormat.allCases, id: \.self) { format in
+                Text(format.title).tag(format)
+            }
         }
     }
 }

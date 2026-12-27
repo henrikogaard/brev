@@ -176,7 +176,7 @@ struct TodayPageView: View {
                 #if os(macOS)
                 if showsKeyHints {
                     Text(verbatim: MailSingleKeyShortcut.legend)
-                        .brevFont(.caption)
+                        .brevFont(.callout)
                         .foregroundStyle(theme.textSecondary.color)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -289,7 +289,9 @@ struct TodayPageView: View {
                 HStack(spacing: BrevSpacing.sm) { actions }.fixedSize()
                 VStack(alignment: .leading, spacing: BrevSpacing.xs) { actions }
             }
+            #if os(iOS)
             .buttonStyle(.plain)
+            #endif
             if refreshing, digest == nil || digest?.incomplete == true {
                 ProgressView(String(localized: "Loading mailboxes…", bundle: .module)).controlSize(.small)
             } else if digest?.incomplete == true {
@@ -364,6 +366,9 @@ struct TodayPageView: View {
     }
 
     private func shortcut(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        #if os(macOS)
+        BrevButton(verbatim: title, systemImage: icon, style: .secondary, action: action)
+        #else
         Button(action: action) {
             HStack(spacing: BrevSpacing.xs) {
                 Image(systemName: icon).foregroundStyle(theme.accent.color)
@@ -377,6 +382,7 @@ struct TodayPageView: View {
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
+        #endif
     }
 
     /// A brief count of replies and unread updates.
@@ -415,19 +421,32 @@ struct TodayPageView: View {
                 rowView(row) { onOpen(row) }
             }
             if rows.count > limit {
-                Button {
-                    expandedSection = group
-                } label: {
-                    Text("Show all \(count)", bundle: .module)
-                    #if os(iOS)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+                Group {
+                    #if os(macOS)
+                    BrevButton("Show all \(count)", style: .tertiary, size: .compact, bundle: .module) {
+                        expandedSection = group
+                    }
+                    // The label starts where the avatars do; the button's own padding hangs outside.
+                    .padding(.leading, -BrevSpacing.sm)
+                    #else
+                    Button {
+                        expandedSection = group
+                    } label: {
+                        Text("Show all \(count)", bundle: .module)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
                     #endif
                 }
-                .buttonStyle(.borderless)
                 .accessibilityLabel(Text("\(title), Show all \(count)", bundle: .module))
             }
         }
+    }
+
+    private func reviewSweep() {
+        selectedSweepCategories = [.expiredSignIn, .resolvedAlerts, .unreadPromotions]
+        isShowingQuickSweepSheet = true
     }
 
     private func openPendingRow() {
@@ -847,13 +866,14 @@ struct TodayPageView: View {
                 }
             }
             Spacer(minLength: BrevSpacing.sm)
-            Button(String(localized: "Review sweep…", bundle: .module)) {
-                selectedSweepCategories = [.expiredSignIn, .resolvedAlerts, .unreadPromotions]
-                isShowingQuickSweepSheet = true
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .tint(theme.accent.color)
+            #if os(macOS)
+            BrevButton("Review sweep…", style: .secondary, size: .compact, bundle: .module, action: reviewSweep)
+            #else
+            Button(String(localized: "Review sweep…", bundle: .module), action: reviewSweep)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(theme.accent.color)
+            #endif
         }
         .padding(.horizontal, BrevSpacing.md)
         .padding(.vertical, BrevSpacing.sm)

@@ -29,10 +29,23 @@ struct ScheduledOutboxRow: View {
                 Text(entry.subject.isEmpty ? String(localized: "Scheduled message", bundle: .module) : entry.subject)
                     .brevFont(.subheadline).fontWeight(.medium).foregroundStyle(theme.textPrimary.color).lineLimit(2)
                 Spacer(minLength: BrevSpacing.sm)
+                #if os(macOS)
+                Text(status).brevFont(.caption).brevChip(selected: entry.state == .needsReview)
+                #else
                 Text(status).brevFont(.caption).foregroundStyle(theme.textSecondary.color)
+                #endif
             }
+            #if os(macOS)
+            if !entry.recipients.isEmpty {
+                Text("to \(entry.recipients.formatted(.list(type: .and)))", bundle: .module)
+                    .brevFont(.footnote).foregroundStyle(theme.textSecondary.color).lineLimit(1)
+            }
+            Text("Sends \(entry.scheduledFor.formatted(dateStyle))", bundle: .module)
+                .brevFont(.footnote).foregroundStyle(theme.textSecondary.color)
+            #else
             Text(entry.scheduledFor, format: .dateTime.month(.abbreviated).day().hour().minute())
                 .brevFont(.caption).foregroundStyle(theme.textSecondary.color)
+            #endif
             if let error = entry.lastError {
                 Text(error).brevFont(.caption).foregroundStyle(theme.textSecondary.color).lineLimit(3).help(error)
             }
@@ -41,6 +54,19 @@ struct ScheduledOutboxRow: View {
                     .brevFont(.caption).foregroundStyle(theme.textSecondary.color)
             }
             if canEdit {
+                #if os(macOS)
+                HStack(spacing: BrevSpacing.sm) {
+                    BrevButton(
+                        entry.state == .needsReview ? "Review and retry…" : "Change time…",
+                        style: .secondary,
+                        size: .compact,
+                        bundle: .module,
+                        action: onChange
+                    )
+                    BrevButton("Cancel schedule", style: .tertiary, size: .compact, bundle: .module, action: onCancel)
+                }
+                .disabled(isBusy || entry.state == .delivering)
+                #else
                 HStack(spacing: BrevSpacing.md) {
                     Button(action: onChange) {
                         Text(entry.state == .needsReview ? String(localized: "Review and retry…", bundle: .module)
@@ -53,10 +79,22 @@ struct ScheduledOutboxRow: View {
                 }
                 .controlSize(.small)
                 .disabled(isBusy || entry.state == .delivering)
+                #endif
             }
         }
         .padding(.vertical, BrevSpacing.xs)
     }
+
+    #if os(macOS)
+    @Environment(\.locale) private var locale
+    @Environment(\.timeZone) private var timeZone
+
+    private var dateStyle: Date.FormatStyle {
+        var style = Date.FormatStyle(locale: locale, timeZone: timeZone)
+        style = style.weekday(.abbreviated).month(.abbreviated).day().hour().minute()
+        return style
+    }
+    #endif
 
     private var status: String {
         switch entry.state {

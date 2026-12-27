@@ -81,6 +81,34 @@ struct ThreadMessageAttachmentSnapshotTests {
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
+    @Test("a narrow open card drops the address before it cuts the name", arguments: [320, 420] as [CGFloat])
+    func narrowCard(width: CGFloat) {
+        let theme = BrevTheme.brevMonoLight
+        let size = CGSize(width: width, height: 90)
+        let header = MessageHeader(
+            id: "m-long-name", threadID: "thread", folderID: "inbox",
+            from: Correspondent(name: "Harbour Residents", email: "board@harbour-residents.example"),
+            to: [Correspondent(name: "Henrik", email: "henrik@ogard.example")],
+            subject: "Garage door remotes", snippet: "Bring your remote.",
+            date: Date(timeIntervalSince1970: 1_779_960_600), isRead: true
+        )
+        let view = ThreadMessageCard(
+            header: header, isExpanded: true, backend: MockBackend(), sourceID: nil, dateTextOverride: "12:00",
+            initialRenderedBody: RenderedBody(html: nil, plainText: "Bring your remote.", attachments: [])
+        ) {}
+            .frame(width: size.width, height: size.height, alignment: .top)
+            .background(theme.bgPrimary.color)
+            .brevTheme(theme)
+            .htmlBodyRenderTarget(.staticSnapshot)
+            .environment(\.colorScheme, .light)
+            .environment(\.locale, Locale(identifier: "en_US"))
+        let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: .aqua)
+        host.view.frame = CGRect(origin: .zero, size: size)
+        assertSnapshot(of: host, as: .image(precision: 0.99, perceptualPrecision: 0.98, size: size), named: "\(Int(width))",
+                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+    }
+
     private static func theme(named name: String) -> BrevTheme? {
         switch name {
         case "brevMonoLight": .brevMonoLight

@@ -10,24 +10,58 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevBackend
 import BrevDesign
 import BrevThemes
 import SwiftUI
 
+/// Keeps Brev's settings on other devices through iCloud. The Mac also makes
+/// and restores backups here. iPhone and iPad do that under Import / Export.
 struct PreferenceSyncSection: View {
     @State private var preferenceSyncSettings: PreferenceSyncSettings
     private let settingsStore: SettingsPersistenceStore
+    #if os(macOS)
+    @State private var backup: BackupSettingsModel
+    private let accounts: [BrevAccount]
 
+    init(
+        settingsStore: SettingsPersistenceStore,
+        accounts: [BrevAccount] = [],
+        localBackendProvider: @escaping @MainActor () -> LocalMailBackend? = { nil }
+    ) {
+        self.settingsStore = settingsStore
+        self.accounts = accounts
+        _backup = State(initialValue: BackupSettingsModel(
+            settingsStore: settingsStore, localBackendProvider: localBackendProvider
+        ))
+        _preferenceSyncSettings = State(initialValue: settingsStore.preferenceSyncSettings())
+    }
+
+    var body: some View {
+        SectionScaffold(
+            title: SettingsSection.preferenceSync.title,
+            subtitle: String(localized: "Use the same settings on your other devices, or save a copy.", bundle: .module)
+        ) {
+            SettingsGroupStack {
+                preferenceSyncGroup
+                BackupSettingsGroup(model: backup, accounts: accounts)
+            }
+        }
+        .task { await backup.loadLocalMailSummary() }
+        .backupSettingsPresentations(backup, accounts: accounts)
+    }
+    #else
     init(settingsStore: SettingsPersistenceStore) {
         self.settingsStore = settingsStore
         _preferenceSyncSettings = State(initialValue: settingsStore.preferenceSyncSettings())
     }
 
     var body: some View {
-        SectionScaffold(title: String(localized: "Preferences", bundle: .module)) {
+        SectionScaffold(title: SettingsSection.preferenceSync.title) {
             preferenceSyncGroup
         }
     }
+    #endif
 
     private var preferenceSyncGroup: some View {
         SettingsGroup(

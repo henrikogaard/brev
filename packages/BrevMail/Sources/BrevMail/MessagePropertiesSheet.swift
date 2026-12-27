@@ -15,10 +15,11 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
+#if os(iOS)
 /// Read-only inspector for a single message's metadata. Presented from the
 /// "Properties…" context-menu action. All fields come from the loaded
 /// `MessageHeader`, so the sheet works offline and in demo mode without a
-/// backend round-trip.
+/// backend round-trip. macOS shows the same fields in ``MessageDetailsSheet``.
 struct MessagePropertiesSheet: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.timeZone) private var timeZone
@@ -32,22 +33,13 @@ struct MessagePropertiesSheet: View {
         )
     }
 
-    var body: some View {
-        #if os(iOS)
-        nativeBody
-        #else
-        desktopBody
-        #endif
-    }
-
-    #if os(iOS)
     /// iOS: an inset-grouped list under a standard navigation bar with Done.
-    private var nativeBody: some View {
+    var body: some View {
         NavigationStack {
             List {
                 Section {
                     ForEach(rows) { row in
-                        field(label: row.label, value: row.value)
+                        MessagePropertyField(row: row)
                             .accessibilityElement(children: .combine)
                             .brevSheetRow()
                     }
@@ -69,57 +61,40 @@ struct MessagePropertiesSheet: View {
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
     }
-    #endif
+}
+#endif
 
-    #if os(macOS)
-    private var desktopBody: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            titleBar
-            BrevDivider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: BrevSpacing.md) {
-                    ForEach(rows) { row in
-                        field(label: row.label, value: row.value)
-                    }
-                }
-                .padding(BrevSpacing.md)
+/// Every property of a message, one under the other.
+struct MessagePropertyFields: View {
+    @Environment(\.timeZone) private var timeZone
+    let header: MessageHeader
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.md) {
+            ForEach(MessagePropertiesPresentation.rows(
+                for: header,
+                dateText: MessagePropertiesPresentation.dateText(for: header.date, timeZone: timeZone)
+            )) { row in
+                MessagePropertyField(row: row)
+                    .accessibilityElement(children: .combine)
             }
         }
-        .frame(minWidth: 360, idealWidth: 440, minHeight: 320, idealHeight: 420)
-        .background(theme.bgPrimary.color)
-        .presentationDetents([.medium, .large])
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
+}
 
-    private var titleBar: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            Image(systemName: "info.circle")
-                .foregroundStyle(theme.accent.color)
-            Text("Message Properties", bundle: .module)
-                .brevFont(.headline)
-                .foregroundStyle(theme.textPrimary.color)
-            Spacer()
-            BrevIconButton(
-                systemName: "xmark.circle.fill",
-                accessibilityLabel: "Close",
-                bundle: .module,
-                iconSize: 18
-            ) {
-                onClose()
-            }
-        }
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.sm)
-    }
+/// One message property: a small name with its selectable value underneath.
+struct MessagePropertyField: View {
+    @Environment(\.brevTheme) private var theme
+    let row: MessagePropertyRow
 
-    #endif
-
-    private func field(label: String, value: String) -> some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-            Text(label)
+            Text(row.label)
                 .brevFont(.caption)
                 .fontWeight(.semibold)
                 .foregroundStyle(theme.textSecondary.color)
-            Text(value)
+            Text(row.value)
                 .brevFont(.body)
                 .foregroundStyle(theme.textPrimary.color)
                 .textSelection(.enabled)

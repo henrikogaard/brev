@@ -102,16 +102,11 @@ struct SectionScaffold<Content: View>: View {
                             if !tabNamesPane {
                                 SettingsPaneTitle(title: title)
                             }
-                            if let subtitle {
-                                Text(subtitle)
+                            if let introduction {
+                                Text(verbatim: introduction)
                                     .brevFont(.callout)
                                     .foregroundStyle(theme.textSecondary.color)
                                     .fixedSize(horizontal: false, vertical: true)
-                            }
-                            if let scopeCaption {
-                                Text(scopeCaption)
-                                    .brevFont(.footnote)
-                                    .foregroundStyle(theme.textSecondary.color)
                             }
                         }
                     }
@@ -141,6 +136,13 @@ struct SectionScaffold<Content: View>: View {
         .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
     }
 
+    /// What the page is for and which mailboxes it applies to, as one text.
+    private var introduction: String? {
+        let sentences = [subtitle, scopeCaption].compactMap(\.self).filter { !$0.isEmpty }
+        guard !sentences.isEmpty else { return nil }
+        return sentences.map { $0.hasSuffix(".") ? $0 : $0 + "." }.joined(separator: " ")
+    }
+
     private var horizontalPadding: CGFloat {
         SettingsLayout.paneHorizontalInset(interfaceDensity)
     }
@@ -151,7 +153,7 @@ struct SectionScaffold<Content: View>: View {
     /// A pane that draws its own title puts it where the tabbed panes' header
     /// has theirs, so the title does not jump between categories.
     private var topPadding: CGFloat {
-        tabNamesPane ? interfaceDensity.desktopSpacing(BrevSpacing.xl) : BrevSpacing.lg
+        tabNamesPane ? BrevSpacing.sm : BrevSpacing.lg
     }
 }
 

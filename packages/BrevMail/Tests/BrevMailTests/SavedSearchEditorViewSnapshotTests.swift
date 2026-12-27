@@ -51,17 +51,17 @@ struct SavedSearchEditorViewSnapshotTests {
     func create(dark: Bool) {
         let theme = dark ? BrevTheme.brevMonoDark : BrevTheme.brevMonoLight
         let view = SavedSearchEditorView(onFinished: {})
-            .frame(width: 720, height: 381)
+            .frame(width: 720, height: 560)
             .background(theme.bgPrimary.color)
             .brevTheme(theme)
             .environment(\.colorScheme, dark ? .dark : .light)
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        host.view.frame = CGRect(x: 0, y: 0, width: 720, height: 381)
+        host.view.frame = CGRect(x: 0, y: 0, width: 720, height: 560)
 
         assertSnapshot(
             of: host,
-            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 720, height: 381)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 720, height: 560)),
             named: dark ? "create-dark" : "create-light",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -84,15 +84,15 @@ struct SavedSearchEditorViewSnapshotTests {
             text: "", conditions: conditions, matchMode: .any, includeTrash: false, includeSent: true
         ), isEnabled: true)
         let view = SavedSearchEditorView(editing: mailbox, onFinished: {})
-            .frame(width: 720, height: 640)
+            .frame(width: 720, height: 720)
             .brevTheme(.brevMonoDark)
             .environment(\.colorScheme, .dark)
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: .darkAqua)
-        host.view.frame = CGRect(x: 0, y: 0, width: 720, height: 640)
+        host.view.frame = CGRect(x: 0, y: 0, width: 720, height: 720)
         assertSnapshot(
             of: host,
-            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 720, height: 640)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 720, height: 720)),
             named: "many-dark",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

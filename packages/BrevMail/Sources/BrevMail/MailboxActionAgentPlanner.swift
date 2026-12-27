@@ -530,7 +530,7 @@ struct MailboxActionAgentReviewPresentation: Equatable, Sendable {
     let isDestructive: Bool
 
     var canConfirm: Bool {
-        confirmButtonTitle != nil && requiredPhrase != nil
+        confirmButtonTitle != nil
     }
 
     static func review(for plan: MailboxActionAgentPlan) -> Self {
@@ -583,7 +583,7 @@ struct MailboxActionAgentReviewPresentation: Equatable, Sendable {
             warningMessage: warningMessage(for: plan),
             confirmButtonTitle: confirmButtonTitle(for: plan.operation, count: count),
             cancelButtonTitle: String(localized: "Cancel", bundle: .module),
-            requiredPhrase: plan.confirmationChallenge.requiredPhrase,
+            requiredPhrase: plan.asksForTypedPhrase ? plan.confirmationChallenge.requiredPhrase : nil,
             isDestructive: plan.isDestructive
         )
     }
@@ -729,7 +729,7 @@ struct MailboxActionAgentReviewPresentation: Equatable, Sendable {
         }
     }
 
-    private static func confirmButtonTitle(for operation: MailboxActionAgentOperation, count: Int) -> String {
+    static func confirmButtonTitle(for operation: MailboxActionAgentOperation, count: Int) -> String {
         switch operation {
         case .delete:
             return String(localized: "Delete \(count) Messages", bundle: .module)
@@ -762,7 +762,7 @@ enum MailboxActionAgentReviewInputPolicy {
         _ phrase: String,
         presentation: MailboxActionAgentReviewPresentation
     ) -> Bool {
-        guard let requiredPhrase = presentation.requiredPhrase else { return false }
+        guard let requiredPhrase = presentation.requiredPhrase else { return presentation.canConfirm }
         return phrase.trimmingCharacters(in: .whitespacesAndNewlines) == requiredPhrase
     }
 }
@@ -865,6 +865,15 @@ struct MailboxActionAgentPlan: Equatable, Identifiable, Sendable {
 
     var requiresConfirmation: Bool {
         true
+    }
+
+    /// Whether the review asks the user to type the phrase instead of only pressing the
+    /// button. Archiving on the Mac doesn't: it registers one Undo for the whole batch.
+    var asksForTypedPhrase: Bool {
+        #if os(macOS)
+        if case .archive = operation { return false }
+        #endif
+        return true
     }
 
     func authorization(

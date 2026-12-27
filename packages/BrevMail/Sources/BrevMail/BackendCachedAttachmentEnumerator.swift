@@ -25,6 +25,7 @@ struct BackendCachedAttachmentEnumerator: CachedAttachmentEnumerating {
     let sourceSections: [MailSourceSection]
 
     func visitBatches(_ receive: ([CachedAttachmentSource]) async -> Void) async {
+        let aliases = FolderAliasPreferencesStorage.load()
         for section in sourceSections {
             guard !Task.isCancelled else { return }
             guard let backend = backends.first(where: { $0.account.id == section.account.id }) else { continue }
@@ -32,7 +33,10 @@ struct BackendCachedAttachmentEnumerator: CachedAttachmentEnumerating {
             await backend.visitCachedAttachmentMessages(in: section.folders, sourceID: section.id) { message in
                 batch.append(CachedAttachmentSource(
                     sourceID: section.id, sourceName: section.mailbox.displayName,
-                    folderName: message.folder.name, header: message.header, attachments: message.body.attachments
+                    folderName: FolderAliasPreferencesPolicy.displayName(
+                        for: message.folder, sourceID: section.id, preferences: aliases
+                    ),
+                    header: message.header, attachments: message.body.attachments
                 ))
                 if batch.count == 32 {
                     await receive(batch)

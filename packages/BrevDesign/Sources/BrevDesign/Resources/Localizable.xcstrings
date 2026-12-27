@@ -946,6 +946,17 @@
           }
         }
       }
+    },
+    "Close": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lukk"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

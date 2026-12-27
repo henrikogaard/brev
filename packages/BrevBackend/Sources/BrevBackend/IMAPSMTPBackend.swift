@@ -311,8 +311,19 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     /// Counts draft saves, sends and discards, so a listing never changes a draft that one of them is using.
     private let draftActivityLock = NSLock()
     private var draftActivity = (running: 0, started: 0)
-    private let scheduledSubjectLock = NSLock()
-    private var scheduledSubjects: [String: String] = [:]
+    private let scheduledSummaryLock = NSLock()
+    /// What the Outbox shows about each scheduled draft. Memory only.
+    private var scheduledSummaries: [String: ScheduledSummary] = [:]
+
+    private struct ScheduledSummary {
+        let subject: String
+        let recipients: [String]
+
+        init(_ draft: Draft) {
+            subject = draft.subject
+            recipients = PendingScheduledSend.recipientNames(in: draft)
+        }
+    }
 
     /// Poll interval for the scheduled-send loop, and the retry backoff
     /// bounds used to keep failing sends from re-attempting on every tick.
@@ -3502,7 +3513,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             }
             // Cleanup after the send compares both copies.
             if !requiresStagedRevision { _ = await self.state.stageDraft(draft, assignLocalID: false) }
-            self.scheduledSubjectLock.withLock { self.scheduledSubjects[draft.id] = draft.subject }
+            self.scheduledSummaryLock.withLock { self.scheduledSummaries[draft.id] = ScheduledSummary(draft) }
             try self.scheduledSendStore.add(
                 entry: ScheduledDraftEntry(
                     draftID: draft.id, scheduledFor: scheduledFor, draftRevision: PendingMutation.revision(of: draft)
@@ -3595,10 +3606,10 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
 
     public func pendingScheduledSends() -> [PendingScheduledSend] {
         let entries = scheduledSendStore.entries(accountID: account.id)
-        let names = scheduledSubjectLock.withLock { () -> [String: String] in
+        let summaries = scheduledSummaryLock.withLock { () -> [String: ScheduledSummary] in
             let ids = Set(entries.map(\.draftID))
-            scheduledSubjects = scheduledSubjects.filter { ids.contains($0.key) }
-            return scheduledSubjects
+            scheduledSummaries = scheduledSummaries.filter { ids.contains($0.key) }
+            return scheduledSummaries
         }
         return entries.map {
             // 0.3.0 saved schedules without a draft revision. They can never be
@@ -3628,8 +3639,10 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                 )
                     : ($0.nextAttemptAt == nil ? nil : String(localized: "Delivery failed. Waiting to retry.", bundle: .module))
             }
-            return PendingScheduledSend(draftID: $0.draftID, scheduledFor: $0.scheduledFor, subject: names[$0.draftID] ?? "",
-                                        state: state, lastError: error, nextAttemptAt: $0.nextAttemptAt)
+            let summary = summaries[$0.draftID]
+            return PendingScheduledSend(draftID: $0.draftID, scheduledFor: $0.scheduledFor, subject: summary?.subject ?? "",
+                                        recipients: summary?.recipients ?? [], state: state, lastError: error,
+                                        nextAttemptAt: $0.nextAttemptAt)
         }
     }
 
@@ -3641,7 +3654,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         }
         guard entry.matches(draft) else { throw ScheduledSendEditingError.draftChanged }
         draft.scheduledFor = entry.scheduledFor
-        scheduledSubjectLock.withLock { scheduledSubjects[id] = draft.subject }
+        scheduledSummaryLock.withLock { scheduledSummaries[id] = ScheduledSummary(draft) }
         return draft
     }
 
@@ -3668,7 +3681,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             }
             try self.scheduledSendStore.editWaiting(draftID: id, accountID: self.account.id, date: nil, allowClaimed: true)
             if let draft { _ = await self.state.stageDraft(draft, assignLocalID: false) }
-            _ = self.scheduledSubjectLock.withLock { self.scheduledSubjects.removeValue(forKey: id) }
+            _ = self.scheduledSummaryLock.withLock { self.scheduledSummaries.removeValue(forKey: id) }
             await self.emit([.outboxChanged])
             return draft
         }

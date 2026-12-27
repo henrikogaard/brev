@@ -203,6 +203,8 @@ final class ComposeRichTextView: NSTextView, ComposeBodyEditorRichActions {
     var quoteBarColor: NSColor?
     var codeBlockBackgroundColor: NSColor?
     var codeBlockBorderColor: NSColor?
+    /// The layout manager holds its delegate weakly.
+    fileprivate let blockSpacing = ComposeBlockSpacing()
 
     /// Distinguishes untouched empty-editor defaults from authored typing fonts.
     fileprivate var lastAppearanceFont: NSFont?
@@ -244,13 +246,14 @@ final class ComposeRichTextView: NSTextView, ComposeBodyEditorRichActions {
                     forCharacterRange: quoteBarRange,
                     actualCharacterRange: nil
                 )
-                var barRect = layoutManager.boundingRect(
-                    forGlyphRange: glyphRange,
-                    in: container
+                // The text is indented, so the bar goes in the space to its left.
+                let quote = usedRect(forGlyphRange: glyphRange, layoutManager: layoutManager)
+                let bar = NSRect(
+                    x: textContainerOrigin.x + container.lineFragmentPadding,
+                    y: quote.minY + textContainerOrigin.y,
+                    width: 3,
+                    height: quote.height
                 )
-                barRect.origin.x += textContainerOrigin.x + 2
-                barRect.origin.y += textContainerOrigin.y
-                let bar = NSRect(x: barRect.minX, y: barRect.minY, width: 3, height: barRect.height)
                 (quoteBarColor ?? NSColor.controlAccentColor).setFill()
                 NSBezierPath(roundedRect: bar, xRadius: 1.5, yRadius: 1.5).fill()
             }
@@ -396,6 +399,15 @@ final class ComposeRichTextView: NSTextView, ComposeBodyEditorRichActions {
         return true
     }
 
+    /// The lines a range of glyphs takes up, without the space above and below its paragraphs.
+    private func usedRect(forGlyphRange glyphRange: NSRange, layoutManager: NSLayoutManager) -> NSRect {
+        var rect = NSRect.null
+        layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { _, usedRect, _, _, _ in
+            rect = rect.union(usedRect)
+        }
+        return rect
+    }
+
     private func drawCodeBlockBackgrounds(
         textStorage: NSTextStorage,
         layoutManager: NSLayoutManager,
@@ -436,11 +448,11 @@ final class ComposeRichTextView: NSTextView, ComposeBodyEditorRichActions {
         for range in blockRanges {
             let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             guard glyphRange.length > 0 else { continue }
-            var box = layoutManager.boundingRect(forGlyphRange: glyphRange, in: container)
+            var box = usedRect(forGlyphRange: glyphRange, layoutManager: layoutManager)
+                .insetBy(dx: 0, dy: -ComposeBlockSpacing.boxPadding)
             box.origin.x = textContainerOrigin.x
-            box.origin.y += textContainerOrigin.y - 3
+            box.origin.y += textContainerOrigin.y
             box.size.width = max(container.containerSize.width, box.width)
-            box.size.height += 6
             let path = NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6)
             fillColor.setFill()
             path.fill()
@@ -713,6 +725,12 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
         textView.onDropFileURLs = onDropFileURLs
         textView.onFileDragTargetChanged = onFileDragTargetChanged
         textView.delegate = context.coordinator
+        NotificationCenter.default.addObserver(
+            context.coordinator,
+            selector: #selector(Coordinator.textViewDidSwitchToLayoutManager(_:)),
+            name: NSTextView.didSwitchToNSLayoutManagerNotification,
+            object: textView
+        )
         textView.isRichText = bodyFormat == .richTextHTML
         textView.importsGraphics = false
         textView.allowsUndo = true
@@ -1007,6 +1025,13 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
             value: quoteIndent,
             range: protected
         )
+        // Room between the reply and the quote.
+        if let opening = quoteIndent.mutableCopy() as? NSMutableParagraphStyle {
+            opening.paragraphSpacingBefore = 12
+            let first = (storage.string as NSString)
+                .paragraphRange(for: NSRange(location: protected.location, length: 0))
+            storage.addAttribute(.paragraphStyle, value: opening, range: NSIntersectionRange(first, protected))
+        }
         if let richTextView = textView as? ComposeRichTextView {
             richTextView.quoteBarRange = protected
             richTextView.quoteBarColor = NSColor(appearance.editorTheme.accent.color)
@@ -1148,6 +1173,12 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
             }
             lastSelfPublishedText = nil
             return false
+        }
+
+        /// Runs before the text is laid out, so code blocks and tables get their space at once.
+        @objc func textViewDidSwitchToLayoutManager(_ notification: Notification) {
+            guard let textView = notification.object as? ComposeRichTextView else { return }
+            textView.layoutManager?.delegate = textView.blockSpacing
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
