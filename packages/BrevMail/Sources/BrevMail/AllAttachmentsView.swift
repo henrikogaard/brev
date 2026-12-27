@@ -258,6 +258,11 @@ struct AttachmentSearchFilterBar: View {
 /// content-indexed.
 struct AttachmentSearchRowView: View {
     @Environment(\.brevTheme) private var theme
+    #if os(macOS)
+    @Environment(\.locale) private var locale
+    @Environment(\.calendar) private var calendar
+    @Environment(\.timeZone) private var timeZone
+    #endif
     let row: AttachmentSearchRow
     /// The day dates are shown relative to; nil means now.
     var referenceDate: Date?
@@ -322,7 +327,10 @@ struct AttachmentSearchRowView: View {
                         for: row.date,
                         showsAbsoluteArrivalTime: false,
                         relativeStyle: MessageListDatePresentation.rowStyle,
-                        referenceDate: referenceDate ?? Date()
+                        referenceDate: referenceDate ?? Date(),
+                        calendar: calendar,
+                        locale: locale,
+                        timeZone: timeZone
                     ))
                     .brevFont(.callout, desktopSize: 13)
                     .foregroundStyle(theme.textTertiary.color)

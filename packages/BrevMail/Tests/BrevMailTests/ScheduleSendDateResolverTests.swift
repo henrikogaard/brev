@@ -121,6 +121,19 @@ struct ScheduleSendDateResolverTests {
         #expect(formatted.contains("8") || formatted.contains("08"))
     }
 
+    @Test("the date reads in the time zone and language it is given, not the computer's")
+    func formattedScheduleDateFollowsCalendarAndLocale() throws {
+        let nine = try #require(Self.utc.date(from: DateComponents(year: 2026, month: 6, day: 8, hour: 9)))
+        var tokyo = Self.utc
+        tokyo.timeZone = try #require(TimeZone(identifier: "Asia/Tokyo"))
+        let norwegian = Locale(identifier: "nb_NO")
+        let inUTC = ScheduleSendDateResolver.formattedScheduleDate(nine, calendar: Self.utc, locale: norwegian)
+        let inTokyo = ScheduleSendDateResolver.formattedScheduleDate(nine, calendar: tokyo, locale: norwegian)
+        #expect(inUTC.contains("09:00"))
+        #expect(inTokyo.contains("18:00"))
+        #expect(inUTC.contains("juni"))
+    }
+
     @Test("quit warning names the pending scheduled message count")
     func quitWarningNamesPendingCount() {
         #expect(ScheduleSendReliabilityPresentation.quitWarningMessage(pendingCount: 0) == nil)

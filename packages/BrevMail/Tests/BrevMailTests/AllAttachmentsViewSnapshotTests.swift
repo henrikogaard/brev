@@ -108,9 +108,16 @@ struct AllAttachmentsViewSnapshotTests {
             referenceDate: Date(timeIntervalSince1970: 1_800_030_000),
             onOpen: { _ in }
         )
+        // Rows show clock times, so a computer in another time zone needs the same ones.
+        let utc = try #require(TimeZone(identifier: "UTC"))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = utc
         let view = browser.frame(width: 390, height: 700)
             .background(theme.bgPrimary.color)
             .brevTheme(theme)
+            .environment(\.locale, Locale(identifier: "en_US"))
+            .environment(\.calendar, calendar)
+            .environment(\.timeZone, utc)
 
         #if canImport(UIKit)
         let host = UIHostingController(rootView: view)

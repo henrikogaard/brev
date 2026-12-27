@@ -306,6 +306,11 @@ extension SnoozePickerView {
         .frame(minWidth: 340, idealWidth: 400)
     }
 
+    /// Wake times read in the time zone and language the picker works in.
+    private var wakeTimeStyle: Date.FormatStyle {
+        Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+    }
+
     private func quickRow(_ suggestion: SnoozeSuggestion) -> some View {
         Button {
             onConfirm(suggestion.wakeDate)
@@ -318,7 +323,7 @@ extension SnoozePickerView {
                     .brevFont(.body)
                     .foregroundStyle(theme.textPrimary.color)
                 Spacer()
-                Text(suggestion.wakeDate.formatted(.dateTime.weekday(.abbreviated).hour().minute()))
+                Text(suggestion.wakeDate.formatted(wakeTimeStyle.weekday(.abbreviated).hour().minute()))
                     .brevFont(.caption)
                     .foregroundStyle(theme.textSecondary.color)
             }
@@ -327,7 +332,7 @@ extension SnoozePickerView {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityValue(suggestion.wakeDate.formatted(.dateTime.weekday(.wide).hour().minute()))
+        .accessibilityValue(suggestion.wakeDate.formatted(wakeTimeStyle.weekday(.wide).hour().minute()))
     }
 
     @ViewBuilder

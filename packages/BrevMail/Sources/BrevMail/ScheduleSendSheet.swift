@@ -267,7 +267,7 @@ struct ScheduleSendSheet: View {
         style.timeZone = calendar.timeZone
         return date.formatted(style)
         #else
-        return ScheduleSendDateResolver.formattedScheduleDate(date, calendar: calendar)
+        return ScheduleSendDateResolver.formattedScheduleDate(date, calendar: calendar, locale: locale)
         #endif
     }
 
