@@ -374,6 +374,25 @@ struct PhoneMailboxSnapshotTests {
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
+    @Test("the count sits above the results and the scope beside the field", arguments: [true, false])
+    func searchCountAndScope(dark: Bool) {
+        let theme: BrevTheme = dark ? .graphite : .paper
+        let view = VStack(spacing: 0) {
+            MailSearchResultHeader(resultCount: 2, isSearching: false)
+            MailSearchResultHeader(resultCount: 50, isSearching: false, hasMore: true)
+            Spacer(minLength: 0)
+            MailSearchScopeRow(scope: .constant(.allMailboxes))
+        }
+        .background(theme.bgPrimary.color)
+        .brevTheme(theme)
+        .environment(\.colorScheme, theme.mode.colorScheme)
+        let host = UIHostingController(rootView: view)
+        host.overrideUserInterfaceStyle = dark ? .dark : .light
+        assertSnapshot(of: host, as: .image(size: CGSize(width: 390, height: 140), traits: .init(displayScale: 2)),
+                       named: dark ? "graphite" : "paper",
+                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+    }
+
     @Test("search scope and filters fit a compact phone")
     func compactSearchOptions() {
         let view = MailSearchOptionsBar(execution: .constant(.cacheThenServer),
@@ -705,7 +724,8 @@ struct PhoneMailboxSnapshotTests {
             : .accessibilityExtraLarge
         let maxWidth = MailRootMessageListTitlePolicy.compactHeadingMaxWidth(
             isAccessibilitySize: size.isAccessibilitySize,
-            isVerticalSplit: false
+            isVerticalSplit: false,
+            roomyContainerWidth: 390
         )
         let view = NavigationStack {
             VStack(spacing: 0) {
@@ -720,6 +740,11 @@ struct PhoneMailboxSnapshotTests {
                         Label("Back", systemImage: "chevron.backward").labelStyle(.iconOnly)
                     }
                 }
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {} label: {
+                        Label("Search", systemImage: "magnifyingglass").labelStyle(.iconOnly)
+                    }
+                }
                 ToolbarItem(placement: .principal) {
                     MailCompactListHeading(
                         title: "Innboks",
@@ -729,15 +754,9 @@ struct PhoneMailboxSnapshotTests {
                         maxWidth: maxWidth
                     )
                 }
-                ToolbarItemGroup(placement: .primaryAction) {
-                    Button {} label: {
-                        Label("Compose", systemImage: "square.and.pencil").labelStyle(.iconOnly)
-                    }
+                ToolbarItem(placement: .primaryAction) {
                     Button {} label: {
                         Label("Filter", systemImage: "line.3.horizontal.decrease").labelStyle(.iconOnly)
-                    }
-                    Button {} label: {
-                        Label("Select", systemImage: "checkmark.circle").labelStyle(.iconOnly)
                     }
                 }
             }

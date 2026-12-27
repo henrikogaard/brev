@@ -305,10 +305,9 @@ enum MailboxFilterControlPolicy {
     /// The in-pane strip cost a full row of column height for one control and
     /// read as a second, competing toolbar.
     static func usesToolbarControl(platform: MailRootToolbarPlatform) -> Bool {
-        // iOS hosts it in the navigation bar's action cluster (see
-        // `toolbarList`), beside refresh and compose, since the 2026-08 polish:
-        // the in-pane strip cost a full row of list height for one control and
-        // stacked a second chrome band under the search band.
+        // iOS hosts it in the navigation bar (see `toolbarList`), where it also
+        // starts a selection: the in-pane strip cost a full row of list height
+        // for one control and stacked a second chrome band under the search band.
         true
     }
 

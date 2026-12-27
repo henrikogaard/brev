@@ -478,11 +478,6 @@ struct MessageListPresentationTests {
         #expect(presentation.accessibilityLabel == "Inbox, 18 threads shown, 229 total, 15 unread, 2 pinned, 64 loaded")
     }
 
-    @Test("bottom bar scroll inset reserves the floating pill height")
-    func bottomBarScrollInsetReservesPillHeight() {
-        #expect(MessageListPresentation.bottomBarScrollInset == 76)
-    }
-
     @Test("section header toggle hints use complete localized sentences with Norwegian nb copy (#363)")
     func sectionHeaderToggleHintsAreFullyLocalizedInEnglishAndNorwegian() throws {
         #expect(MessageListPresentation.sectionHeaderToggleHint(isCollapsed: true) == "Double-tap to expand this section")

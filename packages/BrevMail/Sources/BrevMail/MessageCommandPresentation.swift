@@ -532,7 +532,7 @@ public enum MessageCommandPresentation {
         var placed = omitted
         var sections: [MessageContextMenuSection] = []
         for group in primaryGroups {
-            let actions = group.compactMap { full.action($0) }
+            let actions = group.filter { !omitted.contains($0) }.compactMap { full.action($0) }
             placed.formUnion(actions.map(\.action))
             appendSection(&sections, actions: actions)
         }
@@ -610,21 +610,26 @@ public enum MessageCommandPresentation {
         )
     }
 
-    /// Actions the pushed iPhone reader's bottom bar offers, and its ••• menu therefore leaves out.
+    /// Actions the pushed iPhone reader's bottom bar offers.
     static let pushedReaderBarActions: Set<MessageContextMenuAction> = [.reply, .archive, .move, .delete]
+    /// Actions the toolbar over the iPad's reader column offers.
+    static let columnReaderBarActions: Set<MessageContextMenuAction> = [.reply, .archive, .delete]
 
-    /// The pushed iPhone reader's ••• menu, made from the full reader inventory:
-    /// everyday actions first, the rest under More, and nothing the bottom bar already shows.
+    /// The ••• menu of every iPhone and iPad reader, made from the full reader inventory:
+    /// everyday actions first, the rest under More, and nothing `barActions` already shows.
     /// With Ask AI, Translate and More it fits on the screen without scrolling.
-    static func pushedReaderMenu(_ full: MessageContextMenuPresentation) -> MessageContextMenuPresentation {
+    static func readerOverflowMenu(
+        _ full: MessageContextMenuPresentation,
+        barActions: Set<MessageContextMenuAction>
+    ) -> MessageContextMenuPresentation {
         folded(
             full,
             primaryGroups: [
-                [.replyAll, .forward],
+                [.reply, .replyAll, .forward],
                 [.toggleRead, .toggleFlag, .toggleSnooze, .toggleDone],
-                [.setJunk]
+                [.archive, .move, .setJunk, .delete]
             ],
-            omitting: pushedReaderBarActions,
+            omitting: barActions,
             overflowFirst: [.followUp, .createTask, .createMeeting, .addNote, .createRule]
         )
     }

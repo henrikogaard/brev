@@ -90,10 +90,9 @@ enum CompactReaderOverflowSection: Hashable, Sendable {
     case relatedMail
     /// The Original / dark-mode body toggle.
     case renderingToggle
-    /// The shared, capability-gated message inventory (`MessageCommandPresentation.readerMenu`).
+    /// The shared, capability-gated message inventory (`MessageCommandPresentation.readerOverflowMenu`),
+    /// with Ask AI, Translate and More.
     case messageActions
-    /// Hands the message to the AI mailbox chat.
-    case askAI
 }
 
 /// The inventory of the pushed reader's chrome, mirroring iOS Mail.
@@ -107,7 +106,7 @@ enum CompactReaderChromePolicy {
     static let replyMenuActions: [CompactReaderReplyMenuAction] = [.reply, .replyAll, .forward]
 
     /// The reader's one bar: Archive when the account has an archive folder, Delete,
-    /// Move, then Reply on its own at the trailing edge. New messages start from the list.
+    /// Move, then Reply on its own at the trailing edge. New messages start beside the dock.
     static func bottomBarActions(
         hasArchiveFolder: Bool,
         hasMoveTargets: Bool
@@ -140,14 +139,12 @@ enum CompactReaderChromePolicy {
     /// The sections of the merged ••• menu, in display order.
     static func overflowSections(
         hasRelatedMail: Bool,
-        showsRenderingToggle: Bool,
-        canAskAI: Bool
+        showsRenderingToggle: Bool
     ) -> [CompactReaderOverflowSection] {
         var sections: [CompactReaderOverflowSection] = []
         if hasRelatedMail { sections.append(.relatedMail) }
         if showsRenderingToggle { sections.append(.renderingToggle) }
         sections.append(.messageActions)
-        if canAskAI { sections.append(.askAI) }
         return sections
     }
 }

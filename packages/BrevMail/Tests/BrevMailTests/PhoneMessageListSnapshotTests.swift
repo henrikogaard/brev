@@ -12,6 +12,7 @@
 
 #if canImport(UIKit)
 import BrevBackend
+import BrevDesign
 @testable import BrevMail
 import BrevThemes
 import SnapshotTesting
@@ -168,6 +169,46 @@ struct PhoneMessageListSnapshotTests {
             of: host(view, width: 390, height: 230, dark: false),
             as: .image(size: CGSize(width: 390, height: 230), traits: .init(displayScale: 2)),
             named: "selection-rows",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
+
+    @Test("every bulk action has an icon and a name, on a phone and in the iPad's list column", arguments: [
+        (390, false, true), (390, true, true), (280, false, true), (390, false, false)
+    ] as [(CGFloat, Bool, Bool)])
+    func selectionActions(width: CGFloat, dark: Bool, hasSelection: Bool) {
+        let theme = dark ? BrevTheme.graphite : BrevTheme.paper
+        let view = MailSelectionActionBar(
+            selectionCount: hasSelection ? 2 : 0, isDisabled: false, showsArchive: true, isArchiveEnabled: true,
+            canMove: true, onMove: {}, onArchive: {}, onDelete: {}, markMenu: { EmptyView() }
+        )
+        .frame(width: width, height: 90, alignment: .bottom)
+        .background(theme.bgPrimary.color)
+        .brevTheme(theme)
+        assertSnapshot(
+            of: host(view, width: width, height: 90, dark: dark),
+            as: .image(size: CGSize(width: width, height: 90), traits: .init(displayScale: 2)),
+            named: "actions-\(Int(width))-\(dark ? "dark" : "light")\(hasSelection ? "" : "-empty")",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
+
+    @Test("Select All and Cancel fit over search results at the smallest and largest widths", arguments: [320, 390] as [CGFloat])
+    func selectionOverSearchResults(width: CGFloat) {
+        let theme = BrevTheme.paper
+        let view = MailSelectionToolbar(
+            selectionCount: 12, allSelected: true, isDisabled: false, onToggleSelectAll: {}, onCancel: {}
+        )
+        .searchRow
+        .padding(.horizontal, BrevSpacing.md)
+        .frame(width: width, height: 60)
+        .background(theme.bgPrimary.color)
+        .tint(theme.accent.color)
+        .brevTheme(theme)
+        assertSnapshot(
+            of: host(view, width: width, height: 60, dark: false),
+            as: .image(size: CGSize(width: width, height: 60), traits: .init(displayScale: 2)),
+            named: "search-selection-\(Int(width))",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }

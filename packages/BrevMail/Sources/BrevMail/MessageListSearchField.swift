@@ -19,7 +19,7 @@ import UIKit
 
 /// What the system search field offers for the visible list (audit Q1, Q2).
 struct MailListSearchConfiguration: Equatable {
-    /// "Current mailbox" / "All mailboxes" scope bar. Only folder lists have a folder to scope to.
+    /// "Current mailbox" / "All mailboxes" scope. Only folder lists have a folder to scope to.
     var showsMailboxScope: Bool
     /// "From" and "Subject" field tokens, which the folder list's field scope implements.
     var offersFieldTokens: Bool
@@ -64,14 +64,18 @@ struct WorkspaceSearchToolbar: ViewModifier {
         if #available(iOS 26, *) {
             content
                 .searchToolbarBehavior(isPhone ? .minimize : .automatic)
-                .toolbar(removing: selecting ? .search : nil)
                 .toolbar {
-                    if isPhone, !selecting {
+                    if isPhone {
                         if organizer, vertical {
                             DefaultToolbarItem(kind: .search, placement: .topBarTrailing)
                             ToolbarSpacer(.fixed, placement: .topBarTrailing)
                         } else {
+                            // Search keeps this place while selecting. Hiding or removing the item
+                            // makes iOS 27 put it at the bottom, under the selection's actions.
                             DefaultToolbarItem(kind: .search, placement: .topBarLeading)
+                            if selecting {
+                                ToolbarSpacer(.fixed, placement: .topBarLeading)
+                            }
                         }
                     }
                 }
@@ -90,6 +94,9 @@ private struct MailListSearchModifier: ViewModifier {
 
     @Environment(\.unfoldedMailEditor) private var unfoldedEditor
     @Environment(\.isBehindWorkspaceDrawer) private var hiddenByDrawer
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.hasVerticalToolbar) private var hasVerticalToolbar
     @FocusState private var fieldFocused: Bool
     @State private var isPresented = false
     @State private var recents = MailRecentSearches.load()
@@ -106,6 +113,18 @@ private struct MailListSearchModifier: ViewModifier {
             isPhone: unfoldedEditor != nil || UIDevice.current.userInterfaceIdiom == .phone,
             selecting: navigation.isInSelectionMode && !isPresented && !navigation.hasActiveSearch
         )
+    }
+
+    /// An upright phone has the search field at the bottom, but the system puts its
+    /// scope bar at the top. The scope then gets its own row above the field.
+    private var fieldIsAtBottom: Bool {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) {
+            return toolbar.isPhone && horizontalSizeClass == .compact && verticalSizeClass == .regular
+                && !hasVerticalToolbar
+        }
+        #endif
+        return false
     }
 
     // Native suggestions have a separate system canvas. Keep the native editor and
@@ -143,6 +162,11 @@ private struct MailListSearchModifier: ViewModifier {
                                               finish: { fieldFocused = false })
                 }
             }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if isPresented, fieldIsAtBottom, configuration.showsMailboxScope, !navigation.isInSelectionMode {
+                    MailSearchScopeRow(scope: mailboxScope)
+                }
+            }
             .searchable(
                 text: $navigation.searchFreeText,
                 tokens: $navigation.searchTokens,
@@ -155,7 +179,7 @@ private struct MailListSearchModifier: ViewModifier {
             .mailSearchFocus($fieldFocused)
             .modifier(toolbar)
             .searchScopes(mailboxScope, activation: .onSearchPresentation) {
-                if configuration.showsMailboxScope {
+                if configuration.showsMailboxScope, !fieldIsAtBottom {
                     Text("Current mailbox", bundle: .module).tag(MailSearchMailboxScope.currentMailbox)
                     Text("All mailboxes", bundle: .module).tag(MailSearchMailboxScope.allMailboxes)
                 }
@@ -236,6 +260,27 @@ private struct MailListSearchModifier: ViewModifier {
     private var executions: [SearchExecution] {
         guard navigation.searchFreeText.isEmpty, configuration.availableExecutions.count > 1 else { return [] }
         return configuration.availableExecutions
+    }
+}
+
+/// The mailbox scope directly above a search field at the bottom of the screen.
+struct MailSearchScopeRow: View {
+    @Binding var scope: MailSearchMailboxScope
+
+    init(scope: Binding<MailSearchMailboxScope>) {
+        _scope = scope
+    }
+
+    var body: some View {
+        Picker(String(localized: "Search folder scope", bundle: .module), selection: $scope) {
+            Text("Current mailbox", bundle: .module).tag(MailSearchMailboxScope.currentMailbox)
+            Text("All mailboxes", bundle: .module).tag(MailSearchMailboxScope.allMailboxes)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .padding(.horizontal, BrevSpacing.xl)
+        .padding(.vertical, BrevSpacing.xs)
+        .background { BottomControlsSurface() }
     }
 }
 

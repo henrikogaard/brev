@@ -1614,13 +1614,35 @@ public struct BrevMailRootView: View {
         #else
         workspacePanes.workspaceDock(
             selection: switcherWorkspace?.selection,
-            placement: workspace == nil ? .bottom : .resolve(
-                size: rootHingeObservation.containerSize, isPad: UIDevice.current.userInterfaceIdiom == .pad,
-                division: rootHingeObservation.organizerDivision?.orientation
-            )
+            placement: workspaceDockPlacement,
+            action: dockHostsCompose ? WorkspaceDockAction(
+                title: String(localized: "Compose", bundle: .module),
+                symbol: "square.and.pencil",
+                isEnabled: canPresentCompose(),
+                perform: presentNewMessage
+            ) : nil
         )
         #endif
     }
+
+    #if os(iOS)
+    private var workspaceDockPlacement: WorkspaceDockPlacement {
+        workspace == nil ? .bottom : .resolve(
+            size: rootHingeObservation.containerSize, isPad: UIDevice.current.userInterfaceIdiom == .pad,
+            division: rootHingeObservation.organizerDivision?.orientation
+        )
+    }
+
+    /// Whether New Message sits beside the dock, so no Mail toolbar repeats it. An open
+    /// message hides the dock but leaves this as it is: the list below must not change its
+    /// toolbar while the message slides over it.
+    private var dockHostsCompose: Bool {
+        guard let workspace, workspace.route.section == .mail, triageSession == nil, unfoldedEditor == nil else {
+            return false
+        }
+        return WorkspaceDockAction.fits(workspaceDockPlacement)
+    }
+    #endif
 
     // All four sections use one window-level switcher.
     private var switcherWorkspace: BrevWorkspace? {
@@ -1733,7 +1755,7 @@ public struct BrevMailRootView: View {
     @ViewBuilder
     private var undoToastOverlay: some View {
         #if os(iOS)
-        if isCompactReaderPresented {
+        if isCompactReaderPresented || undoToastSitsInReaderColumn {
             EmptyView()
         } else {
             // Clears the workspace dock or the selection toolbar instead of
@@ -1744,6 +1766,16 @@ public struct BrevMailRootView: View {
         undoToastContent()
         #endif
     }
+
+    #if os(iOS)
+    /// Beside a list the toast belongs to the message column. Centered in the window it
+    /// would lie across the line between the two.
+    private var undoToastSitsInReaderColumn: Bool {
+        horizontalSizeClass == .regular && triageSession == nil && unfoldedDivision == nil && unfoldedEditor == nil
+            && (workspace?.route.section ?? .mail) == .mail
+            && !navigation.isAssistantSelected && readingPanePresentation == .splitDetailColumn
+    }
+    #endif
 
     /// Changes whenever a different toast should replace the visible one.
     private var undoToastIdentity: String {
@@ -3163,6 +3195,7 @@ public struct BrevMailRootView: View {
                 .ignoresSafeArea()
             }
             .environment(\.mailPaneReaderHingeInsets, readerHingeInsets)
+            .environment(\.readerBarActions, MessageCommandPresentation.columnReaderBarActions)
         #endif
         #else
             // The empty reader's hint must not set the window's minimum
@@ -3860,6 +3893,15 @@ public struct BrevMailRootView: View {
     /// The split view's detail column at regular width and on macOS.
     private var splitDetailPane: some View {
         readingPaneDetailPane
+        #if os(iOS)
+        .overlay(alignment: .bottom) {
+            if undoToastSitsInReaderColumn {
+                // Clears the reply field at the bottom of the message.
+                undoToastContent(bottomPadding: BrevSpacing.xl + 40)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: undoToastIdentity)
+            }
+        }
+        #endif
     }
 
     #if os(iOS)
@@ -3883,7 +3925,7 @@ public struct BrevMailRootView: View {
         // `MessageDetailView` reuses its warm `HTMLBodyWebViewStore` /
         // `WKWebView` instead of tearing down WebKit on every tap.
         readingPaneContent(fallbackHeader: fallbackHeader, quickReplyDisclosure: compactQuickReply)
-            .environment(\.isPushedPhoneReader, true)
+            .environment(\.readerBarActions, MessageCommandPresentation.pushedReaderBarActions)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .brevFontSection(.reader)
             .brevMailPaneSurface(.content)
@@ -4107,7 +4149,9 @@ public struct BrevMailRootView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .safeAreaInset(edge: .top, spacing: 0) { animatedTopChromeStatusRail }
                 .toolbar {
-                    ToolbarItem(placement: .primaryAction) { composeToolbarButton }
+                    if !dockHostsCompose {
+                        ToolbarItem(placement: .primaryAction) { composeToolbarButton }
+                    }
                     ToolbarItem(placement: .primaryAction) {
                         Menu {
                             Toggle(isOn: $opensHomeAtLaunch) {
@@ -4403,7 +4447,7 @@ public struct BrevMailRootView: View {
         }
         #endif
         #if os(iOS)
-        if showsSidebarActions {
+        if showsSidebarActions, !dockHostsCompose {
             ToolbarItem(placement: .topBarTrailing) {
                 Button(action: presentNewMessage) {
                     Image(systemName: "square.and.pencil")
@@ -4419,11 +4463,17 @@ public struct BrevMailRootView: View {
         #endif
     }
 
-    /// Presents the selected mailbox list without collapsing regular-width iPad columns.
+    /// Presents the selected mailbox list. An iPad in landscape keeps its columns. In
+    /// portrait the sidebar lies over the mail, so it closes once a mailbox is chosen.
     private func openSelectedMessagesOnCompact() {
         #if os(iOS)
         if unfoldedDivision != nil {
             showsUnfoldedList = true
+            return
+        }
+        if horizontalSizeClass == .regular,
+           MailRootSidebarTogglePolicy.sidebarCoversMessages(in: rootHingeObservation.containerSize) {
+            splitViewVisibility = navigation.isAssistantSelected ? .detailOnly : .doubleColumn
             return
         }
         guard hasSelectedMessageDestination,
@@ -4687,8 +4737,10 @@ public struct BrevMailRootView: View {
                     )
                 }
             }
-            ToolbarItem(placement: .primaryAction) {
-                composeToolbarButton
+            if !dockHostsCompose {
+                ToolbarItem(placement: .primaryAction) {
+                    composeToolbarButton
+                }
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 if showsMailboxFilterControl {
@@ -4696,17 +4748,13 @@ public struct BrevMailRootView: View {
                 }
 
                 // iOS and iPadOS rely on pull-to-refresh and ⌘R, keeping the
-                // list toolbar focused on Filter and Select (#398).
+                // list toolbar focused on Filter, which also holds Select (#398).
                 if MailRootMailboxActionToolbarPolicy.showsListRefreshButton(platform: toolbarPlatform),
                    MailRootMailboxActionToolbarPolicy.showsMailboxActions(
                        on: .messageList,
                        platform: toolbarPlatform
                    ) {
                     refreshToolbarButton
-                }
-
-                if !navigation.isAllAttachmentsSelected, !navigation.isSubscriptionsSelected {
-                    selectToolbarButton
                 }
 
                 if MailRootSettingsToolbarPolicy.showsSettingsButton(
@@ -4772,17 +4820,6 @@ public struct BrevMailRootView: View {
         )
     }
 
-    /// Enters the list's selection mode (audit L1); Cancel and the bulk actions live with the list.
-    private var selectToolbarButton: some View {
-        Button {
-            navigation.beginSelection()
-        } label: {
-            Label(String(localized: "Select", bundle: .module), systemImage: "checkmark.circle")
-                .labelStyle(.iconOnly)
-        }
-        .accessibilityLabel(String(localized: "Select messages", bundle: .module))
-    }
-
     /// Pull to refresh runs the same refresh as the Refresh command. It runs in its own task
     /// so the list view re-rendering after the refresh cannot cancel it mid-fetch.
     private var listPullToRefresh: (() async -> Bool?)? {
@@ -4810,7 +4847,8 @@ public struct BrevMailRootView: View {
     private var compactHeadingWidth: CGFloat? {
         MailRootMessageListTitlePolicy.compactHeadingMaxWidth(
             isAccessibilitySize: dynamicTypeSize.isAccessibilitySize,
-            isVerticalSplit: unfoldedDivision?.orientation == .vertical
+            isVerticalSplit: unfoldedDivision?.orientation == .vertical,
+            roomyContainerWidth: dockHostsCompose ? rootHingeObservation.containerSize.width : nil
         )
     }
 
@@ -4952,13 +4990,14 @@ public struct BrevMailRootView: View {
 
     /// Sort and filter for the visible message list. macOS hosts it in the
     /// window toolbar above the column it filters — where Mail puts it; iOS
-    /// hosts it in the navigation bar's action cluster beside refresh and
-    /// compose, where it replaced the in-pane filter strip.
+    /// hosts it in the navigation bar, where it also starts selection and
+    /// leads to Home, so the mailbox name keeps the rest of the bar.
     private var mailboxFilterToolbarControl: some View {
         MailboxFilterMenu(
             navigation: navigation,
             lockedFilters: selectedSmartView?.query.activeFilters ?? [],
-            homeNavigation: toolbarPlatform == .iOS && !navigation.hasActiveSearch ? navigation : nil
+            homeNavigation: toolbarPlatform == .iOS && !navigation.hasActiveSearch ? navigation : nil,
+            offersSelection: toolbarPlatform == .iOS
         )
     }
 

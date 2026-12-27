@@ -91,21 +91,40 @@ struct MessageCommandCompactLayoutTests {
         #expect(Self.menu(layout: .full).overflowSections.isEmpty)
     }
 
-    @Test("the pushed reader menu leaves out what the bottom bar shows and folds the rest under More")
-    func pushedReaderMenuSections() {
+    @Test("the reader menu leaves out what its bar shows and folds the rest under More", arguments: [
+        MessageCommandPresentation.pushedReaderBarActions, MessageCommandPresentation.columnReaderBarActions
+    ])
+    func readerOverflowMenuSections(barActions: Set<MessageContextMenuAction>) {
         let full = Self.menu(layout: .full)
-        let menu = MessageCommandPresentation.pushedReaderMenu(full)
+        let menu = MessageCommandPresentation.readerOverflowMenu(full, barActions: barActions)
         #expect(menu.sections.first?.actions.map(\.action) == [.replyAll, .forward])
-        for action in MessageCommandPresentation.pushedReaderBarActions {
-            #expect(menu.action(action) == nil, "\(action) is already in the bottom bar")
+        for action in barActions {
+            #expect(menu.action(action) == nil, "\(action) is already in the bar")
         }
         let shown = (menu.sections + menu.overflowSections).flatMap { $0.actions.map(\.action) }
-        let expected = Set(full.sections.flatMap { $0.actions.map(\.action) })
-            .subtracting(MessageCommandPresentation.pushedReaderBarActions)
+        let expected = Set(full.sections.flatMap { $0.actions.map(\.action) }).subtracting(barActions)
         #expect(Set(shown) == expected)
         #expect(shown.count == expected.count)
-        #expect(menu.sections.flatMap(\.actions).count <= 7, "The menu no longer fits without scrolling")
+        #expect(menu.sections.flatMap(\.actions).count <= 8, "The menu no longer fits without scrolling")
         #expect(menu.overflowSections.first?.actions.first?.action == .followUp)
+    }
+
+    @Test("the iPad's reader menu offers Move, which its toolbar leaves out")
+    func columnReaderOffersMove() {
+        let menu = MessageCommandPresentation.readerOverflowMenu(
+            Self.menu(layout: .full), barActions: MessageCommandPresentation.columnReaderBarActions
+        )
+        #expect(menu.sections.flatMap(\.actions).map(\.action).contains(.move))
+    }
+
+    @Test("a message in its own window has every action in the menu, with filing at the top level")
+    func detachedReaderOffersEverything() {
+        let full = Self.menu(layout: .full)
+        let menu = MessageCommandPresentation.readerOverflowMenu(full, barActions: [])
+        let shown = (menu.sections + menu.overflowSections).flatMap { $0.actions.map(\.action) }
+        #expect(Set(shown) == Set(full.sections.flatMap { $0.actions.map(\.action) }))
+        #expect(menu.sections.first?.actions.first?.action == .reply)
+        #expect(menu.sections.last?.actions.map(\.action) == [.archive, .move, .setJunk, .delete])
     }
 
     private static func menu(

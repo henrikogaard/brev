@@ -461,9 +461,9 @@ extension EnvironmentValues {
     @Entry var isBehindWorkspaceDrawer = false
     @Entry var isStackedMailReader = false
     @Entry var isSideBySideMailReader = false
-    /// Set in the reader pushed over the message list on iPhone. Its bottom bar
-    /// already offers Archive, Delete, Move and Reply, so the ••• menu leaves them out.
-    @Entry var isPushedPhoneReader = false
+    /// What the bar around the open message already offers, so the ••• menu leaves it out.
+    /// A message in its own window has no such bar.
+    @Entry var readerBarActions: Set<MessageContextMenuAction> = []
 }
 
 /// Preserve both navigation stacks as the hinge rotates. When folding during

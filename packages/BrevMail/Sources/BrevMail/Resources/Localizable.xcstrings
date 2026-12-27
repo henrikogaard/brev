@@ -1,6 +1,57 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "%lld or more results": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld+ results"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld+ treff"
+          }
+        }
+      }
+    },
+    "Write your message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Write your message"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skriv meldingen"
+          }
+        }
+      }
+    },
+    "Select Messages": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select Messages"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velg meldinger"
+          }
+        }
+      }
+    },
     "Copy Message Link": {
       "extractionState": "manual",
       "localizations": {
@@ -16345,17 +16396,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Velg minst én postkasse."
-          }
-        }
-      }
-    },
-    "Select messages": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Velg meldinger"
           }
         }
       }

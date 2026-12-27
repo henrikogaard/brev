@@ -128,10 +128,29 @@ struct MessageListMutationErrorBanner: View {
     }
 }
 
+/// The list behind a row's "More" swipe button. It belongs to the row, because the
+/// system points the list at the view that presents it. It reads the presented row in
+/// its own body, so opening the list never redraws the rows.
+struct MessageRowMoreDialog<Actions: View>: View {
+    let subject: String
+    /// Whether this row's list is open. Set to false when it closes.
+    let isPresented: Binding<Bool>
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        Color.clear
+            .confirmationDialog(subject, isPresented: isPresented, titleVisibility: .visible, actions: actions)
+            // A row that leaves the list must not reopen its actions when it returns.
+            .onDisappear {
+                if isPresented.wrappedValue { isPresented.wrappedValue = false }
+            }
+    }
+}
+
 /// Background host view owning transient confirmation dialogs, alerts, and the
 /// snooze-picker sheet for `MessageListView` so dialog state changes only
 /// re-evaluate this lightweight transparent host rather than the message list.
-struct MessageListDialogsHost<SwipeMoreContent: View>: View {
+struct MessageListDialogsHost: View {
     @Environment(\.brevTheme) private var theme
     let dialogState: MessageListDialogState
     let allFolders: [Folder]
@@ -145,18 +164,9 @@ struct MessageListDialogsHost<SwipeMoreContent: View>: View {
     let onConfirmBlockSender: (MessageHeader) -> Void
     let onConfirmSnooze: (Date) -> Void
     let onConfirmNewLabel: (MessageHeader, String) -> Void
-    @ViewBuilder let swipeMoreActions: (MessageHeader) -> SwipeMoreContent
 
     var body: some View {
         Color.clear
-            .confirmationDialog(
-                dialogState.swipeMoreHeader?.subject ?? "",
-                isPresented: isSwipeMorePresented,
-                titleVisibility: .visible,
-                presenting: dialogState.swipeMoreHeader
-            ) { header in
-                swipeMoreActions(header)
-            }
             .alert(String(localized: "Delete Message?", bundle: .module), isPresented: isDeleteMessageAlertPresented,
                    presenting: dialogState.pendingDeleteHeaderID.flatMap(resolveHeader)) { header in
                 Button(String(localized: "Delete", bundle: .module), role: .destructive) {
@@ -230,15 +240,6 @@ struct MessageListDialogsHost<SwipeMoreContent: View>: View {
                     .brevSheetAppearance(theme)
                 }
             }
-    }
-
-    private var isSwipeMorePresented: Binding<Bool> {
-        Binding(
-            get: { dialogState.swipeMoreHeader != nil },
-            set: { isPresented in
-                if !isPresented { dialogState.clearSwipeMore() }
-            }
-        )
     }
 
     private var isDeleteMessageAlertPresented: Binding<Bool> {

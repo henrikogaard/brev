@@ -138,13 +138,13 @@ struct CompactReaderChromePolicyTests {
         #expect(CompactReaderChromePolicy.navigationBarActions.filter { $0 == .overflow }.count == 1)
     }
 
-    @Test("the merged overflow menu keeps related mail and Original, then actions, then Ask AI")
+    @Test("the merged overflow menu keeps related mail and Original before the actions")
     func overflowInventory() {
         #expect(CompactReaderChromePolicy.overflowSections(
-            hasRelatedMail: true, showsRenderingToggle: true, canAskAI: true
-        ) == [.relatedMail, .renderingToggle, .messageActions, .askAI])
+            hasRelatedMail: true, showsRenderingToggle: true
+        ) == [.relatedMail, .renderingToggle, .messageActions])
         #expect(CompactReaderChromePolicy.overflowSections(
-            hasRelatedMail: false, showsRenderingToggle: false, canAskAI: false
+            hasRelatedMail: false, showsRenderingToggle: false
         ) == [.messageActions])
     }
 
