@@ -85,6 +85,10 @@ enum SettingsCalloutTone {
 /// A titled group of settings rows. macOS draws it like System Settings: a
 /// plain heading and footnote above one rounded inset surface. iOS renders a
 /// native `Section` inside the pane's `Form`, with the subtitle as footer.
+///
+/// Attach sheets, dialogs and alerts to one row or to the `SectionScaffold`,
+/// never to a group or a stack of groups or rows. On iOS those have no view of
+/// their own, so every row would present the sheet, and that closes Settings.
 struct SettingsGroup<Content: View>: View {
     @AppStorage(MailboxViewPreferenceKey.listDensity) private var interfaceDensityRaw = MailboxListDensity.platformDefault
         .rawValue

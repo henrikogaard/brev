@@ -53,7 +53,7 @@ SwiftUI compares an environment value byte by byte until it has prepared the val
   - Use the regular `SettingsButton` with the theme’s semantic accent for the primary save or setup action. Secondary and destructive buttons stay compact. Use the destructive outline for deleting more than a row. Deleting or moving one row is a flat `SettingsDeleteButton` or `SettingsIconButton`. A deletion that is slow or impossible to undo passes `confirmationTitle`.
   - `SettingsChipPicker` uses the same `BrevSegmentedTabs` as the mail inspector to switch visible panes, rule sources and log filters. Use a segmented control or popup to set a value.
   - Colour means identity: category icons (`SettingsCategory.identityColor`), mailbox types and account badges (`SettingsAccountBadge`, from `MailIdentityColorPolicy`, so an account has one colour in both windows). Row symbols stay neutral.
-  - iOS Settings stays a native `Form`; the shared pieces draw plain rows there.
+  - iOS Settings stays a native `Form`; the shared pieces draw plain rows there. Attach sheets, dialogs and alerts to a single row or to the `SectionScaffold`. On a `SettingsGroup`, or on a stack of groups or rows, every row would present them, and that closes Settings.
 - **macOS native craft:** Three-column layout, native menu bar and `NSToolbar`, single-key shortcuts (`J`/`K`, `E`, `H`, `R`), `⌘K` command palette, sequential Triage mode, detached reader/compose windows, and Apple Mail pointer-vs-keyboard focus semantics.
 - **iPad & iPhone native craft:** Multi-window/auxiliary scene support on iPad (`UIWindowScene`), compact stacked reader and native sheets on iPhone, and Dynamic Type bounds on dense mail chrome so controls stay reachable and readable at accessibility text sizes without clipping.
 

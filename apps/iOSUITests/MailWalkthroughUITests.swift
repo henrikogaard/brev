@@ -202,6 +202,38 @@ final class MailWalkthroughUITests: XCTestCase {
         assertEveryElementIsNamed()
     }
 
+    /// The editor used to be presented by every row of the rules page, which
+    /// closed both the editor and Settings.
+    func testRuleEditorAndDeleteDialogKeepSettingsOpen() throws {
+        launch()
+        try showMailboxes()
+        app.buttons["Settings"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 15), "Settings does not open")
+        let rules = app.buttons["Rules"].firstMatch
+        for _ in 0 ..< 5 where !rules.isHittable {
+            app.swipeUp(velocity: .slow)
+        }
+        rules.tap()
+
+        let addRule = app.buttons["Add rule"].firstMatch
+        XCTAssertTrue(addRule.waitForExistence(timeout: 10), "The rules page does not open")
+        addRule.tap()
+        let editor = app.navigationBars["Edit local rule"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 10), "The rule editor does not open")
+        XCTAssertFalse(editor.waitForNonExistence(timeout: 3), "The rule editor closes by itself")
+        editor.buttons["Save"].tap()
+
+        let actions = app.buttons["Rule actions"].firstMatch
+        XCTAssertTrue(actions.waitForExistence(timeout: 10), "The saved rule is not listed")
+        actions.tap()
+        app.buttons["Delete"].firstMatch.tap()
+        let confirm = app.buttons["Delete rule"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10), "Brev does not ask before deleting a rule")
+        confirm.tap()
+        XCTAssertTrue(actions.waitForNonExistence(timeout: 10), "The rule is still listed")
+        XCTAssertTrue(addRule.exists, "Settings closed")
+    }
+
     func testScreensInEnglish() throws {
         try walkScreens(prefix: "en")
     }
