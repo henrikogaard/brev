@@ -29,10 +29,31 @@ public struct JMAPConnectedAccount: Sendable {
 
 /// Provisions, restores, and removes native JMAP accounts while keeping bearer/API tokens strictly in Keychain.
 public struct JMAPAccountConnector: Sendable {
+    private final class LazyAccountStoreBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private let factory: @Sendable () -> (any JMAPAccountStore)?
+        private var resolved = false
+        private var store: (any JMAPAccountStore)?
+
+        init(factory: @escaping @Sendable () -> (any JMAPAccountStore)?) {
+            self.factory = factory
+        }
+
+        func resolve() -> (any JMAPAccountStore)? {
+            lock.withLock {
+                if !resolved {
+                    store = factory()
+                    resolved = true
+                }
+                return store
+            }
+        }
+    }
+
     private let configurationStore: any JMAPAccountConfigurationStore
     private let tokenStore: any TokenStore
     private let transport: any JMAPHTTPTransport
-    private let accountStore: (any JMAPAccountStore)?
+    private let accountStoreBox: LazyAccountStoreBox
 
     /// Creates a JMAP account connector with injected configuration, Keychain, transport, and cache store seams.
     public init(
@@ -41,14 +62,29 @@ public struct JMAPAccountConnector: Sendable {
         transport: any JMAPHTTPTransport = URLSessionJMAPHTTPTransport.shared,
         accountStore: (any JMAPAccountStore)? = nil
     ) {
+        self.init(
+            configurationStore: configurationStore,
+            tokenStore: tokenStore,
+            transport: transport,
+            accountStoreFactory: { accountStore }
+        )
+    }
+
+    /// Creates a JMAP account connector whose local cache store is opened lazily when an account is used.
+    public init(
+        configurationStore: any JMAPAccountConfigurationStore,
+        tokenStore: any TokenStore,
+        transport: any JMAPHTTPTransport = URLSessionJMAPHTTPTransport.shared,
+        accountStoreFactory: @escaping @Sendable () -> (any JMAPAccountStore)?
+    ) {
         self.configurationStore = configurationStore
         self.tokenStore = tokenStore
         self.transport = transport
-        self.accountStore = accountStore
+        accountStoreBox = LazyAccountStoreBox(factory: accountStoreFactory)
     }
 
     /// Creates the production connector backed by `UserDefaultsJMAPAccountConfigurationStore`,
-    /// `KeychainTokenStore`, `URLSessionJMAPHTTPTransport.shared`, and a persistent
+    /// `KeychainTokenStore`, `URLSessionJMAPHTTPTransport.shared`, and a lazily opened persistent
     /// `SQLiteJMAPAccountStore` under `Application Support/Brev/jmap-cache.sqlite`
     /// encrypted at rest with `LocalStoreCipher.deviceKeychain()`.
     public static func standard(
@@ -57,11 +93,33 @@ public struct JMAPAccountConnector: Sendable {
         transport: any JMAPHTTPTransport = URLSessionJMAPHTTPTransport.shared,
         accountStore: (any JMAPAccountStore)? = nil
     ) -> JMAPAccountConnector {
-        JMAPAccountConnector(
+        standard(
             configurationStore: configurationStore,
             tokenStore: tokenStore,
             transport: transport,
-            accountStore: accountStore ?? SQLiteJMAPAccountStore.sharedDefault
+            accountStore: accountStore,
+            defaultStoreFactory: { SQLiteJMAPAccountStore.sharedDefault }
+        )
+    }
+
+    static func standard(
+        configurationStore: any JMAPAccountConfigurationStore,
+        tokenStore: any TokenStore,
+        transport: any JMAPHTTPTransport,
+        accountStore: (any JMAPAccountStore)?,
+        defaultStoreFactory: @escaping @Sendable () -> (any JMAPAccountStore)?
+    ) -> JMAPAccountConnector {
+        let factory: @Sendable () -> (any JMAPAccountStore)?
+        if let accountStore {
+            factory = { accountStore }
+        } else {
+            factory = defaultStoreFactory
+        }
+        return JMAPAccountConnector(
+            configurationStore: configurationStore,
+            tokenStore: tokenStore,
+            transport: transport,
+            accountStoreFactory: factory
         )
     }
 
@@ -111,7 +169,7 @@ public struct JMAPAccountConnector: Sendable {
                 sessionURL: discoveryURL,
                 tokenProvider: tokenProvider,
                 transport: transport,
-                store: accountStore
+                store: accountStoreBox.resolve()
             )
             try await backend.connect()
 
@@ -162,7 +220,7 @@ public struct JMAPAccountConnector: Sendable {
             sessionURL: configuration.sessionURL,
             tokenProvider: tokenProvider,
             transport: transport,
-            store: accountStore
+            store: accountStoreBox.resolve()
         )
         try await backend.connect()
         return JMAPConnectedAccount(account: account, backend: backend)
@@ -176,6 +234,6 @@ public struct JMAPAccountConnector: Sendable {
         }
         try await tokenStore.clearTokenChecked(for: accountID)
         await configurationStore.clearConfiguration(for: accountID)
-        try await accountStore?.removeAccount(accountID: accountID)
+        try await accountStoreBox.resolve()?.removeAccount(accountID: accountID)
     }
 }
