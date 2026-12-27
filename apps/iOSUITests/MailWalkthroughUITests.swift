@@ -104,6 +104,43 @@ final class MailWalkthroughUITests: XCTestCase {
         assertEveryElementIsNamed()
     }
 
+    func testReplyOpensAboveTheReaderBarAndFoldsAway() throws {
+        launch()
+        try openFolder("Inbox")
+        openMessage(containing: Self.threadSubject)
+        let replyButton = app.buttons["Reply"].firstMatch
+        XCTAssertTrue(replyButton.waitForExistence(timeout: 15), "The reader has no Reply button")
+        for label in ["Archive", "Delete", "Move"] {
+            XCTAssertTrue(app.buttons[label].firstMatch.exists, "\(label) is not in the reader bar")
+        }
+        let reply = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "placeholderValue BEGINSWITH 'Reply to'")).firstMatch
+        XCTAssertFalse(reply.exists, "The reply field covers the message before anyone asks for it")
+        try capture("reader-bar")
+
+        replyButton.tap()
+        XCTAssertTrue(reply.waitForExistence(timeout: 5), "Reply does not open the field")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "The field opens without the keyboard")
+        try capture("reader-reply-open")
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(reply.waitForNonExistence(timeout: 5), "An empty reply field stays on screen")
+
+        replyButton.tap()
+        XCTAssertTrue(reply.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        reply.typeText("I can drive")
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
+        // iOS stops reporting the placeholder once the field has text.
+        let draft = app.descendants(matching: .any).matching(NSPredicate(format: "value == 'I can drive'")).firstMatch
+        XCTAssertTrue(draft.waitForExistence(timeout: 5), "Leaving the field hides an unsent reply")
+        try capture("reader-reply-draft")
+
+        replyButton.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["Reply All"].firstMatch.waitForExistence(timeout: 5), "Holding Reply shows no menu")
+        XCTAssertTrue(app.buttons["Forward"].firstMatch.exists)
+    }
+
     func testMessageIsSentOnceAcrossBackgroundAndRelaunch() throws {
         let subject = "Walkthrough \(UUID().uuidString.prefix(8))"
         launch()

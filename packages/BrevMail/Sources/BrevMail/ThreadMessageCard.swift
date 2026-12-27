@@ -461,8 +461,9 @@ struct ThreadMessageCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(minHeight: 44, alignment: .topLeading)
-        .padding(.leading, BrevSpacing.sm)
-        .padding(.trailing, showsOverflowMenu ? BrevSpacing.xxs : BrevSpacing.sm)
+        // The avatar, the message under it and the subject above share one left edge.
+        .padding(.leading, BrevSpacing.xs)
+        .padding(.trailing, showsOverflowMenu ? BrevSpacing.xxs : BrevSpacing.xs)
         .padding(.vertical, BrevSpacing.xs)
     }
 
@@ -653,6 +654,10 @@ struct ThreadMessageCard: View {
     private var bodyContent: some View {
         switch ThreadMessageBodyPresentation.resolve(bodyPresentationContext) {
         case .loading:
+            #if os(iOS)
+            BrevSkeletonText(lineCount: MessageBodyPlaceholderMetrics.lineCount)
+                .padding(.vertical, BrevSpacing.sm)
+            #else
             HStack(spacing: BrevSpacing.sm) {
                 ProgressView()
                     .controlSize(.small)
@@ -664,6 +669,7 @@ struct ThreadMessageCard: View {
             .dynamicTypeSize(denseChromeDynamicTypeRange)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, BrevSpacing.md)
+            #endif
 
         case .error(let errorMessage):
             MessageDetailStatusView(status: MessageDetailPresentation.bodyLoadErrorStatus(errorMessage)) {
