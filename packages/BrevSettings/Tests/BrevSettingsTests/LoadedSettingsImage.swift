@@ -87,6 +87,8 @@ enum LoadedSettingsImage {
             defer: false
         )
         window.isReleasedWhenClosed = false
+        // Otherwise the picture has the colours of the screen of this Mac.
+        window.colorSpace = .sRGB
         // The window takes the size of its view.
         let ownSize = controller.view.fittingSize
         controller.view.setFrameSize(ownSize == .zero ? size : ownSize)

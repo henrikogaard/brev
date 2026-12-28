@@ -52,6 +52,8 @@ struct FollowUpsSection: View {
 
 private struct FollowUpReminderRow: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.locale) private var locale
+    @Environment(\.timeZone) private var timeZone
     let reminder: FollowUpReminder
     let onComplete: () -> Void
     let onDismiss: () -> Void
@@ -60,7 +62,7 @@ private struct FollowUpReminderRow: View {
         HStack(spacing: BrevSpacing.sm) {
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 // A reminder stores no subject, so the dates tell them apart.
-                Text(verbatim: reminder.dueAt.formatted(date: .abbreviated, time: .shortened))
+                Text(verbatim: text(for: reminder.dueAt, time: .shortened))
                     .settingsListTitle()
                     .foregroundStyle(reminder.isDue() ? theme.warning.color : theme.textPrimary.color)
                 Text(verbatim: detail)
@@ -74,9 +76,13 @@ private struct FollowUpReminderRow: View {
     }
 
     private var detail: String {
-        let created = (reminder.noReplyMetadata?.sentAt ?? reminder.createdAt).formatted(date: .abbreviated, time: .omitted)
+        let created = text(for: reminder.noReplyMetadata?.sentAt ?? reminder.createdAt, time: .omitted)
         return reminder.isAutomaticNoReply
             ? String(localized: "No reply yet to a message you sent \(created)", bundle: .module)
             : String(localized: "Reminder set \(created)", bundle: .module)
+    }
+
+    private func text(for date: Date, time: Date.FormatStyle.TimeStyle) -> String {
+        date.formatted(Date.FormatStyle(date: .abbreviated, time: time, locale: locale, timeZone: timeZone))
     }
 }

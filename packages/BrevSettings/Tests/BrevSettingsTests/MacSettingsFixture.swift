@@ -226,7 +226,7 @@ final class MacSettingsFixture {
         blocked.save(to: store.defaults)
 
         let day = try #require(DateComponents(
-            calendar: Calendar(identifier: .gregorian), year: 2026, month: 5, day: 28, hour: 9, minute: 30
+            calendar: Calendar(identifier: .gregorian), timeZone: .gmt, year: 2026, month: 5, day: 28, hour: 9, minute: 30
         ).date)
         var reminders = FollowUpSettings.defaults
         reminders.add(FollowUpReminder(

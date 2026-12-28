@@ -46,6 +46,8 @@ struct AgentAccessSection: View {
     }
 
     @Environment(\.brevTheme) private var theme
+    @Environment(\.locale) private var locale
+    @Environment(\.timeZone) private var timeZone
     @StoredSettings private var settings: AgentAccessSettings
     @State private var log: [AgentAccessAuditEntry]
     @State private var filter = AuditFilter.all
@@ -267,7 +269,7 @@ struct AgentAccessSection: View {
             }
             ForEach(entries.prefix(shownLogCount)) { entry in
                 HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.md) {
-                    technicalLabel(entry.toolName, detail: Self.detail(of: entry))
+                    technicalLabel(entry.toolName, detail: detail(of: entry))
                     Text(verbatim: entry.outcome.displayTitle)
                         .brevFont(.callout)
                         .foregroundStyle((entry.outcome.isRejected ? theme.warning : theme.textSecondary).color)
@@ -281,10 +283,11 @@ struct AgentAccessSection: View {
         }
     }
 
-    private static func detail(of entry: AgentAccessAuditEntry) -> String {
-        [entry.clientName, entry.timestamp.formatted(date: .abbreviated, time: .shortened), entry.parameterSummary]
-            .filter { !$0.isEmpty }
-            .joined(separator: " · ")
+    private func detail(of entry: AgentAccessAuditEntry) -> String {
+        let time = entry.timestamp.formatted(
+            Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale, timeZone: timeZone)
+        )
+        return [entry.clientName, time, entry.parameterSummary].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 #endif

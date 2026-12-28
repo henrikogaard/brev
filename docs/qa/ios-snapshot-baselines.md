@@ -115,9 +115,12 @@ lane; the previously pending references are no longer deferred debt.
 The AppKit suites that are compiled out of an iOS destination are listed in
 `.github/snapshots/macos.txt` and compared on `xcode-27`, which runs macOS 27.
 Record macOS references on macOS 27 too: macOS 26 draws text differently and
-leaves the sidebar of a split view blank in an offscreen picture. Both
-comparisons fail when a listed suite runs no tests, so neither job can report
-success for comparing nothing.
+leaves the sidebar of a split view blank in an offscreen picture. The runner also
+draws dark switches, pickers and selected segments a shade darker than a Mac with
+macOS 27.3. A Settings picture with many of them can fail there and pass on
+GitHub, so take its reference from the job's `.actual.png`. Both comparisons fail
+when a listed suite runs no tests, so neither job can report success for
+comparing nothing.
 
 ## Explicitly deferred suites
 
