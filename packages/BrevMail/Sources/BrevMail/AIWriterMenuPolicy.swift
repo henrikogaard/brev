@@ -24,7 +24,6 @@ enum AIWriterMenuPolicy {
                 hasBackend: true,
                 isEnabled: true,
                 hasConsent: true,
-                supportsAI: true,
                 isBusy: false,
                 hasActiveRequest: false,
                 bodyText: bodyText,

@@ -113,6 +113,12 @@ public actor AvatarResolver {
         var lastAccessedAt: Date
     }
 
+    private struct DomainCacheEntry: Sendable {
+        let data: Data?
+        let expiresAt: Date
+        var lastAccessedAt: Date
+    }
+
     /// Maximum raw byte count accepted for a BIMI SVG logo.
     ///
     /// Mirrors `bimiMaximumSVGByteCount` from `BIMIRecordResolver` so
@@ -123,6 +129,11 @@ public actor AvatarResolver {
     private var preferenceVersion = 0
     private var cache: [String: CacheEntry] = [:]
     private var inFlight: [String: Task<(avatar: ResolvedAvatar, fromPersistentCache: Bool), Never>] = [:]
+    private let maxDomainCacheEntries = 512
+    private var bimiDomainCache: [String: DomainCacheEntry] = [:]
+    private var faviconDomainCache: [String: DomainCacheEntry] = [:]
+    private var inFlightBIMIByDomain: [String: Task<Data?, Never>] = [:]
+    private var inFlightFaviconByDomain: [String: Task<Data?, Never>] = [:]
     private let urlSession: URLSession
     private let contactPhotoProvider: any AvatarContactPhotoProviding
     private let bimiRecordResolver: any AvatarBIMIRecordResolving
@@ -245,8 +256,6 @@ public actor AvatarResolver {
         let version = preferenceVersion
         let taskURLSession = urlSession
         let taskContactPhotoProvider = contactPhotoProvider
-        let taskBIMIRecordResolver = bimiRecordResolver
-        let taskDMARCPolicyResolver = dmarcPolicyResolver
         let taskAvatarCache = avatarCache
         let task = Task<(avatar: ResolvedAvatar, fromPersistentCache: Bool), Never> {
             // 1. Local SQLite cache (keyed by email + active preferences) avoids
@@ -264,15 +273,10 @@ public actor AvatarResolver {
                let data = await taskContactPhotoProvider.photoData(for: key) {
                 return (ResolvedAvatar(email: key, source: .contacts, imageData: data), false)
             }
-            // 3. BIMI.
+            // 3. BIMI (deduplicated and cached per sender domain).
             if prefs.useBIMI,
                let domain = Self.domain(from: key),
-               let data = await Self.fetchBIMILogo(
-                   domain: domain,
-                   urlSession: taskURLSession,
-                   recordResolver: taskBIMIRecordResolver,
-                   dmarcPolicyResolver: taskDMARCPolicyResolver
-               ) {
+               let data = await self.resolveBIMILogo(domain: domain, version: version) {
                 return (ResolvedAvatar(email: key, source: .bimi, imageData: data), false)
             }
             // 4. Gravatar.
@@ -283,13 +287,10 @@ public actor AvatarResolver {
                ) {
                 return (ResolvedAvatar(email: key, source: .gravatar, imageData: data), false)
             }
-            // 5. Favicon.
+            // 5. Favicon (deduplicated and cached per sender domain).
             if prefs.useFavicon,
                let domain = Self.domain(from: key),
-               let data = await Self.fetchFavicon(
-                   domain: domain,
-                   urlSession: taskURLSession
-               ) {
+               let data = await self.resolveFavicon(domain: domain, version: version) {
                 return (ResolvedAvatar(email: key, source: .favicon, imageData: data), false)
             }
             // 6. Initials. Always available.
@@ -394,12 +395,112 @@ public actor AvatarResolver {
         cache.removeAll()
         inFlight.values.forEach { $0.cancel() }
         inFlight.removeAll()
+        bimiDomainCache.removeAll()
+        faviconDomainCache.removeAll()
+        inFlightBIMIByDomain.values.forEach { $0.cancel() }
+        inFlightBIMIByDomain.removeAll()
+        inFlightFaviconByDomain.values.forEach { $0.cancel() }
+        inFlightFaviconByDomain.removeAll()
         if notifyDisplayCache {
             let resolverID = ObjectIdentifier(self).hashValue
             Task { @MainActor in
                 AvatarDisplayImageCache.shared.invalidate(resolverID: resolverID)
             }
         }
+    }
+
+    private func resolveBIMILogo(domain: String, version: Int) async -> Data? {
+        guard preferenceVersion == version else { return nil }
+        let now = Date()
+        if var entry = bimiDomainCache[domain] {
+            if entry.expiresAt > now {
+                entry.lastAccessedAt = now
+                bimiDomainCache[domain] = entry
+                return entry.data
+            }
+            bimiDomainCache.removeValue(forKey: domain)
+        }
+        if let pending = inFlightBIMIByDomain[domain] {
+            return await pending.value
+        }
+
+        let taskURLSession = urlSession
+        let taskRecordResolver = bimiRecordResolver
+        let taskDMARCResolver = dmarcPolicyResolver
+        let task = Task<Data?, Never> {
+            await Self.fetchBIMILogo(
+                domain: domain,
+                urlSession: taskURLSession,
+                recordResolver: taskRecordResolver,
+                dmarcPolicyResolver: taskDMARCResolver
+            )
+        }
+        inFlightBIMIByDomain[domain] = task
+        let data = await task.value
+        if preferenceVersion == version {
+            inFlightBIMIByDomain[domain] = nil
+            let cachedAt = Date()
+            let ttl = Self.cacheTTL(for: data != nil ? .bimi : .initials)
+            evictDomainEntriesIfNeeded(in: &bimiDomainCache, now: cachedAt)
+            bimiDomainCache[domain] = DomainCacheEntry(
+                data: data,
+                expiresAt: cachedAt.addingTimeInterval(ttl),
+                lastAccessedAt: cachedAt
+            )
+        }
+        return data
+    }
+
+    private func resolveFavicon(domain: String, version: Int) async -> Data? {
+        guard preferenceVersion == version, Self.shouldAttemptFavicon(for: domain) else {
+            return nil
+        }
+        let now = Date()
+        if var entry = faviconDomainCache[domain] {
+            if entry.expiresAt > now {
+                entry.lastAccessedAt = now
+                faviconDomainCache[domain] = entry
+                return entry.data
+            }
+            faviconDomainCache.removeValue(forKey: domain)
+        }
+        if let pending = inFlightFaviconByDomain[domain] {
+            return await pending.value
+        }
+
+        let taskURLSession = urlSession
+        let task = Task<Data?, Never> {
+            await Self.fetchFavicon(
+                domain: domain,
+                urlSession: taskURLSession
+            )
+        }
+        inFlightFaviconByDomain[domain] = task
+        let data = await task.value
+        if preferenceVersion == version {
+            inFlightFaviconByDomain[domain] = nil
+            let cachedAt = Date()
+            let ttl = Self.cacheTTL(for: data != nil ? .favicon : .initials)
+            evictDomainEntriesIfNeeded(in: &faviconDomainCache, now: cachedAt)
+            faviconDomainCache[domain] = DomainCacheEntry(
+                data: data,
+                expiresAt: cachedAt.addingTimeInterval(ttl),
+                lastAccessedAt: cachedAt
+            )
+        }
+        return data
+    }
+
+    private func evictDomainEntriesIfNeeded(
+        in domainCache: inout [String: DomainCacheEntry],
+        now: Date
+    ) {
+        guard domainCache.count >= maxDomainCacheEntries else { return }
+        domainCache = domainCache.filter { $0.value.expiresAt > now }
+        guard domainCache.count >= maxDomainCacheEntries,
+              let oldestKey = domainCache.min(by: { $0.value.lastAccessedAt < $1.value.lastAccessedAt })?.key
+        else { return }
+        domainCache.removeValue(forKey: oldestKey)
     }
 
     private func evictExpiredEntries(now: Date) {

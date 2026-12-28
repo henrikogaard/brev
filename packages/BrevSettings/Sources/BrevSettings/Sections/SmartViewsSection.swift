@@ -18,12 +18,19 @@ import SwiftUI
 public struct SmartViewsSection: View {
     @AppStorage(SmartMailboxSettings.storageKey) private var settingsData = Data()
     @State private var settings: SmartMailboxSettings
-    @State private var editing: SmartMailbox?
-    @State private var showsEditor = false
+    @State private var editing: Editing?
     private let mailboxes: [SettingsMailbox]
     private let settingsStore: SettingsPersistenceStore
 
-    /// Creates the same management panel for the sidebar and the Settings window.
+    /// The Smart View that is open for editing, or a new one.
+    private struct Editing: Identifiable, Hashable {
+        var mailbox: SmartMailbox?
+        var id: String { mailbox?.id ?? "new" }
+
+        func hash(into hasher: inout Hasher) { hasher.combine(id) }
+    }
+
+    /// Creates the page.
     public init(mailboxes: [SettingsMailbox] = [], settingsStore: SettingsPersistenceStore = .standard) {
         self.mailboxes = mailboxes
         self.settingsStore = settingsStore
@@ -39,41 +46,36 @@ public struct SmartViewsSection: View {
 
     public var body: some View {
         SectionScaffold(
-            title: String(localized: "Smart Views", bundle: .module),
+            title: SettingsSubpage.smartViews.title,
             subtitle: String(
                 localized: "A Smart View gathers mail that fits a description, such as unread or flagged.",
                 bundle: .module
             )
         ) {
             SettingsGroupStack {
-                SettingsGroup(title: "", subtitle: "", symbolName: "sidebar.left") {
+                SettingsGroup {
                     SettingsToggleRow(
-                        symbolName: "sidebar.left",
                         title: Self.inSidebarTitle,
-                        subtitle: "",
                         isOn: Binding(
                             get: { settings.showInSidebar }, set: { value in update { $0.showInSidebar = value } }
                         )
                     )
                 }
-                SettingsGroup(title: Self.viewsTitle, subtitle: "", symbolName: "list.bullet") {
-                    SettingsRowStack(spacing: BrevSpacing.md) {
-                        SettingsList(settings.orderedEntries, onMove: { source, destination in
-                            update { $0.moveEntries(from: source, to: destination) }
-                        }) { entry in
-                            row(entry)
-                        }
-                        SettingsButtonRow {
-                            SettingsButton(Self.newTitle, systemImage: SettingsButton.addSymbol) { edit(nil) }
-                        }
+                SettingsListGroup(title: Self.viewsTitle) {
+                    SettingsList(settings.orderedEntries, onMove: { source, destination in
+                        update { $0.moveEntries(from: source, to: destination) }
+                    }) { entry in
+                        row(entry)
                     }
+                } actions: {
+                    SettingsButton(Self.newTitle, systemImage: SettingsButton.addSymbol) { editing = Editing() }
                 }
             }
         }
-        .sheet(isPresented: $showsEditor) {
-            SavedSearchEditorView(editing: editing, mailboxes: mailboxes, settingsStore: settingsStore) {
-                showsEditor = false
-            }
+        .settingsForm(item: $editing) { editing, isPushed in
+            SavedSearchEditorView(
+                editing: editing.mailbox, mailboxes: mailboxes, settingsStore: settingsStore, isPushed: isPushed
+            ) { self.editing = nil }
         }
         .onChange(of: settingsData) { _, data in
             // External writers (editor sheet, sidebar) share this AppStorage
@@ -85,7 +87,7 @@ public struct SmartViewsSection: View {
     private func row(_ entry: SmartViewDisplayEntry) -> some View {
         SettingsItemRow(
             title: entry.title,
-            onEdit: entry.mailbox.map { mailbox in { edit(mailbox) } },
+            onEdit: entry.mailbox.map { mailbox in { editing = Editing(mailbox: mailbox) } },
             deleteQuestion: String(localized: "Delete the Smart View “\(entry.title)”? No mail is deleted.", bundle: .module),
             onDelete: entry.mailbox.map { mailbox in { update { $0.remove(id: mailbox.id) } } },
             leading: { SettingsSymbol(symbolName: entry.symbolName) },
@@ -99,11 +101,6 @@ public struct SmartViewsSection: View {
             },
             menuItems: { EmptyView() }
         )
-    }
-
-    private func edit(_ mailbox: SmartMailbox?) {
-        editing = mailbox
-        showsEditor = true
     }
 
     private func update(_ change: (inout SmartMailboxSettings) -> Void) {

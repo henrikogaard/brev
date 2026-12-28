@@ -24,6 +24,7 @@ public struct AIWriterSettings: Equatable, Sendable {
         public static let proactiveOnDeviceTriageEnabled = "ai.proactiveOnDeviceTriageEnabled"
         public static let composeVoiceMatchingEnabled = "ai.composeVoiceMatchingEnabled.v1"
         public static let threadSummaryCalendarContextEnabled = "ai.threadSummaryCalendarContextEnabled.v1"
+        public static let isDraftingEnabled = "ai.draftingEnabled.v1"
     }
 
     public var isEnabled: Bool
@@ -37,6 +38,8 @@ public struct AIWriterSettings: Equatable, Sendable {
     /// Opt-in flag allowing manual thread summaries to include thread-relevant cached upcoming meetings
     /// and anonymized overlap notes. Always defaults to `false`.
     public var threadSummaryCalendarContextEnabled: Bool
+    /// Whether the compose window offers to write and improve drafts. On until the user turns it off.
+    public var isDraftingEnabled: Bool
 
     public var isAvailable: Bool {
         isEnabled && consentGiven
@@ -70,13 +73,15 @@ public struct AIWriterSettings: Equatable, Sendable {
         consentGiven: Bool,
         proactiveOnDeviceTriageEnabled: Bool = false,
         composeVoiceMatchingEnabled: Bool = false,
-        threadSummaryCalendarContextEnabled: Bool = false
+        threadSummaryCalendarContextEnabled: Bool = false,
+        isDraftingEnabled: Bool = true
     ) {
         self.isEnabled = isEnabled
         self.consentGiven = consentGiven
         self.proactiveOnDeviceTriageEnabled = proactiveOnDeviceTriageEnabled
         self.composeVoiceMatchingEnabled = composeVoiceMatchingEnabled
         self.threadSummaryCalendarContextEnabled = threadSummaryCalendarContextEnabled
+        self.isDraftingEnabled = isDraftingEnabled
     }
 
     public static func load(from defaults: UserDefaults = .standard) -> AIWriterSettings {
@@ -105,6 +110,11 @@ public struct AIWriterSettings: Equatable, Sendable {
                 for: Key.threadSummaryCalendarContextEnabled,
                 defaultValue: Self.defaults.threadSummaryCalendarContextEnabled,
                 defaults: defaults
+            ),
+            isDraftingEnabled: bool(
+                for: Key.isDraftingEnabled,
+                defaultValue: Self.defaults.isDraftingEnabled,
+                defaults: defaults
             )
         )
     }
@@ -115,6 +125,7 @@ public struct AIWriterSettings: Equatable, Sendable {
         defaults.set(proactiveOnDeviceTriageEnabled, forKey: Key.proactiveOnDeviceTriageEnabled)
         defaults.set(composeVoiceMatchingEnabled, forKey: Key.composeVoiceMatchingEnabled)
         defaults.set(threadSummaryCalendarContextEnabled, forKey: Key.threadSummaryCalendarContextEnabled)
+        defaults.set(isDraftingEnabled, forKey: Key.isDraftingEnabled)
     }
 
     public mutating func setAvailable(_ isAvailable: Bool) {
@@ -122,14 +133,6 @@ public struct AIWriterSettings: Equatable, Sendable {
         if isAvailable {
             consentGiven = true
         }
-    }
-
-    public mutating func resetConsent() {
-        isEnabled = false
-        consentGiven = false
-        proactiveOnDeviceTriageEnabled = false
-        composeVoiceMatchingEnabled = false
-        threadSummaryCalendarContextEnabled = false
     }
 
     private static func bool(
@@ -157,7 +160,7 @@ public struct AIWriterDisclosure: Equatable, Sendable {
 
     /// Shown in place of AI actions for an account without an AI service.
     public static var noServiceMessage: String {
-        String(localized: "Choose an AI service for this account in Settings → AI Writer.", bundle: .module)
+        String(localized: "Choose an AI service for this account in Settings → AI.", bundle: .module)
     }
 
     /// What Brev says before the first text goes to an AI service: what is
@@ -166,7 +169,7 @@ public struct AIWriterDisclosure: Equatable, Sendable {
     ///   part of the message, so the question names the real destination.
     public static func consentMessage(for backend: (any AIBackend)?) -> String {
         let turnOff = String(
-            localized: "You can turn AI off at any time in Settings → AI Writer.",
+            localized: "You can turn AI off at any time in Settings → AI.",
             bundle: .module
         )
         if let backend, backend.isOnDeviceZeroNetwork {

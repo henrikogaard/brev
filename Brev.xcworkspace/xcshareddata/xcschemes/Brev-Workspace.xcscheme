@@ -14,9 +14,9 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "B6B3FF447E4D2DC2AE659CCA"
-               BuildableName = "brev-agent-bridge"
-               BlueprintName = "BrevAgentBridge"
+               BlueprintIdentifier = "DD20EDFC87ADA292496DD3E6"
+               BuildableName = "BrevAgentHelper.xpc"
+               BlueprintName = "BrevAgentHelper"
                ReferencedContainer = "container:apps/macOS/BrevMacOS.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
@@ -188,16 +188,15 @@
       debugDocumentVersioning = "YES"
       debugServiceExtension = "internal"
       allowLocationSimulation = "YES">
-      <BuildableProductRunnable
-         runnableDebuggingMode = "0">
+      <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "B6B3FF447E4D2DC2AE659CCA"
-            BuildableName = "brev-agent-bridge"
-            BlueprintName = "BrevAgentBridge"
+            BlueprintIdentifier = "DD20EDFC87ADA292496DD3E6"
+            BuildableName = "BrevAgentHelper.xpc"
+            BlueprintName = "BrevAgentHelper"
             ReferencedContainer = "container:apps/macOS/BrevMacOS.xcodeproj">
          </BuildableReference>
-      </BuildableProductRunnable>
+      </MacroExpansion>
    </LaunchAction>
    <ProfileAction
       buildConfiguration = "Release"
@@ -205,16 +204,15 @@
       savedToolIdentifier = ""
       useCustomWorkingDirectory = "NO"
       debugDocumentVersioning = "YES">
-      <BuildableProductRunnable
-         runnableDebuggingMode = "0">
+      <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "B6B3FF447E4D2DC2AE659CCA"
-            BuildableName = "brev-agent-bridge"
-            BlueprintName = "BrevAgentBridge"
+            BlueprintIdentifier = "DD20EDFC87ADA292496DD3E6"
+            BuildableName = "BrevAgentHelper.xpc"
+            BlueprintName = "BrevAgentHelper"
             ReferencedContainer = "container:apps/macOS/BrevMacOS.xcodeproj">
          </BuildableReference>
-      </BuildableProductRunnable>
+      </MacroExpansion>
    </ProfileAction>
    <AnalyzeAction
       buildConfiguration = "Debug">

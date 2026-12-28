@@ -37,22 +37,23 @@ struct TemplatesSection: View {
 
     var body: some View {
         SectionScaffold(
-            title: String(localized: "Templates", bundle: .module),
+            title: SettingsSubpage.templates.title,
             subtitle: String(localized: "Texts you can insert while you write.", bundle: .module)
         ) {
-            SettingsGroup(title: "", subtitle: "", symbolName: "doc.text") {
-                SettingsRowStack(spacing: BrevSpacing.md) {
-                    if !settings.templates.isEmpty { templateList }
-                    SettingsButtonRow {
-                        SettingsButton(Self.newTitle, systemImage: SettingsButton.addSymbol) {
-                            editing = MessageTemplate(name: "", body: "")
-                        }
-                    }
+            SettingsListGroup {
+                if settings.templates.isEmpty {
+                    SettingsEmptyRow(String(localized: "No templates yet.", bundle: .module))
+                } else {
+                    templateList
+                }
+            } actions: {
+                SettingsButton(Self.newTitle, systemImage: SettingsButton.addSymbol) {
+                    editing = MessageTemplate(name: "", body: "")
                 }
             }
         }
-        .sheet(item: $editing) { template in
-            TemplateEditor(template: template, isNew: !isStored(template), accounts: accounts) {
+        .settingsForm(item: $editing) { template, isPushed in
+            TemplateEditor(template: template, isNew: !isStored(template), accounts: accounts, isPushed: isPushed) {
                 editing = nil
             } onSave: { save($0) }
         }
@@ -91,7 +92,7 @@ struct TemplatesSection: View {
 
     /// The account a template is kept for, then how it starts.
     private func detail(of template: MessageTemplate) -> String {
-        let start = template.subject ?? template.body.split(whereSeparator: \.isNewline).first.map(String.init)
+        let start = template.body.split(whereSeparator: \.isNewline).first.map(String.init) ?? template.subject
         return [template.accountID.map(accountTitle(for:)), start]
             .compactMap(\.self)
             .filter { !$0.isEmpty }
@@ -128,6 +129,7 @@ struct TemplateEditor: View {
     @State private var template: MessageTemplate
     private let isNew: Bool
     private let accounts: [BrevAccount]
+    private let isPushed: Bool
     private let onCancel: () -> Void
     private let onSave: (MessageTemplate) -> Void
 
@@ -135,12 +137,14 @@ struct TemplateEditor: View {
         template: MessageTemplate,
         isNew: Bool,
         accounts: [BrevAccount],
+        isPushed: Bool = false,
         onCancel: @escaping () -> Void,
         onSave: @escaping (MessageTemplate) -> Void
     ) {
         _template = State(initialValue: template)
         self.isNew = isNew
         self.accounts = accounts
+        self.isPushed = isPushed
         self.onCancel = onCancel
         self.onSave = onSave
     }
@@ -152,6 +156,7 @@ struct TemplateEditor: View {
                 : String(localized: "Edit Template", bundle: .module),
             systemImage: "doc.text",
             canSave: !template.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            isPushed: isPushed,
             onCancel: onCancel,
             onSave: { onSave(template) }
         ) {

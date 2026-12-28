@@ -176,7 +176,7 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
     /// that OAuth kind AND its configured endpoint matches the provider's permitted origin.
     func oauthInitiationBinding(for expectedKind: AIProviderKind) -> OAuthInitiationBinding? {
         guard kind == expectedKind,
-              let permittedOrigin = Self.normalizedOrigin(from: expectedKind.defaultEndpointString),
+              let permittedOrigin = Self.normalizedOrigin(from: expectedKind.defaultEndpointURLString),
               let currentOrigin = Self.normalizedOrigin(from: endpointURLString),
               currentOrigin == permittedOrigin
         else {
@@ -285,7 +285,7 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
             id: providerID,
             kind: kind,
             displayName: kind.settingsDisplayName,
-            endpointURLString: kind.defaultEndpointString,
+            endpointURLString: kind.defaultEndpointURLString,
             modelID: kind.defaultModelID,
             isEnabled: false,
             isDefault: true,
@@ -340,50 +340,6 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
             isDefault: isDefault,
             assignedAccountID: assignedAccountID
         )
-    }
-
-    /// Where text goes when this provider writes, for the head of its form.
-    var destinationNote: String {
-        let host = URL(string: endpointURLString.trimmingCharacters(in: .whitespacesAndNewlines))?
-            .host(percentEncoded: false) ?? ""
-        if host.isEmpty { return String(localized: "Text is sent only when you ask.", bundle: .module) }
-        if AIProviderConfiguration.isLoopbackHost(host) {
-            return String(localized: "Text stays on this device.", bundle: .module)
-        }
-        return String(localized: "Text goes straight to \(host), only when you ask.", bundle: .module)
-    }
-
-    var transportWarning: String? {
-        guard let endpoint = URL(
-            string: endpointURLString.trimmingCharacters(in: .whitespacesAndNewlines)
-        ), endpoint.scheme?.lowercased() == "http",
-        let host = endpoint.host?.lowercased(),
-        !["localhost", "127.0.0.1", "::1"].contains(host)
-        else { return nil }
-        return String(
-            localized: "This address isn't encrypted, so others on the network could read your mail and your API key. Use https:// unless you trust the network.",
-            bundle: .module
-        )
-    }
-
-    mutating func applyPreset(_ newKind: AIProviderKind) {
-        // Keep each on-device profile separate from generic HTTP profiles
-        // so switching presets never overwrites another profile's identity, routing, or API key,
-        // while still allowing an on-device profile to restore its own default preset.
-        guard kind == newKind || (!kind.isOnDevice && !newKind.isOnDevice) else { return }
-        let kindChanged = kind != newKind
-        kind = newKind
-        displayName = newKind.settingsDisplayName
-        endpointURLString = newKind.defaultEndpointString
-        modelID = newKind.defaultModelID
-        pendingAPIKey = ""
-        pendingCredentialKind = nil
-        pendingCredentialOrigin = nil
-        if kindChanged || newKind.isLocalServer || newKind.isOnDevice {
-            hasSavedAPIKey = false
-            savedCredentialKind = nil
-            savedCredentialOrigin = nil
-        }
     }
 
     private var hasValidHTTPEndpoint: Bool {
@@ -527,61 +483,6 @@ enum AIProviderSettingsPersistence {
         try settingsStore.saveAIProviderAssignments(assignments)
     }
 
-    /// Makes one provider do the writing. Every other one stays, unused.
-    static func choose(
-        providerID: AIProviderID,
-        settingsStore: SettingsPersistenceStore
-    ) throws {
-        let configurations = try settingsStore.aiProviderConfigurations().map { existing in
-            var updated = existing
-            updated.isDefault = existing.id == providerID
-            if updated.isDefault { updated.isEnabled = true }
-            return updated
-        }
-        try settingsStore.saveAIProviderConfigurations(configurations)
-    }
-
-    /// Lets one account use a provider of its own, or follow the others again
-    /// when `providerID` is `nil`.
-    static func assign(
-        providerID: AIProviderID?,
-        toAccountID accountID: String,
-        settingsStore: SettingsPersistenceStore
-    ) throws {
-        var assignments = try settingsStore.aiProviderAssignments()
-        if let providerID {
-            assignments.assign(providerID: providerID, toAccountID: accountID)
-        } else {
-            assignments.removeAccount(accountID)
-        }
-        // Older versions also kept the account on the provider itself.
-        let configurations = try settingsStore.aiProviderConfigurations().map { existing in
-            var updated = existing
-            if existing.id == providerID {
-                updated.isEnabled = true
-            } else if existing.assignedAccountID == accountID {
-                updated.assignedAccountID = nil
-            }
-            return updated
-        }
-        try settingsStore.saveAIProviderConfigurations(configurations)
-        try settingsStore.saveAIProviderAssignments(assignments)
-    }
-
-    static func disable(
-        providerID: AIProviderID,
-        settingsStore: SettingsPersistenceStore
-    ) throws {
-        let configurations = try settingsStore.aiProviderConfigurations().map { existing in
-            var updated = existing
-            if existing.id == providerID {
-                updated.isEnabled = false
-            }
-            return updated
-        }
-        try settingsStore.saveAIProviderConfigurations(configurations)
-    }
-
     static func delete(
         providerID: AIProviderID,
         settingsStore: SettingsPersistenceStore,
@@ -606,99 +507,34 @@ enum AIProviderSettingsError: Error, LocalizedError, Sendable {
             return issues.map(\.message).joined(separator: " ")
         case .credentialRequiredAfterOriginChange:
             return String(
-                localized: "Enter the API key or sign in again when you change the service or its address.",
+                localized: "Enter a fresh API key or sign in again after changing the provider or endpoint.",
                 bundle: .module
             )
         case .rollbackFailed(let primary, let rollback):
             return String(
-                localized: "Brev couldn't save the service (\(primary)) or put back the old key (\(rollback)). Enter the key again.",
+                localized: "Saving provider failed (\(primary)) and restoring previous credentials also failed (\(rollback)). Review provider credentials in Settings.",
                 bundle: .module
             )
         }
     }
 }
 
-/// The providers a user can add, sorted by what they need to have.
-enum AIProviderSetupGroup: String, CaseIterable, Identifiable {
-    case account
-    case apiKey
-    case ownServer
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .account: String(localized: "Sign In", bundle: .module)
-        case .apiKey: String(localized: "With an API key", bundle: .module)
-        case .ownServer: String(localized: "Your own computer or server", bundle: .module)
-        }
-    }
-
-    private var kinds: [AIProviderKind] {
-        switch self {
-        case .account: [.chatGPTOAuth, .openRouter]
-        case .apiKey: [.anthropic, .openAIResponses, .gemini, .mistral, .openCode]
-        // OpenAI's older interface is a server like any other.
-        case .ownServer: [.ollamaLocal, .lmStudio, .customOpenAICompatible]
-        }
-    }
-
-    /// The providers this build can connect to. ChatGPT needs Brev to be
-    /// registered with OpenAI, which not every build is.
-    var offeredKinds: [AIProviderKind] {
-        kinds.filter { $0 != .chatGPTOAuth || ChatGPTOAuthConfiguration.fromBundle().isConfigured }
-    }
-}
-
 extension AIProviderKind {
-    /// The name a new provider gets.
+    /// What the service calls itself. Several of these are also apps, so the name must not promise the app.
     var settingsDisplayName: String {
         switch self {
         case .appleIntelligence: OnDeviceAIPlatformLabel.appleIntelligenceDisplayName
         case .onDeviceDownloadedModel: OnDeviceAIPlatformLabel.downloadedModelDisplayName
-        case .openRouter: String(localized: "OpenRouter", bundle: .module)
-        case .openCode: String(localized: "OpenCode", bundle: .module)
-        case .chatGPTOAuth: String(localized: "ChatGPT", bundle: .module)
-        case .anthropic: String(localized: "Anthropic", bundle: .module)
-        case .openAIResponses, .openAICompatible: String(localized: "OpenAI", bundle: .module)
-        case .mistral: String(localized: "Mistral", bundle: .module)
-        case .gemini: String(localized: "Google Gemini", bundle: .module)
-        case .ollamaLocal: String(localized: "Ollama", bundle: .module)
-        case .lmStudio: String(localized: "LM Studio", bundle: .module)
-        case .customOpenAICompatible: String(localized: "My server", bundle: .module)
+        case .openRouter: "OpenRouter"
+        case .openCode: "OpenCode Zen"
+        case .chatGPTOAuth: "ChatGPT"
+        case .anthropic: "Anthropic"
+        case .openAIResponses, .openAICompatible: "OpenAI"
+        case .mistral: "Mistral"
+        case .gemini: "Google Gemini"
+        case .ollamaLocal: "Ollama"
+        case .lmStudio: "LM Studio"
+        case .customOpenAICompatible: String(localized: "Another service", bundle: .module)
         }
-    }
-
-    /// The name in the list of providers to add.
-    var settingsTitle: String {
-        switch self {
-        case .anthropic: String(localized: "Anthropic (Claude)", bundle: .module)
-        case .openCode: String(localized: "OpenCode Zen", bundle: .module)
-        case .openAICompatible: String(localized: "OpenAI (older interface)", bundle: .module)
-        case .customOpenAICompatible: String(localized: "Another server", bundle: .module)
-        default: settingsDisplayName
-        }
-    }
-
-    /// What the name alone doesn't tell in the list of providers to add.
-    var offerNote: String {
-        switch self {
-        case .openRouter: String(localized: "Many models with one account", bundle: .module)
-        case .chatGPTOAuth: String(localized: "Uses your subscription", bundle: .module)
-        case .customOpenAICompatible: String(localized: "Works like OpenAI’s", bundle: .module)
-        default: ""
-        }
-    }
-
-    var defaultEndpointString: String { defaultEndpointURLString }
-
-    /// Shown in an empty address field.
-    var defaultEndpointPrompt: String {
-        defaultEndpointString.isEmpty ? "https://ai.example.com/v1" : defaultEndpointString
-    }
-
-    /// Shown in an empty model field.
-    var modelPrompt: String {
-        defaultModelID.isEmpty ? String(localized: "For example llama3.2", bundle: .module) : defaultModelID
     }
 }

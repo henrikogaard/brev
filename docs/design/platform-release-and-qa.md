@@ -57,7 +57,7 @@ keep the full target.
 - **macOS direct download (Developer ID + Notarization + Sparkle 2):**
   - **Stable ring (`eu.brevmail.brev`):** Tagged `vX.Y.Z` releases via `.github/workflows/release.yml`, EdDSA-signed Sparkle appcast on `gh-pages`.
   - **Nightly ring (`eu.brevmail.brev.nightly`):** Automated nightly pre-releases via `.github/workflows/nightly.yml` with distinct Nightly app icon (the release plane on indigo, `AppIcon-Nightly`) and separate appcast feed.
-  - Both rings build with the current macOS SDK (`>= 26`) to preserve native system chrome, embed signed `BrevMacWidgets` and `Contents/Helpers/brev-mcp`, and verify signatures via `scripts/release-artifact-verify.sh`.
+  - Both rings build with the current macOS SDK (`>= 26`) to preserve native system chrome, embed signed `BrevMacWidgets`, `Contents/Helpers/brev-mcp` and `Contents/XPCServices/BrevAgentHelper.xpc`, and verify signatures via `scripts/release-artifact-verify.sh`.
 - **iOS (App Store / TestFlight):** Released via `scripts/release-ios-beta.sh` and App Store Connect (`docs/release.md`).
 
 ## Background Mail & Notifications (Relaxed from Former ADR-0037)
@@ -70,8 +70,8 @@ The Mac menu shows inboxes from the visible profile and honors unread badge pref
 
 ## iCloud Key-Value Preference Sync
 
-- Opt-in (`Settings → Sync & Storage → Preferences`), off by default, syncing only allowlisted lightweight preferences (snoozes, done markers, VIPs, inbox category overrides, pins, blocked senders, follow-up reminders, signatures, templates, smart mailboxes, compose/sidebar preferences) via `NSUbiquitousKeyValueStore`.
-- Remote absence never deletes local state. Mail content, credentials, and device-local security consents (sign-in codes, local MCP Agent Access) are **never** synced.
+- Opt-in (`Settings → General → Same settings on all devices`), off by default, syncing only allowlisted lightweight preferences (snoozes, done markers, VIPs, inbox category overrides, pins, blocked senders, follow-up reminders, signatures, templates, smart mailboxes, compose/sidebar preferences) via `NSUbiquitousKeyValueStore`.
+- Remote absence never deletes local state. Mail content, credentials, and device-local security consents (sign-in codes, access for other AI apps, the AI app in use) are **never** synced.
 
 ## Local Development & Isolated Mock QA
 

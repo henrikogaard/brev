@@ -101,7 +101,7 @@ All screenshots use fictional data.
 - **Adjust the layout.** Choose from [45 themes](docs/screenshots/ios-picker-dark.png). Brev starts
   with Paper and Graphite. Preview an accent independently, then apply your
   choices. On Mac, adjust window transparency and text density too.
-- **Choose a sound.** Go to **Settings → Notifications → Alert tone** and try
+- **Choose a sound.** Go to **Settings → Notifications → Sound** and try
   [Chime](apps/Shared/Sounds/BrevChime.wav), [Ripple](apps/Shared/Sounds/BrevRipple.wav)
   or [Tap](apps/Shared/Sounds/BrevTap.wav). The system sound remains the default.
 - **Control what leaves your device.** Remote images are blocked by default.
@@ -134,12 +134,13 @@ All screenshots use fictional data.
 - On Mac, reorder Favorites above your accounts and navigate folders with the
   keyboard. On iPhone, tap Edit next to Favorites to change the list.
 - Mailbox folders support creation, renaming and deletion where the provider
-  allows it. Folder appearance and alert tone are device-local. Test a sound
-  with **Test notification**. Incoming mail respects quiet hours and account mute.
+  allows it. Folder appearance and notification sound are device-local. Test a
+  sound with **Test notification**. Incoming mail respects quiet hours and account mute.
 - Smart Views with all/any conditions for sender, recipients, subject/preview,
   date, message status, mailbox, and folder. Searches use cached mail from the
   active profile; Sent and Trash inclusion is explicit. Manage visibility and
-  mixed built-in/custom display order in Settings > Smart Views or the sidebar.
+  mixed built-in/custom display order in Settings → Mailboxes → Smart Views or
+  the sidebar.
 - Message list with: thread grouping, inline thread expansion,
   Outlook-style date sections (Today / Yesterday / Last week / …),
   pinned section, quick-filter chips (Unread, Flagged, …),
@@ -165,7 +166,7 @@ All screenshots use fictional data.
 - Compose suggests addresses in To, Cc and Bcc after two characters. Search
   synced Google and CardDAV contacts, optional read-only Apple Contacts, and
   recent senders and recipients from the sending account. Remove individual
-  addresses or clear history in Settings → Compose.
+  addresses or clear history in Settings → Writing → Advanced.
 - Attach files, reply, reply all or forward with a choice of quote placement.
   Pick a signature per account, including “No signature”. Save or discard
   drafts, preview AI changes before applying them, and send once even if
@@ -199,7 +200,7 @@ All screenshots use fictional data.
 - After adding a mail account, choose Mail only or connect individual
   services with Google or a compatible DAV server. Each new connection
   syncs immediately and follows the mail fetch schedule. Existing choices
-  stay in place. Open Calendar, Contacts & Tasks in Settings (under Accounts on Mac) and turn on
+  stay in place. Open the account in Settings → Accounts and turn on
   Background sync for an older paused source. New connections offer editing
   by default. You can choose read-only access instead. To enable editing
   later, choose **Edit** on an event, contact or task and confirm access
@@ -274,11 +275,18 @@ All screenshots use fictional data.
 - Off by default. Consent gate, per-action transparency label,
   selection-aware rewriting, composer-local preview panel with
   replace/insert/copy/retry/cancel before any draft mutation.
-- User-controlled AI providers are configured in Settings: direct
-  OpenAI-compatible, Ollama/local, and custom endpoints with Keychain-only
-  API-key storage, a default provider, and explicit per-account overrides.
-  Brev never proxies prompts, sells credits, or selects a different provider
-  on the user's behalf.
+- Choose one assistant in Settings → AI: Apple Intelligence, a downloaded
+  model, Ollama or LM Studio, a provider with your own key, or an AI app that
+  is already on your Mac. Keys are stored only in the Keychain. Leave out the
+  accounts AI shouldn't read. Brev never proxies prompts, sells credits, or
+  selects a different provider on your behalf.
+- On Mac, Brev finds opencode, Claude Code, Codex, Mistral Vibe and other AI
+  apps that support the Agent Client Protocol (ACP) and uses the sign-in they
+  already have. Claude Code and Codex also need a connector. Brev shows its
+  size and source and downloads it only when you say yes. A helper inside Brev
+  starts the app while it is in use, and macOS keeps it out of the rest of
+  your home folder.
+  [How that works](docs/design/ai-and-agents.md#ai-apps-on-this-mac-brevagentkit-macos).
 
 ### Privacy controls
 
@@ -291,7 +299,7 @@ All screenshots use fictional data.
   Key-Value Storage (snoozes, VIPs, inbox category choices, pinned
   messages, signatures, templates, and similar small preferences —
   never mail, accounts, or passwords). Off by default; Settings →
-  Sync & Storage → Preferences.
+  General → Same settings on all devices.
 - HTML remote-content detection covers `src` / `srcset` / `poster`
   / `background` / stylesheet URLs (quoted and unquoted) and the
   non-rich fallback skips attributed-HTML import for remote-asset
@@ -299,19 +307,16 @@ All screenshots use fictional data.
 
 ### Settings
 
-- Native macOS Settings window, iOS Settings screen, and an
-  in-window settings sheet on macOS, all driven by a shared typed
-  persistence boundary.
-- Eight task categories: Accounts & Connections, Appearance, Mailboxes &
-  Reading, Writing, Notifications, Rules & Organisation, Privacy & Security,
-  and Sync & Storage; About & Updates sits separately below them. Desktop
-  uses a compact sidebar with subpage tabs; iPhone uses grouped push navigation.
-- Writing brings Compose, Signature, Templates, and AI Writer together, with
-  Send safety before expandable recipient history. Privacy owns remote-content
-  and sender-image consent; Reading owns browser choice; Sync & Storage owns
-  iCloud preference sync. Search opens the relevant control and subpage.
-- Section availability is gated by an explicit feature-flag model
-  so roadmap-only panels stay hidden by default.
+- On Mac, Settings (`⌘,`) opens inside the mail window, with its pages where
+  the mailboxes usually are. iPhone and iPad have the same pages in their own
+  layout.
+- Ten pages: Accounts, Appearance, Mailboxes, Writing, Notifications, Rules,
+  AI, Privacy, Storage and General. Each starts with what most people change
+  and keeps the rest one click further in.
+- Everything about one account, such as its signature, auto-reply, folders and
+  calendars, is on that account's page.
+- Search finds every setting by its name or by other words for it, and opens
+  the page at that row.
 
 ### Multi-account & multi-mailbox
 
@@ -322,9 +327,9 @@ All screenshots use fictional data.
   Profiles that filter visible mailboxes without disconnecting
   accounts. On iOS, tap the Mailboxes title, choose Manage Profiles, enter
   a name and select the mailboxes to include. Tap Done to save.
-- Mailbox switching is single-flight across sidebar, in-window
-  Settings, and root paths; pending sign-out and pending mailbox
-  states are surfaced inline.
+- Mailbox switching is single-flight across sidebar, Settings, and
+  root paths; pending sign-out and pending mailbox states are
+  surfaced inline.
 
 ### Backends today
 
@@ -355,10 +360,9 @@ All screenshots use fictional data.
 
 ### Distribution & updates
 
-- Direct download macOS builds ship an in-app Updates surface with
-  Sparkle 2 integration, Stable and Nightly appcasts, manual update
-  checks, release-machine public-key injection, and a release
-  preflight script.
+- Direct download macOS builds update themselves with Sparkle 2, from
+  Stable and Nightly appcasts, with manual update checks, release-machine
+  public-key injection, and a release preflight script.
 
 ### Developer experience
 

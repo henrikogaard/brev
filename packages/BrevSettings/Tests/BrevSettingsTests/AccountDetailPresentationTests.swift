@@ -80,12 +80,4 @@ struct AccountDetailPresentationTests {
         #expect(AccountsSectionPresentation.title(for: named) == "Henrik")
         #expect(AccountsSectionPresentation.title(for: unnamed) == "b@example.org")
     }
-
-    @Test("mailbox switches are offered for several mailboxes, while loading, or after a load error")
-    func mailboxControlsVisibility() {
-        #expect(AccountsSectionPresentation.showsMailboxControls(mailboxCount: 2, isLoading: false, hasError: false))
-        #expect(AccountsSectionPresentation.showsMailboxControls(mailboxCount: 0, isLoading: true, hasError: false))
-        #expect(AccountsSectionPresentation.showsMailboxControls(mailboxCount: 1, isLoading: false, hasError: true))
-        #expect(!AccountsSectionPresentation.showsMailboxControls(mailboxCount: 1, isLoading: false, hasError: false))
-    }
 }

@@ -24,141 +24,92 @@ struct SettingsAccountOption: Identifiable {
     var id: String { title }
 }
 
-/// The same few choices for every account: a table on macOS, and one page for
-/// each account on iPhone and iPad.
+/// The same few choices for every account: a table in one card on macOS, and a
+/// group of switches for each account on iPhone and iPad.
 struct SettingsAccountOptions<Extra: View>: View {
     @Environment(\.brevTheme) private var theme
     let accounts: [BrevAccount]
     let options: [SettingsAccountOption]
     /// Says why an account has no choices, in their place.
     var note: (BrevAccount) -> String? = { _ in nil }
-    /// Explains the choices on an account's page on iPhone and iPad.
-    var explanation = ""
     /// Names the control after the switches.
     var extraTitle: String?
     @ViewBuilder let extra: (BrevAccount) -> Extra
 
     private func name(of account: BrevAccount) -> String {
-        account.displayName.isEmpty ? account.emailAddress : account.displayName
-    }
-
-    /// What stands under the account's name.
-    private func detail(of account: BrevAccount) -> String {
-        note(account) ?? (account.displayName.isEmpty ? "" : account.emailAddress)
+        AccountsSectionPresentation.title(for: account)
     }
 
     #if os(macOS)
+    private static var columnWidth: CGFloat { 84 }
+    private static var extraWidth: CGFloat { 190 }
+
     var body: some View {
-        Grid(alignment: .leading, horizontalSpacing: BrevSpacing.lg, verticalSpacing: BrevSpacing.sm) {
-            GridRow {
-                Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
-                ForEach(options) { Text(verbatim: $0.title).gridColumnAlignment(.center) }
-                if let extraTitle { Text(verbatim: extraTitle) }
+        SettingsGroup {
+            header
+            ForEach(accounts) { row($0) }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: BrevSpacing.md) {
+            Text("Account", bundle: .module).frame(maxWidth: .infinity, alignment: .leading)
+            ForEach(options) { option in
+                Text(verbatim: option.title)
+                    .multilineTextAlignment(.center)
+                    .frame(width: Self.columnWidth)
             }
-            .brevFont(.caption)
-            .fontWeight(.semibold)
-            .foregroundStyle(theme.textSecondary.color)
-            // Every control says what it is for.
-            .accessibilityHidden(true)
-            ForEach(accounts) { account in
-                BrevDivider().gridCellUnsizedAxes(.horizontal)
-                GridRow {
-                    SettingsRowLabel(
-                        symbolName: "person.crop.circle",
-                        title: name(of: account),
-                        subtitle: detail(of: account),
-                        account: account
-                    )
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityElement(children: .combine)
-                    if note(account) == nil {
-                        ForEach(options) { option in
-                            Toggle(isOn: option.isOn(account.id)) {
-                                Text("\(option.title), \(name(of: account))", bundle: .module)
-                            }
-                            .toggleStyle(.checkbox)
-                            .labelsHidden()
-                        }
-                        if extraTitle != nil { extra(account) }
+            if let extraTitle {
+                Text(verbatim: extraTitle).frame(width: Self.extraWidth, alignment: .leading)
+            }
+        }
+        .brevFont(.caption)
+        .fontWeight(.semibold)
+        .foregroundStyle(theme.textSecondary.color)
+        // Every control says what it is for.
+        .accessibilityHidden(true)
+    }
+
+    private func row(_ account: BrevAccount) -> some View {
+        let note = note(account)
+        let name = name(of: account)
+        let detail = note ?? (name == account.emailAddress ? "" : account.emailAddress)
+        return HStack(spacing: BrevSpacing.md) {
+            SettingsRowLabel(title: name, subtitle: detail, account: account)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+            if note == nil {
+                ForEach(options) { option in
+                    Toggle(isOn: option.isOn(account.id)) {
+                        Text("\(option.title), \(name)", bundle: .module)
                     }
+                    .toggleStyle(.checkbox)
+                    .labelsHidden()
+                    .frame(width: Self.columnWidth)
                 }
+                if extraTitle != nil { extra(account).frame(width: Self.extraWidth, alignment: .leading) }
             }
         }
     }
     #else
     var body: some View {
         ForEach(accounts) { account in
-            if note(account) != nil {
-                label(for: account)
-            } else {
-                NavigationLink { page(for: account) } label: {
-                    HStack(spacing: BrevSpacing.sm) {
-                        label(for: account)
-                        Spacer(minLength: BrevSpacing.sm)
-                        Text(verbatim: summary(of: account))
-                            .brevFont(.footnote)
-                            .foregroundStyle(theme.textSecondary.color)
-                    }
-                    .accessibilityElement(children: .combine)
+            SettingsGroup(title: name(of: account)) {
+                if let note = note(account) {
+                    SettingsEmptyRow(note)
+                } else {
+                    ForEach(options) { SettingsToggleRow(title: $0.title, isOn: $0.isOn(account.id)) }
+                    if extraTitle != nil { extra(account) }
                 }
             }
         }
-    }
-
-    private func label(for account: BrevAccount) -> some View {
-        let detail = detail(of: account)
-        return VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-            Text(verbatim: name(of: account))
-                .brevFont(.body)
-                .foregroundStyle(theme.textPrimary.color)
-            if !detail.isEmpty {
-                Text(verbatim: detail)
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textSecondary.color)
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    /// What is on, so an account that differs is found without opening each.
-    private func summary(of account: BrevAccount) -> String {
-        let active = options.filter { $0.isOn(account.id).wrappedValue }
-        if active.isEmpty { return String(localized: "Off", bundle: .module) }
-        if active.count == options.count { return String(localized: "service.on", defaultValue: "On", bundle: .module) }
-        return active.map(\.title).formatted(.list(type: .and, width: .narrow))
-    }
-
-    private func page(for account: BrevAccount) -> some View {
-        Form {
-            Group {
-                Section {
-                    ForEach(options) { option in
-                        Toggle(isOn: option.isOn(account.id)) {
-                            Text(verbatim: option.title).foregroundStyle(theme.textPrimary.color)
-                        }
-                        .tint(theme.accent.color)
-                    }
-                } footer: {
-                    Text(verbatim: explanation)
-                        .brevFont(.footnote)
-                        .foregroundStyle(theme.textSecondary.color)
-                }
-                if extraTitle != nil {
-                    Section { extra(account) }
-                }
-            }
-            .listRowBackground(theme.bgPrimary.color)
-        }
-        .settingsFormChrome()
-        .navigationTitle(name(of: account))
-        .navigationBarTitleDisplayMode(.inline)
     }
     #endif
 }
 
 extension SettingsAccountOptions where Extra == EmptyView {
     /// Choices that are all switches.
-    init(accounts: [BrevAccount], options: [SettingsAccountOption], explanation: String = "") {
-        self.init(accounts: accounts, options: options, explanation: explanation) { _ in EmptyView() }
+    init(accounts: [BrevAccount], options: [SettingsAccountOption]) {
+        self.init(accounts: accounts, options: options) { _ in EmptyView() }
     }
 }

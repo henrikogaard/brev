@@ -17,92 +17,40 @@ import Testing
 
 @Suite("AccountsSectionPresentation")
 struct AccountsSectionPresentationTests {
-    @Test("add account action shows pending state while adding")
-    func addAccountActionShowsPendingState() {
-        #expect(AccountsSectionPresentation.addAccountAction(
-            isAddingAccount: false,
-            signingOutAccountIDs: []
-        ) == AccountsSectionActionPresentation(title: "Add Account…", isDisabled: false))
-
-        #expect(AccountsSectionPresentation.addAccountAction(
-            isAddingAccount: true,
-            signingOutAccountIDs: []
-        ) == AccountsSectionActionPresentation(title: "Adding…", isDisabled: true))
+    private static func source(_ kind: PIMSourceKind, of accountID: String = "acct-1", isOn: Bool = true) -> PIMSource {
+        PIMSource(
+            id: "\(accountID)-\(kind.rawValue)",
+            kind: kind,
+            provider: .google,
+            linkedAccountID: accountID,
+            displayName: "Google",
+            syncEnabled: isOn
+        )
     }
 
-    @Test("add account action is disabled while sign-out is pending")
-    func addAccountActionIsDisabledWhileSignOutIsPending() {
-        #expect(AccountsSectionPresentation.addAccountAction(
-            isAddingAccount: false,
-            signingOutAccountIDs: ["a"]
-        ) == AccountsSectionActionPresentation(title: "Add Account…", isDisabled: true))
+    @Test("the line under an account says what it is used for")
+    func detailNamesUses() {
+        let account = BrevAccount(id: "acct-1", displayName: "Work", emailAddress: "work@example.org")
+        #expect(AccountsSectionPresentation.detail(for: account, sources: []) == "work@example.org · Mail")
+        // In a fixed order, without what is switched off or belongs to another account.
+        #expect(AccountsSectionPresentation.detail(for: account, sources: [
+            Self.source(.tasks, isOn: false),
+            Self.source(.contacts),
+            Self.source(.calendar),
+            Self.source(.tasks, of: "acct-2")
+        ]) == "work@example.org · Mail, Calendar, Contacts")
     }
 
-    @Test("add account action hides when account setup is unavailable")
-    func addAccountActionHidesWhenAccountSetupIsUnavailable() {
-        #expect(AccountsSectionPresentation.showsAddAccountAction(isAddAccountAvailable: true))
-        #expect(!AccountsSectionPresentation.showsAddAccountAction(isAddAccountAvailable: false))
-    }
-
-    @Test("sign-out action shows pending state for the active row")
-    func signOutActionShowsPendingStateForActiveRow() {
-        #expect(AccountsSectionPresentation.signOutAction(
-            accountID: "a",
-            isAddingAccount: false,
-            signingOutAccountIDs: ["a"]
-        ) == AccountsSectionActionPresentation(title: "Signing out…", isDisabled: true))
-    }
-
-    @Test("sign-out action is disabled while another account operation is pending")
-    func signOutActionIsDisabledWhileAnotherAccountOperationIsPending() {
-        #expect(AccountsSectionPresentation.signOutAction(
-            accountID: "a",
-            isAddingAccount: true,
-            signingOutAccountIDs: []
-        ) == AccountsSectionActionPresentation(title: "Sign Out…", isDisabled: true))
-
-        #expect(AccountsSectionPresentation.signOutAction(
-            accountID: "a",
-            isAddingAccount: false,
-            signingOutAccountIDs: ["b"]
-        ) == AccountsSectionActionPresentation(title: "Sign Out…", isDisabled: true))
-    }
-
-    @Test("set-default action reflects the current account")
-    func setDefaultActionReflectsCurrentAccount() {
-        #expect(AccountsSectionPresentation.setDefaultAction(
-            accountID: "a",
-            currentAccountID: "a",
-            isAddingAccount: false,
-            signingOutAccountIDs: []
-        ) == AccountsSectionActionPresentation(title: "Default", isDisabled: true))
-
-        #expect(AccountsSectionPresentation.setDefaultAction(
-            accountID: "b",
-            currentAccountID: "a",
-            isAddingAccount: false,
-            signingOutAccountIDs: []
-        ) == AccountsSectionActionPresentation(title: "Make Default", isDisabled: false))
-    }
-
-    @Test("account mutation actions are disabled while another operation is pending")
-    func accountMutationActionsDisableWhileBusy() {
-        #expect(AccountsSectionPresentation.setDefaultAction(
-            accountID: "a",
-            currentAccountID: "b",
-            isAddingAccount: true,
-            signingOutAccountIDs: []
-        ) == AccountsSectionActionPresentation(title: "Make Default", isDisabled: true))
-
-        #expect(AccountsSectionPresentation.removeAction(
-            isAddingAccount: false,
-            signingOutAccountIDs: ["b"]
-        ) == AccountsSectionActionPresentation(title: "Remove", isDisabled: true))
+    @Test("an account without a name doesn't repeat its address")
+    func detailWithoutName() {
+        let account = BrevAccount(id: "acct-1", displayName: "", emailAddress: "work@example.org")
+        #expect(AccountsSectionPresentation.title(for: account) == "work@example.org")
+        #expect(AccountsSectionPresentation.detail(for: account, sources: []) == "Mail")
     }
 
     @Test("removal message keeps the single-line copy without linked sources")
     func removalMessageWithoutLinkedSources() {
-        let message = AccountsSectionPresentation.removalMessage(linkedSources: [])
+        let message = AccountsSectionPresentation.removalMessage(.init())
 
         #expect(message == "Brev removes this account from the local app. Server mail is not deleted.")
     }
@@ -126,7 +74,7 @@ struct AccountsSectionPresentationTests {
             ),
         ]
 
-        let message = AccountsSectionPresentation.removalMessage(linkedSources: sources)
+        let message = AccountsSectionPresentation.removalMessage(.init(linkedSources: sources))
 
         #expect(message.contains("Calendar (Google), Contacts (Google)"))
         #expect(message.contains("unsent drafts"))
@@ -151,9 +99,7 @@ struct AccountMailboxSelectionPresentationTests {
         #expect(presentation == AccountMailboxRowPresentation(
             isEnabled: true,
             canToggle: true,
-            isDefault: true,
-            defaultActionTitle: "Default",
-            isDefaultActionDisabled: true
+            isDefault: true
         ))
     }
 
@@ -172,8 +118,8 @@ struct AccountMailboxSelectionPresentationTests {
         #expect(presentation.isDefault)
     }
 
-    @Test("disabled mailbox can be re-enabled but not made default")
-    func disabledMailboxCanBeReenabledButNotDefaulted() {
+    @Test("a mailbox that is off can be turned on again and is not the default")
+    func disabledMailboxCanBeReenabled() {
         let presentation = AccountMailboxSelectionPresentation.row(
             sourceID: second,
             availableSourceIDs: [first, second],
@@ -185,7 +131,7 @@ struct AccountMailboxSelectionPresentationTests {
 
         #expect(presentation.isEnabled == false)
         #expect(presentation.canToggle)
-        #expect(presentation.isDefaultActionDisabled)
+        #expect(presentation.isDefault == false)
     }
 }
 
@@ -209,40 +155,5 @@ struct ConflictReviewPresentationTests {
     @Test("large count formats correctly")
     func largeCountFormatsCorrectly() {
         #expect(ConflictReviewPresentation.reviewButtonTitle(conflictCount: 100) == "Review 100 conflicts")
-    }
-}
-
-@Suite("AccountRowLayoutPolicy")
-struct AccountRowLayoutPolicyTests {
-    @Test("iOS always uses the compact account row")
-    func iOSAlwaysUsesCompactAccountRow() {
-        #expect(AccountRowLayoutPolicy.layout(
-            for: .compact,
-            platform: .iOS
-        ) == .compact)
-        #expect(AccountRowLayoutPolicy.layout(
-            for: .regular,
-            platform: .iOS
-        ) == .compact)
-        #expect(AccountRowLayoutPolicy.layout(
-            for: nil,
-            platform: .iOS
-        ) == .compact)
-    }
-
-    @Test("macOS uses horizontal rows unless the size class is compact")
-    func macOSUsesHorizontalRowsUnlessSizeClassIsCompact() {
-        #expect(AccountRowLayoutPolicy.layout(
-            for: .regular,
-            platform: .macOS
-        ) == .horizontal)
-        #expect(AccountRowLayoutPolicy.layout(
-            for: nil,
-            platform: .macOS
-        ) == .horizontal)
-        #expect(AccountRowLayoutPolicy.layout(
-            for: .compact,
-            platform: .macOS
-        ) == .compact)
     }
 }

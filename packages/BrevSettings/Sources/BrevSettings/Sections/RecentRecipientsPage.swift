@@ -11,28 +11,23 @@
  */
 
 import BrevDesign
-import BrevThemes
 import SwiftUI
 
 /// The people Brev remembers from earlier mail, to look through and to forget.
 struct RecentRecipientsPage: View {
-    @Environment(\.brevTheme) private var theme
+    @State private var recipients: [RecentRecipient]
     @State private var filter = ""
     @State private var isConfirming = false
+    private let store: RecentRecipientStore
 
-    let recipients: [RecentRecipient]
-    let onRemove: (RecentRecipient) -> Void
-    let onRemoveAll: () -> Void
-    #if os(macOS)
-    let onClose: () -> Void
-    #endif
+    init(settingsStore: SettingsPersistenceStore = .standard) {
+        let store = RecentRecipientStore(defaults: settingsStore.defaults)
+        self.store = store
+        _recipients = State(initialValue: store.allRecipients())
+    }
 
     private static let filterTitle = String(localized: "Find a person", bundle: .module)
     private static let removeAllTitle = String(localized: "Remove All", bundle: .module)
-    private static let note = String(
-        localized: "Brev suggests them in To, Cc and Bcc. The list stays on this device, and the Contacts app is never changed.",
-        bundle: .module
-    )
     /// A short list is read faster than it is filtered.
     private static let filterThreshold = 8
     /// More rows than anyone reads; the rest are found by their name.
@@ -45,80 +40,69 @@ struct RecentRecipientsPage: View {
         }
     }
 
+    var body: some View {
+        SectionScaffold(
+            title: SettingsSubpage.recentRecipients.title,
+            subtitle: String(
+                localized: "Brev suggests them in To, Cc and Bcc. The list stays on this device, and the Contacts app is never changed.",
+                bundle: .module
+            )
+        ) {
+            SettingsListGroup { rows } actions: {
+                if !recipients.isEmpty { removeAllButton }
+            }
+        }
+        #if os(iOS)
+        .searchable(text: $filter, prompt: Text(verbatim: Self.filterTitle))
+        #endif
+    }
+
     @ViewBuilder
     private var rows: some View {
         let matches = matches
+        #if os(macOS)
+        if recipients.count > Self.filterThreshold {
+            BrevSearchField(text: $filter, prompt: Self.filterTitle)
+        }
+        #endif
         if matches.isEmpty {
-            SettingsEmptyNote(String(localized: "No matching people", bundle: .module))
-        } else {
-            SettingsList(Array(matches.prefix(Self.rowLimit))) { recipient in
-                SettingsItemRow(
-                    title: recipient.displayName ?? recipient.email,
-                    detail: recipient.displayName == nil ? "" : recipient.email,
-                    deleteTitle: String(localized: "Remove", bundle: .module),
-                    onDelete: { onRemove(recipient) }
-                )
-            }
-            if matches.count > Self.rowLimit {
-                SettingsEmptyNote(
-                    String(localized: "These are the \(Self.rowLimit) newest. Search to find the others.", bundle: .module)
-                )
-            }
+            SettingsEmptyRow(
+                recipients.isEmpty
+                    ? String(localized: "No recent recipients.", bundle: .module)
+                    : String(localized: "No matching people", bundle: .module)
+            )
+        }
+        SettingsList(Array(matches.prefix(Self.rowLimit))) { recipient in
+            SettingsItemRow(
+                title: recipient.displayName ?? recipient.email,
+                detail: recipient.displayName == nil ? "" : recipient.email,
+                deleteTitle: String(localized: "Remove", bundle: .module),
+                onDelete: {
+                    store.remove(email: recipient.email)
+                    recipients = store.allRecipients()
+                }
+            )
+        }
+        if matches.count > Self.rowLimit {
+            SettingsEmptyRow(
+                String(localized: "These are the \(Self.rowLimit) newest. Search to find the others.", bundle: .module)
+            )
         }
     }
 
-    #if os(macOS)
-    var body: some View {
-        BrevDialog(ComposeSection.recentTitle, systemImage: "clock.arrow.circlepath", onClose: onClose) {
-            VStack(alignment: .leading, spacing: BrevSpacing.md) {
-                Text(verbatim: Self.note)
-                    .brevFont(.callout)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: BrevSpacing.sm) {
-                    if recipients.count > Self.filterThreshold {
-                        BrevTextField(Self.filterTitle, text: $filter, prompt: Self.filterTitle)
-                    } else {
-                        Spacer(minLength: 0)
-                    }
-                    SettingsButton(removeAllAsks) { isConfirming = true }
-                }
-                rows
+    private var removeAllButton: some View {
+        SettingsButton(
+            String(localized: "removeAll.action", defaultValue: "Remove All…", bundle: .module),
+            style: settingsDestructiveStyle
+        ) { isConfirming = true }
+            .settingsConfirmation(
+                String(localized: "Remove all recent recipients?", bundle: .module),
+                confirm: Self.removeAllTitle,
+                isPresented: $isConfirming
+            ) {
+                store.removeAll()
+                recipients = []
+                filter = ""
             }
-        }
-        .brevDialogSize(width: 480)
-        .settingsConfirmation(question, confirm: Self.removeAllTitle, isPresented: $isConfirming, action: onRemoveAll)
-    }
-    #else
-    var body: some View {
-        Form {
-            Group {
-                Section { rows } footer: {
-                    Text(verbatim: Self.note)
-                        .brevFont(.footnote)
-                        .foregroundStyle(theme.textSecondary.color)
-                }
-                Section {
-                    SettingsButton(removeAllAsks, style: .destructive) { isConfirming = true }
-                        .settingsConfirmation(
-                            question, confirm: Self.removeAllTitle, isPresented: $isConfirming, action: onRemoveAll
-                        )
-                }
-            }
-            .listRowBackground(theme.bgPrimary.color)
-        }
-        .settingsFormChrome()
-        .searchable(text: $filter, prompt: Text(verbatim: Self.filterTitle))
-        .navigationTitle(ComposeSection.recentTitle)
-        .navigationBarTitleDisplayMode(.inline)
-    }
-    #endif
-
-    private var removeAllAsks: String {
-        String(localized: "removeAll.action", defaultValue: "Remove All…", bundle: .module)
-    }
-
-    private var question: String {
-        String(localized: "Remove all recent recipients?", bundle: .module)
     }
 }

@@ -22,8 +22,6 @@ struct EncryptionSection: View {
     @State private var settings: EncryptionSettings
     @State private var certificates: CertificatesModel
     @State private var isChoosingFile = false
-    @State private var isAdding = false
-    @State private var isShowingDetails = false
     @State private var shown: Record?
 
     private let settingsStore: SettingsPersistenceStore
@@ -37,7 +35,6 @@ struct EncryptionSection: View {
         _certificates = State(initialValue: CertificatesModel(settingsStore: settingsStore, materialStore: materialStore))
     }
 
-    static let title = String(localized: "Encryption", bundle: .module)
     static let switchTitle = String(localized: "Use S/MIME", bundle: .module)
     static let signTitle = String(localized: "Sign new messages", bundle: .module)
     static let encryptTitle = String(localized: "Encrypt new messages", bundle: .module)
@@ -45,7 +42,7 @@ struct EncryptionSection: View {
 
     var body: some View {
         SectionScaffold(
-            title: Self.title,
+            title: SettingsSubpage.encryption.title,
             subtitle: String(
                 localized: "Sign and encrypt what you send with S/MIME certificates. Works with IMAP and Gmail accounts.",
                 bundle: .module
@@ -58,62 +55,52 @@ struct EncryptionSection: View {
             }
         }
         .task { await certificates.load() }
-        .onChange(of: certificates.candidate?.id) { _, id in isAdding = id != nil }
-        .sheet(isPresented: $isAdding, onDismiss: certificates.cancel) {
-            CertificateAddSheet(model: certificates)
-        }
+        .settingsForm(isPresented: isAdding) { CertificateAddSheet(model: certificates, isPushed: $0) }
         #if os(macOS)
-        .sheet(item: $shown) { record in
-            CertificateDetails(model: certificates, record: record) { shown = nil }
-        }
-        #else
-        .navigationDestination(isPresented: $isShowingDetails) {
-                if let shown { CertificateDetails(model: certificates, record: shown) }
+            .sheet(item: $shown) { record in
+                CertificateDetails(model: certificates, record: record) { shown = nil }
             }
+        #else
+            .navigationDestination(item: $shown) { CertificateDetails(model: certificates, record: $0) }
         #endif
+    }
+
+    /// The file someone picked is open until it is added or put away.
+    private var isAdding: Binding<Bool> {
+        Binding(get: { certificates.candidate != nil }, set: { if !$0 { certificates.cancel() } })
     }
 
     // MARK: Switches
 
     private var switchGroup: some View {
         SettingsGroup(
-            title: "",
-            subtitle: settingsText(
-                mac: "",
-                phone: String(
-                    localized: "Signing needs your own certificate for the address you send from. Encrypting needs that and one for every recipient. Brev doesn’t send a message it can’t protect.",
-                    bundle: .module
-                )
-            ),
-            symbolName: "lock.shield"
+            subtitle: settingsPhoneNote(String(
+                localized: "Signing needs your own certificate for the address you send from. Encrypting needs that and one for every recipient. Brev doesn’t send a message it can’t protect.",
+                bundle: .module
+            ))
         ) {
-            SettingsRowStack {
+            SettingsToggleRow(
+                title: Self.switchTitle,
+                subtitle: String(localized: "Adds Sign and Encrypt to the message window.", bundle: .module),
+                isOn: binding(\.smimeEnabled)
+            )
+            if settings.smimeEnabled {
                 SettingsToggleRow(
-                    symbolName: "lock.shield",
-                    title: Self.switchTitle,
-                    subtitle: String(localized: "Adds Sign and Encrypt to the message window.", bundle: .module),
-                    isOn: binding(\.smimeEnabled)
+                    title: Self.signTitle,
+                    subtitle: String(
+                        localized: "Needs your own certificate for the address you send from.", bundle: .module
+                    ),
+                    isOn: binding(\.preferSign),
+                    isEnabled: certificates.canSign || settings.preferSign
                 )
-                if settings.smimeEnabled {
-                    SettingsToggleRow(
-                        symbolName: "signature",
-                        title: Self.signTitle,
-                        subtitle: String(
-                            localized: "Needs your own certificate for the address you send from.", bundle: .module
-                        ),
-                        isOn: binding(\.preferSign),
-                        isEnabled: certificates.canSign || settings.preferSign
-                    )
-                    SettingsToggleRow(
-                        symbolName: "lock",
-                        title: Self.encryptTitle,
-                        subtitle: String(
-                            localized: "Needs your own certificate and one for every recipient.", bundle: .module
-                        ),
-                        isOn: binding(\.preferEncrypt),
-                        isEnabled: certificates.canEncrypt || settings.preferEncrypt
-                    )
-                }
+                SettingsToggleRow(
+                    title: Self.encryptTitle,
+                    subtitle: String(
+                        localized: "Needs your own certificate and one for every recipient.", bundle: .module
+                    ),
+                    isOn: binding(\.preferEncrypt),
+                    isEnabled: certificates.canEncrypt || settings.preferEncrypt
+                )
             }
         }
     }
@@ -131,27 +118,26 @@ struct EncryptionSection: View {
     // MARK: Certificates
 
     private var certificatesGroup: some View {
-        SettingsGroup(title: Self.certificatesTitle, subtitle: "", symbolName: "person.text.rectangle") {
-            SettingsRowStack {
-                if certificates.records.isEmpty {
-                    SettingsEmptyNote(String(
-                        localized: "Add your own certificate to sign mail, and other people’s to encrypt mail to them.",
-                        bundle: .module
-                    ))
-                } else {
-                    SettingsList(certificates.records) { row($0) }
-                }
-                if let problem = certificates.problem {
-                    BrevInlineStatus(message: problem, tone: .danger, lineLimit: nil).settingsStatusPlacement()
-                }
-                SettingsButton(
-                    String(localized: "addCertificate.action", defaultValue: "Add Certificate…", bundle: .module),
-                    systemImage: SettingsButton.addSymbol
-                ) { isChoosingFile = true }
-                    .fileImporter(isPresented: $isChoosingFile, allowedContentTypes: CertificatesModel.fileTypes) { picked in
-                        Task { await certificates.open(picked) }
-                    }
+        SettingsListGroup(title: Self.certificatesTitle) {
+            if certificates.records.isEmpty {
+                SettingsEmptyRow(String(
+                    localized: "Add your own certificate to sign mail, and other people’s to encrypt mail to them.",
+                    bundle: .module
+                ))
+            } else {
+                SettingsList(certificates.records) { row($0) }
             }
+            if let problem = certificates.problem {
+                BrevInlineStatus(message: problem, tone: .danger, lineLimit: nil).settingsStatusPlacement()
+            }
+        } actions: {
+            SettingsButton(
+                String(localized: "addCertificate.action", defaultValue: "Add Certificate…", bundle: .module),
+                systemImage: SettingsButton.addSymbol
+            ) { isChoosingFile = true }
+                .fileImporter(isPresented: $isChoosingFile, allowedContentTypes: CertificatesModel.fileTypes) { picked in
+                    Task { await certificates.open(picked) }
+                }
         }
     }
 
@@ -162,10 +148,7 @@ struct EncryptionSection: View {
             needsAttention: certificates.status(of: record) != .ready,
             editTitle: String(localized: "Show Details", bundle: .module),
             editSymbol: "info.circle",
-            onEdit: {
-                shown = record
-                isShowingDetails = true
-            },
+            onEdit: { shown = record },
             deleteTitle: String(localized: "Remove", bundle: .module),
             deleteQuestion: CertificateText.removeQuestion(for: record),
             onDelete: { Task { await certificates.remove(record) } },

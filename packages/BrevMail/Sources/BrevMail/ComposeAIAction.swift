@@ -162,7 +162,6 @@ struct ComposeAIActionContext: Equatable, Sendable {
     var hasBackend: Bool
     var isEnabled: Bool
     var hasConsent: Bool
-    var supportsAI: Bool
     var isBusy: Bool
     var hasActiveRequest: Bool
     var bodyText: String
@@ -176,7 +175,6 @@ enum ComposeAIActionDisabledReason: Equatable, Sendable {
     case missingBackend
     case notEnabled
     case consentRequired
-    case unsupportedAccount
     case busy
     case requestInFlight
     case bodyTextRequired
@@ -187,7 +185,7 @@ enum ComposeAIActionDisabledReason: Equatable, Sendable {
 
     var title: String {
         switch self {
-        case .missingBackend, .unsupportedAccount:
+        case .missingBackend:
             return AIWriterDisclosure.noServiceMessage
         case .notEnabled, .consentRequired:
             return String(localized: "AI is turned off.", bundle: .module)
@@ -214,7 +212,6 @@ enum ComposeAIActionAvailability {
         for action: ComposeAIAction,
         in context: ComposeAIActionContext
     ) -> ComposeAIActionDisabledReason? {
-        if !context.supportsAI { return .unsupportedAccount }
         if !context.hasBackend { return .missingBackend }
         if !context.isEnabled { return .notEnabled }
         if !context.hasConsent { return .consentRequired }

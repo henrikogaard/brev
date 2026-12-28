@@ -16,7 +16,7 @@ import Foundation
 ///
 /// Templates are always local; provider-native template APIs are a v2
 /// concern and must be capability-gated before shipping. See ADR pending.
-public struct MessageTemplate: Codable, Equatable, Sendable, Identifiable {
+public struct MessageTemplate: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// Stable identifier.
     public let id: String
     /// Short human-readable name shown in the picker.

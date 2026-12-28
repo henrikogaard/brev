@@ -332,6 +332,11 @@ public struct GmailAccountConnector: Sendable {
     }
 
     /// Restores a previously provisioned native Gmail account.
+    ///
+    /// When a warm local snapshot (`historyID` or cached labels) is already on
+    /// disk, the cached mailbox mounts immediately before touching Keychain or
+    /// the network; missing or expired credentials are surfaced through sync
+    /// health once the background initial sync runs.
     public func restore(_ account: BrevAccount) async throws -> GmailConnectedAccount? {
         guard account.backendIdentifier == BrevAccount.gmailAPIBackendIdentifier else { return nil }
         guard let configuration = await configurationStore.configuration(for: account.id) else {
@@ -340,14 +345,21 @@ public struct GmailAccountConnector: Sendable {
         guard configuration.providerMode == .gmailAPI,
               configuration.accountID == account.id
         else { throw GmailAccountConnectorError.configurationMismatch }
-        guard await tokenStore.token(for: account.id) != nil else {
-            throw GmailAccountConnectorError.missingToken
+        let store = try storeFactory(account.id)
+        let cachedState = try? await store.accountState(accountID: account.id)
+        let cachedLabels = await (try? store.labels(accountID: account.id)) ?? []
+        let hasCachedSnapshot = cachedState?.historyID != nil || !cachedLabels.isEmpty
+        if !hasCachedSnapshot {
+            guard await tokenStore.token(for: account.id) != nil else {
+                throw GmailAccountConnectorError.missingToken
+            }
         }
         return try await connect(
             accountID: account.id,
             emailAddress: configuration.email,
             displayName: account.displayName,
-            grantedScopes: configuration.grantedScopes
+            grantedScopes: configuration.grantedScopes,
+            preopenedStore: store
         )
     }
 
@@ -487,7 +499,8 @@ public struct GmailAccountConnector: Sendable {
         accountID: String,
         emailAddress: String,
         displayName: String,
-        grantedScopes: Set<String> = []
+        grantedScopes: Set<String> = [],
+        preopenedStore: (any GmailAccountStore)? = nil
     ) async throws -> GmailConnectedAccount {
         let account = BrevAccount(
             id: accountID,
@@ -496,7 +509,7 @@ public struct GmailAccountConnector: Sendable {
             backendIdentifier: BrevAccount.gmailAPIBackendIdentifier,
             backendDisplayName: BrevAccount.gmailAPIBackendDisplayName
         )
-        let store = try storeFactory(accountID)
+        let store = try preopenedStore ?? storeFactory(accountID)
         let accessTokenProvider = GmailOAuthAccessTokenProvider(
             accountID: accountID,
             tokenStore: tokenStore,
@@ -516,6 +529,9 @@ public struct GmailAccountConnector: Sendable {
         } else {
             .disabled
         }
+        let deferredLocalSearchIndex: (any MailLocalSearchIndex)? = localSearchIndexFactory.map { factory in
+            DeferredLocalSearchIndex { factory(accountID) }
+        }
         let backend = GmailAPIBackend(
             account: account,
             transport: transport,
@@ -529,7 +545,7 @@ public struct GmailAccountConnector: Sendable {
             offlineMutationQueue: mutationStores?.queue,
             offlineMutationConflictStore: mutationStores?.conflicts,
             relatedConversationConsent: relatedConversationConsent,
-            localSearchIndex: localSearchIndexFactory?(accountID),
+            localSearchIndex: deferredLocalSearchIndex,
             attachmentIndexConsent: attachmentIndexConsent,
             liveSyncConfiguration: liveSyncConfiguration,
             outboundMessagePreparer: outboundMessagePreparer

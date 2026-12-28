@@ -16,9 +16,10 @@ import BrevThemes
 import SwiftUI
 
 /// Automatic replies while the user is away: a switch for each account whose
-/// provider can send them.
+/// provider can send them. An account's own page has the same switch.
 struct AutoReplySection: View {
     @State private var models: [AutoReplyModel]
+    @State private var edited: AutoReplyModel?
     private let accounts: [BrevAccount]
     private let settingsStore: SettingsPersistenceStore
     private let now: () -> Date
@@ -39,58 +40,72 @@ struct AutoReplySection: View {
         })
     }
 
-    static let title = String(localized: "Auto-Reply", bundle: .module)
-
     var body: some View {
         SectionScaffold(
-            title: Self.title,
+            title: SettingsSubpage.autoReply.title,
             subtitle: String(
                 localized: "Your mail provider answers new mail while you’re away, even when Brev is closed.",
                 bundle: .module
             )
         ) {
-            SettingsGroupStack {
-                SettingsGroup(title: "", subtitle: "", symbolName: "airplane.departure") {
-                    if accounts.isEmpty {
-                        SettingsEmptyNote(String(localized: "Add an account to set up automatic replies.", bundle: .module))
+            SettingsGroup {
+                if accounts.isEmpty {
+                    SettingsEmptyRow(String(localized: "Add an account to set up automatic replies.", bundle: .module))
+                }
+                ForEach(accounts) { account in
+                    if let model = models.first(where: { $0.id == account.id }) {
+                        AutoReplyRow(model: model, title: account.emailAddress, showsBadge: true, now: now, edited: $edited)
                     } else {
-                        SettingsList(accounts) { account in
-                            if let model = models.first(where: { $0.id == account.id }) {
-                                AutoReplyRow(model: model, settingsStore: settingsStore, now: now)
-                            } else {
-                                SettingsRowLabel(
-                                    symbolName: "person.crop.circle",
-                                    title: account.emailAddress,
-                                    subtitle: String(
-                                        localized: "Not available in Brev. Use the provider’s website instead.",
-                                        bundle: .module
-                                    ),
-                                    account: account
-                                )
-                            }
-                        }
+                        SettingsRowLabel(
+                            title: account.emailAddress,
+                            subtitle: String(
+                                localized: "Not available in Brev. Use the provider’s website instead.", bundle: .module
+                            ),
+                            account: account
+                        )
                     }
                 }
+            }
+        }
+        .autoReplyEditor($edited, settingsStore: settingsStore, now: now)
+    }
+}
+
+extension View {
+    /// Shows the editor of the automatic reply an ``AutoReplyRow`` on the page asks for.
+    func autoReplyEditor(
+        _ edited: Binding<AutoReplyModel?>,
+        settingsStore: SettingsPersistenceStore,
+        now: @escaping () -> Date = Date.init
+    ) -> some View {
+        settingsForm(item: edited) { model, isPushed in
+            AutoReplyEditor(model: model, settingsStore: settingsStore, isPushed: isPushed, now: now) {
+                edited.wrappedValue = nil
             }
         }
     }
 }
 
-/// One account: whether it answers for the user, and for how long.
-private struct AutoReplyRow: View {
+/// Whether an account answers for the user, and for how long. The switch needs
+/// a message first, so turning it on opens the editor.
+struct AutoReplyRow: View {
     @Bindable var model: AutoReplyModel
-    let settingsStore: SettingsPersistenceStore
-    let now: () -> Date
-    @State private var isEditing = false
+    let title: String
+    /// Draws the account's badge on macOS, in a list of accounts.
+    var showsBadge = false
+    var now: () -> Date = Date.init
+    @Binding var edited: AutoReplyModel?
+
+    private var isEditing: Bool { edited == model }
 
     var body: some View {
         SettingsItemRow(
-            title: model.account.emailAddress,
+            title: title,
             detail: status,
-            onEdit: model.isLoaded ? { isEditing = true } : nil,
+            onEdit: model.isLoaded ? { edited = model } : nil,
             leading: {
                 #if os(macOS)
-                SettingsAccountBadge(account: model.account, diameter: SettingsLayout.symbolWidth)
+                if showsBadge { SettingsAccountBadge(account: model.account, diameter: SettingsLayout.symbolWidth) }
                 #endif
             },
             trailing: {
@@ -98,9 +113,8 @@ private struct AutoReplyRow: View {
                     label: String(localized: "Automatic reply from \(model.account.emailAddress)", bundle: .module),
                     isOn: Binding(
                         get: { model.reply?.isActive(at: now()) ?? false },
-                        // It needs a message first, so turning on opens the editor.
                         set: { isOn in
-                            if isOn { isEditing = true } else { Task { await model.turnOff() } }
+                            if isOn { edited = model } else { Task { await model.turnOff() } }
                         }
                     )
                 )
@@ -109,9 +123,6 @@ private struct AutoReplyRow: View {
             menuItems: { EmptyView() }
         )
         .task { await model.load() }
-        .sheet(isPresented: $isEditing) {
-            AutoReplyEditor(model: model, settingsStore: settingsStore, now: now) { isEditing = false }
-        }
         // The editor asks by itself while it is open.
         .accountPermissionPrompt(Binding(
             get: { isEditing ? nil : model.permission }, set: { model.permission = $0 }
@@ -144,6 +155,7 @@ struct AutoReplyEditor: View {
     @Bindable private var model: AutoReplyModel
     @State private var draft: AutoReplyDraft
     private let settingsStore: SettingsPersistenceStore
+    private let isPushed: Bool
     private let now: () -> Date
     private let isOn: Bool
     private let onClose: () -> Void
@@ -151,11 +163,13 @@ struct AutoReplyEditor: View {
     init(
         model: AutoReplyModel,
         settingsStore: SettingsPersistenceStore,
+        isPushed: Bool = false,
         now: @escaping () -> Date = Date.init,
         onClose: @escaping () -> Void
     ) {
         self.model = model
         self.settingsStore = settingsStore
+        self.isPushed = isPushed
         self.now = now
         self.onClose = onClose
         isOn = model.reply?.isActive(at: now()) ?? false
@@ -173,6 +187,7 @@ struct AutoReplyEditor: View {
             canSave: draft.canSave(at: now()),
             isSaving: model.isBusy,
             problem: model.problem,
+            isPushed: isPushed,
             onCancel: {
                 model.dismissProblem()
                 onClose()

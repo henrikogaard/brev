@@ -30,8 +30,8 @@ struct AssistantPromptService {
     /// For example “On this Mac” or “Sent to: OpenAI (api.openai.com)”.
     let label: String
     /// More than one gives the label a menu.
-    var choices: [AIProviderConfiguration] = []
-    var onSelect: ((AIProviderID) -> Void)?
+    var choices: [AIAssistantOption] = []
+    var onSelect: ((AIAssistantChoice.Assistant) -> Void)?
 }
 
 /// Whether a press on Send may send (#294).
@@ -235,12 +235,12 @@ struct AssistantPromptBar: View {
                 Menu {
                     ForEach(service.choices) { choice in
                         Button {
-                            onSelect(choice.id)
+                            onSelect(choice.assistant)
                         } label: {
-                            if choice.transparencyLabel == service.label {
-                                Label("\(choice.displayName) — \(choice.transparencyLabel)", systemImage: "checkmark")
+                            if choice.label == service.label {
+                                Label("\(choice.name) — \(choice.label)", systemImage: "checkmark")
                             } else {
-                                Text(verbatim: "\(choice.displayName) — \(choice.transparencyLabel)")
+                                Text(verbatim: "\(choice.name) — \(choice.label)")
                             }
                         }
                     }

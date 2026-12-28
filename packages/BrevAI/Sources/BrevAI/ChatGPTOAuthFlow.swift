@@ -115,7 +115,7 @@ public enum ChatGPTOAuthFlowError: Error, LocalizedError, Equatable, Sendable {
         case .missingClientID:
             #if os(macOS)
             return String(
-                localized: "This version of Brev can't sign in with ChatGPT. Use an OpenAI API key, or add Codex as an agent.",
+                localized: "This version of Brev can't sign in with ChatGPT. Use an OpenAI API key, or choose Codex on this Mac.",
                 bundle: .module
             )
             #else

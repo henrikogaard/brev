@@ -445,6 +445,112 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     private static let maxCachedBodySearchUTF8Bytes = 64 * 1024 * 1024
     private static let bodySearchBatchSize = 200
 
+    /// One download of a message that everyone who asks for it at the same time shares.
+    /// It stops when the last of them has left.
+    private final class InFlightBodyFetch: @unchecked Sendable {
+        let id = UUID()
+        private let lock = NSLock()
+        private var task: Task<Void, Never>?
+        private var result: Result<MessageBody, Error>?
+        private var isStopped = false
+        private var activeWaiterCount = 1
+        private var waiters: [UUID: CheckedContinuation<MessageBody, Error>] = [:]
+
+        var callerCount: Int { lock.withLock { activeWaiterCount } }
+
+        /// Adds a caller. False when the others have left and the download is stopping.
+        func join() -> Bool {
+            lock.withLock {
+                guard !isStopped else { return false }
+                activeWaiterCount += 1
+                return true
+            }
+        }
+
+        func start(_ operation: @escaping @Sendable () async throws -> MessageBody) {
+            let launched = Task { [weak self] in
+                let outcome: Result<MessageBody, Error>
+                do {
+                    outcome = try await .success(operation())
+                } catch {
+                    outcome = .failure(error)
+                }
+                self?.finish(with: outcome)
+            }
+            lock.withLock { task = launched }
+        }
+
+        func waitForResult(onLastWaiterCancelled: @escaping @Sendable () -> Void) async throws -> MessageBody {
+            let waiterID = UUID()
+            return try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<MessageBody, Error>) in
+                    let immediateOutcome: Result<MessageBody, Error>? = lock.withLock {
+                        if let result {
+                            activeWaiterCount = max(0, activeWaiterCount - 1)
+                            return result
+                        }
+                        if Task.isCancelled {
+                            activeWaiterCount = max(0, activeWaiterCount - 1)
+                            return .failure(CancellationError())
+                        }
+                        waiters[waiterID] = continuation
+                        return nil
+                    }
+                    if let immediateOutcome {
+                        continuation.resume(with: immediateOutcome)
+                    }
+                }
+            } onCancel: {
+                let (continuation, shouldCancelTask): (CheckedContinuation<MessageBody, Error>?, Bool) = lock.withLock {
+                    guard let continuation = waiters.removeValue(forKey: waiterID) else {
+                        return (nil, false)
+                    }
+                    activeWaiterCount = max(0, activeWaiterCount - 1)
+                    let cancelTask = activeWaiterCount == 0 && result == nil
+                    if cancelTask {
+                        isStopped = true
+                        task?.cancel()
+                    }
+                    return (continuation, cancelTask)
+                }
+                continuation?.resume(throwing: CancellationError())
+                if shouldCancelTask {
+                    onLastWaiterCancelled()
+                }
+            }
+        }
+
+        func cancelAll() {
+            let pending: [CheckedContinuation<MessageBody, Error>] = lock.withLock {
+                task?.cancel()
+                guard result == nil else { return [] }
+                result = .failure(CancellationError())
+                activeWaiterCount = 0
+                let drained = Array(waiters.values)
+                waiters.removeAll()
+                return drained
+            }
+            for continuation in pending {
+                continuation.resume(throwing: CancellationError())
+            }
+        }
+
+        private func finish(with outcome: Result<MessageBody, Error>) {
+            let pending: [CheckedContinuation<MessageBody, Error>] = lock.withLock {
+                guard result == nil else { return [] }
+                result = outcome
+                activeWaiterCount = 0
+                let drained = Array(waiters.values)
+                waiters.removeAll()
+                return drained
+            }
+            for continuation in pending {
+                continuation.resume(with: outcome)
+            }
+        }
+    }
+
+    private var inFlightBodyFetches: [String: InFlightBodyFetch] = [:]
     private var cachedHeaderIndex: CachedHeaderIndex?
     private var headerIndexWarmTask: (version: UInt64, task: Task<CachedHeaderIndex, Error>)?
     private let bodySearchFTSIndex = GmailInMemoryBodyFTSIndex(
@@ -861,8 +967,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     }
 
     public func disconnect() async {
-        let (continuations, cancelledLiveTask) = lock.withLock {
-            () -> ([AsyncStream<MailEvent>.Continuation], Task<Void, Never>?) in
+        let (continuations, cancelledLiveTask, cancelledBodyFetches) = lock.withLock {
+            () -> ([AsyncStream<MailEvent>.Continuation], Task<Void, Never>?, [InFlightBodyFetch]) in
             isConnected = false
             connectionGeneration = UUID()
             completedFolders.removeAll()
@@ -882,6 +988,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             liveSyncActiveMode = nil
             reconcileTask?.cancel()
             reconcileTask = nil
+            let bodyFetches = Array(inFlightBodyFetches.values)
+            inFlightBodyFetches.removeAll()
             cachedFolderRefreshTasks.values.forEach { $0.cancel() }
             cachedFolderRefreshTasks.removeAll()
             refreshedCachedFolders.removeAll()
@@ -893,7 +1001,10 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             searchMetadataCacheOrder.removeAll(keepingCapacity: false)
             let values = Array(subscribers.values)
             subscribers.removeAll()
-            return (values, existingLiveTask)
+            return (values, existingLiveTask, bodyFetches)
+        }
+        for bodyFetch in cancelledBodyFetches {
+            bodyFetch.cancelAll()
         }
         cancelledLiveTask?.cancel()
         await cancelledLiveTask?.value
@@ -1323,46 +1434,86 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         }
         let cachedMessage = try await store.message(accountID: account.id, messageID: messageID)
         if cachedMessage == nil, let body = await localDraftBody(for: messageID) { return body }
-        let message: GmailMessage
         // A non-nil payload is not enough: label sync stores format=metadata
         // messages whose payload carries only headers. Serving those here
         // returned an empty body with no error, so the reader silently kept
         // the list snippet. Only a payload that yields actual content (or
         // attachments) can satisfy a body read without a full fetch.
-        if let cachedMessage, cachedMessage.payload != nil,
-           Self.hasBodyContent(Self.body(from: cachedMessage)) {
-            message = cachedMessage
-        } else {
-            let fetched = try await transport.getMessage(messageID: messageID, format: .full)
-            let parsedBody = Self.body(from: fetched)
-            if fetched.payload != nil, Self.hasBodyContent(parsedBody) {
-                try await readCache?.storeBody(parsedBody, accountID: account.id)
-                cacheNormalizedBodySearchText(for: parsedBody)
+        if let cachedMessage, cachedMessage.payload != nil {
+            let inlineBody = Self.body(from: cachedMessage)
+            if Self.hasBodyContent(inlineBody) {
+                try await readCache?.storeBody(inlineBody, accountID: account.id)
+                cacheNormalizedBodySearchText(for: inlineBody)
+                return inlineBody
             }
-            if let readCache, let payload = fetched.payload {
-                for attachment in parsedBody.attachments {
-                    if let resource = attachment.resource,
-                       let separator = resource.firstIndex(of: "|") {
-                        let partKey = String(resource[resource.index(after: separator)...])
-                        if let part = Self.part(in: payload, id: partKey),
-                           let data = Self.inlineAttachmentData(part) {
-                            try await readCache.storeAttachment(data, accountID: account.id, attachmentID: attachment.id)
+        }
+        return try await sharedRemoteBody(messageID: messageID)
+    }
+
+    /// How many callers share the download of a message. Internal for tests.
+    func downloadCallerCount(messageID: String) -> Int {
+        lock.withLock { inFlightBodyFetches[messageID]?.callerCount ?? 0 }
+    }
+
+    /// Downloads a message once, however many ask for it at the same time.
+    private func sharedRemoteBody(messageID: String) async throws -> MessageBody {
+        let (fetch, isOwner, generation): (InFlightBodyFetch, Bool, UUID) = try lock.withLock {
+            guard isConnected else { throw MailBackendError.notConnected }
+            if let existing = inFlightBodyFetches[messageID], existing.join() {
+                return (existing, false, connectionGeneration)
+            }
+            let created = InFlightBodyFetch()
+            inFlightBodyFetches[messageID] = created
+            return (created, true, connectionGeneration)
+        }
+        let fetchID = fetch.id
+        if isOwner {
+            fetch.start { [weak self] in
+                guard let self else { throw CancellationError() }
+                defer {
+                    self.lock.withLock {
+                        if self.inFlightBodyFetches[messageID]?.id == fetchID {
+                            self.inFlightBodyFetches.removeValue(forKey: messageID)
                         }
                     }
                 }
+                try requireConnectionGeneration(generation)
+                let fetched = try await transport.getMessage(messageID: messageID, format: .full)
+                let parsedBody = Self.body(from: fetched)
+                if fetched.payload != nil, Self.hasBodyContent(parsedBody) {
+                    try await readCache?.storeBody(parsedBody, accountID: account.id)
+                    cacheNormalizedBodySearchText(for: parsedBody)
+                }
+                if let readCache, let payload = fetched.payload {
+                    for attachment in parsedBody.attachments {
+                        if let resource = attachment.resource,
+                           let separator = resource.firstIndex(of: "|") {
+                            let partKey = String(resource[resource.index(after: separator)...])
+                            if let part = Self.part(in: payload, id: partKey),
+                               let data = Self.inlineAttachmentData(part) {
+                                try await readCache.storeAttachment(
+                                    data,
+                                    accountID: account.id,
+                                    attachmentID: attachment.id
+                                )
+                            }
+                        }
+                    }
+                }
+                // Keep `gmail_messages` compact metadata when `gmail_bodies` owns body storage
+                // so list/search header queries never decrypt multi-hundred-KB MIME payloads.
+                let storedRecord = readCache != nil ? fetched.strippingInlineBodyData() : fetched
+                try await applyStoreDelta(GmailStoreDelta(accountID: account.id, upsertedMessages: [storedRecord]))
+                return parsedBody
             }
-            // Keep `gmail_messages` compact metadata when `gmail_bodies` owns body storage
-            // so list/search header queries never decrypt multi-hundred-KB MIME payloads.
-            let storedRecord = readCache != nil ? fetched.strippingInlineBodyData() : fetched
-            try await applyStoreDelta(GmailStoreDelta(accountID: account.id, upsertedMessages: [storedRecord]))
-            return parsedBody
         }
-        let body = Self.body(from: message)
-        if message.payload != nil, Self.hasBodyContent(body) {
-            try await readCache?.storeBody(body, accountID: account.id)
-            cacheNormalizedBodySearchText(for: body)
+        return try await fetch.waitForResult { [weak self] in
+            self?.lock.withLock {
+                if self?.inFlightBodyFetches[messageID]?.id == fetchID {
+                    self?.inFlightBodyFetches.removeValue(forKey: messageID)
+                }
+            }
         }
-        return body
     }
 
     public func rawSource(for messageID: String) async throws -> String {
@@ -5522,9 +5673,13 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             }
             return error
         }
+        if let connectorError = error as? GmailAccountConnectorError,
+           connectorError == .missingToken {
+            return MailBackendError.authenticationRequired
+        }
         guard let error = error as? GmailAPIError else { return error }
         switch error {
-        case .reauthenticationRequired:
+        case .reauthenticationRequired, .missingAccessToken:
             return MailBackendError.authenticationRequired
         default:
             return error

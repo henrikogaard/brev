@@ -751,7 +751,7 @@ struct SmartMailboxWorkflowsTests {
         "H-08: Compose drops rank-0 unrelated Sent mail, thread summary anonymizes unrelated conflict titles, and opt-ins default off"
     )
     func composeAndThreadSummaryPrivacyBoundary() async throws {
-        // 1. New opt-ins default off and reset cleanly on resetConsent().
+        // 1. New opt-ins default off and do nothing once AI is turned off.
         let suite = "AIPrivacyOptIns-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -770,10 +770,10 @@ struct SmartMailboxWorkflowsTests {
         #expect(reloaded.isComposeVoiceMatchingAvailable)
         #expect(reloaded.isThreadSummaryCalendarContextAvailable)
 
-        var reset = reloaded
-        reset.resetConsent()
-        #expect(!reset.composeVoiceMatchingEnabled)
-        #expect(!reset.threadSummaryCalendarContextEnabled)
+        var turnedOff = reloaded
+        turnedOff.isEnabled = false
+        #expect(!turnedOff.isComposeVoiceMatchingAvailable)
+        #expect(!turnedOff.isThreadSummaryCalendarContextAvailable)
 
         // 2. Compose never attaches rank-0 Sent mail when recipients are empty or unmatched.
         let now = Date()

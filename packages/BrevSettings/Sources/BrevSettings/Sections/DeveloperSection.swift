@@ -14,12 +14,12 @@ import BrevDesign
 import SwiftUI
 
 struct DeveloperSection: View {
-    static let demoTitle = String(localized: "Demo mailbox", bundle: .module)
-    static let exampleTitle = String(localized: "Example extension", bundle: .module)
-
     private let settingsStore: SettingsPersistenceStore
     private let actions: DeveloperSettingsActions
     @State private var settings: DeveloperSettings
+
+    static let demoTitle = String(localized: "Demo mailbox", bundle: .module)
+    static let pluginTitle = String(localized: "Example plugin", bundle: .module)
 
     init(
         settingsStore: SettingsPersistenceStore,
@@ -31,29 +31,24 @@ struct DeveloperSection: View {
     }
 
     var body: some View {
-        SectionScaffold(title: String(localized: "Developer", bundle: .module)) {
-            SettingsGroupStack {
-                SettingsGroup(title: "", subtitle: "", symbolName: "hammer") {
-                    SettingsRowStack {
-                        SettingsToggleRow(
-                            symbolName: "shippingbox",
-                            title: Self.demoTitle,
-                            subtitle: String(
-                                localized: "Shows sample mail instead of your accounts. Brev restarts.",
-                                bundle: .module
-                            ),
-                            isOn: demoModeBinding,
-                            alwaysExplains: true
-                        )
-                        SettingsToggleRow(
-                            symbolName: "puzzlepiece.extension",
-                            title: Self.exampleTitle,
-                            subtitle: String(localized: "Appears the next time Brev opens.", bundle: .module),
-                            isOn: showExamplePluginBinding,
-                            alwaysExplains: true
-                        )
-                    }
-                }
+        SectionScaffold(title: SettingsPage.developer.title) {
+            SettingsGroup(subtitle: settingsPhoneNote(String(
+                localized: "Brev starts again when you turn the demo mailbox on or off. The example plugin shows the next time Brev starts.",
+                bundle: .module
+            ))) {
+                SettingsToggleRow(
+                    title: Self.demoTitle,
+                    subtitle: String(
+                        localized: "Shows made-up mail instead of your accounts. Brev starts again.",
+                        bundle: .module
+                    ),
+                    isOn: demoModeBinding
+                )
+                SettingsToggleRow(
+                    title: Self.pluginTitle,
+                    subtitle: String(localized: "Shows the next time Brev starts.", bundle: .module),
+                    isOn: showExamplePluginBinding
+                )
             }
         }
     }

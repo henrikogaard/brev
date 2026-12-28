@@ -101,6 +101,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
     private let lock = NSLock()
     private var isConnected = false
     private var connectionGeneration = UUID()
+    private var initialSyncTask: Task<Void, Never>?
     private var liveSyncTask: Task<Void, Never>?
     private var liveSyncPreferenceObservers: [NSObjectProtocol] = []
     private var activeMailboxID: String
@@ -156,6 +157,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         for observer in liveSyncPreferenceObservers {
             NotificationCenter.default.removeObserver(observer)
         }
+        initialSyncTask?.cancel()
         liveSyncTask?.cancel()
     }
 
@@ -218,30 +220,64 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
     /// On a warm restore (existing cached folders), transient network errors fall back to offline cache mode,
     /// whereas authentication/permission errors always throw.
     public func connect() async throws {
+        try await connect(allowCacheFirst: false)
+    }
+
+    /// Connects the backend, optionally returning immediately from cached
+    /// folders while profile, folder delta, and category sync reconcile in the
+    /// background (used by warm startup restore).
+    func connect(allowCacheFirst: Bool) async throws {
         let persistedShared = try await store.sharedMailboxes(accountID: account.id)
         let cachedPrimaryFolders = try await store.folders(
             accountID: account.id,
             mailboxKey: MicrosoftGraphMailboxScope.me.mailboxKey
         )
-        lock.withLock {
+        let generation = lock.withLock {
             cachedSharedMailboxes = persistedShared
+            return connectionGeneration
+        }
+
+        if allowCacheFirst, !cachedPrimaryFolders.isEmpty {
+            let task = Task { [weak self] in
+                guard let self else { return }
+                defer {
+                    self.lock.withLock {
+                        if self.connectionGeneration == generation {
+                            self.initialSyncTask = nil
+                        }
+                    }
+                }
+                do {
+                    try await performInitialSync(generation: generation)
+                } catch is CancellationError {
+                    return
+                } catch {
+                    recordInitialSyncFailure(error, generation: generation)
+                }
+            }
+            let cancelledEarly = lock.withLock { () -> Bool in
+                guard connectionGeneration == generation else { return true }
+                isConnected = true
+                initialSyncTask?.cancel()
+                initialSyncTask = task
+                return false
+            }
+            if cancelledEarly {
+                task.cancel()
+                throw MailBackendError.notConnected
+            }
+            refreshLiveSyncLoop()
+            emit(.accountConnected(accountID: account.id))
+            return
         }
 
         do {
-            let fetchedProfile = try await client.fetchProfile(scope: .me)
-            lock.withLock {
-                profile = fetchedProfile
-                isConnected = true
-                lastSyncError = nil
-                lastSyncRequiresReauthentication = false
-                lastSuccessfulSyncAt = now()
-            }
-            try await syncFolders(scope: .me)
-            _ = try? await syncCategories(scope: .me)
+            try await performInitialSync(generation: generation)
             refreshLiveSyncLoop()
             emit(.accountConnected(accountID: account.id))
         } catch let error as MicrosoftGraphError where error == .networkFailure && !cachedPrimaryFolders.isEmpty {
             lock.withLock {
+                guard connectionGeneration == generation else { return }
                 isConnected = true
                 lastSyncError = error.localizedDescription
                 lastSyncRequiresReauthentication = false
@@ -254,21 +290,55 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         }
     }
 
+    /// Awaits any background initial sync started by a cache-first warm restore.
+    func initialSyncSettled() async {
+        await lock.withLock { initialSyncTask }?.value
+    }
+
+    private func recordInitialSyncFailure(_ error: any Error, generation: UUID) {
+        let stillCurrent = lock.withLock { connectionGeneration == generation }
+        guard stillCurrent else { return }
+        recordFailure(error)
+    }
+
+    private func performInitialSync(generation: UUID) async throws {
+        let fetchedProfile = try await client.fetchProfile(scope: .me)
+        try Task.checkCancellation()
+        let stillCurrentAfterProfile = lock.withLock { () -> Bool in
+            guard connectionGeneration == generation else { return false }
+            profile = fetchedProfile
+            isConnected = true
+            lastSyncError = nil
+            lastSyncRequiresReauthentication = false
+            lastSuccessfulSyncAt = now()
+            return true
+        }
+        guard stillCurrentAfterProfile else { throw CancellationError() }
+        try await syncFolders(scope: .me, expectedGeneration: generation)
+        try Task.checkCancellation()
+        guard lock.withLock({ connectionGeneration == generation }) else { throw CancellationError() }
+        _ = try? await syncCategories(scope: .me, expectedGeneration: generation)
+    }
+
     /// Disconnects the backend and closes active change subscribers. Idempotent.
     public func disconnect() async {
-        let (activeSubscribers, cancelledLiveTask) = lock.withLock {
-            () -> ([AsyncStream<MailEvent>.Continuation], Task<Void, Never>?) in
+        let (activeSubscribers, cancelledInitialTask, cancelledLiveTask) = lock.withLock {
+            () -> ([AsyncStream<MailEvent>.Continuation], Task<Void, Never>?, Task<Void, Never>?) in
             isConnected = false
             connectionGeneration = UUID()
+            let existingInitialTask = initialSyncTask
+            initialSyncTask = nil
             let existingLiveTask = liveSyncTask
             liveSyncTask = nil
             freshDeliveries.removeAll()
             completedMoves.removeAll()
             let continuations = Array(subscribers.values)
             subscribers.removeAll()
-            return (continuations, existingLiveTask)
+            return (continuations, existingInitialTask, existingLiveTask)
         }
+        cancelledInitialTask?.cancel()
         cancelledLiveTask?.cancel()
+        await cancelledInitialTask?.value
         await cancelledLiveTask?.value
         for continuation in activeSubscribers {
             continuation.yield(.accountDisconnected(accountID: account.id))
@@ -2306,7 +2376,10 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
 
     // MARK: Private sync & helpers
 
-    private func syncFolders(scope: MicrosoftGraphMailboxScope) async throws {
+    private func syncFolders(
+        scope: MicrosoftGraphMailboxScope,
+        expectedGeneration: UUID? = nil
+    ) async throws {
         let existingDeltaLink = try await store.folderDeltaLink(
             accountID: account.id,
             mailboxKey: scope.mailboxKey
@@ -2316,12 +2389,14 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         do {
             delta = try await client.deltaFolders(scope: scope, deltaLink: existingDeltaLink)
         } catch MicrosoftGraphError.syncTokenExpired {
+            try requireGeneration(expectedGeneration)
             try await store.setFolderDeltaLink(nil, accountID: account.id, mailboxKey: scope.mailboxKey)
             isFullSnapshotReset = true
             delta = try await client.deltaFolders(scope: scope, deltaLink: nil)
         }
 
         let wellKnownIDs = try await resolveWellKnownFolders(scope: scope, refreshing: isFullSnapshotReset)
+        try requireGeneration(expectedGeneration)
         let existingFolders = try await store.folders(accountID: account.id, mailboxKey: scope.mailboxKey)
         let knownIDs = Set(existingFolders.map(\.id) + delta.upserted.map(\.id))
         let visibleUpserts = delta.upserted
@@ -2352,6 +2427,14 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
 
         if let nextDeltaLink = delta.deltaLink {
             try await store.setFolderDeltaLink(nextDeltaLink, accountID: account.id, mailboxKey: scope.mailboxKey)
+        }
+    }
+
+    private func requireGeneration(_ expectedGeneration: UUID?) throws {
+        try Task.checkCancellation()
+        guard let expectedGeneration else { return }
+        guard lock.withLock({ connectionGeneration == expectedGeneration }) else {
+            throw CancellationError()
         }
     }
 
@@ -2545,8 +2628,12 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
     }
 
     @discardableResult
-    private func syncCategories(scope: MicrosoftGraphMailboxScope) async throws -> [MicrosoftGraphOutlookCategory] {
+    private func syncCategories(
+        scope: MicrosoftGraphMailboxScope,
+        expectedGeneration: UUID? = nil
+    ) async throws -> [MicrosoftGraphOutlookCategory] {
         let categories = try await client.listCategories(scope: scope)
+        try requireGeneration(expectedGeneration)
         try await store.replaceCategories(categories, accountID: account.id, mailboxKey: scope.mailboxKey)
         return categories
     }

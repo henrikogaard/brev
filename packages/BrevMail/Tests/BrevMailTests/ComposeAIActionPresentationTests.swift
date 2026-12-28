@@ -79,10 +79,6 @@ struct ComposeAIActionPresentationTests {
         ) == .consentRequired)
         #expect(ComposeAIActionAvailability.disabledReason(
             for: action,
-            in: .available(bodyText: "Hello").with(supportsAI: false)
-        ) == .unsupportedAccount)
-        #expect(ComposeAIActionAvailability.disabledReason(
-            for: action,
             in: .available(bodyText: "Hello").with(isBusy: true)
         ) == .busy)
         #expect(ComposeAIActionAvailability.disabledReason(
@@ -128,7 +124,6 @@ private extension ComposeAIActionContext {
             hasBackend: true,
             isEnabled: true,
             hasConsent: true,
-            supportsAI: true,
             isBusy: false,
             hasActiveRequest: false,
             bodyText: bodyText,
@@ -143,7 +138,6 @@ private extension ComposeAIActionContext {
         hasBackend: Bool? = nil,
         isEnabled: Bool? = nil,
         hasConsent: Bool? = nil,
-        supportsAI: Bool? = nil,
         isBusy: Bool? = nil,
         hasActiveRequest: Bool? = nil
     ) -> ComposeAIActionContext {
@@ -151,7 +145,6 @@ private extension ComposeAIActionContext {
             hasBackend: hasBackend ?? self.hasBackend,
             isEnabled: isEnabled ?? self.isEnabled,
             hasConsent: hasConsent ?? self.hasConsent,
-            supportsAI: supportsAI ?? self.supportsAI,
             isBusy: isBusy ?? self.isBusy,
             hasActiveRequest: hasActiveRequest ?? self.hasActiveRequest,
             bodyText: bodyText,

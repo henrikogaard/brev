@@ -51,28 +51,15 @@ struct FontSettingsRows: View {
     }
 
     var body: some View {
-        SettingsRowStack {
-            SettingsPickerRow(
-                symbolName: "textformat",
-                title: Self.title,
-                subtitle: "",
-                selection: sharedBinding
-            ) {
-                families(tag: { Optional($0) })
-                Divider()
-                Text("Different for each part", bundle: .module).tag(MailboxFontFamily?.none)
-            }
-
-            if sharedFamily == nil {
-                ForEach(BrevFontSection.allCases) { section in
-                    SettingsPickerRow(
-                        symbolName: section.symbolName,
-                        title: section.title,
-                        subtitle: "",
-                        selection: binding(for: section)
-                    ) {
-                        families(tag: { $0 })
-                    }
+        SettingsPickerRow(title: Self.title, selection: sharedBinding) {
+            families(tag: { Optional($0) })
+            Divider()
+            Text("Different for each part", bundle: .module).tag(MailboxFontFamily?.none)
+        }
+        if sharedFamily == nil {
+            ForEach(BrevFontSection.allCases) { section in
+                SettingsPickerRow(title: section.title, selection: binding(for: section)) {
+                    families(tag: { $0 })
                 }
             }
         }

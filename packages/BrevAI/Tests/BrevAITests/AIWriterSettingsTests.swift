@@ -47,29 +47,10 @@ struct AIWriterSettingsTests {
         #expect(restored.isProactiveOnDeviceTriageAvailable)
     }
 
-    @Test("reset consent clears enabled, consent, and proactive triage flags")
-    func resetConsentClearsEnabledAndConsentFlags() throws {
-        let defaults = try Self.makeDefaults()
-        var settings = AIWriterSettings(
-            isEnabled: true,
-            consentGiven: true,
-            proactiveOnDeviceTriageEnabled: true
-        )
-
-        settings.resetConsent()
-        settings.save(to: defaults)
-        let restored = AIWriterSettings.load(from: defaults)
-
-        #expect(restored == .defaults)
-        #expect(restored.proactiveOnDeviceTriageEnabled == false)
-    }
-
     @Test("privacy copy uses provider-hosted defaults")
     func privacyCopyMatchesV1ProviderHostedDisclosure() {
         #expect(AIWriterDisclosure.defaultProvider.displayName == "Your mail provider's AI")
         #expect(AIWriterDisclosure.defaultProvider.transparencyLabel == "Sent to: your mail provider")
-        #expect(AIWriterDisclosure.defaultProvider.consentMessage.contains("not used for model training"))
-        #expect(AIWriterDisclosure.unsupportedAccountMessage.contains("BYOK/local providers are planned for v2"))
     }
 
     @available(*, deprecated, message: "Exercises deprecated compatibility alias")

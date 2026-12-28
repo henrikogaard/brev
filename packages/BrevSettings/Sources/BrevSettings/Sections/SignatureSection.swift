@@ -37,25 +37,24 @@ struct SignatureSection: View {
 
     var body: some View {
         SectionScaffold(
-            title: String(localized: "Signature", bundle: .module),
+            title: SettingsSubpage.signatures.title,
             subtitle: String(localized: "Added below the text of messages you write.", bundle: .module)
         ) {
             SettingsGroupStack {
-                SettingsGroup(title: "", subtitle: "", symbolName: "signature") {
-                    SettingsRowStack(spacing: BrevSpacing.md) {
-                        if !settings.signatures.isEmpty { signatureList }
-                        SettingsButtonRow {
-                            SettingsButton(Self.newTitle, systemImage: SettingsButton.addSymbol) {
-                                editing = SignatureDraft()
-                            }
-                        }
+                SettingsListGroup {
+                    if settings.signatures.isEmpty {
+                        SettingsEmptyRow(String(localized: "No signatures yet.", bundle: .module))
+                    } else {
+                        signatureList
                     }
+                } actions: {
+                    SettingsButton(Self.newTitle, systemImage: SettingsButton.addSymbol) { editing = SignatureDraft() }
                 }
                 if !choices.isEmpty, !accounts.isEmpty { defaultsGroup }
             }
         }
-        .sheet(item: $editing) { draft in
-            SignatureEditor(draft: draft) { editing = nil } onSave: { save($0) }
+        .settingsForm(item: $editing) { draft, isPushed in
+            SignatureEditor(draft: draft, isPushed: isPushed) { editing = nil } onSave: { save($0) }
         }
     }
 
@@ -92,23 +91,20 @@ struct SignatureSection: View {
     }
 
     private var defaultsGroup: some View {
-        SettingsGroup(title: Self.defaultsTitle, subtitle: "", symbolName: "person.crop.circle.badge.checkmark") {
-            SettingsRowStack(spacing: BrevSpacing.md) {
-                ForEach(accounts) { account in
-                    SettingsPickerRow(
-                        symbolName: "envelope",
-                        title: account.displayName,
-                        subtitle: account.emailAddress,
-                        selection: Binding(
-                            get: { settings.defaultSignatureID(forAccountID: account.id) },
-                            set: { id in change { $0.setDefaultSignature(signatureID: id, forAccountID: account.id) } }
-                        ),
-                        account: account
-                    ) {
-                        Text("No signature", bundle: .module).tag(String?.none)
-                        ForEach(choices) { signature in
-                            Text(verbatim: signature.shownName).tag(Optional(signature.id))
-                        }
+        SettingsGroup(title: Self.defaultsTitle) {
+            ForEach(accounts) { account in
+                SettingsPickerRow(
+                    title: account.displayName,
+                    subtitle: account.emailAddress,
+                    selection: Binding(
+                        get: { settings.defaultSignatureID(forAccountID: account.id) },
+                        set: { id in change { $0.setDefaultSignature(signatureID: id, forAccountID: account.id) } }
+                    ),
+                    account: account
+                ) {
+                    Text("No signature", bundle: .module).tag(String?.none)
+                    ForEach(choices) { signature in
+                        Text(verbatim: signature.shownName).tag(Optional(signature.id))
                     }
                 }
             }
@@ -154,7 +150,7 @@ private extension SignatureSettings.Signature {
 }
 
 /// A signature while it is being written.
-struct SignatureDraft: Identifiable, Equatable {
+struct SignatureDraft: Identifiable, Hashable {
     let id = UUID()
     /// The stored signature, or nothing for a new one.
     var signatureID: String?
@@ -175,11 +171,18 @@ struct SignatureDraft: Identifiable, Equatable {
 /// The dialog or sheet that writes one signature.
 struct SignatureEditor: View {
     @State private var draft: SignatureDraft
+    private let isPushed: Bool
     private let onCancel: () -> Void
     private let onSave: (SignatureDraft) -> Void
 
-    init(draft: SignatureDraft, onCancel: @escaping () -> Void, onSave: @escaping (SignatureDraft) -> Void) {
+    init(
+        draft: SignatureDraft,
+        isPushed: Bool = false,
+        onCancel: @escaping () -> Void,
+        onSave: @escaping (SignatureDraft) -> Void
+    ) {
         _draft = State(initialValue: draft)
+        self.isPushed = isPushed
         self.onCancel = onCancel
         self.onSave = onSave
     }
@@ -191,6 +194,7 @@ struct SignatureEditor: View {
                 : String(localized: "Edit Signature", bundle: .module),
             systemImage: "signature",
             canSave: draft.canSave,
+            isPushed: isPushed,
             onCancel: onCancel,
             onSave: { onSave(draft) }
         ) {

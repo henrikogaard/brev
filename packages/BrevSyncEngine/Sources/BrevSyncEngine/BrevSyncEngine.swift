@@ -339,6 +339,15 @@ public actor BrevSyncEngine: SyncEngineProtocol, MailLocalSearchIndex, MailConve
                 let folderID: Folder.ID
                 let uid: Int
             }
+            var inputByUID: [Int: MessageHeader] = [:]
+            inputByUID.reserveCapacity(headers.count)
+            for header in headers where header.folderID == folderID {
+                let uid = SQLiteSyncStore.uid(from: header.id)
+                if uid > 0 {
+                    inputByUID[uid] = header
+                }
+            }
+            var excludedTargetUIDs = Set(inputByUID.keys)
             var seenLocations = Set<LocationKey>()
             var folderGenerations: [Folder.ID: UInt64] = [:]
             var targetHeaders: [MessageHeader.ID: MessageHeader] = [:]
@@ -350,6 +359,7 @@ public actor BrevSyncEngine: SyncEngineProtocol, MailLocalSearchIndex, MailConve
                 let matches = try sqliteStore.threadingCandidates(
                     identifiers: batch,
                     targetFolderID: folderID,
+                    excludedTargetUIDs: excludedTargetUIDs,
                     source: source,
                     limit: maximumCandidates
                 )
@@ -362,6 +372,10 @@ public actor BrevSyncEngine: SyncEngineProtocol, MailLocalSearchIndex, MailConve
                     }
                     if let header = candidate.header {
                         targetHeaders[header.id] = header
+                        excludedTargetUIDs.insert(candidate.uid)
+                    } else if candidate.folderID == folderID,
+                              let inputHeader = inputByUID[candidate.uid] {
+                        targetHeaders[inputHeader.id] = inputHeader
                     }
                     for identifier in candidate.linkIdentifiers
                         where !visited.contains(identifier) && pending.count + visited.count < maximumCandidates {

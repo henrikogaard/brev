@@ -1,0 +1,188 @@
+/*
+ Brev - Mail Client for macOS and iOS
+ Copyright (c) 2026 Brev contributors
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the conditions in the LICENSE file.
+ */
+
+#if os(macOS)
+import Darwin
+import Foundation
+
+/// Places on this Mac where Brev looks for clients and keeps connectors.
+public struct AgentPlaces: Equatable, Sendable {
+    /// The user's real home folder, also inside the app's sandbox.
+    public let home: String
+    /// Folders that hold command-line programs, in search order.
+    let programFolders: [String]
+    /// Folder where the helper keeps downloaded connectors.
+    let connectors: String
+    /// Folder that Brev shares with its helpers. Its mail tools answer there.
+    let sharedFolder: String
+
+    /// Creates the places for a home folder. The defaults are this Mac's.
+    public init(
+        home: String = AgentPlaces.userHome, programFolders: [String]? = nil, connectors: String? = nil,
+        sharedFolder: String? = nil
+    ) {
+        self.home = home
+        self.programFolders = programFolders ?? Self.usualProgramFolders(home: home)
+        self.connectors = connectors ?? home + "/Library/Application Support/Brev/Connectors"
+        self.sharedFolder = sharedFolder ?? home + "/Library/Group Containers/group.eu.brevmail.brev"
+    }
+
+    /// The home folder from the user database. A sandboxed app's own idea of home is its container.
+    public static var userHome: String {
+        guard let entry = getpwuid(getuid()), let path = entry.pointee.pw_dir else { return NSHomeDirectory() }
+        return String(cString: path)
+    }
+
+    /// Returns the program called `name`, or `nil` when it is not installed.
+    func program(_ name: String) -> String? {
+        programFolders.lazy.map { $0 + "/" + name }.first(where: Self.isProgram)
+    }
+
+    /// Whether `program` is where people and package managers install programs. Brev itself can't write there.
+    func hasInstalled(_ program: String) -> Bool {
+        let folder = (program as NSString).deletingLastPathComponent
+        return programFolders.contains(folder) && !Self.systemFolders.contains(folder)
+    }
+
+    /// The real path of the socket Brev's mail tools answer on, or `nil` if it isn't in Brev's shared folder.
+    func toolSocket(_ path: String) -> String? {
+        let folder = AgentContainment.realPath((path as NSString).deletingLastPathComponent)
+        guard folder == AgentContainment.realPath(sharedFolder) else { return nil }
+        return folder + "/" + (path as NSString).lastPathComponent
+    }
+
+    /// Whether `path` is a file someone may run. Works in the sandbox too, which only refuses to open the file.
+    static func isProgram(_ path: String) -> Bool {
+        var info = stat()
+        return stat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG && info.st_mode & 0o111 != 0
+    }
+
+    /// The installed program of a connector that Brev downloaded, or `nil`.
+    func downloadedConnector(_ connector: AgentConnector, for clientID: String) -> String? {
+        let folder = "\(connectors)/\(clientID)/\(connector.version)"
+        let file = switch connector.start {
+        case .program(let name): "\(folder)/\(name)"
+        case .script(let path, _): "\(folder)/\(path)"
+        }
+        var info = stat()
+        return stat(file, &info) == 0 && info.st_mode & S_IFMT == S_IFREG ? file : nil
+    }
+
+    private static func usualProgramFolders(home: String) -> [String] {
+        let own = [
+            ".local/bin", ".opencode/bin", "bin", ".npm-global/bin", ".volta/bin", ".cargo/bin", ".bun/bin",
+            ".deno/bin", ".claude/local", ".local/share/mise/shims", ".asdf/shims", "Library/pnpm",
+        ].map { home + "/" + $0 }
+        // Node version managers keep one folder per version. Only the helper is allowed to list them.
+        let versions = [
+            (".nvm/versions/node", "bin"),
+            (".local/share/fnm/node-versions", "installation/bin"),
+        ].flatMap { folder, bin -> [String] in
+            let root = home + "/" + folder
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []
+            return names.sorted { $0.compare($1, options: .numeric) == .orderedDescending }
+                .map { "\(root)/\($0)/\(bin)" }
+        }
+        return own + ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"] + versions + systemFolders
+    }
+
+    private static let systemFolders = ["/usr/bin", "/bin"]
+}
+
+/// What it takes to use a client on this Mac.
+public struct AgentClientStatus: Codable, Equatable, Identifiable, Sendable {
+    /// How far a client is from being usable.
+    public enum State: Codable, Equatable, Sendable {
+        /// Can be used right away.
+        case ready
+        /// Installed, but needs a connector of this many bytes first.
+        case needsConnector(bytes: Int64)
+        /// Installed, but its connector runs in Node.js, which is missing.
+        case needsNode
+        /// Not found on this Mac.
+        case missing
+    }
+
+    public let id: String
+    public let name: String
+    public let state: State
+    /// Whether Brev downloaded a connector that can be removed again.
+    public let hasDownloadedConnector: Bool
+
+    /// Creates a status.
+    public init(id: String, name: String, state: State, hasDownloadedConnector: Bool = false) {
+        self.id = id
+        self.name = name
+        self.state = state
+        self.hasDownloadedConnector = hasDownloadedConnector
+    }
+}
+
+/// Finds installed clients by looking for their files. Nothing is started.
+public struct AgentClientFinder: Sendable {
+    let places: AgentPlaces
+
+    /// Creates a finder for `places`.
+    public init(places: AgentPlaces = AgentPlaces()) {
+        self.places = places
+    }
+
+    /// The status of every known client, and of installed programs with the usual `-acp` name.
+    public func find() -> [AgentClientStatus] {
+        AgentClientCatalog.all.map(status(of:)) + unknownPrograms().map(status(of:))
+    }
+
+    /// Whether a command-line program with this name is installed.
+    public func hasProgram(_ name: String) -> Bool {
+        places.program(name) != nil
+    }
+
+    /// Whether the local model runtime llama.cpp is installed.
+    public var hasLocalModelRuntime: Bool {
+        AgentLocalModel.programNames.contains(where: hasProgram)
+    }
+
+    func status(of client: AgentClient) -> AgentClientStatus {
+        let downloaded = client.connector.flatMap { places.downloadedConnector($0, for: client.id) } != nil
+        return AgentClientStatus(
+            id: client.id,
+            name: client.name,
+            state: state(of: client, hasDownloadedConnector: downloaded),
+            hasDownloadedConnector: downloaded
+        )
+    }
+
+    private func state(of client: AgentClient, hasDownloadedConnector: Bool) -> AgentClientStatus.State {
+        if client.commands.contains(where: { places.program($0.program) != nil }) { return .ready }
+        guard let connector = client.connector, places.program(connector.clientProgram) != nil else { return .missing }
+        if connector.installedNames.contains(where: { places.program($0) != nil }) { return .ready }
+        if case .script(_, let interpreter) = connector.start, places.program(interpreter) == nil { return .needsNode }
+        if hasDownloadedConnector { return .ready }
+        return connector.downloadSize.map { .needsConnector(bytes: $0) } ?? .missing
+    }
+
+    /// Programs that say they speak ACP but are not in the catalog. Only the helper may list these folders.
+    private func unknownPrograms() -> [AgentClient] {
+        let known = Set(AgentClientCatalog.all.flatMap {
+            $0.commands.map(\.program) + ($0.connector?.installedNames ?? [])
+        })
+        var names: Set<String> = []
+        for folder in places.programFolders {
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
+                where name.hasSuffix("-acp") && name.count > 4 && !known.contains(name) {
+                if AgentPlaces.isProgram(folder + "/" + name) { names.insert(name) }
+            }
+        }
+        return names.sorted().map(AgentClientCatalog.found(program:))
+    }
+}
+#endif

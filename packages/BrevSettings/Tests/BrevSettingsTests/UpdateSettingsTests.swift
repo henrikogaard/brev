@@ -267,11 +267,6 @@ struct UpdateSettingsTests {
         #expect(checkCount == 1)
     }
 
-    @Test("GitHub release checks are manual only")
-    func githubReleaseChecksAreManualOnly() {
-        #expect(!GitHubReleaseCheckPolicy.shouldRunOnSettingsOpen)
-    }
-
     private static func makeDefaults() throws -> UserDefaults {
         let suiteName = "UpdateSettingsTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))

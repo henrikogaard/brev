@@ -31,7 +31,7 @@ public protocol AIBackend: Sendable {
     var displayName: String { get }
 
     /// Full transparency label displayed per-action in the UI, e.g.
-    /// "Sent to: your mail provider" or "On this Mac".
+    /// "Sent to: Provider-hosted AI" or "On this Mac".
     var transparencyLabel: String { get }
 
     /// Optional provider-neutral message and context-byte cap for smaller
@@ -351,6 +351,9 @@ public struct AIAgentTurnRequest: Equatable, Sendable {
     public let sessionPartitionKey: String?
     /// Optional active mail account ID bound to this session partition.
     public let sessionAccountID: String?
+    /// Whether the user has included attachments in this message. Only for apps that read mail through Brev's own
+    /// tools. Others get the text of attachments from ``tools``.
+    public let mayReadAttachments: Bool
 
     /// Creates a multi-turn streaming request.
     public init(
@@ -359,7 +362,8 @@ public struct AIAgentTurnRequest: Equatable, Sendable {
         maxOutputTokens: Int = 2048,
         temperature: Double? = nil,
         sessionPartitionKey: String? = nil,
-        sessionAccountID: String? = nil
+        sessionAccountID: String? = nil,
+        mayReadAttachments: Bool = false
     ) {
         self.messages = messages
         self.tools = tools
@@ -367,6 +371,7 @@ public struct AIAgentTurnRequest: Equatable, Sendable {
         self.temperature = temperature
         self.sessionPartitionKey = sessionPartitionKey
         self.sessionAccountID = sessionAccountID
+        self.mayReadAttachments = mayReadAttachments
     }
 }
 
@@ -508,20 +513,20 @@ public enum AIBackendError: Error, LocalizedError, Sendable, Equatable {
     public var errorDescription: String? {
         switch self {
         case .notEnabled:
-            String(localized: "AI is off. Turn it on in Settings → AI Writer.", bundle: .module)
+            String(localized: "AI is off. Turn it on in Settings → AI.", bundle: .module)
         case .networkError(let msg):
-            String(localized: "Couldn't connect: \(msg)", bundle: .module)
+            String(localized: "Network error: \(msg)", bundle: .module)
         case .serverError(let code, let msg):
-            String(localized: "The AI service answered with an error (\(code)): \(msg)", bundle: .module)
+            String(localized: "Server error (\(code)): \(msg)", bundle: .module)
         case .rateLimited:
-            String(localized: "The AI service asked Brev to wait. Try again in a moment.", bundle: .module)
+            String(localized: "Too many requests. Please wait a moment and try again.", bundle: .module)
         case .contentFiltered:
-            String(localized: "The AI service declined to answer this.", bundle: .module)
+            String(localized: "The content was filtered by the AI provider.", bundle: .module)
         case .unavailable(let reason):
             reason
         case .contextWindowExceeded:
             String(
-                localized: "This is too long for the AI on this device. Try with less text.",
+                localized: "This message is too long for the on-device model. Try a shorter selection or thread.",
                 bundle: .module
             )
         }

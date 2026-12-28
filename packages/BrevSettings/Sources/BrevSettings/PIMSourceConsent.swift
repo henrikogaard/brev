@@ -10,8 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
-import BrevCalendar
-import SwiftUI
+import Foundation
 
 /// What the user agrees to when a calendar, contacts or tasks service is connected.
 enum PIMSourceSetupCopy {
@@ -24,32 +23,4 @@ enum PIMSourceSetupCopy {
         localized: "Editing lets you create, change and delete items where the server allows it.",
         bundle: .module
     )
-}
-
-/// Make the access level explicit before starting a single Google authorization.
-struct PIMGoogleConnectionButton<Content: View>: View {
-    let kind: PIMSourceKind
-    let connect: (Bool) -> Void
-    @ViewBuilder let button: (@escaping () -> Void) -> Content
-    @State private var choosingAccess = false
-
-    var body: some View {
-        button { choosingAccess = true }
-            .alert(title, isPresented: $choosingAccess) {
-                Button(String(localized: "Connect with Editing", bundle: .module)) { connect(true) }
-                    .keyboardShortcut(.defaultAction)
-                Button(String(localized: "Connect Read-Only", bundle: .module)) { connect(false) }
-                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-            } message: {
-                Text(verbatim: PIMSourceSetupCopy.editingConsent)
-            }
-    }
-
-    private var title: String {
-        switch kind {
-        case .calendar: String(localized: "Connect Google Calendar?", bundle: .module)
-        case .contacts: String(localized: "Connect Google Contacts?", bundle: .module)
-        case .tasks: String(localized: "Connect Google Tasks?", bundle: .module)
-        }
-    }
 }

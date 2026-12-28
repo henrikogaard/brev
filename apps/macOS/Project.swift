@@ -103,15 +103,6 @@ let project = Project(
                     name: "Embed brev-mcp helper",
                     inputPaths: ["$(BUILT_PRODUCTS_DIR)/brev-mcp"],
                     outputPaths: ["$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/brev-mcp"]
-                ),
-                .post(
-                    script: """
-                    mkdir -p "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers"
-                    cp -f "${BUILT_PRODUCTS_DIR}/brev-agent-bridge" "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/brev-agent-bridge"
-                    """,
-                    name: "Embed brev-agent-bridge helper",
-                    inputPaths: ["$(BUILT_PRODUCTS_DIR)/brev-agent-bridge"],
-                    outputPaths: ["$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/brev-agent-bridge"]
                 )
             ],
             dependencies: [
@@ -131,7 +122,7 @@ let project = Project(
                 .external(name: "Sparkle"),
                 .target(name: "BrevMacWidgets"),
                 .target(name: "BrevMCPHelper"),
-                .target(name: "BrevAgentBridge")
+                .target(name: "BrevAgentHelper")
             ],
             settings: .settings(
                 base: [
@@ -226,18 +217,24 @@ let project = Project(
                 ]
             )
         ),
-        // Sandbox-safe local ACP agent bridge (`brev-agent-bridge`) embedded under
-        // `Contents/Helpers/brev-agent-bridge` so users can install a user LaunchAgent
-        // bridging local ACP CLIs over Brev's `0600` Unix domain socket (`acp-bridge.sock`)
-        // without relaxing `Brev.app`'s macOS App Sandbox.
+        // The helper that starts the AI apps someone has chosen, see docs/design/ai-and-agents.md.
+        // macOS runs it outside the app's sandbox while Brev uses it. It starts only the apps it knows
+        // or a command the person has entered, each with its own limits.
         .target(
-            name: "BrevAgentBridge",
+            name: "BrevAgentHelper",
             destinations: .macOS,
-            product: .commandLineTool,
-            productName: "brev-agent-bridge",
-            bundleId: "$(BREV_APP_BUNDLE_ID).agent-bridge",
+            product: .xpc,
+            bundleId: "$(BREV_APP_BUNDLE_ID).agent-helper",
             deploymentTargets: BrevConstants.macOSDeploymentTarget,
-            sources: ["BrevAgentBridge/**"],
+            infoPlist: .extendingDefault(with: [
+                "CFBundleShortVersionString": "$(MARKETING_VERSION)",
+                "CFBundleVersion": "$(CURRENT_PROJECT_VERSION)",
+                "XPCService": ["ServiceType": "Application"]
+            ]),
+            sources: ["BrevAgentHelper/**"],
+            dependencies: [
+                .package(product: "BrevAgentKit", type: .runtime)
+            ],
             settings: .settings(
                 base: [
                     "BREV_APP_BUNDLE_ID": .string(BrevConstants.bundleIDPrefix),

@@ -247,13 +247,14 @@ calls the spam command **Delete Junk Mail**:
      demonstrates permanent delete via `messages.batchDelete`, justifying
      `https://mail.google.com/` under Google's minimum-scope policy).
 4. **Gmail Settings incremental scope (`gmail.settings.basic`) (2:00–2:35):**
-   - Open Settings → Auto-Reply (or Rules / Block Sender), trigger the
-     in-product consent prompt, show the incremental OAuth URL requesting
-     `gmail.settings.basic`, approve, and save a vacation responder or filter.
+   - Open Settings → Accounts → the account → Auto-Reply (or Rules / Block
+     Sender), trigger the in-product consent prompt, show the incremental
+     OAuth URL requesting `gmail.settings.basic`, approve, and save a vacation
+     responder or filter.
 5. **Google PIM incremental scopes (if in submission) (2:35–3:30):**
-   - Settings → Accounts & Connections → Calendar & Contacts: connect Calendar,
-     Contacts, and Tasks (showing read-only vs editing choice and the OAuth
-     consent URL with `calendar.*`, `contacts.*`, `tasks.*`).
+   - Settings → Accounts → the account: connect Calendar, Contacts, and Tasks
+     (showing read-only vs editing choice and the OAuth consent URL with
+     `calendar.*`, `contacts.*`, `tasks.*`).
    - Show an event, contact, and task synced and one edit saved back.
 6. **Google Drive Picker (`drive.file`, if in submission) (3:30–4:00):**
    - In Compose, choose Attach from Google Drive, show the `drive.file` consent
@@ -280,7 +281,7 @@ cryptography and transport controls across the app and supporting web hosts.
 | **Local mail & memory encryption at rest** | **Layer A:** OS protection (iOS `FileProtectionType.completeUntilFirstUserAuthentication` via `BrevStoreProtection`; macOS FileVault + App Sandbox). **Layer B:** AES-256-GCM (`CryptoKit.AES.GCM`) in versioned `BRV1` envelope (4B magic + 12B random nonce + ciphertext + 16B auth tag) with 256-bit random key in device-only Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`) | `LocalStoreCipher.swift` wired across `SQLiteSyncStore`, `SQLiteGmailAccountStore`, `SQLiteJMAPAccountStore`, `SQLiteMicrosoftGraphAccountStore`, and `AgentMemoryStore` (`agent-memory.brv1`). Fails closed on auth-tag/key errors. |
 | **Outbound S/MIME (opt-in)** | macOS `CMSEncoder`; iOS `PureSwiftCMSEncoder` (RFC 8551 / 5652 DER: SHA-256 detached `SignedData` RSA/ECDSA, AES-256-CBC + RSA PKCS#1 `EnvelopedData`); fail-closed (never silently downgrades to plaintext) | `packages/BrevCrypto/`, `OutboundMessageSecurityPolicy`. OpenPGP retired (`scripts/test-openpgp-retired.sh`). |
 | **App distribution & updates** | Apple Developer ID signing + notarization + Hardened Runtime; Sparkle 2 updates signed with EdDSA (`SUPublicEDKey`); downloaded local AI models verified with streaming `CryptoKit.SHA256` against pinned immutable commit digests | `docs/release.md`, `LocalModelDownloadManager.swift`. |
-| **Local MCP & ACP IPC (macOS, opt-in)** | `AF_UNIX` domain sockets (`0600` socket inside `0700` bundle-isolated directory) + same-UID `getpeereid` verification on both ends; **zero TCP/UDP ports**; macOS App Sandbox stays enabled | `LocalMCPUnixSocketServer`, `apps/macOS/BrevMCPHelper`, `apps/macOS/BrevAgentBridge`. |
+| **Local MCP & ACP IPC (macOS, opt-in)** | MCP: `AF_UNIX` domain socket (`0600` socket inside `0700` bundle-isolated directory) + same-UID `getpeereid` verification on both ends. ACP: an XPC service inside the app bundle that only Brev can connect to; it starts the AI app the user chose, over stdio, in a sandbox profile. **Zero TCP/UDP ports**; the app's own macOS App Sandbox stays enabled | `LocalMCPUnixSocketServer`, `apps/macOS/BrevMCPHelper`, `apps/macOS/BrevAgentHelper`, `packages/BrevAI/Sources/BrevAgentKit`. |
 | **Web properties (`brevmail.eu`)** | TLS 1.2 & TLS 1.3 only (TLS 1.0 & TLS 1.1 rejected at nginx/edge); HSTS, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, CSP | `henrikogaard/brev-site` (`nginx.conf`, static HTML/CSS/JS only; no user logins, no mail data, no cookies). |
 
 ---

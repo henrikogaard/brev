@@ -14,8 +14,12 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
-extension BackupPreview: Identifiable {
+extension BackupPreview: Identifiable, Hashable {
     var id: URL { url }
+
+    static func == (one: BackupPreview, other: BackupPreview) -> Bool { one.url == other.url }
+
+    func hash(into hasher: inout Hasher) { hasher.combine(url) }
 }
 
 /// Asks how a backup is restored: what is in it, and what happens to the
@@ -27,6 +31,7 @@ struct BackupPreviewSheet: View {
     @State private var isRestoring = false
 
     private let preview: BackupPreview
+    private let isPushed: Bool
     private let onCancel: () -> Void
     private let onRestore: (BackupRestoreMode, _ includesMail: Bool) async -> Void
 
@@ -34,15 +39,18 @@ struct BackupPreviewSheet: View {
     /// - Parameters:
     ///   - preview: The backup that was opened.
     ///   - mode: The choice that is made at first.
+    ///   - isPushed: Whether it is a page on a navigation stack, as `settingsForm` says.
     ///   - onCancel: Closes the dialog without a change.
     ///   - onRestore: Restores the backup; the dialog waits for it.
     init(
         preview: BackupPreview,
         mode: BackupRestoreMode = .merge,
+        isPushed: Bool = false,
         onCancel: @escaping () -> Void,
         onRestore: @escaping (BackupRestoreMode, _ includesMail: Bool) async -> Void
     ) {
         self.preview = preview
+        self.isPushed = isPushed
         _mode = State(initialValue: mode)
         self.onCancel = onCancel
         self.onRestore = onRestore
@@ -58,6 +66,7 @@ struct BackupPreviewSheet: View {
             isDestructive: mode == .replace,
             canSave: true,
             isSaving: isRestoring,
+            isPushed: isPushed,
             onCancel: onCancel,
             onSave: restore
         ) {

@@ -1224,7 +1224,6 @@ public struct ThreadConversationView: View {
             guard let calendarContext = await buildThreadCalendarSummaryContext(
                 headers: includedHeaders,
                 bodies: bodies,
-                aiBackend: aiBackend,
                 request: request
             ) else {
                 return
@@ -1286,27 +1285,14 @@ public struct ThreadConversationView: View {
     private func buildThreadCalendarSummaryContext(
         headers: [MessageHeader],
         bodies: [MessageHeader.ID: MessageBody],
-        aiBackend: any AIBackend,
         request: ThreadAISummaryRequest
     ) async -> ThreadCalendarSummaryContext? {
-        let isExternalSession = aiBackend.capabilities.contains(.externalAgentSession)
-        let accountID = backend.account.id
-        return await ThreadCalendarSummaryContext.loadWithConsentRevalidation(
+        await ThreadCalendarSummaryContext.loadWithConsentRevalidation(
             headers: headers,
             bodies: bodies,
             userEmail: backend.account.emailAddress,
             isCalendarConsentAllowed: {
-                let aiSettings = AIWriterSettings.load(from: .standard)
-                guard aiSettings.isThreadSummaryCalendarContextAvailable else {
-                    return false
-                }
-                if isExternalSession {
-                    let access = AgentAccessSettings.load(from: .standard)
-                    return access.isEnabled
-                        && access.isAccountEnabled(accountID)
-                        && access.canReadCalendarAndTasks
-                }
-                return true
+                AIWriterSettings.load(from: .standard).isThreadSummaryCalendarContextAvailable
             },
             isRequestStillActive: { aiSummarySession.isActive(request) },
             snapshotProvider: calendarSnapshotProvider,

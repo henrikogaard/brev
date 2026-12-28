@@ -15,8 +15,9 @@ import BrevThemes
 import SwiftUI
 
 /// The frame around an editor that is left with Cancel or Save: a dialog on
-/// macOS, and a sheet with both in its bar on iPhone and iPad. Fill it with
-/// ``SettingsEditorField``s; they fit both.
+/// macOS, a sheet with both in its bar on iPad and a page with the same bar on
+/// iPhone. Open it with `settingsForm` and fill it with
+/// ``SettingsEditorField``s; they fit all of them.
 struct SettingsEditorFrame<Content: View>: View {
     let title: String
     /// What the item belongs to, shown under the title on macOS.
@@ -31,6 +32,8 @@ struct SettingsEditorFrame<Content: View>: View {
     var isSaving = false
     /// Why the last save failed.
     var problem: String?
+    /// Whether it is a page on a navigation stack, as `settingsForm` says.
+    var isPushed = false
     let onCancel: () -> Void
     let onSave: () -> Void
     @ViewBuilder let content: Content
@@ -63,31 +66,41 @@ struct SettingsEditorFrame<Content: View>: View {
         .brevDialogSize(width: width)
     }
     #else
+    @ViewBuilder
     var body: some View {
-        NavigationStack {
-            Form {
-                Group {
-                    if let problem {
-                        Section {
-                            BrevInlineStatus(message: problem, tone: .danger, lineLimit: nil)
-                                .brevInlineStatusPlacement(.row)
-                        }
+        if isPushed {
+            // Cancel takes the place of the back button, so nobody loses what
+            // they wrote by swiping back.
+            form.navigationBarBackButtonHidden()
+        } else {
+            NavigationStack { form }
+        }
+    }
+
+    private var form: some View {
+        Form {
+            Group {
+                if let problem {
+                    Section {
+                        BrevInlineStatus(message: problem, tone: .danger, lineLimit: nil)
+                            .brevInlineStatusPlacement(.row)
                     }
-                    content
                 }
-                .listRowBackground(theme.bgPrimary.color)
+                content
             }
-            .settingsFormChrome()
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(String(localized: "Cancel", bundle: .module), action: onCancel)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(saveTitle, action: onSave)
-                        .disabled(!canSave || isSaving)
-                }
+            .listRowBackground(theme.bgPrimary.color)
+            .listRowSeparatorTint(theme.separator.color)
+        }
+        .settingsFormChrome()
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button(String(localized: "Cancel", bundle: .module), action: onCancel)
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(saveTitle, action: onSave)
+                    .disabled(!canSave || isSaving)
             }
         }
     }

@@ -142,5 +142,45 @@ struct SplitViewTransparencyPassStateTests {
         try await Task.sleep(for: .milliseconds(80))
         #expect(applyCount > countAfterInitial)
     }
+
+    @Test("a pass clears the background of a column and keeps the lines and badges of its page")
+    @MainActor
+    func clearsOnlyColumnBackgrounds() {
+        func filled(_ frame: NSRect) -> NSView {
+            let view = NSView(frame: frame)
+            view.wantsLayer = true
+            view.layer?.backgroundColor = NSColor.red.cgColor
+            return view
+        }
+        let splitView = NSSplitView(frame: NSRect(x: 0, y: 0, width: 1000, height: 600))
+        let column = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        let chrome = filled(column.bounds)
+        let belowTitleBar = filled(NSRect(x: 0, y: 0, width: 800, height: 548))
+        let scrollView = NSScrollView(frame: column.bounds)
+        scrollView.drawsBackground = true
+        let page = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 1400))
+        let card = filled(NSRect(x: 40, y: 40, width: 680, height: 500))
+        let rowLine = filled(NSRect(x: 40, y: 80, width: 680, height: 1))
+        let badge = filled(NSRect(x: 54, y: 48, width: 28, height: 28))
+        for view in [card, rowLine, badge] {
+            page.addSubview(view)
+        }
+        scrollView.documentView = page
+        for view in [chrome, belowTitleBar, scrollView] {
+            column.addSubview(view)
+        }
+        splitView.addSubview(column)
+
+        #expect(SplitViewTransparencyPassCoordinator.clearOpaqueFills(in: splitView))
+
+        for view in [chrome, belowTitleBar] {
+            #expect(view.layer?.backgroundColor?.alpha == 0)
+        }
+        #expect(!scrollView.drawsBackground)
+        for view in [card, rowLine, badge] {
+            #expect(view.layer?.backgroundColor?.alpha == 1)
+        }
+        #expect(!SplitViewTransparencyPassCoordinator.clearOpaqueFills(in: splitView))
+    }
 }
 #endif

@@ -95,12 +95,7 @@ struct SettingsItemRow<Leading: View, Trailing: View, MenuItems: View>: View {
             actions
         }
         #if os(macOS)
-        .background {
-            RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous)
-                .fill(theme.textPrimary.color.opacity(isHovered ? 0.05 : 0))
-                .padding(.horizontal, -BrevSpacing.sm)
-                .padding(.vertical, -BrevSpacing.xs)
-        }
+        .settingsRowFill(theme.textPrimary.color.opacity(isHovered ? 0.05 : 0))
         .onHover { isHovered = $0 && onEdit != nil }
         #else
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -116,14 +111,11 @@ struct SettingsItemRow<Leading: View, Trailing: View, MenuItems: View>: View {
     }
 
     private var label: some View {
-        HStack(alignment: .firstTextBaseline, spacing: SettingsLayout.symbolSpacing) {
+        HStack(spacing: SettingsLayout.symbolSpacing) {
             leading
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 Text(verbatim: title)
-                    .brevFont(.body, desktopSize: 14)
-                #if os(macOS)
-                    .fontWeight(.medium)
-                #endif
+                    .brevFont(.body, desktopSize: SettingsLayout.rowTitleSize)
                     .foregroundStyle(theme.textPrimary.color)
                     .lineLimit(2)
                 if !detail.isEmpty {
@@ -214,23 +206,6 @@ extension SettingsItemRow where Leading == EmptyView, Trailing == EmptyView, Men
             title: title, detail: detail, onEdit: onEdit, deleteTitle: deleteTitle, deleteQuestion: deleteQuestion,
             onDelete: onDelete, leading: { EmptyView() }, trailing: { EmptyView() }, menuItems: { EmptyView() }
         )
-    }
-}
-
-/// What a list says when there is nothing in it.
-struct SettingsEmptyNote: View {
-    @Environment(\.brevTheme) private var theme
-    let text: String
-
-    init(_ text: String) {
-        self.text = text
-    }
-
-    var body: some View {
-        Text(verbatim: text)
-            .brevFont(.body, desktopSize: 14)
-            .foregroundStyle(theme.textSecondary.color)
-            .fixedSize(horizontal: false, vertical: true)
     }
 }
 

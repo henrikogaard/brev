@@ -160,7 +160,6 @@ struct ComposeViewMacOSSnapshotTests {
                 bodyText: "Drafting a quick update for the team."
             ),
             aiBackend: ComposeFormattingSnapshotAIBackend(),
-            backendSupportsAIWriter: true,
             recoveryDefaults: defaults
         )
         .initialFormattingBarVisible(true)

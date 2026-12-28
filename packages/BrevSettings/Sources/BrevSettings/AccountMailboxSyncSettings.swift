@@ -111,6 +111,7 @@ public struct AccountMailboxSyncSettings: Equatable, Sendable, Codable {
         static let offlineRetentionPolicy = "account.offlineRetentionPolicy"
         static let folderOverrides = "account.folderOverrides"
         static let sourceFolderOverrides = "account.sourceFolderOverrides"
+        static let accountRetention = "account.retentionByAccountID"
     }
 
     public var roleMappingsByAccountID: [String: AccountMailboxRoleMapping]
@@ -121,6 +122,9 @@ public struct AccountMailboxSyncSettings: Equatable, Sendable, Codable {
     public var folderOverrides: [String: FolderSyncOverride]
     /// Overrides keyed by the complete account, mailbox, and folder identity.
     public var sourceFolderOverrides: [SourceFolderID: FolderSyncOverride]
+    /// The policy of each account that does not follow `offlineRetentionPolicy`.
+    /// Optional, so a backup made before accounts had their own still restores.
+    public var accountRetention: [BrevAccount.ID: OfflineRetentionPolicy]?
 
     public init(
         roleMappingsByAccountID: [String: AccountMailboxRoleMapping],
@@ -129,7 +133,8 @@ public struct AccountMailboxSyncSettings: Equatable, Sendable, Codable {
         includeArchiveFolders: Bool,
         offlineRetentionPolicy: OfflineRetentionPolicy,
         folderOverrides: [String: FolderSyncOverride] = [:],
-        sourceFolderOverrides: [SourceFolderID: FolderSyncOverride] = [:]
+        sourceFolderOverrides: [SourceFolderID: FolderSyncOverride] = [:],
+        accountRetention: [BrevAccount.ID: OfflineRetentionPolicy]? = nil
     ) {
         self.roleMappingsByAccountID = roleMappingsByAccountID
         self.folderSyncScope = folderSyncScope
@@ -138,6 +143,7 @@ public struct AccountMailboxSyncSettings: Equatable, Sendable, Codable {
         self.offlineRetentionPolicy = offlineRetentionPolicy
         self.folderOverrides = folderOverrides
         self.sourceFolderOverrides = sourceFolderOverrides
+        self.accountRetention = accountRetention
     }
 
     public static let defaults = AccountMailboxSyncSettings(
@@ -177,7 +183,10 @@ public struct AccountMailboxSyncSettings: Equatable, Sendable, Codable {
             folderOverrides: folderOverrides(from: defaults),
             sourceFolderOverrides: defaults.data(forKey: Key.sourceFolderOverrides).flatMap {
                 try? JSONDecoder().decode([SourceFolderID: FolderSyncOverride].self, from: $0)
-            } ?? [:]
+            } ?? [:],
+            accountRetention: defaults.data(forKey: Key.accountRetention).flatMap {
+                try? JSONDecoder().decode([BrevAccount.ID: OfflineRetentionPolicy].self, from: $0)
+            }
         )
     }
 
@@ -185,6 +194,7 @@ public struct AccountMailboxSyncSettings: Equatable, Sendable, Codable {
         if let data = try? JSONEncoder().encode(sourceFolderOverrides) {
             defaults.set(data, forKey: Key.sourceFolderOverrides)
         }
+        defaults.set(accountRetention.flatMap { try? JSONEncoder().encode($0) }, forKey: Key.accountRetention)
         defaults.set(folderSyncScope.rawValue, forKey: Key.folderSyncScope)
         defaults.set(includeSharedFolders, forKey: Key.includeSharedFolders)
         defaults.set(includeArchiveFolders, forKey: Key.includeArchiveFolders)
@@ -215,9 +225,22 @@ public struct AccountMailboxSyncSettings: Equatable, Sendable, Codable {
         roleMappingsByAccountID[accountID] ?? AccountMailboxRoleMapping(accountID: accountID)
     }
 
-    /// Resolves a folder policy without applying another mailbox's override.
+    /// Resolves a folder policy without applying another mailbox's override: the
+    /// folder's own choice, then the account's, then the one for every account.
     public func policy(for folderID: String, sourceID: MailSourceID? = nil) -> OfflineRetentionPolicy {
-        override(for: folderID, sourceID: sourceID)?.retentionPolicy ?? offlineRetentionPolicy
+        override(for: folderID, sourceID: sourceID)?.retentionPolicy ?? policy(forAccountID: sourceID?.accountID)
+    }
+
+    /// How long an account keeps mail in folders without a choice of their own.
+    public func policy(forAccountID accountID: BrevAccount.ID?) -> OfflineRetentionPolicy {
+        accountID.flatMap { accountRetention?[$0] } ?? offlineRetentionPolicy
+    }
+
+    /// Gives an account its own policy, or lets it follow the common one again.
+    public mutating func setRetentionPolicy(_ policy: OfflineRetentionPolicy?, forAccountID accountID: BrevAccount.ID) {
+        var policies = accountRetention ?? [:]
+        policies[accountID] = policy
+        accountRetention = policies.isEmpty ? nil : policies
     }
 
     /// Returns an explicit source override, falling back to legacy folder preferences.

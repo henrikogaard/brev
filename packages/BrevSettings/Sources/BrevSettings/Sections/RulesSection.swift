@@ -34,7 +34,7 @@ public struct RulesSection: View {
     private let backendProvider: @MainActor (BrevAccount.ID) -> (any MailBackend)?
 
     /// The rule that is open for editing, and where it runs.
-    private enum Editor: Identifiable {
+    private enum Editor: Identifiable, Hashable {
         case local(RuleEditorDraft)
         case server(RuleEditorDraft)
 
@@ -44,6 +44,8 @@ public struct RulesSection: View {
             case .server(let draft): "server." + draft.id
             }
         }
+
+        func hash(into hasher: inout Hasher) { hasher.combine(id) }
     }
 
     /// Creates the page.
@@ -66,7 +68,7 @@ public struct RulesSection: View {
 
     public var body: some View {
         SectionScaffold(
-            title: String(localized: "Rules", bundle: .module),
+            title: SettingsSubpage.mailRules.title,
             subtitle: String(
                 localized: "Sort new mail automatically, such as moving newsletters to a folder.",
                 bundle: .module
@@ -80,7 +82,7 @@ public struct RulesSection: View {
         }
         .task(id: serverBackend?.account.id) { await serverRules.load(from: serverBackend) }
         .onReceive(NotificationCenter.default.publisher(for: .brevLocalRulesDidChange)) { _ in localRules.reload() }
-        .sheet(item: $editor) { editor in sheet(for: editor) }
+        .settingsForm(item: $editor) { editor, isPushed in form(for: editor, isPushed: isPushed) }
         .accountPermissionPrompt($serverRules.permission) { await serverRules.retry() }
     }
 
@@ -88,40 +90,38 @@ public struct RulesSection: View {
 
     static let localTitle = String(localized: "Rules in Brev", bundle: .module)
     static let automaticTitle = String(localized: "Run rules automatically", bundle: .module)
+    private static let emptyText = String(localized: "No rules yet.", bundle: .module)
 
     private var localGroup: some View {
-        SettingsGroup(
+        SettingsListGroup(
             title: Self.localTitle,
-            subtitle: String(localized: "Brev runs these from top to bottom while it is open.", bundle: .module),
-            symbolName: "line.3.horizontal.decrease.circle"
+            subtitle: String(localized: "Brev runs these from top to bottom while it is open.", bundle: .module)
         ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
-                if !localRules.settings.rules.isEmpty {
-                    SettingsToggleRow(
-                        symbolName: "bolt.badge.clock",
-                        title: Self.automaticTitle,
-                        subtitle: "",
-                        isOn: $localRules.settings.isAutomaticExecutionEnabled
+            if localRules.settings.rules.isEmpty {
+                SettingsEmptyRow(Self.emptyText)
+            } else {
+                SettingsToggleRow(
+                    title: Self.automaticTitle,
+                    isOn: $localRules.settings.isAutomaticExecutionEnabled
+                )
+                SettingsList(localRules.settings.rules, onMove: { localRules.move(from: $0, to: $1) }) { rule in
+                    RuleRow(
+                        rule: rule,
+                        onToggle: { localRules.settings.setEnabled($0, id: rule.id) },
+                        onEdit: { editor = .local(RuleEditorDraft(rule: rule)) },
+                        onDelete: { localRules.settings.remove(id: rule.id) }
                     )
-                    SettingsList(localRules.settings.rules, onMove: { localRules.move(from: $0, to: $1) }) { rule in
-                        RuleRow(
-                            rule: rule,
-                            onToggle: { localRules.settings.setEnabled($0, id: rule.id) },
-                            onEdit: { editor = .local(RuleEditorDraft(rule: rule)) },
-                            onDelete: { localRules.settings.remove(id: rule.id) }
-                        )
-                    }
                 }
-                newRuleButton { editor = .local(.newLocalRule()) }
             }
+        } actions: {
+            newRuleButton { editor = .local(.newLocalRule()) }
         }
     }
 
     private var senderMovesGroup: some View {
         SettingsGroup(
             title: String(localized: "Move by sender", bundle: .module),
-            subtitle: String(localized: "New mail from these senders goes straight to the folder.", bundle: .module),
-            symbolName: "folder"
+            subtitle: String(localized: "New mail from these senders goes straight to the folder.", bundle: .module)
         ) {
             SettingsList(localRules.senderMoves) { rule in
                 SettingsItemRow(
@@ -144,27 +144,21 @@ public struct RulesSection: View {
     }
 
     private func serverGroup(_ backend: any MailBackend) -> some View {
-        SettingsGroup(
-            title: Self.serverTitle,
-            subtitle: serverNote(backend),
-            symbolName: "server.rack"
-        ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
-                if accounts.count > 1 {
-                    SettingsPickerRow(
-                        symbolName: "person.crop.circle",
-                        title: String(localized: "Account", bundle: .module),
-                        subtitle: "",
-                        selection: Binding(get: { backend.account.id }, set: { serverAccountID = $0 })
-                    ) {
-                        ForEach(accounts) { account in
-                            Text(verbatim: account.emailAddress).tag(account.id)
-                        }
+        SettingsListGroup(title: Self.serverTitle, subtitle: serverNote(backend)) {
+            if accounts.count > 1 {
+                SettingsPickerRow(
+                    title: String(localized: "Account", bundle: .module),
+                    selection: Binding(get: { backend.account.id }, set: { serverAccountID = $0 })
+                ) {
+                    ForEach(accounts) { account in
+                        Text(verbatim: account.emailAddress).tag(account.id)
                     }
                 }
-                if serverRules.isSupported { serverRuleRows }
-                if serverRules.canCopy, !localRules.settings.rules.isEmpty { copyRow }
             }
+            if serverRules.isSupported { serverRuleRows }
+            if serverRules.canCopy, !localRules.settings.rules.isEmpty { copyRow }
+        } actions: {
+            if serverRules.isSupported { newRuleButton { editor = .server(.newServerRule()) } }
         }
     }
 
@@ -186,14 +180,13 @@ public struct RulesSection: View {
             )
             .settingsStatusPlacement()
         }
-        if serverRules.isLoading, serverRules.rules.isEmpty {
-            HStack(spacing: BrevSpacing.sm) {
-                ProgressView().controlSize(.small)
-                Text("Loading rules…", bundle: .module)
-                    .settingsListDetail()
+        if serverRules.rules.isEmpty {
+            if serverRules.isLoading {
+                SettingsProgressRow(String(localized: "Loading rules…", bundle: .module))
+            } else if serverRules.problem == nil {
+                SettingsEmptyRow(Self.emptyText)
             }
-        }
-        if !serverRules.rules.isEmpty {
+        } else {
             SettingsList(serverRules.rules) { rule in
                 RuleRow(
                     rule: rule,
@@ -206,7 +199,6 @@ public struct RulesSection: View {
                 )
             }
         }
-        newRuleButton { editor = .server(.newServerRule()) }
     }
 
     /// For a server that takes a copy of Brev's rules but does not list its own.
@@ -214,7 +206,6 @@ public struct RulesSection: View {
     private var copyRow: some View {
         HStack(spacing: BrevSpacing.md) {
             SettingsRowLabel(
-                symbolName: "square.and.arrow.up",
                 title: String(localized: "Copy the rules in Brev to the server", bundle: .module),
                 subtitle: serverRules.copyNote ?? ""
             )
@@ -238,21 +229,20 @@ public struct RulesSection: View {
     // MARK: Editing
 
     private func newRuleButton(action: @escaping () -> Void) -> some View {
-        SettingsButtonRow {
-            SettingsButton(
-                String(localized: "newRule.action", defaultValue: "New Rule…", bundle: .module),
-                systemImage: SettingsButton.addSymbol,
-                action: action
-            )
-        }
+        SettingsButton(
+            String(localized: "newRule.action", defaultValue: "New Rule…", bundle: .module),
+            systemImage: SettingsButton.addSymbol,
+            action: action
+        )
     }
 
     @ViewBuilder
-    private func sheet(for editor: Editor) -> some View {
+    private func form(for editor: Editor, isPushed: Bool) -> some View {
         switch editor {
         case .local(let draft):
             LocalRuleEditorSheet(
                 draft: draft,
+                isPushed: isPushed,
                 loadFolders: { try await ServerRulesModel.folders(of: serverBackend) },
                 onSave: { localRules.save($0) },
                 onClose: { self.editor = nil }
@@ -262,6 +252,7 @@ public struct RulesSection: View {
                 ServerRuleEditorView(
                     draft: draft,
                     backend: backend,
+                    isPushed: isPushed,
                     onSave: { serverRules.replace(draft.id, with: $0) },
                     onClose: { self.editor = nil }
                 )

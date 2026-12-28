@@ -688,10 +688,11 @@ struct HTMLBodyStallRecoveryTests {
     }
 
     @MainActor
-    @Test("large (>64 KiB) HTML preparation work items release without retaining captured payloads")
-    func largeHTMLPreparationWorkItemReleasesAfterCompletionAndCancellation() async throws {
+    @Test("HTML preparation work items release without retaining captured payloads", arguments: [44000, 70000])
+    func largeHTMLPreparationWorkItemReleasesAfterCompletionAndCancellation(_ size: Int) async throws {
         let store = HTMLBodyWebViewStore()
-        let padding = String(repeating: "x", count: 70000)
+        let padding = String(repeating: "x", count: size)
+        #expect(padding.utf8.count > HTMLBodyDocument.synchronousPreparationByteLimit)
         let firstLargeHTML = "<p>Large payload one \(padding)</p>"
         let secondLargeHTML = "<p>Large payload two \(padding)</p>"
 
@@ -725,7 +726,7 @@ struct HTMLBodyStallRecoveryTests {
         window.orderBack(nil)
         defer { window.close() }
 
-        // Immediately switch to a second >64 KiB document to exercise cancellation
+        // Immediately switch to a second document to exercise cancellation
         // of the first async work item, then let the second complete.
         await Self.sleepOnMainQueue(0.01)
         weak var firstWorkItem = store.lastAsyncPrepWorkItemForTesting

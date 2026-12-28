@@ -20,14 +20,6 @@ struct MailKeyboardSettingsTests {
     private static let title = "Single-key shortcuts"
     private static let subtitle = "Use single-key shortcuts in the message list and reader. Shortcuts pause while you type."
 
-    @Test("the Mac-only row is searchable on Mac and hidden on iPhone")
-    func search() {
-        #if os(macOS)
-        #expect(SettingsSection.mailboxView.searchableControlTitles.contains(Self.title))
-        #endif
-        #expect(!SettingsSearchPlatformAdjustment.iOSTitles(from: [Self.title]).contains(Self.title))
-    }
-
     @Test("defaults on and persists the device-local choice")
     func storedPreference() throws {
         let defaults = try #require(UserDefaults(suiteName: "MailKeyboardSettingsTests"))

@@ -22,16 +22,29 @@ public struct SavedSearchEditorView: View {
     private let editingID: SmartMailbox.ID?
     private let mailboxes: [SettingsMailbox]
     private let settingsStore: SettingsPersistenceStore
+    private let isPushed: Bool
     private let onFinished: () -> Void
 
-    /// Opens a new or existing saved view using cached mailbox choices.
-    public init(editing: SmartMailbox? = nil, mailboxes: [SettingsMailbox] = [],
-                settingsStore: SettingsPersistenceStore = .standard, onFinished: @escaping () -> Void) {
+    /// Opens a new or existing Smart View.
+    /// - Parameters:
+    ///   - editing: The Smart View to change, or nothing for a new one.
+    ///   - mailboxes: The mailboxes and folders a condition can name.
+    ///   - settingsStore: Where Smart Views are kept.
+    ///   - isPushed: Whether it is a page on a navigation stack and not a sheet.
+    ///   - onFinished: Closes the editor.
+    public init(
+        editing: SmartMailbox? = nil,
+        mailboxes: [SettingsMailbox] = [],
+        settingsStore: SettingsPersistenceStore = .standard,
+        isPushed: Bool = false,
+        onFinished: @escaping () -> Void
+    ) {
         _presentation = State(initialValue: editing.map(SavedSearchEditorPresentation.init)
             ?? SavedSearchEditorPresentation(kind: .messageSearch))
         editingID = editing?.id
         self.mailboxes = mailboxes
         self.settingsStore = settingsStore
+        self.isPushed = isPushed
         self.onFinished = onFinished
     }
 
@@ -45,65 +58,70 @@ public struct SavedSearchEditorView: View {
 
     @State private var confirmsDelete = false
 
+    private var deleteQuestion: String { String(localized: "Delete this Smart View?", bundle: .module) }
+    private var deleteNote: String {
+        String(localized: "Messages are not deleted. Only the saved search is removed.", bundle: .module)
+    }
+
     #if os(iOS)
-    /// A navigation-bar sheet like iOS Mail's filters: Cancel and Save in the
-    /// bar, grouped `Form` sections, and a confirmed Delete at the bottom.
+    /// Cancel and Save are in the bar, and Delete is at the bottom.
+    @ViewBuilder
     private var iOSBody: some View {
-        NavigationStack {
-            Form {
+        if isPushed {
+            iOSForm.navigationBarBackButtonHidden()
+        } else {
+            NavigationStack { iOSForm }
+                .tint(theme.accent.color)
+        }
+    }
+
+    private var iOSForm: some View {
+        Form {
+            Section {
+                TextField(String(localized: "Smart View name", bundle: .module), text: $presentation.name)
+                    .accessibilityLabel(String(localized: "Name", bundle: .module))
+                Picker(String(localized: "Show", bundle: .module), selection: $presentation.kind) {
+                    Text("Messages", bundle: .module).tag(SmartMailboxKind.messageSearch)
+                    Text("Attachments", bundle: .module).tag(SmartMailboxKind.attachmentSearch)
+                }
+                Toggle(String(localized: "Show in sidebar", bundle: .module), isOn: $presentation.isEnabled)
+            } header: {
+                Text("Name", bundle: .module)
+            }
+            .listRowBackground(theme.bgPrimary.color)
+
+            if presentation.kind == .messageSearch {
+                iOSMessageConditions
+            } else {
+                iOSAttachmentConditions
+            }
+
+            if editingID != nil {
                 Section {
-                    TextField(String(localized: "Smart View name", bundle: .module), text: $presentation.name)
-                        .accessibilityLabel(String(localized: "Name", bundle: .module))
-                    Picker(String(localized: "Show", bundle: .module), selection: $presentation.kind) {
-                        Text("Messages", bundle: .module).tag(SmartMailboxKind.messageSearch)
-                        Text("Attachments", bundle: .module).tag(SmartMailboxKind.attachmentSearch)
+                    Button(String(localized: "Delete Smart View", bundle: .module).askingFirst, role: .destructive) {
+                        confirmsDelete = true
                     }
-                    Toggle(String(localized: "Show in sidebar", bundle: .module), isOn: $presentation.isEnabled)
-                } header: {
-                    Text("Name", bundle: .module)
+                    .settingsConfirmation(
+                        deleteQuestion, message: deleteNote,
+                        confirm: String(localized: "Delete", bundle: .module), isPresented: $confirmsDelete, action: delete
+                    )
                 }
                 .listRowBackground(theme.bgPrimary.color)
-
-                if presentation.kind == .messageSearch {
-                    iOSMessageConditions
-                } else {
-                    iOSAttachmentConditions
-                }
-
-                if editingID != nil {
-                    Section {
-                        Button(String(localized: "Delete Smart View", bundle: .module).askingFirst, role: .destructive) {
-                            confirmsDelete = true
-                        }
-                    }
-                    .listRowBackground(theme.bgPrimary.color)
-                }
-            }
-            .settingsFormChrome()
-            .navigationTitle(editingID == nil ? String(localized: "New Smart View", bundle: .module)
-                : String(localized: "Edit Smart View", bundle: .module))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(String(localized: "Cancel", bundle: .module), action: onFinished)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(String(localized: "Save", bundle: .module)) { save() }
-                        .disabled(!presentation.isValid)
-                }
-            }
-            .confirmationDialog(
-                String(localized: "Delete this Smart View?", bundle: .module),
-                isPresented: $confirmsDelete,
-                titleVisibility: .visible
-            ) {
-                Button(String(localized: "Delete", bundle: .module), role: .destructive) { delete() }
-                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-            } message: {
-                Text("Messages are not deleted. Only the saved search is removed.", bundle: .module)
             }
         }
-        .tint(theme.accent.color)
+        .settingsFormChrome()
+        .navigationTitle(editingID == nil ? String(localized: "New Smart View", bundle: .module)
+            : String(localized: "Edit Smart View", bundle: .module))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button(String(localized: "Cancel", bundle: .module), action: onFinished)
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(String(localized: "Save", bundle: .module)) { save() }
+                    .disabled(!presentation.isValid)
+            }
+        }
     }
 
     @ViewBuilder
@@ -112,7 +130,10 @@ public struct SavedSearchEditorView: View {
             BrevSegmentedControl(
                 String(localized: "Match conditions", bundle: .module), selection: $presentation.matchMode,
                 segments: [
-                    .init(String(localized: "all", bundle: .module), value: SmartViewMatchMode.all),
+                    .init(
+                        String(localized: "matchAll.option", defaultValue: "all", bundle: .module),
+                        value: SmartViewMatchMode.all
+                    ),
                     .init(String(localized: "any", bundle: .module), value: .any)
                 ]
             )
@@ -202,20 +223,14 @@ public struct SavedSearchEditorView: View {
                         style: .destructive,
                         size: .compact
                     ) { confirmsDelete = true }
+                        .settingsConfirmation(
+                            deleteQuestion, message: deleteNote,
+                            confirm: String(localized: "Delete", bundle: .module), isPresented: $confirmsDelete, action: delete
+                        )
                 }
             }
         }
         .brevDialogSize(width: 640, maxHeight: 680)
-        .confirmationDialog(
-            String(localized: "Delete this Smart View?", bundle: .module),
-            isPresented: $confirmsDelete,
-            titleVisibility: .visible
-        ) {
-            Button(String(localized: "Delete", bundle: .module), role: .destructive) { delete() }
-            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-        } message: {
-            Text("Messages are not deleted. Only the saved search is removed.", bundle: .module)
-        }
     }
 
     @ViewBuilder

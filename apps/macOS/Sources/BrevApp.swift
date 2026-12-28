@@ -42,6 +42,9 @@ struct BrevApp: App {
     @State private var didStartWithoutAccounts = false
     @State private var isShowingPrivacyOnboardingSheet = false
     @State private var settingsMailboxContextStore = SettingsMailboxContextStore()
+    /// Finds the mail window that shows Settings when a menu or another window asks for it.
+    @State private var mailWindowSettings = MailWindowSettings()
+    /// A link for the Settings window of its own.
     @State private var settingsSectionRequest: SettingsSection?
     @State private var isShowingAddAccountSheet = false
     /// Email handed to the add-account sheet when signing in a restored account.
@@ -157,21 +160,10 @@ struct BrevApp: App {
                         onChangeTheme: { newTheme in
                             session.theme = newTheme
                         },
-                        onOpenSettings: {
-                            openWindow(id: BrevWindowID.settings)
-                        },
-                        onOpenAISettings: {
-                            settingsSectionRequest = settingsSectionAvailability.fallback(for: .aiWriter)
-                            openWindow(id: BrevWindowID.settings)
-                        },
-                        onOpenAccountSettings: {
-                            settingsSectionRequest = settingsSectionAvailability.fallback(for: .accounts)
-                            openWindow(id: BrevWindowID.settings)
-                        },
-                        onOpenProfileSettings: {
-                            settingsSectionRequest = settingsSectionAvailability.fallback(for: .profiles)
-                            openWindow(id: BrevWindowID.settings)
-                        },
+                        onOpenSettings: { openSettings() },
+                        onOpenAISettings: { openSettings(.aiWriter) },
+                        onOpenAccountSettings: { openSettings(.accounts) },
+                        onOpenProfileSettings: { openSettings(.profiles) },
                         onRequestReauthentication: { account in
                             guard session.reauthenticate(account: account) == .credentialsRequired else {
                                 return
@@ -219,21 +211,21 @@ struct BrevApp: App {
                         calendarSnapshotProvider: { await session.cachedCalendarSnapshot() },
                         proactiveDailyBriefGenerator: session.proactiveDailyBriefGenerator,
                         mailboxToolRuntime: session.mailboxToolRuntime,
-                        availableAIProviders: session.availableAIProviders,
-                        onSelectAIProvider: { providerID, accountID in
+                        availableAssistants: session.availableAssistants,
+                        onSelectAssistant: { assistant, accountID in
                             Task {
-                                await session.selectActiveAIProvider(providerID, forAccountID: accountID)
+                                await session.selectAssistant(assistant, forAccountID: accountID)
                             }
                         }
                     )
                     .frame(minWidth: 960, minHeight: 600)
+                    .settingsInMailWindow(mailWindowSettings) { host, sectionRequest in
+                        settingsView(sectionRequest: sectionRequest).hosted(in: host)
+                    }
                     .brevWorkspace(
                         session: session, calendar: calendarBrowsingModel, contacts: contactsBrowsingModel,
                         tasks: tasksBrowsingModel,
-                        onOpenSettings: { section in
-                            settingsSectionRequest = section
-                            openWindow(id: BrevWindowID.settings)
-                        }
+                        onOpenSettings: { openSettings($0) }
                     )
                     .environment(\.openURL, browserOpenURLAction)
                     .networkMonitor(networkMonitor)
@@ -261,7 +253,7 @@ struct BrevApp: App {
             ) {
                 Button(String(localized: "Open Settings")) {
                     session.clearAccountRestoreErrors()
-                    openWindow(id: BrevWindowID.settings)
+                    openSettings(.accounts, isClosingAlert: true)
                 }
                 Button(String(localized: "Dismiss"), role: .cancel) {
                     session.clearAccountRestoreErrors()
@@ -318,12 +310,6 @@ struct BrevApp: App {
                 .brevTheme(session.theme)
             }
             .task {
-                reconcileBackgroundMail()
-                if !IsolatedMockConfiguration.isRequested() {
-                    await RetiredSecurityMaterialMigration.run()
-                    RetiredPushRelayCleanup.run()
-                }
-                updateController.startIfConfigured()
                 // A mailto: launch URL can arrive in the app delegate before
                 // this view subscribes to the notification below; drain it here.
                 consumePendingMailtoURL()
@@ -355,10 +341,25 @@ struct BrevApp: App {
                 session.syncBackgroundPanelSubscriptions()
                 session.syncSignInCodeArrivalSubscriptions()
                 BrevMacOSAppDelegate.currentSession = session
+                // After the mail is on screen: these read the Keychain.
+                reconcileBackgroundMail()
+                if !IsolatedMockConfiguration.isRequested() {
+                    Task.detached(priority: .utility) {
+                        await RetiredSecurityMaterialMigration.run()
+                        RetiredPushRelayCleanup.run()
+                    }
+                }
                 if !session.accountRestoreErrors.isEmpty,
                    !session.visibleBackends.isEmpty {
                     showRestoreErrorAlert = true
                 }
+                if !IsolatedMockConfiguration.isRequested() { await session.removeOldAgentBridge() }
+            }
+            .task {
+                // Out of the way of the launch, and on its own: a mailbox that
+                // can't be opened must not keep Brev from updating.
+                try? await Task.sleep(for: .seconds(3))
+                updateController.startIfConfigured()
             }
             .onAppear {
                 session.mailboxWindowDidOpen()
@@ -420,7 +421,7 @@ struct BrevApp: App {
             CommandGroup(replacing: .newItem) {}
             CommandGroup(replacing: .appSettings) {
                 Button(String(localized: "Settings…")) {
-                    openWindow(id: BrevWindowID.settings)
+                    openSettings()
                 }
                 .keyboardShortcut(",", modifiers: .command)
             }
@@ -432,9 +433,8 @@ struct BrevApp: App {
             }
             // Window scenes register themselves in the Window menu's window
             // list automatically — a manual group here produced duplicates.
-            BrevMailCommands(theme: session.theme, settingsSections: settingsSectionAvailability.visibleSections) { section in
-                settingsSectionRequest = settingsSectionAvailability.fallback(for: section)
-                openWindow(id: BrevWindowID.settings)
+            BrevMailCommands(theme: session.theme, settingsSections: settingsSectionAvailability.visibleSections) {
+                openSettings($0)
             }
         }
 
@@ -442,10 +442,7 @@ struct BrevApp: App {
             CalendarRootView(
                 model: calendarBrowsingModel,
                 editing: calendarEditingModel,
-                onOpenSettings: { section in
-                    settingsSectionRequest = section
-                    openWindow(id: BrevWindowID.settings)
-                }
+                onOpenSettings: { openSettings($0) }
             )
             .brevWindowTranslucency(windowRole: .settings)
             .brevTransparentWindowToolbarBackground(theme: session.theme)
@@ -460,10 +457,7 @@ struct BrevApp: App {
             ContactsRootView(
                 model: contactsBrowsingModel,
                 editing: contactsEditingModel,
-                onOpenSettings: { section in
-                    settingsSectionRequest = section
-                    openWindow(id: BrevWindowID.settings)
-                }
+                onOpenSettings: { openSettings($0) }
             )
             .brevWindowTranslucency(windowRole: .settings)
             .brevTransparentWindowToolbarBackground(theme: session.theme)
@@ -478,10 +472,7 @@ struct BrevApp: App {
             TasksRootView(
                 model: tasksBrowsingModel,
                 editing: tasksEditingModel,
-                onOpenSettings: { section in
-                    settingsSectionRequest = section
-                    openWindow(id: BrevWindowID.settings)
-                }
+                onOpenSettings: { openSettings($0) }
             )
             .brevWindowTranslucency(windowRole: .settings)
             .brevTransparentWindowToolbarBackground(theme: session.theme)
@@ -493,68 +484,12 @@ struct BrevApp: App {
         .windowResizability(.contentMinSize)
 
         Window("Brev Settings", id: BrevWindowID.settings) {
-            SettingsView(
-                accountStore: session.accountStore,
-                activeTheme: $session.theme,
-                sectionAvailability: settingsSectionAvailability,
-                sectionRequest: $settingsSectionRequest,
-                initialAccounts: session.visibleBackends.map(\.account),
-                initialCurrentAccountID: session.backend?.account.id,
-                mailboxContext: settingsMailboxContextStore.context,
-                updateActions: updateController.settingsActions,
-                updateRing: updateController.releaseRing,
-                developerActions: DeveloperSettingsActions { _ in
-                    restartForDeveloperModeChange()
-                },
-                backendProvider: { accountID in session.backends[accountID] },
-                pimSourceCoordinator: session.pimSourceCoordinator,
-                pimCollectionService: session.pimCollectionService,
-                pimEventSyncService: session.pimEventSyncService,
-                pimContactSyncService: session.pimContactSyncService,
-                pimTaskSyncService: session.pimTaskSyncService,
-                onEnableGooglePIMFeature: { accountID, kind, allowEditing in
-                    _ = try await session.enableGooglePIMFeature(accountID: accountID, kind: kind, allowEditing: allowEditing)
-                },
-                onEnableGooglePIMWrite: { accountID, kind in
-                    _ = try await session.enableGooglePIMWriteFeature(accountID: accountID, kind: kind)
-                },
-                onReauthorizeGooglePIMSource: { accountID, kind in
-                    _ = try await session.reauthorizeGooglePIMSource(accountID: accountID, kind: kind)
-                },
-                onAddAccount: { isShowingAddAccountSheet = true },
-                onSignOut: { account in await session.signOut(account: account) },
-                onRemoveAccount: { account, deleteLinkedSourceCache in
-                    await session.removeAccount(
-                        account,
-                        deleteLinkedSourceCache: deleteLinkedSourceCache
-                    )
-                },
-                linkedSourcesProvider: { accountID in
-                    await session.linkedPIMSources(for: accountID)
-                },
-                affectsOtherDevicesProvider: { account in
-                    await session.revokesProviderAccessOnRemoval(of: account)
-                },
-                onSignInRestoredAccount: { entry in
-                    addAccountPrefillEmail = entry.account.emailAddress
-                    isShowingAddAccountSheet = true
-                },
-                onAIProviderConfigurationChanged: {
-                    await session.reloadConfiguredAIBackends()
-                },
-                agentMemoryController: session.agentMemoryStore.settingsController(),
-                localCLIAgentsController: session.localCLIAgentsController(),
-                onSignInCodeConsentChanged: { accountID in
-                    session.cancelSignInCodeArrival(accountID: accountID)
-                },
-                backgroundIndexingModel: session.backgroundIndexing.statusModel,
-                onLocalFoldersChanged: { session.refreshLocalFolders() }
-            )
-            .brevWindowTranslucency(windowRole: .settings)
-            .brevTransparentWindowToolbarBackground(theme: session.theme)
-            .brevHiddenWindowTitle()
-            .environment(\.openURL, browserOpenURLAction)
-            .brevRootAppearance(session: session)
+            settingsView(sectionRequest: $settingsSectionRequest)
+                .brevWindowTranslucency(windowRole: .settings)
+                .brevTransparentWindowToolbarBackground(theme: session.theme)
+                .brevHiddenWindowTitle()
+                .environment(\.openURL, browserOpenURLAction)
+                .brevRootAppearance(session: session)
         }
         .defaultSize(width: 1020, height: 720)
         .windowResizability(.contentMinSize)
@@ -597,6 +532,79 @@ struct BrevApp: App {
             }
         }
         .menuBarExtraStyle(.menu)
+    }
+
+    /// Shows Settings in the mail window, at `section` or where someone left it. Settings
+    /// gets a window of its own while nobody is signed in, or while a reply, an editor or
+    /// a sheet needs the mail window.
+    private func openSettings(_ section: SettingsSection? = nil, isClosingAlert: Bool = false) {
+        let section = section.map(settingsSectionAvailability.fallback(for:))
+        let hasOwnWindow = NSApp.windows.contains {
+            $0.identifier?.rawValue.hasPrefix(BrevWindowID.settings) == true && $0.isVisible
+        }
+        if !hasOwnWindow, mailWindowSettings.open(section, isClosingAlert: isClosingAlert) { return }
+        settingsSectionRequest = section
+        openWindow(id: BrevWindowID.settings)
+    }
+
+    private func settingsView(sectionRequest: Binding<SettingsSection?>) -> SettingsView {
+        SettingsView(
+            accountStore: session.accountStore,
+            activeTheme: $session.theme,
+            sectionAvailability: settingsSectionAvailability,
+            sectionRequest: sectionRequest,
+            initialAccounts: session.visibleBackends.map(\.account),
+            initialCurrentAccountID: session.backend?.account.id,
+            mailboxContext: settingsMailboxContextStore.context,
+            updateActions: updateController.settingsActions,
+            updateRing: updateController.releaseRing,
+            developerActions: DeveloperSettingsActions { _ in
+                restartForDeveloperModeChange()
+            },
+            backendProvider: { accountID in session.backends[accountID] },
+            pimSourceCoordinator: session.pimSourceCoordinator,
+            pimCollectionService: session.pimCollectionService,
+            pimEventSyncService: session.pimEventSyncService,
+            pimContactSyncService: session.pimContactSyncService,
+            pimTaskSyncService: session.pimTaskSyncService,
+            onEnableGooglePIMFeature: { accountID, kind, allowEditing in
+                _ = try await session.enableGooglePIMFeature(accountID: accountID, kind: kind, allowEditing: allowEditing)
+            },
+            onEnableGooglePIMWrite: { accountID, kind in
+                _ = try await session.enableGooglePIMWriteFeature(accountID: accountID, kind: kind)
+            },
+            onReauthorizeGooglePIMSource: { accountID, kind in
+                _ = try await session.reauthorizeGooglePIMSource(accountID: accountID, kind: kind)
+            },
+            onAddAccount: { isShowingAddAccountSheet = true },
+            onSignOut: { account in await session.signOut(account: account) },
+            onRemoveAccount: { account, deleteLinkedSourceCache in
+                await session.removeAccount(
+                    account,
+                    deleteLinkedSourceCache: deleteLinkedSourceCache
+                )
+            },
+            linkedSourcesProvider: { accountID in
+                await session.linkedPIMSources(for: accountID)
+            },
+            affectsOtherDevicesProvider: { account in
+                await session.revokesProviderAccessOnRemoval(of: account)
+            },
+            onSignInRestoredAccount: { entry in
+                addAccountPrefillEmail = entry.account.emailAddress
+                isShowingAddAccountSheet = true
+            },
+            onAIProviderConfigurationChanged: {
+                await session.reloadConfiguredAIBackends()
+            },
+            agentMemoryController: session.agentMemoryStore.settingsController(),
+            onSignInCodeConsentChanged: { accountID in
+                session.cancelSignInCodeArrival(accountID: accountID)
+            },
+            backgroundIndexingModel: session.backgroundIndexing.statusModel,
+            onLocalFoldersChanged: { session.refreshLocalFolders() }
+        )
+        .localAssistant(session.localAssistantActions)
     }
 
     /// Reuse an existing mail window, including a minimized one.
@@ -821,7 +829,6 @@ final class BrevMacOSAppDelegate: NSObject, NSApplicationDelegate {
     let notificationDelegate = BrevNotificationDelegate()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        AppSession.cleanupAbandonedLocalAIPromptFiles()
         UNUserNotificationCenter.current().delegate = notificationDelegate
         #if DEBUG
         let isDeveloperBuild = true
@@ -838,7 +845,6 @@ final class BrevMacOSAppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             Self.currentSession?.stopSleepWakeLifecycle()
         }
-        AppSession.terminateLocalAIAndCleanupPromptFiles()
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {

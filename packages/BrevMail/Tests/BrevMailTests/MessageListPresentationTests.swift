@@ -381,6 +381,16 @@ struct MessageListPresentationTests {
         ) == "Order id=AB123 shipped.")
     }
 
+    @Test("Preview cleanup checks for markup and MIME delimiters after decoding")
+    func decodedPreviewDelimiters() {
+        let message = "Content-Type: text/html; charset=utf-8 <style>.box { color: red; }</style>"
+            + "<p>News &amp; updates *|NAME|*</p> <script>hidden</script>"
+        let encoded = Data(message.utf8).base64EncodedString()
+        #expect(MessageListPresentation.previewText(from: encoded) == "News & updates")
+        #expect(MessageListPresentation.previewText(from: "Update: 12:00 – meet at A&B") == "Update: 12:00 – meet at A&B")
+        #expect(MessageListPresentation.previewText(from: "charset=utf-8 Just a note") == "Just a note")
+    }
+
     @Test("listing previews keep hex digests and short tokens untouched")
     func listingPreviewsKeepHexDigestsUntouched() {
         let digest = "3f786850e387550fdab836ed7e6dc881de23001b"

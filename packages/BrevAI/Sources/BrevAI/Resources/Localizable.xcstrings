@@ -1,1185 +1,1203 @@
 {
-  "sourceLanguage": "en",
-  "strings": {
-    "Needs reply": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Trenger svar"
+  "sourceLanguage" : "en",
+  "strings" : {
+    "%@ is missing on this Mac. Install it and try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ mangler på denne Mac-en. Installer det og prøv igjen."
           }
         }
       }
     },
-    "On this Mac": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "På denne Macen"
+    "%@ is not installed on this Mac." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ er ikke installert på denne Mac-en."
           }
         }
       }
     },
-    "On this Mac (Apple Intelligence)": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "På denne Macen (Apple Intelligence)"
+    "AI is off. Turn it on in Settings → AI." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI er av. Slå det på i Innstillinger → AI."
           }
         }
       }
     },
-    "Running tool…": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Running tool…"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kjører verktøy …"
-          }
-        }
-      }
-    },
-    "exit status %d": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "exit status %d"
+    "AI on this device has no list of models to load." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI on this device has no list of models to load."
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "avslutningsstatus %d"
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI på denne enheten har ingen liste over modeller å hente."
           }
         }
       }
     },
-    "ChatGPT sign-in was cancelled.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ChatGPT sign-in was cancelled."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ChatGPT-innloggingen ble avbrutt."
+    "Apple Intelligence is still getting ready. Try again in a while." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Intelligence gjør seg fortsatt klar. Prøv igjen om en stund."
           }
         }
       }
     },
-    "OpenRouter sign-in was cancelled.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "OpenRouter sign-in was cancelled."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "OpenRouter-innloggingen ble avbrutt."
+    "Apple Intelligence isn't available on this device right now." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Intelligence er ikke tilgjengelig på denne enheten akkurat nå."
           }
         }
       }
     },
-    "On this Mac (download a model)": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "På denne Macen (last ned en modell)"
+    "Best for long conversations and for finding what needs to be done." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Best til lange samtaler og til å finne det som må gjøres."
           }
         }
       }
     },
-    "On this iPad": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "På denne iPad-en"
+    "Brev can't check this model, so it wasn't downloaded." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev kan ikke kontrollere denne modellen, så den ble ikke lastet ned."
           }
         }
       }
     },
-    "On this iPad (Apple Intelligence)": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "På denne iPad-en (Apple Intelligence)"
-          }
-        }
-      }
-    },
-    "On this iPad (download a model)": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "På denne iPad-en (last ned en modell)"
-          }
-        }
-      }
-    },
-    "On this iPhone": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "På denne iPhone-en"
-          }
-        }
-      }
-    },
-    "On this iPhone (Apple Intelligence)": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "På denne iPhone-en (Apple Intelligence)"
-          }
-        }
-      }
-    },
-    "On this iPhone (download a model)": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "På denne iPhone-en (last ned en modell)"
-          }
-        }
-      }
-    },
-    "Ready on this device. Text stays local and works offline.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Klar på denne enheten. Teksten forblir lokal og fungerer uten nett."
-          }
-        }
-      }
-    },
-    "Requires iOS 26 or later.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Krever iOS 26 eller nyere."
-          }
-        }
-      }
-    },
-    "Requires macOS 26 or later.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Krever macOS 26 eller nyere."
-          }
-        }
-      }
-    },
-    "The model download was cancelled.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Modellnedlastingen ble avbrutt."
-          }
-        }
-      }
-    },
-    "This device does not support Apple Intelligence.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Denne enheten støtter ikke Apple Intelligence."
-          }
-        }
-      }
-    },
-    "Turn on Apple Intelligence in System Settings to use on-device AI.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Slå på Apple Intelligence i Systeminnstillinger for å bruke AI på enheten."
-          }
-        }
-      }
-    },
-    "Urgent": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Haster"
-          }
-        }
-      }
-    },
-    "Via local agent: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Via lokal agent: %@"
-          }
-        }
-      }
-    },
-    "Choose an AI service for this account in Settings → AI Writer.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose an AI service for this account in Settings → AI Writer."
+    "Brev couldn't open the ChatGPT sign-in page." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev couldn't open the ChatGPT sign-in page."
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Velg en AI-tjeneste for denne kontoen i Innstillinger → AI-skriver."
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev kunne ikke åpne innloggingssiden til ChatGPT."
           }
         }
       }
     },
-    "You can turn AI off at any time in Settings → AI Writer.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "You can turn AI off at any time in Settings → AI Writer."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Du kan slå av AI når som helst i Innstillinger → AI-skriver."
-          }
-        }
-      }
-    },
-    "Brev writes, summarizes and answers on this device. Your mail isn't sent anywhere.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev writes, summarizes and answers on this device. Your mail isn't sent anywhere."
+    "Brev couldn't open the OpenRouter sign-in page." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev couldn't open the OpenRouter sign-in page."
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev skriver, oppsummerer og svarer på denne enheten. E-posten din blir ikke sendt noe sted."
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev kunne ikke åpne innloggingssiden til OpenRouter."
           }
         }
       }
     },
-    "When you ask for a text, a summary or an answer, Brev sends your request and the mail it is about to your AI service. Nothing is sent until you ask.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "When you ask for a text, a summary or an answer, Brev sends your request and the mail it is about to your AI service. Nothing is sent until you ask."
+    "Brev couldn't read the API key from the keychain." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev kunne ikke lese API-nøkkelen fra Nøkkelringen."
+          }
+        }
+      }
+    },
+    "Brev couldn't save the download. Check that there is free space, and try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev kunne ikke lagre nedlastingen. Sjekk at det er ledig plass, og prøv igjen."
+          }
+        }
+      }
+    },
+    "Brev doesn't know this model. Choose another one in Settings → AI Writer." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev kjenner ikke denne modellen. Velg en annen i Innstillinger → AI-skriver."
+          }
+        }
+      }
+    },
+    "Brev writes, summarizes and answers on this device. Your mail isn't sent anywhere." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev writes, summarizes and answers on this device. Your mail isn't sent anywhere."
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Når du ber om en tekst, et sammendrag eller et svar, sender Brev det du ber om og e-posten det gjelder, til AI-tjenesten din. Ingenting blir sendt før du ber om det."
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev skriver, oppsummerer og svarer på denne enheten. E-posten din blir ikke sendt noe sted."
           }
         }
       }
     },
-    "AI is off. Turn it on in Settings → AI Writer.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI er av. Slå det på i Innstillinger → AI-skriver."
-          }
-        }
-      }
-    },
-    "Couldn't connect: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kunne ikke koble til: %@"
-          }
-        }
-      }
-    },
-    "The AI service answered with an error (%lld): %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The AI service answered with an error (%lld): %@"
+    "ChatGPT didn't complete the sign-in (error %lld)." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChatGPT didn't complete the sign-in (error %lld)."
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI-tjenesten svarte med en feil (%1$lld): %2$@"
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChatGPT fullførte ikke innloggingen (feil %lld)."
           }
         }
       }
     },
-    "The AI service asked Brev to wait. Try again in a moment.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI-tjenesten ba Brev om å vente. Prøv igjen om litt."
-          }
-        }
-      }
-    },
-    "The AI service declined to answer this.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI-tjenesten ville ikke svare på dette."
-          }
-        }
-      }
-    },
-    "This is too long for the AI on this device. Try with less text.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dette er for langt for AI-en på denne enheten. Prøv med mindre tekst."
-          }
-        }
-      }
-    },
-    "Apple Intelligence isn't available on this device right now.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apple Intelligence er ikke tilgjengelig på denne enheten akkurat nå."
-          }
-        }
-      }
-    },
-    "Apple Intelligence is still getting ready. Try again in a while.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apple Intelligence gjør seg fortsatt klar. Prøv igjen om en stund."
-          }
-        }
-      }
-    },
-    "Good at writing and rewriting in many languages, and at summaries.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "God til å skrive og omskrive på mange språk, og til sammendrag."
-          }
-        }
-      }
-    },
-    "Best for long conversations and for finding what needs to be done.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Best til lange samtaler og til å finne det som må gjøres."
-          }
-        }
-      }
-    },
-    "Fast. Good for short replies, changes of tone and short summaries.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rask. God til korte svar, endring av tone og korte sammendrag."
-          }
-        }
-      }
-    },
-    "The download was stopped, because it was sent on to an address Brev doesn't trust.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nedlastingen ble stoppet, fordi den ble sendt videre til en adresse Brev ikke stoler på."
-          }
-        }
-      }
-    },
-    "Brev couldn't save the download. Check that there is free space, and try again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev kunne ikke lagre nedlastingen. Sjekk at det er ledig plass, og prøv igjen."
-          }
-        }
-      }
-    },
-    "Brev couldn't start the AI on this device. Check that there is free space, and try again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev kunne ikke starte AI-en på denne enheten. Sjekk at det er ledig plass, og prøv igjen."
-          }
-        }
-      }
-    },
-    "The model couldn't be downloaded: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Modellen kunne ikke lastes ned: %@"
-          }
-        }
-      }
-    },
-    "The model couldn't be saved on this device: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Modellen kunne ikke lagres på denne enheten: %@"
-          }
-        }
-      }
-    },
-    "Brev couldn't read the API key from the keychain.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev kunne ikke lese API-nøkkelen fra Nøkkelringen."
-          }
-        }
-      }
-    },
-    "Download a model in Settings → AI Writer first.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Last ned en modell i Innstillinger → AI-skriver først."
-          }
-        }
-      }
-    },
-    "Downloaded models only run on a Mac. Choose Apple Intelligence or another AI service on this device.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nedlastede modeller kjører bare på Mac. Velg Apple Intelligence eller en annen AI-tjeneste på denne enheten."
-          }
-        }
-      }
-    },
-    "Choose or enter a model.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Velg eller skriv inn en modell."
-          }
-        }
-      }
-    },
-    "Enter a name.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skriv inn et navn."
-          }
-        }
-      }
-    },
-    "Enter an address that starts with http:// or https://.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skriv inn en adresse som begynner med http:// eller https://."
-          }
-        }
-      }
-    },
-    "Brev can't check this model, so it wasn't downloaded.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev kan ikke kontrollere denne modellen, så den ble ikke lastet ned."
-          }
-        }
-      }
-    },
-    "The model's address must start with https://.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Adressen til modellen må begynne med https://."
-          }
-        }
-      }
-    },
-    "The downloaded model was damaged, so Brev removed it. Download it again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Den nedlastede modellen var skadet, så Brev fjernet den. Last den ned på nytt."
-          }
-        }
-      }
-    },
-    "The model on this device couldn't answer: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Modellen på denne enheten kunne ikke svare: %@"
-          }
-        }
-      }
-    },
-    "The download was larger than expected, so Brev stopped it.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nedlastingen var større enn ventet, så Brev stoppet den."
-          }
-        }
-      }
-    },
-    "Brev doesn't know this model. Choose another one in Settings → AI Writer.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev kjenner ikke denne modellen. Velg en annen i Innstillinger → AI-skriver."
-          }
-        }
-      }
-    },
-    "The AI service sent an answer Brev can't read.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI-tjenesten sendte et svar Brev ikke kan lese."
-          }
-        }
-      }
-    },
-    "Brev can't reach its helper for AI agents. Check the agent in Settings → AI Writer.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev can't reach its helper for AI agents. Check the agent in Settings → AI Writer."
+    "ChatGPT didn't complete the sign-in. Try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChatGPT didn't complete the sign-in. Try again."
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev får ikke kontakt med hjelpeprogrammet for AI-agenter. Sjekk agenten i Innstillinger → AI-skriver."
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChatGPT fullførte ikke innloggingen. Prøv igjen."
           }
         }
       }
     },
-    "The agent stopped unexpectedly. Try again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The agent stopped unexpectedly. Try again."
+    "ChatGPT refused the sign-in (%@)." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChatGPT refused the sign-in (%@)."
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agenten stoppet uventet. Prøv igjen."
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChatGPT avviste innloggingen (%@)."
           }
         }
       }
     },
-    "The agent sent an answer Brev can't read: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The agent sent an answer Brev can't read: %@"
+    "ChatGPT sent an answer Brev can't read." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChatGPT sent an answer Brev can't read."
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agenten sendte et svar Brev ikke kan lese: %@"
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChatGPT sendte et svar Brev ikke kan lese."
           }
         }
       }
     },
-    "The agent answered with an error: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The agent answered with an error: %@"
+    "ChatGPT sign-in was cancelled." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChatGPT sign-in was cancelled."
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agenten svarte med en feil: %@"
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChatGPT-innloggingen ble avbrutt."
           }
         }
       }
     },
-    "The agent isn't ready yet. Try again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The agent isn't ready yet. Try again."
+    "Choose or enter a model." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg eller skriv inn en modell."
+          }
+        }
+      }
+    },
+    "Custom endpoint" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Custom server"
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agenten er ikke klar ennå. Prøv igjen."
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Egen server"
           }
         }
       }
     },
-    "Sign in to this agent first, in Settings → AI Writer.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sign in to this agent first, in Settings → AI Writer."
+    "Download a local model in Settings before running on-device AI." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Last ned en lokal modell i Innstillinger før du kjører AI på enheten."
+          }
+        }
+      }
+    },
+    "Downloaded local models currently require a Mac. Use Apple Intelligence or a configured provider on this device." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nedlastede lokale modeller krever for øyeblikket en Mac. Bruk Apple Intelligence eller en konfigurert leverandør på denne enheten."
+          }
+        }
+      }
+    },
+    "Enter a name." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skriv inn et navn."
+          }
+        }
+      }
+    },
+    "Enter an address that starts with http:// or https://." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skriv inn en adresse som begynner med http:// eller https://."
+          }
+        }
+      }
+    },
+    "Enter the API key first, so Brev can get the list of models." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter the API key first, so Brev can get the list of models."
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Logg inn på denne agenten først, i Innstillinger → AI-skriver."
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skriv inn API-nøkkelen først, så Brev kan hente listen over modeller."
           }
         }
       }
     },
-    "AI on this device has no list of models to load.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI on this device has no list of models to load."
+    "Fast. Good for short replies, changes of tone and short summaries." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rask. God til korte svar, endring av tone og korte sammendrag."
+          }
+        }
+      }
+    },
+    "Good at writing and rewriting in many languages, and at summaries." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "God til å skrive og omskrive på mange språk, og til sammendrag."
+          }
+        }
+      }
+    },
+    "Needs reply" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trenger svar"
+          }
+        }
+      }
+    },
+    "Network error: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nettverksfeil: %@"
+          }
+        }
+      }
+    },
+    "On this Mac" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "På denne Macen"
+          }
+        }
+      }
+    },
+    "On this Mac (Apple Intelligence)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "På denne Macen (Apple Intelligence)"
+          }
+        }
+      }
+    },
+    "On this Mac (download a model)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "På denne Macen (last ned en modell)"
+          }
+        }
+      }
+    },
+    "On this iPad" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "På denne iPad-en"
+          }
+        }
+      }
+    },
+    "On this iPad (Apple Intelligence)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "På denne iPad-en (Apple Intelligence)"
+          }
+        }
+      }
+    },
+    "On this iPad (download a model)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "På denne iPad-en (last ned en modell)"
+          }
+        }
+      }
+    },
+    "On this iPhone" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "På denne iPhone-en"
+          }
+        }
+      }
+    },
+    "On this iPhone (Apple Intelligence)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "På denne iPhone-en (Apple Intelligence)"
+          }
+        }
+      }
+    },
+    "On this iPhone (download a model)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "På denne iPhone-en (last ned en modell)"
+          }
+        }
+      }
+    },
+    "OpenRouter didn't complete the sign-in (error %lld)." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OpenRouter didn't complete the sign-in (error %lld)."
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI på denne enheten har ingen liste over modeller å hente."
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OpenRouter fullførte ikke innloggingen (feil %lld)."
           }
         }
       }
     },
-    "The address must start with https://. Only a server on this device can use http://.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The address must start with https://. Only a server on this device can use http://."
+    "OpenRouter didn't complete the sign-in. Try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OpenRouter didn't complete the sign-in. Try again."
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Adressen må begynne med https://. Bare en server på denne enheten kan bruke http://."
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OpenRouter fullførte ikke innloggingen. Prøv igjen."
           }
         }
       }
     },
-    "Enter the API key first, so Brev can get the list of models.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enter the API key first, so Brev can get the list of models."
+    "OpenRouter refused the sign-in (%@)." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OpenRouter refused the sign-in (%@)."
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skriv inn API-nøkkelen først, så Brev kan hente listen over modeller."
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OpenRouter avviste innloggingen (%@)."
           }
         }
       }
     },
-    "The AI service sent a list of models Brev can't read.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The AI service sent a list of models Brev can't read."
+    "OpenRouter sent an answer Brev can't read." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OpenRouter sent an answer Brev can't read."
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI-tjenesten sendte en liste over modeller Brev ikke kan lese."
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OpenRouter sendte et svar Brev ikke kan lese."
           }
         }
       }
     },
-    "This version of Brev can't sign in with ChatGPT. Use an OpenAI API key, or add Codex as an agent.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This version of Brev can't sign in with ChatGPT. Use an OpenAI API key, or add Codex as an agent."
+    "OpenRouter sign-in was cancelled." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OpenRouter sign-in was cancelled."
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Denne versjonen av Brev kan ikke logge inn med ChatGPT. Bruk en OpenAI API-nøkkel, eller legg til Codex som agent."
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OpenRouter-innloggingen ble avbrutt."
           }
         }
       }
     },
-    "This version of Brev can't sign in with ChatGPT. Use an OpenAI API key, OpenCode or OpenRouter instead.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This version of Brev can't sign in with ChatGPT. Use an OpenAI API key, OpenCode or OpenRouter instead."
+    "Ready on this device. Text stays local and works offline." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klar på denne enheten. Teksten forblir lokal og fungerer uten nett."
+          }
+        }
+      }
+    },
+    "Requires iOS 26 or later." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Krever iOS 26 eller nyere."
+          }
+        }
+      }
+    },
+    "Requires macOS 26 or later." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Krever macOS 26 eller nyere."
+          }
+        }
+      }
+    },
+    "Running tool…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Running tool…"
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Denne versjonen av Brev kan ikke logge inn med ChatGPT. Bruk en OpenAI API-nøkkel, OpenCode eller OpenRouter i stedet."
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kjører verktøy …"
           }
         }
       }
     },
-    "The ChatGPT sign-in was interrupted. Try again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The ChatGPT sign-in was interrupted. Try again."
+    "Sent to: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sent to: %@"
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ChatGPT-innloggingen ble avbrutt. Prøv igjen."
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sendes til: %@"
           }
         }
       }
     },
-    "ChatGPT didn't complete the sign-in. Try again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ChatGPT didn't complete the sign-in. Try again."
+    "Sent to: %@ (%@)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sent to: %@ (%@)"
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ChatGPT fullførte ikke innloggingen. Prøv igjen."
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sendes til: %1$@ (%2$@)"
           }
         }
       }
     },
-    "ChatGPT refused the sign-in (%@).": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ChatGPT refused the sign-in (%@)."
+    "Sent to: Provider-hosted AI" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sendt til: Leverandørhostet AI"
+          }
+        }
+      }
+    },
+    "Sent to: your mail provider" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sendt til: e-postleverandøren din"
+          }
+        }
+      }
+    },
+    "Server error (%lld): %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server error (%lld): %@"
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ChatGPT avviste innloggingen (%@)."
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Serverfeil (%lld): %@"
           }
         }
       }
     },
-    "ChatGPT sent an answer Brev can't read.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ChatGPT sent an answer Brev can't read."
+    "The AI service didn't send its list of models (error %lld)." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The AI service didn't send its list of models (error %lld)."
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ChatGPT sendte et svar Brev ikke kan lese."
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI-tjenesten sendte ikke listen over modeller (feil %lld)."
           }
         }
       }
     },
-    "Brev couldn't open the ChatGPT sign-in page.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev couldn't open the ChatGPT sign-in page."
+    "The AI service sent a list of models Brev can't read." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The AI service sent a list of models Brev can't read."
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev kunne ikke åpne innloggingssiden til ChatGPT."
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI-tjenesten sendte en liste over modeller Brev ikke kan lese."
           }
         }
       }
     },
-    "OpenRouter didn't complete the sign-in. Try again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "OpenRouter didn't complete the sign-in. Try again."
+    "The AI service sent an answer Brev can't read." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI-tjenesten sendte et svar Brev ikke kan lese."
+          }
+        }
+      }
+    },
+    "The ChatGPT sign-in was interrupted. Try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The ChatGPT sign-in was interrupted. Try again."
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "OpenRouter fullførte ikke innloggingen. Prøv igjen."
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChatGPT-innloggingen ble avbrutt. Prøv igjen."
           }
         }
       }
     },
-    "OpenRouter refused the sign-in (%@).": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "OpenRouter refused the sign-in (%@)."
+    "The address must start with https://. Only a server on this device can use http://." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The address must start with https://. Only a server on this device can use http://."
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "OpenRouter avviste innloggingen (%@)."
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adressen må begynne med https://. Bare en server på denne enheten kan bruke http://."
           }
         }
       }
     },
-    "OpenRouter sent an answer Brev can't read.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "OpenRouter sent an answer Brev can't read."
+    "The assistant app did not start. Try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI-appen startet ikke. Prøv igjen."
+          }
+        }
+      }
+    },
+    "The assistant app did not start: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI-appen startet ikke: %@"
+          }
+        }
+      }
+    },
+    "The assistant app is not signed in. Open it in Terminal, sign in there, and try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI-appen er ikke logget inn. Åpne den i Terminal, logg inn der, og prøv igjen."
+          }
+        }
+      }
+    },
+    "The assistant app reported a problem: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI-appen meldte om et problem: %@"
+          }
+        }
+      }
+    },
+    "The assistant app sent an answer Brev can't read: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI-appen sendte et svar Brev ikke kan lese: %@"
+          }
+        }
+      }
+    },
+    "The assistant app stopped. Try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI-appen stoppet. Prøv igjen."
+          }
+        }
+      }
+    },
+    "The assistant app stopped: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI-appen stoppet: %@"
+          }
+        }
+      }
+    },
+    "The connector could not be downloaded: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koblingen kunne ikke lastes ned: %@"
+          }
+        }
+      }
+    },
+    "The connector could not be unpacked." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koblingen kunne ikke pakkes ut."
+          }
+        }
+      }
+    },
+    "The content was filtered by the AI provider." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Innholdet ble filtrert av AI-leverandøren."
+          }
+        }
+      }
+    },
+    "The conversation was reset. Try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Samtalen ble nullstilt. Prøv igjen."
+          }
+        }
+      }
+    },
+    "The download was larger than expected, so Brev stopped it." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nedlastingen var større enn ventet, så Brev stoppet den."
+          }
+        }
+      }
+    },
+    "The download was stopped, because it was sent on to an address Brev doesn't trust." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nedlastingen ble stoppet, fordi den ble sendt videre til en adresse Brev ikke stoler på."
+          }
+        }
+      }
+    },
+    "The downloaded file is not the one Brev expects, so it was removed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Filen som ble lastet ned, er ikke den Brev venter, så den ble fjernet."
+          }
+        }
+      }
+    },
+    "The downloaded model was damaged, so Brev removed it. Download it again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den nedlastede modellen var skadet, så Brev fjernet den. Last den ned på nytt."
+          }
+        }
+      }
+    },
+    "The model couldn't be downloaded (error %lld)." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modellen kunne ikke lastes ned (feil %lld)."
+          }
+        }
+      }
+    },
+    "The model couldn't be downloaded: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modellen kunne ikke lastes ned: %@"
+          }
+        }
+      }
+    },
+    "The model couldn't be saved on this device: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modellen kunne ikke lagres på denne enheten: %@"
+          }
+        }
+      }
+    },
+    "The model download was cancelled." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modellnedlastingen ble avbrutt."
+          }
+        }
+      }
+    },
+    "The model gave no answer. Try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modellen ga ikke noe svar. Prøv igjen."
+          }
+        }
+      }
+    },
+    "The model gave no answer: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modellen ga ikke noe svar: %@"
+          }
+        }
+      }
+    },
+    "The model's address must start with https://." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adressen til modellen må begynne med https://."
+          }
+        }
+      }
+    },
+    "There is no connector for this app on this Mac." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det finnes ingen kobling til denne appen på denne Mac-en."
+          }
+        }
+      }
+    },
+    "This device does not support Apple Intelligence." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne enheten støtter ikke Apple Intelligence."
+          }
+        }
+      }
+    },
+    "This message is too long for the on-device model. Try a shorter selection or thread." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne meldingen er for lang for modellen på enheten. Prøv et kortere utvalg eller en kortere tråd."
+          }
+        }
+      }
+    },
+    "This version of Brev can't sign in with ChatGPT. Use an OpenAI API key, OpenCode or OpenRouter instead." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This version of Brev can't sign in with ChatGPT. Use an OpenAI API key, OpenCode or OpenRouter instead."
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "OpenRouter sendte et svar Brev ikke kan lese."
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne versjonen av Brev kan ikke logge inn med ChatGPT. Bruk en OpenAI API-nøkkel, OpenCode eller OpenRouter i stedet."
           }
         }
       }
     },
-    "Brev couldn't open the OpenRouter sign-in page.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev couldn't open the OpenRouter sign-in page."
+    "Too many requests. Please wait a moment and try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For mange forespørsler. Vent litt og prøv igjen."
+          }
+        }
+      }
+    },
+    "Turn on Apple Intelligence in System Settings to use on-device AI." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slå på Apple Intelligence i Systeminnstillinger for å bruke AI på enheten."
+          }
+        }
+      }
+    },
+    "Urgent" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haster"
+          }
+        }
+      }
+    },
+    "Via local agent: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Via lokal agent: %@"
+          }
+        }
+      }
+    },
+    "When you ask for a text, a summary or an answer, Brev sends your request and the mail it is about to your AI service. Nothing is sent until you ask." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When you ask for a text, a summary or an answer, Brev sends your request and the mail it is about to your AI service. Nothing is sent until you ask."
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev kunne ikke åpne innloggingssiden til OpenRouter."
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Når du ber om en tekst, et sammendrag eller et svar, sender Brev det du ber om og e-posten det gjelder, til AI-tjenesten din. Ingenting blir sendt før du ber om det."
           }
         }
       }
     },
-    "Sent to: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sent to: %@"
+    "Your mail provider's AI" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI-en til e-postleverandøren din"
+          }
+        }
+      }
+    },
+    "Choose an AI service for this account in Settings → AI." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose an AI service for this account in Settings → AI."
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sendes til: %@"
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg en AI-tjeneste for denne kontoen i Innstillinger → AI."
           }
         }
       }
     },
-    "Sent to: %@ (%@)": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sent to: %@ (%@)"
+    "You can turn AI off at any time in Settings → AI." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You can turn AI off at any time in Settings → AI."
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sendes til: %1$@ (%2$@)"
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du kan når som helst slå av AI i Innstillinger → AI."
           }
         }
       }
     },
-    "Custom endpoint": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Custom server"
+    "This version of Brev can't sign in with ChatGPT. Use an OpenAI API key, or choose Codex on this Mac." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This version of Brev can't sign in with ChatGPT. Use an OpenAI API key, or choose Codex on this Mac."
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Egen server"
-          }
-        }
-      }
-    },
-    "This agent isn't installed or isn't set up. Check it in Settings → AI Writer.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This agent isn't installed or isn't set up. Check it in Settings → AI Writer."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Denne agenten er ikke installert eller ikke satt opp. Sjekk den i Innstillinger → AI-skriver."
-          }
-        }
-      }
-    },
-    "The model is downloaded, but this Mac needs llama-cli to run it.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Modellen er lastet ned, men denne Macen trenger llama-cli for å kjøre den."
-          }
-        }
-      }
-    },
-    "Your mail provider's AI": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI-en til e-postleverandøren din"
-          }
-        }
-      }
-    },
-    "Sent to: your mail provider": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sendt til: e-postleverandøren din"
-          }
-        }
-      }
-    },
-    "The model couldn't be downloaded (error %lld).": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Modellen kunne ikke lastes ned (feil %lld)."
-          }
-        }
-      }
-    },
-    "The AI service didn't send its list of models (error %lld).": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The AI service didn't send its list of models (error %lld)."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI-tjenesten sendte ikke listen over modeller (feil %lld)."
-          }
-        }
-      }
-    },
-    "ChatGPT didn't complete the sign-in (error %lld).": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ChatGPT didn't complete the sign-in (error %lld)."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ChatGPT fullførte ikke innloggingen (feil %lld)."
-          }
-        }
-      }
-    },
-    "OpenRouter didn't complete the sign-in (error %lld).": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "OpenRouter didn't complete the sign-in (error %lld)."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "OpenRouter fullførte ikke innloggingen (feil %lld)."
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne versjonen av Brev kan ikke logge inn med ChatGPT. Bruk en API-nøkkel fra OpenAI, eller velg Codex på denne Macen."
           }
         }
       }
     }
   },
-  "version": "1.0"
+  "version" : "1.0"
 }

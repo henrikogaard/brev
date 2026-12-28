@@ -291,7 +291,6 @@ public struct ComposeView: View {
     @State private var restoredBody: ComposeRestoredBody?
     private let aiBackend: (any AIBackend)?
     private let memoryStore: AgentMemoryStore?
-    private let backendSupportsAIWriter: Bool
     private let defaultSenderOptionID: String
     private let signatureContext: ComposeSignatureContext?
     private let composeSecurityDefaults: ComposeSecurityDefaultState
@@ -563,6 +562,8 @@ public struct ComposeView: View {
     private var stripTrackingPixels = MessageTrackingPixelPreference.enabledByDefault
     @AppStorage(AIWriterSettings.Key.isEnabled) private var aiEnabled = false
     @AppStorage(AIWriterSettings.Key.consentGiven) private var aiConsentGiven = false
+    @AppStorage(AIWriterSettings.Key.isDraftingEnabled) private var aiDraftingEnabled = AIWriterSettings.defaults
+        .isDraftingEnabled
 
     public init(
         backend: any MailBackend,
@@ -578,7 +579,6 @@ public struct ComposeView: View {
         existingDraftIsServerSourced: Bool = false,
         aiBackend: (any AIBackend)? = nil,
         memoryStore: AgentMemoryStore? = nil,
-        backendSupportsAIWriter: Bool? = nil,
         signatureContext: ComposeSignatureContext? = nil,
         composeSecurityDefaults: ComposeSecurityDefaultState = .disabled,
         hasTrustedSigningIdentity: Bool = false,
@@ -603,7 +603,6 @@ public struct ComposeView: View {
             existingDraftIsServerSourced: existingDraftIsServerSourced,
             aiBackend: aiBackend,
             memoryStore: memoryStore,
-            backendSupportsAIWriter: backendSupportsAIWriter,
             signatureContext: signatureContext,
             composeSecurityDefaults: composeSecurityDefaults,
             hasTrustedSigningIdentity: hasTrustedSigningIdentity,
@@ -630,7 +629,6 @@ public struct ComposeView: View {
         existingDraftIsServerSourced: Bool = false,
         aiBackend: (any AIBackend)? = nil,
         memoryStore: AgentMemoryStore? = nil,
-        backendSupportsAIWriter: Bool? = nil,
         signatureContext: ComposeSignatureContext? = nil,
         composeSecurityDefaults: ComposeSecurityDefaultState = .disabled,
         hasTrustedSigningIdentity: Bool = false,
@@ -658,7 +656,6 @@ public struct ComposeView: View {
             existingDraftIsServerSourced: existingDraftIsServerSourced,
             aiBackend: aiBackend,
             memoryStore: memoryStore,
-            backendSupportsAIWriter: backendSupportsAIWriter,
             signatureContext: signatureContext,
             composeSecurityDefaults: composeSecurityDefaults,
             hasTrustedSigningIdentity: hasTrustedSigningIdentity,
@@ -695,7 +692,6 @@ public struct ComposeView: View {
         existingDraftIsServerSourced: Bool = false,
         aiBackend: (any AIBackend)? = nil,
         memoryStore: AgentMemoryStore? = nil,
-        backendSupportsAIWriter: Bool? = nil,
         signatureContext: ComposeSignatureContext? = nil,
         composeSecurityDefaults: ComposeSecurityDefaultState = .disabled,
         hasTrustedSigningIdentity: Bool = false,
@@ -769,7 +765,6 @@ public struct ComposeView: View {
         ))
         _errorMessage = State(initialValue: draftRestorationError)
         self.aiBackend = aiBackend
-        self.backendSupportsAIWriter = backendSupportsAIWriter ?? backend.capabilities.contains(.aiWriter)
         self.signatureContext = signatureContext
         self.composeSecurityDefaults = composeSecurityDefaults
         self.hasTrustedSigningIdentity = hasTrustedSigningIdentity
@@ -910,7 +905,7 @@ public struct ComposeView: View {
         #if os(macOS)
             // Tab reaches the banner's button only when keyboard navigation is on in System Settings.
             .onExitCommand(perform: shownErrorMessage == nil ? nil : dismissError)
-            .background(ComposeWindowReader { [inlineAttachmentSession] in inlineAttachmentSession.window = $0 })
+            .background(MacWindowReader { [inlineAttachmentSession] in inlineAttachmentSession.window = $0 })
             .background {
                 if hostStyle == .window {
                     ZStack {
@@ -1459,7 +1454,7 @@ public struct ComposeView: View {
     private var inlineBottomBar: some View {
         let items = InlineReplyBottomBar.items(
             canScheduleSend: selectedComposeBackend.extensionService(ScheduledSendManaging.self) != nil,
-            offersAIWriter: aiAvailability.providerUnavailableReason == nil
+            offersAIWriter: aiAvailability.isReady
         )
         let usesGlass = ComposeLiquidGlass.isEnabled(reduceTransparency: reduceTransparency)
         let leadingItems = items.filter { $0 == .send || $0 == .later || $0 == .write }
@@ -2072,7 +2067,7 @@ public struct ComposeView: View {
             HStack(spacing: BrevSpacing.sm) {
                 mobileUtilityControlsPill(usesGlass: usesGlass)
                 Spacer(minLength: 0)
-                if aiAvailability.providerUnavailableReason == nil {
+                if aiAvailability.isReady {
                     mobileAIWritePill(usesGlass: usesGlass)
                 }
             }
@@ -2289,10 +2284,12 @@ public struct ComposeView: View {
 
                 #if os(macOS)
                 // iPhone and iPad have these in the bar and in the paperclip menu.
-                Menu { aiWriterMenuContent } label: {
-                    Label(ComposeToolbarAction.aiWriter.menuTitle, systemImage: "sparkles")
+                if aiDraftingEnabled {
+                    Menu { aiWriterMenuContent } label: {
+                        Label(ComposeToolbarAction.aiWriter.menuTitle, systemImage: "sparkles")
+                    }
+                    .disabled(aiWriterMenuDisabled)
                 }
-                .disabled(aiWriterMenuDisabled)
 
                 if offersDrive {
                     Button {
@@ -3609,7 +3606,7 @@ public struct ComposeView: View {
                     y: 3
                 )
 
-                if aiAvailability.providerUnavailableReason == nil {
+                if aiAvailability.isReady {
                     Menu {
                         aiWriterMenuContent
                     } label: {
@@ -4159,13 +4156,11 @@ public struct ComposeView: View {
 
     @ViewBuilder
     private var aiWriterMenuContent: some View {
-        if let providerUnavailableReason = aiAvailability.providerUnavailableReason {
-            Text(verbatim: aiUnavailableHelpText(for: providerUnavailableReason))
-        } else if !aiWriterSettings.isAvailable {
+        if let aiBackend, !aiWriterSettings.isAvailable {
             Button(String(localized: "Turn On AI…", bundle: .module)) {
                 showAIConsent = true
             }
-            if let aiBackend { Text(verbatim: aiBackend.transparencyLabel) }
+            Text(verbatim: aiBackend.transparencyLabel)
         } else if let aiBackend {
             Button {
                 aiPromptDraftText = ""
@@ -4210,6 +4205,8 @@ public struct ComposeView: View {
             }
             Divider()
             Text(aiBackend.transparencyLabel)
+        } else {
+            Text(verbatim: AIWriterDisclosure.noServiceMessage)
         }
     }
 
@@ -4235,7 +4232,7 @@ public struct ComposeView: View {
     @ViewBuilder
     private var selectedTextAIContextMenu: some View {
         ObservationScope {
-            if let aiBackend, aiAvailability.providerUnavailableReason == nil, aiWriterSettings.isAvailable {
+            if let aiBackend, aiAvailability.isReady {
                 selectedTextAIButtons(backend: aiBackend)
                 Divider()
                 Text(aiBackend.transparencyLabel)
@@ -4278,28 +4275,12 @@ public struct ComposeView: View {
         await executeAIRequest(preview, backend: backend)
     }
 
-    private func currentVoiceStyleConsentPolicy(for aiBackend: any AIBackend) -> ComposeVoiceStyleContext.ConsentPolicy {
-        let allowVoiceMatching = AIWriterSettings.load(from: .standard).isComposeVoiceMatchingAvailable
-        guard allowVoiceMatching else {
-            return ComposeVoiceStyleContext.ConsentPolicy(
-                allowVoiceMatching: false,
-                allowSentSamples: false,
-                allowMemoryFacts: false
-            )
-        }
-        if aiBackend.capabilities.contains(.externalAgentSession) {
-            let access = AgentAccessSettings.load(from: .standard)
-            let accountConsented = access.isEnabled && access.isAccountEnabled(selectedComposeBackend.account.id)
-            return ComposeVoiceStyleContext.ConsentPolicy(
-                allowVoiceMatching: true,
-                allowSentSamples: accountConsented,
-                allowMemoryFacts: accountConsented && access.canReadAgentMemory
-            )
-        }
+    private func currentVoiceStyleConsentPolicy() -> ComposeVoiceStyleContext.ConsentPolicy {
+        let isAllowed = AIWriterSettings.load(from: .standard).isComposeVoiceMatchingAvailable
         return ComposeVoiceStyleContext.ConsentPolicy(
-            allowVoiceMatching: true,
-            allowSentSamples: true,
-            allowMemoryFacts: true
+            allowVoiceMatching: isAllowed,
+            allowSentSamples: isAllowed,
+            allowMemoryFacts: isAllowed
         )
     }
 
@@ -4315,13 +4296,13 @@ public struct ComposeView: View {
         )
     }
 
-    private func loadLocalVoiceStyleContext(for aiBackend: any AIBackend) async -> ComposeVoiceStyleContext {
+    private func loadLocalVoiceStyleContext() async -> ComposeVoiceStyleContext {
         let startingBackend = selectedComposeBackend
         return await ComposeVoiceStyleContext.loadLocalForPinnedBackend(
             startingBackend: startingBackend,
             currentAccountID: { selectedComposeBackend.account.id },
             recipientEmails: { currentVoiceStyleRecipients() },
-            consentPolicy: { currentVoiceStyleConsentPolicy(for: aiBackend) },
+            consentPolicy: { currentVoiceStyleConsentPolicy() },
             memoryStore: memoryStore
         )
     }
@@ -4330,7 +4311,7 @@ public struct ComposeView: View {
         guard AIWriterSettings.load(from: .standard).isAvailable,
               disabledReasonForPromptEntry() == nil
         else { return }
-        let voiceStyle = await loadLocalVoiceStyleContext(for: backend)
+        let voiceStyle = await loadLocalVoiceStyleContext()
         guard AIWriterSettings.load(from: .standard).isAvailable,
               disabledReasonForPromptEntry() == nil
         else { return }
@@ -4364,7 +4345,7 @@ public struct ComposeView: View {
         let originalText: String?
         switch action {
         case .draftReply:
-            let voiceStyle = await loadLocalVoiceStyleContext(for: backend)
+            let voiceStyle = await loadLocalVoiceStyleContext()
             context = ComposeAIGenerativeContext.replyDraft(
                 replyingTo: replyingTo,
                 draftBody: bodyText,
@@ -4373,7 +4354,7 @@ public struct ComposeView: View {
             applyTarget = .body
             originalText = context?.messages.map(\.content).joined(separator: "\n\n")
         case .replyStarter(let starter):
-            let voiceStyle = await loadLocalVoiceStyleContext(for: backend)
+            let voiceStyle = await loadLocalVoiceStyleContext()
             context = ComposeAIGenerativeContext.replyDraft(
                 replyingTo: replyingTo,
                 draftBody: bodyText,
@@ -4613,7 +4594,7 @@ public struct ComposeView: View {
                 currentSelection: bodySelection,
                 currentSubject: subject,
                 replyingTo: replyingTo,
-                loadVoiceStyle: { await loadLocalVoiceStyleContext(for: aiBackend) }
+                loadVoiceStyle: { await loadLocalVoiceStyleContext() }
             ) else {
                 updateAIPreview(loadingPreview) { current in
                     current.failed(with: ComposePresentation.aiShortcutStaleResponseMessage)
@@ -4674,26 +4655,16 @@ public struct ComposeView: View {
     }
 
     private var aiWriterSettings: AIWriterSettings {
-        AIWriterSettings(isEnabled: aiEnabled, consentGiven: aiConsentGiven)
+        AIWriterSettings(isEnabled: aiEnabled, consentGiven: aiConsentGiven, isDraftingEnabled: aiDraftingEnabled)
     }
 
     private var aiAvailability: ComposeAIAvailabilityState {
         ComposeAIAvailabilityState(
             settings: aiWriterSettings,
             hasProviderBackend: aiBackend != nil,
-            backendSupportsAIWriter: backendSupportsAIWriter,
             isBusy: isBusy || isWorkBlocked,
             hasActiveRequest: activeAIShortcutRequest != nil
         )
-    }
-
-    private func aiUnavailableHelpText(for reason: ComposeAIActionDisabledReason) -> String {
-        switch reason {
-        case .unsupportedAccount, .missingBackend:
-            return AIWriterDisclosure.noServiceMessage
-        default:
-            return reason.title
-        }
     }
 
     private func finishAIShortcut(_ request: ComposeAIShortcutRequest) {
@@ -6787,8 +6758,8 @@ private struct ComposeNativeToolbarContentBridge: NSViewRepresentable {
     }
 }
 
-/// Reports the window a compose is in.
-private struct ComposeWindowReader: NSViewRepresentable {
+/// Reports the window a view is in.
+struct MacWindowReader: NSViewRepresentable {
     let onChange: (NSWindow?) -> Void
 
     func makeNSView(context _: Context) -> ReaderView {

@@ -594,7 +594,7 @@ public struct BrevMailRootView: View {
                 case .calendar: externalCalendar?()
                 case .contacts: externalContacts?()
                 case .tasks: externalTasks?()
-                case .mail: break
+                case .mail, .settings: break
                 }
             })
             return BrevWorkspace(route: workspace.route, selection: selection, organizer: workspace.organizer)
@@ -712,9 +712,9 @@ public struct BrevMailRootView: View {
     /// Session-owned shared Mail + Calendar + Tasks + Cleanup + Memory tool runtime.
     private let mailboxToolRuntime: MailboxToolRuntime?
     /// Enabled local AI provider configurations shown in the chat header switcher.
-    private let availableAIProviders: [AIProviderConfiguration]
+    private let availableAssistants: [AIAssistantOption]
     /// Callback when the user switches active AI provider in the chat header menu.
-    private let onSelectAIProvider: ((AIProviderID, String?) -> Void)?
+    private let onSelectAssistant: ((AIAssistantChoice.Assistant, String?) -> Void)?
 
     private let unreadCountReconciler = UnreadCountReconciler()
 
@@ -763,8 +763,8 @@ public struct BrevMailRootView: View {
         calendarSnapshotProvider: (@Sendable () async -> MailboxToolCalendarSnapshot)? = nil,
         proactiveDailyBriefGenerator: ProactiveDailyBriefGenerator? = nil,
         mailboxToolRuntime: MailboxToolRuntime? = nil,
-        availableAIProviders: [AIProviderConfiguration] = [],
-        onSelectAIProvider: ((AIProviderID, String?) -> Void)? = nil
+        availableAssistants: [AIAssistantOption] = [],
+        onSelectAssistant: ((AIAssistantChoice.Assistant, String?) -> Void)? = nil
     ) {
         self.init(
             backends: [backend],
@@ -807,8 +807,8 @@ public struct BrevMailRootView: View {
             calendarSnapshotProvider: calendarSnapshotProvider,
             proactiveDailyBriefGenerator: proactiveDailyBriefGenerator,
             mailboxToolRuntime: mailboxToolRuntime,
-            availableAIProviders: availableAIProviders,
-            onSelectAIProvider: onSelectAIProvider
+            availableAssistants: availableAssistants,
+            onSelectAssistant: onSelectAssistant
         )
     }
 
@@ -863,8 +863,8 @@ public struct BrevMailRootView: View {
         calendarSnapshotProvider: (@Sendable () async -> MailboxToolCalendarSnapshot)? = nil,
         proactiveDailyBriefGenerator: ProactiveDailyBriefGenerator? = nil,
         mailboxToolRuntime: MailboxToolRuntime? = nil,
-        availableAIProviders: [AIProviderConfiguration] = [],
-        onSelectAIProvider: ((AIProviderID, String?) -> Void)? = nil
+        availableAssistants: [AIAssistantOption] = [],
+        onSelectAssistant: ((AIAssistantChoice.Assistant, String?) -> Void)? = nil
     ) {
         let firstBackend = backends[0]
         backend = firstBackend
@@ -942,8 +942,8 @@ public struct BrevMailRootView: View {
         self.calendarSnapshotProvider = calendarSnapshotProvider
         self.proactiveDailyBriefGenerator = proactiveDailyBriefGenerator
         self.mailboxToolRuntime = mailboxToolRuntime
-        self.availableAIProviders = availableAIProviders
-        self.onSelectAIProvider = onSelectAIProvider
+        self.availableAssistants = availableAssistants
+        self.onSelectAssistant = onSelectAssistant
     }
 
     /// Internal test seam allowing unit tests to drive navigation state
@@ -1660,7 +1660,7 @@ public struct BrevMailRootView: View {
     }
     #endif
 
-    // All four sections use one window-level switcher.
+    // All sections use one window-level switcher.
     private var switcherWorkspace: BrevWorkspace? {
         guard let workspace else { return nil }
         guard workspace.route.section == .mail else { return workspace }
@@ -1679,7 +1679,7 @@ public struct BrevMailRootView: View {
         // Read the observable route here. The switcher's binding updates its
         // selection, but does not invalidate a parent that only holds the binding.
         if let workspace, workspace.route.section != .mail {
-            workspace.organizer(workspace.route.section)
+            workspace.screen(for: workspace.route.section)
             #if os(iOS)
                 .environment(\.organizerHinge, rootHingeObservation)
             #endif
@@ -2296,6 +2296,9 @@ public struct BrevMailRootView: View {
     /// composer and lose unsaved text. Closing it refreshes like closing the
     /// compose sheet.
     private func handleInlineReplyChange(isDocked: Bool) {
+        #if os(macOS)
+        workspace?.route.hasDockedReply = isDocked
+        #endif
         if isDocked {
             dockedReadingPanePresentation = MailRootReadingPanePresentationPolicy.presentation(
                 for: readingPanePlacementRaw
@@ -2610,8 +2613,8 @@ public struct BrevMailRootView: View {
             onReplyCard: { card in handleHomeCard(card, reply: true) },
             onOpenSettings: assistantSettings,
             onScheduleFollowUpReminder: scheduleCommittedFollowUpReminder,
-            availableAIProviders: availableAIProviders,
-            onSelectAIProvider: onSelectAIProvider.map { handler in
+            availableAssistants: availableAssistants,
+            onSelectAssistant: onSelectAssistant.map { handler in
                 { providerID in
                     handler(providerID, resolvedSource?.accountID)
                 }
@@ -5780,8 +5783,8 @@ public struct BrevMailRootView: View {
         guard let spotlightIndexer, !headers.isEmpty else { return }
         let activeAccountID = selectedSourceSection?.account.id ?? selectedBackend.account.id
         let activeFolders = selectedSourceSection?.folders ?? folders
-        Task {
-            await spotlightIndexer.indexCachedHeaders(
+        Task(priority: .background) {
+            await spotlightIndexer.scheduleIndexCachedHeaders(
                 headers,
                 accountID: activeAccountID,
                 folders: activeFolders

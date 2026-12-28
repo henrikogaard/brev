@@ -28,7 +28,10 @@ public struct PrivacyOnboardingSheet: View {
     private let mode: PrivacyOnboardingMode
     private let initialChoices: PrivacyOnboardingChoices
     private let settingsStore: SettingsPersistenceStore
-    private let appleIntelligenceAvailability: AppleIntelligenceAvailability
+    private var modelAvailability: SettingsModelAvailability
+    private var appleIntelligenceAvailability: AppleIntelligenceAvailability { modelAvailability.value }
+    /// Plain text shows no images, so there is nothing to load.
+    private let showsFormatting: Bool
     private let onDeviceAIBlockReason: PrivacyOnboardingAIControlBlockReason?
     private let onAIProviderConfigurationChanged: () async -> Void
     private let onAvatarPreferencesChanged: @Sendable (AvatarPreferences) async -> Void
@@ -53,7 +56,7 @@ public struct PrivacyOnboardingSheet: View {
         self.init(
             mode: mode,
             settingsStore: settingsStore,
-            appleIntelligenceAvailability: .current(),
+            appleIntelligenceAvailability: nil,
             onAIProviderConfigurationChanged: onAIProviderConfigurationChanged,
             onAvatarPreferencesChanged: { preferences in
                 await AvatarResolver.shared.updatePreferences(preferences)
@@ -65,21 +68,24 @@ public struct PrivacyOnboardingSheet: View {
     init(
         mode: PrivacyOnboardingMode = .firstRun,
         settingsStore: SettingsPersistenceStore = .standard,
-        appleIntelligenceAvailability: AppleIntelligenceAvailability,
+        appleIntelligenceAvailability: AppleIntelligenceAvailability?,
         onAIProviderConfigurationChanged: @escaping () async -> Void = {},
         onAvatarPreferencesChanged: @escaping @Sendable (AvatarPreferences) async -> Void,
         onDismiss: @escaping () -> Void = {}
     ) {
         self.mode = mode
         self.settingsStore = settingsStore
-        self.appleIntelligenceAvailability = appleIntelligenceAvailability
+        modelAvailability = SettingsModelAvailability(appleIntelligenceAvailability)
         self.onAIProviderConfigurationChanged = onAIProviderConfigurationChanged
         self.onAvatarPreferencesChanged = onAvatarPreferencesChanged
         self.onDismiss = onDismiss
+        showsFormatting = settingsStore.mailboxViewSettings().useRichRenderer
         onDeviceAIBlockReason = PrivacyOnboardingChoices.onDeviceAIBlockReason(in: settingsStore)
+        // The draft keeps what is stored while the answer about this device is
+        // on its way. Saving checks the answer itself.
         let loaded = PrivacyOnboardingChoices.load(
             from: settingsStore,
-            appleIntelligenceAvailability: appleIntelligenceAvailability
+            appleIntelligenceAvailability: .available
         )
         initialChoices = loaded
         _choices = State(initialValue: loaded)
@@ -97,8 +103,12 @@ public struct PrivacyOnboardingSheet: View {
             : String(localized: "Save", bundle: .module)
     }
 
-    #if os(macOS)
     public var body: some View {
+        sheet.task(id: modelAvailability.phase) { await modelAvailability.refresh() }
+    }
+
+    #if os(macOS)
+    private var sheet: some View {
         BrevDialog(
             Self.title,
             subtitle: mode == .firstRun ? Self.explanation : nil,
@@ -117,7 +127,7 @@ public struct PrivacyOnboardingSheet: View {
         .brevDialogSize(width: 560, maxHeight: 720)
     }
     #else
-    public var body: some View {
+    private var sheet: some View {
         NavigationStack {
             Form {
                 if mode == .firstRun {
@@ -152,101 +162,82 @@ public struct PrivacyOnboardingSheet: View {
 
     @ViewBuilder
     private var groups: some View {
-        group {
-            row(
-                "photo",
-                String(localized: "Load images from people I know", bundle: .module),
-                String(
-                    localized: "People in Contacts and people you have written to. Other senders can’t see that you opened their mail.",
-                    bundle: .module
+        SettingsGroup(subtitle: settingsPhoneNote(String(
+            localized: "People in Contacts and people you have written to count as people you know. Other senders can’t see that you opened their mail. Logos come from the domain the message came from. Gravatar gets the address in scrambled form.",
+            bundle: .module
+        ))) {
+            if showsFormatting {
+                SettingsToggleRow(
+                    title: String(localized: "Load images from people I know", bundle: .module),
+                    subtitle: String(
+                        localized: "People in Contacts and people you have written to. Other senders can’t see that you opened their mail.",
+                        bundle: .module
+                    ),
+                    isOn: $choices.allowRemoteContentForTrustedSenders
+                )
+            }
+            SettingsToggleRow(
+                title: String(localized: "Show company logos", bundle: .module),
+                subtitle: String(
+                    localized: "Asks the domain the message came from for its logo or website icon.", bundle: .module
                 ),
-                $choices.allowRemoteContentForTrustedSenders
+                isOn: $choices.useDomainAvatars
             )
-            row(
-                "checkmark.seal",
-                String(localized: "Show company logos", bundle: .module),
-                String(localized: "Asks the domain the message came from for its logo or website icon.", bundle: .module),
-                $choices.useDomainAvatars
-            )
-            row(
-                "number.circle",
-                String(localized: "Show photos from Gravatar", bundle: .module),
-                String(localized: "Asks gravatar.com, with the address in scrambled form.", bundle: .module),
-                $choices.useGravatar
+            SettingsToggleRow(
+                title: String(localized: "Show photos from Gravatar", bundle: .module),
+                subtitle: SenderImagesSection.gravatarNote,
+                isOn: $choices.useGravatar
             )
         }
-        group {
+        SettingsGroup(subtitle: settingsPhoneNote(String(
+            localized: "Searchable mail is downloaded to this device, except Trash and Spam. Your settings sync through your own iCloud, never your mail or passwords.",
+            bundle: .module
+        ))) {
             #if os(macOS)
-            row(
-                "menubar.rectangle",
-                String(localized: "Check mail when no window is open", bundle: .module),
-                String(localized: "Brev stays in the menu bar.", bundle: .module),
-                $choices.backgroundMailEnabled
+            SettingsToggleRow(
+                title: String(localized: "Check mail when no window is open", bundle: .module),
+                subtitle: String(localized: "Brev stays in the menu bar.", bundle: .module),
+                isOn: $choices.backgroundMailEnabled
             )
             #endif
-            row(
-                "arrow.down.circle",
-                String(localized: "Make recent mail searchable", bundle: .module),
-                String(
+            SettingsToggleRow(
+                title: String(localized: "Make recent mail searchable", bundle: .module),
+                subtitle: String(
                     localized: "Downloads recent mail and attachments to this device, except Trash and Spam.",
                     bundle: .module
                 ),
-                $choices.backgroundIndexingEnabled
+                isOn: $choices.backgroundIndexingEnabled
             )
-            row(
-                "icloud",
-                String(localized: "Sync settings with iCloud", bundle: .module),
-                String(localized: "Signatures, VIP senders, Smart Views and more. Never mail or passwords.", bundle: .module),
-                $choices.iCloudPreferenceSyncEnabled
+            SettingsToggleRow(
+                title: String(localized: "Sync settings with iCloud", bundle: .module),
+                subtitle: String(
+                    localized: "Signatures, VIP senders, Smart Views and more. Never mail or passwords.", bundle: .module
+                ),
+                isOn: $choices.iCloudPreferenceSyncEnabled
             )
         }
         // A device without Apple Intelligence has nothing to choose here.
-        if appleIntelligenceAvailability.isSelectable {
-            group {
-                row(
-                    "sparkles",
-                    String(localized: "Use Apple Intelligence", bundle: .module),
-                    onDeviceAIBlockReason?.message
-                        ?? String(
-                            localized: "Helps you write and sums up mail. Everything happens on this device.",
-                            bundle: .module
-                        ),
-                    onDeviceAIBinding,
-                    isEnabled: onDeviceAIBlockReason == nil
+        if appleIntelligenceAvailability.isSelectable { intelligenceGroup }
+    }
+
+    private var intelligenceGroup: some View {
+        let explanation = onDeviceAIBlockReason?.message
+            ?? String(localized: "Helps you write and sums up mail. Everything happens on this device.", bundle: .module)
+        return SettingsGroup(subtitle: settingsPhoneNote(explanation)) {
+            SettingsToggleRow(
+                title: String(localized: "Use Apple Intelligence", bundle: .module),
+                subtitle: explanation,
+                isOn: onDeviceAIBinding,
+                isEnabled: onDeviceAIBlockReason == nil
+            )
+            if choices.onDeviceAIEnabled, onDeviceAIBlockReason == nil {
+                SettingsToggleRow(
+                    title: String(localized: "Sum up new mail by itself", bundle: .module),
+                    subtitle: String(localized: "Also marks mail that is urgent or needs a reply.", bundle: .module),
+                    isOn: $choices.proactiveOnDeviceTriageEnabled
                 )
-                if choices.onDeviceAIEnabled, onDeviceAIBlockReason == nil {
-                    row(
-                        "text.badge.checkmark",
-                        String(localized: "Sum up new mail by itself", bundle: .module),
-                        String(localized: "Also marks mail that is urgent or needs a reply.", bundle: .module),
-                        $choices.proactiveOnDeviceTriageEnabled
-                    )
-                }
             }
         }
-    }
-
-    private func group(@ViewBuilder _ rows: () -> some View) -> some View {
-        SettingsGroup(title: "", subtitle: "", symbolName: "") {
-            SettingsRowStack(spacing: BrevSpacing.md, content: rows)
-        }
-    }
-
-    private func row(
-        _ symbolName: String,
-        _ title: String,
-        _ explanation: String,
-        _ isOn: Binding<Bool>,
-        isEnabled: Bool = true
-    ) -> some View {
-        SettingsToggleRow(
-            symbolName: symbolName,
-            title: title,
-            subtitle: explanation,
-            isOn: isOn,
-            isEnabled: isEnabled,
-            alwaysExplains: true
-        )
     }
 
     private var onDeviceAIBinding: Binding<Bool> {

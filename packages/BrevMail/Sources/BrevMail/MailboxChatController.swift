@@ -109,7 +109,6 @@ final class MailboxChatController: ObservableObject {
     private var sessionPartitionKey: String
     private var conversationResetEpoch: UInt64 = 0
     private var activeRequestGeneration: UInt64 = 0
-    private let externalAccessSettingsProvider: @Sendable () -> AgentAccessSettings
     private let attachmentConsentNotificationCenter: NotificationCenter
     private let maxMessages: Int
     private let maxBytes: Int
@@ -131,9 +130,6 @@ final class MailboxChatController: ObservableObject {
         activeContext: MailboxAgentActiveContext? = nil,
         undoQueue: UndoQueue? = nil,
         onScheduleFollowUpReminder: (@MainActor (FollowUpReminder, String) -> Void)? = nil,
-        externalAccessSettingsProvider: @escaping @Sendable () -> AgentAccessSettings = {
-            AgentAccessSettings.load(from: .standard)
-        },
         attachmentConsentNotificationCenter: NotificationCenter = .default,
         maxMessages: Int = 12,
         maxBytes: Int = 48 * 1024,
@@ -160,7 +156,6 @@ final class MailboxChatController: ObservableObject {
         )
         self.undoQueue = undoQueue
         self.onScheduleFollowUpReminder = onScheduleFollowUpReminder
-        self.externalAccessSettingsProvider = externalAccessSettingsProvider
         self.attachmentConsentNotificationCenter = attachmentConsentNotificationCenter
         sessionPartitionKey = Self.partitionKey(
             scope: scope,
@@ -267,9 +262,8 @@ final class MailboxChatController: ObservableObject {
         }
 
         let isExternalAgent = aiBackend?.capabilities.contains(.externalAgentSession) == true
-        // External ACP agents MUST always route through the consent-aware agent runner (including
-        // starter prompts) so cached mailbox context is never forwarded to `generateReply` when
-        // Agent Access is disabled for the account.
+        // An app on this Mac looks up mail itself, so it gets starter prompts as questions too, without a
+        // selection of messages.
         if starterIntent == nil || isExternalAgent,
            let toolRuntime,
            let aiBackend,
@@ -316,22 +310,6 @@ final class MailboxChatController: ObservableObject {
                 providerLabel: MailboxChatProviderLabelPolicy.localError()
             ))
             return
-        }
-
-        if aiBackend.capabilities.contains(.externalAgentSession) {
-            let settings = externalAccessSettingsProvider()
-            let accountID = sourceID?.accountID ?? activeContext.accountID
-            let allowed = settings.isEnabled && (accountID.map { settings.isAccountEnabled($0) } ?? false)
-            guard allowed else {
-                turns.append(.clarification(
-                    text: String(
-                        localized: "Agents can’t read this account’s mail. You can change that in Settings → Privacy & Security → Agent Access.",
-                        bundle: .module
-                    ),
-                    providerLabel: MailboxChatProviderLabelPolicy.localClarification()
-                ))
-                return
-            }
         }
 
         cancel()
@@ -755,7 +733,6 @@ final class MailboxChatController: ObservableObject {
         let runner = MailboxAgentRunner(
             toolRuntime: toolRuntime,
             memoryStore: memoryStore ?? .shared,
-            externalAccessSettingsProvider: externalAccessSettingsProvider,
             attachmentConsentNotificationCenter: attachmentConsentNotificationCenter
         )
         let currentHistory = agentHistory

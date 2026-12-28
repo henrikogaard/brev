@@ -137,12 +137,167 @@ extension PIMSourceSettingsModel {
     }
 }
 
+// MARK: - Connecting
+
+/// A calendar, contacts or tasks service someone wants to connect.
+struct PIMServiceRequest: Hashable, Identifiable {
+    /// The mail account it belongs to. `nil` for a server of its own.
+    var account: BrevAccount?
+    /// What it holds. `nil` lets the form ask.
+    var kind: PIMSourceKind?
+    var connection = AccountServiceItem.Connection.server
+
+    var id: Self { self }
+}
+
+/// What a page with services knows about the one being connected.
+struct PIMServiceConnecting {
+    /// The open question or form.
+    var request: PIMServiceRequest?
+    /// The service it is about, also after the answer, while Brev signs in and
+    /// syncs for the first time.
+    private var kind: PIMSourceKind?
+
+    mutating func start(_ request: PIMServiceRequest) {
+        self.request = request
+        kind = request.kind
+    }
+
+    @MainActor
+    func isRunning(_ kind: PIMSourceKind, in model: PIMSourceSettingsModel) -> Bool {
+        self.kind == kind && model.isBusyConnecting
+    }
+}
+
+extension View {
+    /// Asks what connecting a service needs: how much Google may share, or a
+    /// server and a password. Attach it to a page and set `request` to start.
+    func connectsPIMServices(_ request: Binding<PIMServiceRequest?>, with model: PIMSourceSettingsModel) -> some View {
+        modifier(PIMServiceConnector(request: request, model: model))
+    }
+
+    /// Loads the calendars, contacts and tasks a page shows and keeps them current.
+    func loadsPIMSources(_ model: PIMSourceSettingsModel?) -> some View {
+        task { await model?.load() }
+            .task { await model?.observeSourceChanges() }
+    }
+}
+
+private struct PIMServiceConnector: ViewModifier {
+    @Binding var request: PIMServiceRequest?
+    let model: PIMSourceSettingsModel
+
+    func body(content: Content) -> some View {
+        content
+            .settingsForm(item: request(through: .server)) { request, isPushed in
+                PIMServerConnectForm(account: request.account, kind: request.kind, model: model, isPushed: isPushed)
+            }
+            .alert(
+                googleQuestion,
+                isPresented: Binding(get: { request?.connection == .google }, set: { if !$0 { request = nil } }),
+                presenting: request
+            ) { request in
+                Button(String(localized: "Connect with Editing", bundle: .module)) { connectGoogle(request, editing: true) }
+                    .keyboardShortcut(.defaultAction)
+                Button(String(localized: "Connect Read-Only", bundle: .module)) { connectGoogle(request, editing: false) }
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+            } message: { _ in
+                Text(verbatim: PIMSourceSetupCopy.editingConsent)
+            }
+    }
+
+    private func request(through connection: AccountServiceItem.Connection) -> Binding<PIMServiceRequest?> {
+        Binding(get: { request?.connection == connection ? request : nil }, set: { request = $0 })
+    }
+
+    private func connectGoogle(_ request: PIMServiceRequest, editing: Bool) {
+        guard let account = request.account, let kind = request.kind else { return }
+        Task { await model.enableGoogleFeature(accountID: account.id, kind: kind, allowEditing: editing) }
+    }
+
+    private var googleQuestion: String {
+        switch request?.kind {
+        case .calendar, nil: String(localized: "Connect Google Calendar?", bundle: .module)
+        case .contacts: String(localized: "Connect Google Contacts?", bundle: .module)
+        case .tasks: String(localized: "Connect Google Tasks?", bundle: .module)
+        }
+    }
+}
+
+// MARK: - Rows in Settings
+
+/// One service on an account's page: the way to the service's own page, or the
+/// button that connects it.
+struct AccountServiceRow: View {
+    @Environment(\.brevTheme) private var theme
+    let account: BrevAccount
+    let item: AccountServiceItem
+    let model: PIMSourceSettingsModel
+    @Binding var connecting: PIMServiceConnecting
+
+    var body: some View {
+        if let source = item.source {
+            PIMServiceRow(title: item.kind.serviceTitle, source: source)
+        } else if let connection = item.connection {
+            let start = {
+                connecting.start(PIMServiceRequest(account: account, kind: item.kind, connection: connection))
+            }
+            #if os(macOS)
+            HStack(spacing: BrevSpacing.sm) {
+                SettingsRowLabel(title: item.kind.serviceTitle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if isConnecting { ProgressView().controlSize(.small) }
+                SettingsButton(title, action: start)
+                    .accessibilityLabel(String(localized: "Connect \(item.kind.serviceTitle)", bundle: .module))
+            }
+            .disabled(model.isBusyConnecting)
+            #else
+            Button(action: start) {
+                HStack(spacing: BrevSpacing.sm) {
+                    SettingsRowLabel(title: item.kind.serviceTitle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(verbatim: title)
+                        .brevFont(.body)
+                        .foregroundStyle((model.isBusyConnecting ? theme.textSecondary : theme.semanticAccent).color)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(model.isBusyConnecting)
+            #endif
+        }
+    }
+
+    private var isConnecting: Bool { connecting.isRunning(item.kind, in: model) }
+
+    private var title: String {
+        isConnecting ? String(localized: "Connecting…", bundle: .module) : String(localized: "Connect", bundle: .module)
+    }
+}
+
+/// A connected service and its state. Opens the service's own page.
+struct PIMServiceRow: View {
+    let title: String
+    var subtitle = ""
+    let source: PIMSource
+
+    var body: some View {
+        let service = PIMServicePresentation(source: source)
+        SettingsNavigationRow(
+            title, subtitle: subtitle, value: service.state, needsAttention: service.needsAttention,
+            to: .service(source.id)
+        )
+    }
+}
+
 // MARK: - Setup
 
 /// The services of an account that was just added, for the last step of account
-/// setup. Nothing connects until a row is chosen.
+/// setup. Nothing connects until a row is chosen. What is connected here has a
+/// page of its own in Settings.
 public struct AccountServicesList: View {
     @Environment(\.brevTheme) private var theme
+    @State private var connecting = PIMServiceConnecting()
 
     private let account: BrevAccount
     private let model: PIMSourceSettingsModel
@@ -157,15 +312,13 @@ public struct AccountServicesList: View {
         let services = model.services(for: account)
         let shape = RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
         VStack(alignment: .leading, spacing: BrevSpacing.md) {
-            if let error = model.lastError {
+            if let error = model.lastError, connecting.request == nil {
                 BrevInlineStatus(message: error, tone: .warning, onDismiss: { model.dismissError() }, lineLimit: nil)
             }
             VStack(spacing: 0) {
                 ForEach(services) { item in
                     if item.id != services.first?.id { BrevDivider() }
-                    AccountServiceRow(account: account, item: item, model: model)
-                        .padding(.vertical, BrevSpacing.md)
-                        .buttonStyle(.plain)
+                    row(item)
                 }
             }
             .padding(.horizontal, BrevSpacing.md)
@@ -176,8 +329,25 @@ public struct AccountServicesList: View {
                 .foregroundStyle(theme.textSecondary.color)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .environment(\.pimServiceRowsDrawChevron, true)
+        .connectsPIMServices($connecting.request, with: model)
         .task { if model.sources.isEmpty { await model.load() } }
+    }
+
+    @ViewBuilder
+    private func row(_ item: AccountServiceItem) -> some View {
+        if let source = item.source {
+            AccountServiceSetupLabel(kind: item.kind, state: .connected(PIMServicePresentation(source: source)))
+        } else if let connection = item.connection {
+            Button {
+                connecting.start(PIMServiceRequest(account: account, kind: item.kind, connection: connection))
+            } label: {
+                AccountServiceSetupLabel(
+                    kind: item.kind, state: .connect(isBusy: connecting.isRunning(item.kind, in: model))
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(model.isBusyConnecting || model.isLoading)
+        }
     }
 }
 
@@ -191,177 +361,18 @@ public extension PIMSourceSettingsModel {
     var isBusyConnecting: Bool { isConnecting || pendingGoogleAccountID != nil }
 }
 
-private struct PIMServiceRowsDrawChevronKey: EnvironmentKey {
-    #if os(macOS)
-    static let defaultValue = true
-    #else
-    static let defaultValue = false
-    #endif
-}
-
-private extension EnvironmentValues {
-    /// Whether rows draw the arrow that says they open something. A `Form` on
-    /// iPhone and iPad draws its own.
-    var pimServiceRowsDrawChevron: Bool {
-        get { self[PIMServiceRowsDrawChevronKey.self] }
-        set { self[PIMServiceRowsDrawChevronKey.self] = newValue }
-    }
-}
-
-// MARK: - Rows
-
-/// One service of an account: its state, or the button that connects it. The
-/// row opens the service's own page, a dialog on the Mac.
-struct AccountServiceRow: View {
-    let account: BrevAccount
-    let item: AccountServiceItem
-    let model: PIMSourceSettingsModel
-
-    var body: some View {
-        if item.connection == .google {
-            // One authorization at a time; the row stays readable meanwhile.
-            PIMGoogleConnectionButton(kind: item.kind, connect: connectGoogle) { start in
-                Button(action: start) {
-                    PIMServiceRowLabel(
-                        title: item.kind.serviceTitle,
-                        symbolName: item.kind.serviceSymbolName,
-                        state: .connect(isBusy: model.pendingGoogleAccountID == account.id)
-                    )
-                }
-                .buttonStyle(.plain)
-            }
-            .disabled(model.pendingGoogleAccountID != nil || model.isLoading)
-        } else {
-            PIMServiceLink(
-                title: item.kind.serviceTitle,
-                symbolName: item.kind.serviceSymbolName,
-                source: item.source,
-                model: model
-            ) {
-                PIMServerConnectForm(account: account, kind: item.kind, model: model)
-            }
-        }
-    }
-
-    private func connectGoogle(allowEditing: Bool) {
-        Task {
-            await model.enableGoogleFeature(accountID: account.id, kind: item.kind, allowEditing: allowEditing)
-        }
-    }
-}
-
-/// A connected server that belongs to no mail account.
-struct OtherSourceRow: View {
-    let source: PIMSource
-    let model: PIMSourceSettingsModel
-
-    var body: some View {
-        PIMServiceLink(
-            title: source.displayName,
-            detail: source.kind.serviceTitle,
-            symbolName: source.kind.serviceSymbolName,
-            source: source,
-            model: model
-        ) {
-            EmptyView()
-        }
-    }
-}
-
-/// “Connect a server…”, for calendars, contacts and tasks without a mail account.
-struct ConnectServerButton: View {
-    let model: PIMSourceSettingsModel
-    #if os(macOS)
-    @State private var isOpen = false
-    #else
-    @Environment(\.brevTheme) private var theme
-    #endif
-
-    static var title: String { String(localized: "connectServer.action", bundle: .module) }
-
-    var body: some View {
-        #if os(macOS)
-        SettingsButton(Self.title, systemImage: SettingsButton.addSymbol) { isOpen = true }
-            .sheet(isPresented: $isOpen) {
-                NewServerPage(model: model)
-            }
-        #else
-        NavigationLink {
-            NewServerPage(model: model)
-        } label: {
-            Label(Self.title, systemImage: "plus.circle.fill")
-                .foregroundStyle(theme.semanticAccent.color)
-        }
-        #endif
-    }
-}
-
-/// Connects a server and then shows it, so its calendars can be chosen at once.
-private struct NewServerPage: View {
-    let model: PIMSourceSettingsModel
-    @State private var connectedID: PIMSource.ID?
-
-    var body: some View {
-        PIMServicePage(source: model.sources.first { $0.id == connectedID }, model: model) {
-            PIMServerConnectForm(account: nil, kind: nil, model: model) { connectedID = $0 }
-        }
-    }
-}
-
-/// A row that opens a service's page: pushed on iPhone and iPad, a dialog on
-/// the Mac.
-private struct PIMServiceLink<Unconnected: View>: View {
-    let title: String
-    var detail: String?
-    let symbolName: String
-    let source: PIMSource?
-    let model: PIMSourceSettingsModel
-    @ViewBuilder let unconnected: () -> Unconnected
-    #if os(macOS)
-    @State private var isOpen = false
-    #endif
-
-    var body: some View {
-        #if os(macOS)
-        Button { isOpen = true } label: { label }
-            .buttonStyle(.plain)
-            .sheet(isPresented: $isOpen) { page }
-        #else
-        NavigationLink { page } label: { label }
-        #endif
-    }
-
-    private var page: some View {
-        PIMServicePage(source: source, model: model, unconnected: unconnected)
-    }
-
-    private var label: some View {
-        PIMServiceRowLabel(
-            title: title,
-            detail: detail,
-            symbolName: symbolName,
-            state: source.map { source in
-                .connected(PIMServicePresentation(source: source), isBusy: model.pendingSourceID == source.id)
-            } ?? .connect(isBusy: false)
-        )
-    }
-}
-
 /// Symbol and name leading, state trailing.
-private struct PIMServiceRowLabel: View {
+private struct AccountServiceSetupLabel: View {
     enum State {
-        case connected(PIMServicePresentation, isBusy: Bool)
+        case connected(PIMServicePresentation)
         case connect(isBusy: Bool)
     }
 
     @Environment(\.brevTheme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.pimServiceRowsDrawChevron) private var drawsChevron
 
-    let title: String
-    var detail: String?
-    let symbolName: String
+    let kind: PIMSourceKind
     let state: State
 
     var body: some View {
@@ -370,92 +381,41 @@ private struct PIMServiceRowLabel: View {
             : AnyLayout(HStackLayout(spacing: BrevSpacing.sm))
         layout {
             HStack(spacing: SettingsLayout.symbolSpacing) {
-                SettingsSymbol(symbolName: symbolName)
-                VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                    Text(verbatim: title)
-                        .brevFont(.body, desktopSize: 14)
-                        .foregroundStyle(theme.textPrimary.color)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let detail {
-                        Text(verbatim: detail)
-                            .settingsListDetail()
-                            .foregroundStyle(theme.textSecondary.color)
-                    }
-                }
+                SettingsSymbol(symbolName: kind.serviceSymbolName)
+                Text(verbatim: kind.serviceTitle)
+                    .brevFont(.body, desktopSize: 14)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if !typeSize.isAccessibilitySize { Spacer(minLength: BrevSpacing.sm) }
             trailing
         }
-        #if os(macOS)
-        .frame(minHeight: 24)
-        #endif
+        .padding(.vertical, BrevSpacing.md)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
     private var trailing: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            if isBusy {
-                ProgressView()
-                    .controlSize(.small)
-            }
-            switch state {
-            case .connected(let service, _):
-                Text(verbatim: service.state)
-                    .brevFont(.body, desktopSize: 13)
-                    .foregroundStyle((service.needsAttention ? theme.warning : theme.textSecondary).color)
-                if drawsChevron {
-                    Image(systemName: "chevron.right")
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.textSecondary.color)
+        switch state {
+        case .connected(let service):
+            HStack(spacing: BrevSpacing.xs) {
+                if !service.needsAttention {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(theme.success.color)
                         .accessibilityHidden(true)
                 }
-            case .connect:
+                Text(verbatim: service.state)
+                    .foregroundStyle((service.needsAttention ? theme.warning : theme.textSecondary).color)
+            }
+            .brevFont(.body, desktopSize: 13)
+        case .connect(let isBusy):
+            HStack(spacing: BrevSpacing.sm) {
+                if isBusy { ProgressView().controlSize(.small) }
                 Text("Connect", bundle: .module)
                     .brevFont(.body, desktopSize: 13)
                     .fontWeight(.medium)
                     .foregroundStyle((isEnabled ? theme.semanticAccent : theme.textSecondary).color)
-            }
-        }
-    }
-
-    private var isBusy: Bool {
-        switch state {
-        case .connected(_, let isBusy), .connect(let isBusy): isBusy
-        }
-    }
-}
-
-// MARK: - Page
-
-/// What a service's row opens: the service once it is connected, and until then
-/// the form that connects it. The page closes when the service is removed.
-struct PIMServicePage<Unconnected: View>: View {
-    @Environment(\.dismiss) private var dismiss
-
-    let source: PIMSource?
-    let model: PIMSourceSettingsModel
-    @ViewBuilder let unconnected: () -> Unconnected
-
-    /// The service as it last was, shown while the page closes after a removal.
-    @State private var lastSource: PIMSource?
-
-    var body: some View {
-        Group {
-            // A new source is stored before its first sync has finished. The
-            // form keeps the page until then: it owns the running connection.
-            if let shown = source ?? lastSource, !model.isConnecting {
-                PIMServiceDetailView(source: shown, model: model)
-            } else {
-                unconnected()
-            }
-        }
-        .onChange(of: source, initial: true) { _, source in
-            if let source {
-                lastSource = source
-            } else if lastSource != nil {
-                dismiss()
             }
         }
     }

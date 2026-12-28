@@ -308,6 +308,10 @@ final class MailWalkthroughUITests: XCTestCase {
             app.swipeUp(velocity: .slow)
         }
         rules.tap()
+        // The page also holds reminders and lists of senders. Its first row leads to the rules.
+        let mailRules = row(containing: "Sort, label and move mail automatically")
+        XCTAssertTrue(mailRules.waitForExistence(timeout: 10), "The Rules page does not open")
+        mailRules.tap()
 
         let addRule = app.buttons["Add rule"].firstMatch
         XCTAssertTrue(addRule.waitForExistence(timeout: 10), "The rules page does not open")

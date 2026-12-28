@@ -10,123 +10,30 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
-import BrevAvatars
-import BrevBackend
 import BrevDesign
 import BrevThemes
 import SwiftUI
 
-/// What Brev fetches from the internet for a message, and what of the mail
-/// others on this device can see.
+/// What senders and other apps can learn from the mail someone reads in Brev.
 struct PrivacySection: View {
     @Environment(\.brevTheme) private var theme
-    @State private var avatarSettings: AvatarPrivacySettings
-    @State private var mailboxSettings: MailboxViewSettings
-    @State private var remoteContentPolicy: RemoteContentPolicy
-    @State private var spotlightSettings: SpotlightIndexingSettings
-    @State private var isShowingPrivacyOnboarding = false
-    @State private var showsAllowedSenders = false
-    @State private var contacts: ContactsAccess
+    @StoredSettings private var mailbox: MailboxViewSettings
+    @StoredSettings private var senderImages: AvatarPrivacySettings
+    @StoredSettings private var spotlight: SpotlightIndexingSettings
+    @State private var usesEncryption: Bool
+    @State private var isReviewingChoices = false
+
+    static let loadImagesTitle = String(localized: "Load images from the internet", bundle: .module)
+    static let trackingTitle = String(localized: "Remove tracking pixels", bundle: .module)
+    static let spotlightTitle = String(localized: "Show mail in Spotlight", bundle: .module)
+    static let reviewTitle = String(localized: "Review Privacy Choices…", bundle: .module)
 
     private let settingsStore: SettingsPersistenceStore
     private let onAIProviderConfigurationChanged: () async -> Void
 
-    init(
-        settingsStore: SettingsPersistenceStore = .standard,
-        contacts: ContactsAccess? = nil,
-        onAIProviderConfigurationChanged: @escaping () async -> Void = {}
-    ) {
-        _contacts = State(initialValue: contacts ?? ContactsAccess())
-        self.settingsStore = settingsStore
-        self.onAIProviderConfigurationChanged = onAIProviderConfigurationChanged
-        _avatarSettings = State(initialValue: settingsStore.avatarPrivacySettings())
-        _mailboxSettings = State(initialValue: settingsStore.mailboxViewSettings())
-        _remoteContentPolicy = State(initialValue: settingsStore.remoteContentPolicy())
-        _spotlightSettings = State(initialValue: settingsStore.spotlightIndexingSettings())
-    }
-
-    static let imagesTitle = String(localized: "Images in mail", bundle: .module)
-    static let loadImagesTitle = String(localized: "Load images from the internet", bundle: .module)
-    static let trackingTitle = String(localized: "Remove tracking pixels", bundle: .module)
-    static let allowedTitle = String(localized: "Senders you always allow", bundle: .module)
-    static let picturesTitle = String(localized: "Pictures of senders", bundle: .module)
-    static let contactsTitle = String(localized: "Photos from Contacts", bundle: .module)
-    static let gravatarTitle = String(localized: "Gravatar", bundle: .module)
-    static let logosTitle = String(localized: "Company logos (BIMI)", bundle: .module)
-    static let websiteTitle = String(localized: "Website icons", bundle: .module)
-    static let spotlightTitle = String(localized: "Show mail in Spotlight", bundle: .module)
-    static let reviewTitle = String(localized: "Review Privacy Choices…", bundle: .module)
-
-    var body: some View {
-        SectionScaffold(title: String(localized: "Privacy", bundle: .module)) {
-            SettingsGroupStack {
-                imagesGroup
-                picturesGroup
-                SettingsGroup(
-                    title: String(localized: "Spotlight", bundle: .module),
-                    subtitle: "",
-                    symbolName: "magnifyingglass"
-                ) {
-                    SettingsToggleRow(
-                        symbolName: "magnifyingglass",
-                        title: Self.spotlightTitle,
-                        subtitle: String(
-                            localized: "Finds the mail stored on this device, except Trash and Spam. Nothing is sent anywhere.",
-                            bundle: .module
-                        ),
-                        isOn: Binding(
-                            get: { spotlightSettings.isEnabled },
-                            set: { newValue in
-                                spotlightSettings.isEnabled = newValue
-                                settingsStore.save(spotlightSettings)
-                            }
-                        ),
-                        alwaysExplains: true
-                    )
-                }
-                SettingsGroup(title: "", subtitle: "", symbolName: "lock.shield") {
-                    SettingsButtonRow {
-                        SettingsButton(Self.reviewTitle) { isShowingPrivacyOnboarding = true }
-                            .id(Self.reviewTitle)
-                    }
-                }
-            }
-        }
-        .onAppear { refreshState() }
-        .sheet(isPresented: $isShowingPrivacyOnboarding, onDismiss: refreshState) {
-            PrivacyOnboardingSheet(
-                mode: .reviewFromSettings,
-                settingsStore: settingsStore,
-                onAIProviderConfigurationChanged: onAIProviderConfigurationChanged,
-                onDismiss: {
-                    isShowingPrivacyOnboarding = false
-                    refreshState()
-                }
-            )
-            .environment(\.brevTheme, theme)
-            .tint(theme.accent.color)
-            #if os(iOS)
-                .presentationBackground(theme.bgPrimary.color)
-            #endif
-        }
-    }
-
-    private func refreshState() {
-        avatarSettings = settingsStore.avatarPrivacySettings()
-        mailboxSettings = settingsStore.mailboxViewSettings()
-        remoteContentPolicy = settingsStore.remoteContentPolicy()
-        spotlightSettings = settingsStore.spotlightIndexingSettings()
-    }
-
-    // MARK: Images
-
     /// When images from the internet load by themselves. Stored as two switches.
-    enum ImageLoading: CaseIterable, Identifiable {
-        case ask
-        case known
-        case always
-
-        var id: Self { self }
+    enum ImageLoading: CaseIterable {
+        case ask, known, always
 
         var title: String {
             switch self {
@@ -142,170 +49,125 @@ struct PrivacySection: View {
 
         func apply(to settings: inout MailboxViewSettings) {
             settings.allowRemoteContent = self == .always
-            settings.allowRemoteContentForTrustedSenders = self == .known
+            settings.allowRemoteContentForTrustedSenders = self != .ask
         }
     }
 
-    private var imagesGroup: some View {
-        SettingsGroup(
-            title: Self.imagesTitle,
-            subtitle: String(
-                localized: "Loading an image tells the sender that you opened the message, and roughly where you are.",
-                bundle: .module
-            ),
-            symbolName: "photo"
-        ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
-                SettingsPickerRow(
-                    symbolName: "photo",
-                    title: Self.loadImagesTitle,
-                    subtitle: ImageLoading(mailboxSettings) == .known
-                        ? String(localized: "People in Contacts and people you have written to.", bundle: .module)
-                        : "",
-                    selection: Binding(
-                        get: { ImageLoading(mailboxSettings) },
-                        set: { choice in changeMailbox { choice.apply(to: &$0) } }
-                    )
-                ) {
-                    ForEach(ImageLoading.allCases) { Text(verbatim: $0.title).tag($0) }
-                }
-                SettingsToggleRow(
-                    symbolName: "eye.slash",
-                    title: Self.trackingTitle,
-                    subtitle: String(
-                        localized: "Leaves out images that seem to be there only to track you.",
-                        bundle: .module
-                    ),
-                    isOn: Binding(
-                        get: { mailboxSettings.stripTrackingPixels },
-                        set: { isOn in changeMailbox { $0.stripTrackingPixels = isOn } }
-                    ),
-                    alwaysExplains: true
-                )
-                if !allowed.isEmpty {
-                    SettingsDisclosureRow(
-                        symbolName: "person.crop.circle.badge.checkmark",
-                        title: Self.allowedTitle,
-                        count: allowed.count,
-                        isExpanded: $showsAllowedSenders
-                    )
-                    if showsAllowedSenders {
-                        SettingsList(allowed, id: \.title) { entry in
-                            SettingsItemRow(
-                                title: entry.title,
-                                deleteTitle: String(localized: "Remove", bundle: .module),
-                                deleteQuestion: String(
-                                    localized: "Stop loading images from \(entry.title) without asking?",
-                                    bundle: .module
-                                ),
-                                onDelete: {
-                                    if entry.isDomain {
-                                        remoteContentPolicy.revoke(domain: entry.title)
-                                    } else {
-                                        remoteContentPolicy.revoke(senderEmail: entry.title)
-                                    }
-                                    settingsStore.save(remoteContentPolicy)
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private var allowed: [(title: String, isDomain: Bool)] {
-        remoteContentPolicy.allowedSenderEntries.map { ($0, false) }
-            + remoteContentPolicy.allowedDomainEntries.map { ($0, true) }
-    }
-
-    // MARK: Pictures of senders
-
-    private var picturesGroup: some View {
-        SettingsGroup(
-            title: Self.picturesTitle,
-            subtitle: mailboxSettings.showSenderAvatars
-                ? String(localized: "Brev shows initials when it finds no picture.", bundle: .module)
-                : String(localized: "Pictures are hidden. Show them in Mailbox View.", bundle: .module),
-            symbolName: "person.crop.circle"
-        ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
-                pictureRow(
-                    "person.crop.square", Self.contactsTitle,
-                    String(localized: "Looked up on this device.", bundle: .module),
-                    \.useContacts
-                )
-                if avatarSettings.useContacts { ContactsAccessNotice(access: contacts) }
-                pictureRow(
-                    "number.circle", Self.gravatarTitle,
-                    String(localized: "Asks gravatar.com, with the address in scrambled form.", bundle: .module),
-                    \.useGravatar
-                )
-                pictureRow(
-                    "checkmark.seal", Self.logosTitle,
-                    String(localized: "Asks the domain the message came from.", bundle: .module),
-                    \.useBIMI
-                )
-                pictureRow(
-                    "globe", Self.websiteTitle,
-                    String(localized: "Asks the sender’s website.", bundle: .module),
-                    \.useFavicon
-                )
-                SettingsButtonRow {
-                    SettingsButton(String(localized: "Delete Saved Pictures", bundle: .module)) {
-                        Task { await AvatarResolver.shared.clearCache() }
-                    }
-                }
-                .disabled(!mailboxSettings.showSenderAvatars)
-            }
-        }
-    }
-
-    private func pictureRow(
-        _ symbolName: String,
-        _ title: String,
-        _ subtitle: String,
-        _ keyPath: WritableKeyPath<AvatarPrivacySettings, Bool>
-    ) -> some View {
-        SettingsToggleRow(
-            symbolName: symbolName,
-            title: title,
-            subtitle: subtitle,
-            isOn: avatarBinding(for: keyPath),
-            isEnabled: mailboxSettings.showSenderAvatars,
-            alwaysExplains: true
-        )
-    }
-
-    private func avatarBinding(
-        for keyPath: WritableKeyPath<AvatarPrivacySettings, Bool>
-    ) -> Binding<Bool> {
-        Binding(
-            get: { avatarSettings[keyPath: keyPath] },
-            set: { newValue in
-                updateAvatarSettings { $0[keyPath: keyPath] = newValue }
-            }
-        )
-    }
-
-    private func updateAvatarSettings(
-        _ mutate: (inout AvatarPrivacySettings) -> Void
+    init(
+        settingsStore: SettingsPersistenceStore = .standard,
+        onAIProviderConfigurationChanged: @escaping () async -> Void = {}
     ) {
-        let previouslyUsedContacts = avatarSettings.useContacts
-        mutate(&avatarSettings)
-        settingsStore.save(avatarSettings)
-        let turnedOnContacts = !previouslyUsedContacts && avatarSettings.useContacts
-        let preferences = avatarSettings.avatarPreferences
-        Task {
-            await AvatarResolver.shared.updatePreferences(preferences)
-            guard turnedOnContacts, await contacts.request() else { return }
-            // Senders looked up without access are cached with initials for a week.
-            await AvatarResolver.shared.clearCache()
+        self.settingsStore = settingsStore
+        self.onAIProviderConfigurationChanged = onAIProviderConfigurationChanged
+        _mailbox = StoredSettings(settingsStore)
+        _senderImages = StoredSettings(settingsStore)
+        _spotlight = StoredSettings(settingsStore)
+        _usesEncryption = State(initialValue: settingsStore.encryptionSettings().smimeEnabled)
+    }
+
+    var body: some View {
+        SectionScaffold(title: SettingsPage.privacy.title) {
+            SettingsGroupStack {
+                mailGroup
+                SettingsGroup {
+                    SettingsNavigationRow(
+                        SettingsSubpage.encryption.title,
+                        subtitle: String(localized: "Your certificates and other people’s", bundle: .module),
+                        value: settingsOnOff(usesEncryption),
+                        to: .encryption
+                    )
+                }
+                SettingsActionGroup {
+                    SettingsButton(Self.reviewTitle) {
+                        isReviewingChoices = true
+                    }
+                }
+            }
+        }
+        // The pages below this one and the review sheet change what these rows say.
+        .onAppear(perform: reload)
+        .sheet(isPresented: $isReviewingChoices, onDismiss: reload) {
+            PrivacyOnboardingSheet(
+                mode: .reviewFromSettings,
+                settingsStore: settingsStore,
+                onAIProviderConfigurationChanged: onAIProviderConfigurationChanged,
+                onDismiss: { isReviewingChoices = false }
+            )
+            .environment(\.brevTheme, theme)
+            .tint(theme.accent.color)
+            #if os(iOS)
+                .presentationBackground(theme.bgPrimary.color)
+            #endif
         }
     }
 
-    private func changeMailbox(_ change: (inout MailboxViewSettings) -> Void) {
-        change(&mailboxSettings)
-        settingsStore.save(mailboxSettings)
+    private var mailGroup: some View {
+        SettingsGroup(subtitle: settingsPhoneNote(imageNote + " " + String(
+            localized: "Spotlight finds the mail stored on this device, except Trash and Spam. Nothing is sent anywhere.",
+            bundle: .module
+        ))) {
+            SettingsPickerRow(title: Self.loadImagesTitle, subtitle: imageNote, selection: imageLoading) {
+                ForEach(ImageLoading.allCases, id: \.self) { Text(verbatim: $0.title).tag($0) }
+            }
+            .disabled(!mailbox.useRichRenderer)
+            SettingsToggleRow(
+                title: Self.trackingTitle,
+                subtitle: String(
+                    localized: "Leaves out images that seem to be there only to track you.",
+                    bundle: .module
+                ),
+                isOn: $mailbox.stripTrackingPixels
+            )
+            SettingsNavigationRow(SettingsSubpage.senderImages.title, value: senderImageSummary, to: .senderImages)
+            SettingsToggleRow(
+                title: Self.spotlightTitle,
+                subtitle: String(
+                    localized: "Finds the mail stored on this device, except Trash and Spam. Nothing is sent anywhere.",
+                    bundle: .module
+                ),
+                isOn: $spotlight.isEnabled
+            )
+        }
+    }
+
+    private var imageLoading: Binding<ImageLoading> {
+        Binding(
+            get: { ImageLoading(mailbox) },
+            set: { choice in $mailbox.update { choice.apply(to: &$0) } }
+        )
+    }
+
+    private var imageNote: String {
+        guard mailbox.useRichRenderer else {
+            return String(
+                localized: "Messages show as plain text. Turn on formatting in Settings → Mailboxes first.",
+                bundle: .module
+            )
+        }
+        return ImageLoading(mailbox) == .known
+            ? String(localized: "People in Contacts and people you have written to.", bundle: .module)
+            : String(
+                localized: "Images can tell the sender when you read a message, and roughly where you are.",
+                bundle: .module
+            )
+    }
+
+    private var senderImageSummary: String {
+        if !mailbox.showSenderAvatars { return settingsOnOff(false) }
+        if senderImages.usesExternalSources {
+            return senderImages.useContacts
+                ? String(localized: "From Contacts and the web", bundle: .module)
+                : String(localized: "From the web", bundle: .module)
+        }
+        return senderImages.useContacts
+            ? String(localized: "From Contacts", bundle: .module)
+            : String(localized: "Initials only", bundle: .module)
+    }
+
+    private func reload() {
+        $mailbox.reload()
+        $senderImages.reload()
+        $spotlight.reload()
+        usesEncryption = settingsStore.encryptionSettings().smimeEnabled
     }
 }

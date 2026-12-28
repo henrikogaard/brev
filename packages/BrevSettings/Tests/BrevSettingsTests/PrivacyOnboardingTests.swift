@@ -218,6 +218,26 @@ struct PrivacyOnboardingTests {
         #expect((try? store.aiProviderConfigurations())?.isEmpty ?? true)
     }
 
+    @Test("Saving other choices while checking availability preserves enabled on-device AI")
+    func pendingAvailabilityPreservesAI() throws {
+        let (defaults, suite) = try makeDefaults("pending-ai")
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsPersistenceStore(defaults: defaults)
+        var draft = PrivacyOnboardingChoices.allOff
+        draft.onDeviceAIEnabled = true
+        draft.proactiveOnDeviceTriageEnabled = true
+        draft.apply(to: store, relativeTo: .allOff, appleIntelligenceAvailability: .available)
+
+        let initial = PrivacyOnboardingChoices.load(from: store, appleIntelligenceAvailability: .available)
+        draft.backgroundIndexingEnabled = true
+        let result = draft.apply(to: store, relativeTo: initial, appleIntelligenceAvailability: .modelNotReady)
+
+        #expect(!result.aiConfigurationChanged)
+        #expect(store.backgroundIndexingSettings().isEnabled)
+        #expect(store.aiWriterSettings().isAvailable)
+        #expect(store.aiWriterSettings().proactiveOnDeviceTriageEnabled)
+    }
+
     @Test("disabling on-device AI during Settings review disables Apple Intelligence and proactive triage")
     func disablingOnDeviceAIClearsProactiveTriage() throws {
         let (defaults, suite) = try makeDefaults("disable-ai")
@@ -387,19 +407,37 @@ struct PrivacyOnboardingTests {
         ))
     }
 
-    @Test("Settings Search indexes the Review Privacy & Convenience Choices entry")
+    @Test("settings search finds the way back to these choices")
     func settingsSearchFindsPrivacyWalkthrough() {
-        let expectedTitle = String(
-            localized: "Review Privacy & Convenience Choices…",
-            bundle: PrivacySection.resourceBundle
-        )
-        let results = SettingsSearchResult.results(
-            for: expectedTitle,
-            sections: SettingsSection.allCases
-        )
-        #expect(results.contains {
-            $0.section == .privacy && $0.title == expectedTitle
+        let entries = SettingsSearch.entries(availability: .v1Default, accounts: [])
+        #expect(SettingsSearch.results(for: "review your choices", in: entries).contains {
+            $0.place == SettingsPlace(.privacy) && $0.title == "Review your choices…"
         })
+    }
+
+    @Test("a chosen AI app is not switched to Apple Intelligence")
+    func chosenAppIsLeftAlone() throws {
+        let (defaults, suite) = try makeDefaults("chosen-app")
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = SettingsPersistenceStore(defaults: defaults)
+        try AIAssistantChoiceStore(defaults: defaults).use(.client("claude-code"), accountIDs: ["acct-work"])
+        AIWriterSettings(isEnabled: true, consentGiven: true).save(to: defaults)
+        #expect(PrivacyOnboardingChoices.onDeviceAIBlockReason(in: store) == .anotherAssistantIsChosen)
+
+        // The switch shows what runs on the device, so it is off although AI is on.
+        let initial = PrivacyOnboardingChoices.load(from: store, appleIntelligenceAvailability: .available)
+        #expect(!initial.onDeviceAIEnabled)
+
+        var draft = initial
+        draft.onDeviceAIEnabled = true
+        draft.backgroundIndexingEnabled = true
+        #expect(!draft.apply(to: store, relativeTo: initial, appleIntelligenceAvailability: .available)
+            .aiConfigurationChanged)
+        #expect(store.backgroundIndexingSettings().isEnabled)
+        #expect(store.aiWriterSettings().isAvailable)
+        #expect(try store.aiProviderConfigurations().isEmpty)
+        #expect(AIAssistantChoiceStore(defaults: defaults).load(accountIDs: ["acct-work"]).main == .client("claude-code"))
     }
 
     @Test("external per-account AI override blocks granting global AI consent under on-device prompt")
@@ -424,7 +462,7 @@ struct PrivacyOnboardingTests {
         try store.saveAIProviderAssignments(assignments)
         AIWriterSettings(isEnabled: false, consentGiven: false, proactiveOnDeviceTriageEnabled: false).save(to: defaults)
 
-        #expect(PrivacyOnboardingChoices.blocksOnDeviceAIOptInDueToExternalAccountRoutes(in: store))
+        #expect(PrivacyOnboardingChoices.onDeviceAIBlockReason(in: store) == .anotherAssistantIsChosen)
 
         let initial = PrivacyOnboardingChoices.load(from: store, appleIntelligenceAvailability: .available)
         var draft = initial
@@ -583,7 +621,6 @@ struct PrivacyOnboardingTests {
         AIWriterSettings(isEnabled: false, consentGiven: false, proactiveOnDeviceTriageEnabled: false).save(to: defaults)
 
         #expect(PrivacyOnboardingChoices.onDeviceAIBlockReason(in: store) == nil)
-        #expect(!PrivacyOnboardingChoices.blocksOnDeviceAIOptInDueToExternalAccountRoutes(in: store))
 
         let initial = PrivacyOnboardingChoices.load(from: store, appleIntelligenceAvailability: .available)
         var draft = initial
@@ -754,7 +791,7 @@ struct PrivacyOnboardingTests {
 
         #expect(
             plainTextSubtitle == String(
-                localized: "Requires the rich HTML reader in Settings → Reading → Mailbox View before remote images can load automatically.",
+                localized: "Messages show as plain text. Turn on formatting in Settings → Mailboxes first.",
                 bundle: PrivacySection.resourceBundle
             )
         )

@@ -4009,6 +4009,9 @@ enum IMAPDateParser {
 
     static func internalDate(from value: String?) -> Date? {
         guard let value else { return nil }
+        if let fast = parseInternalDateFast(value) {
+            return fast
+        }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         for format in internalDateFormats {
@@ -4021,6 +4024,9 @@ enum IMAPDateParser {
 
     static func date(from value: String?) -> Date? {
         guard let value else { return nil }
+        if let fast = parseRFC5322Fast(value) {
+            return fast
+        }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
@@ -4038,6 +4044,303 @@ enum IMAPDateParser {
             }
         }
         return nil
+    }
+
+    /// Lock-free ASCII parser for IMAP `INTERNALDATE` (`"27-Dec-2026 14:35:10 +0100"` or `GMT`/`UTC`/`UT`).
+    /// Falls back to `nil` (so `DateFormatter` handles named zones or exotic variants identically).
+    private static func parseInternalDateFast(_ raw: String) -> Date? {
+        if let result = raw.utf8.withContiguousStorageIfAvailable({ parseInternalDateBytes($0) }) {
+            return result
+        }
+        let copied = Array(raw.utf8)
+        return copied.withUnsafeBufferPointer { parseInternalDateBytes($0) }
+    }
+
+    /// Lock-free ASCII parser for RFC 5322 `Date` headers, including optional weekday verification,
+    /// optional seconds, `±HHMM`/`GMT`/`UTC`/`UT`/zone-less offsets, and trailing `(...)` comments.
+    /// Falls back to `nil` for named zones (e.g. `PST`, `CET`) or unusual inputs so `DateFormatter` runs.
+    private static func parseRFC5322Fast(_ raw: String) -> Date? {
+        if let result = raw.utf8.withContiguousStorageIfAvailable({ parseRFC5322Bytes($0) }) {
+            return result
+        }
+        let copied = Array(raw.utf8)
+        return copied.withUnsafeBufferPointer { parseRFC5322Bytes($0) }
+    }
+
+    private static func parseInternalDateBytes(_ bytes: UnsafeBufferPointer<UInt8>) -> Date? {
+        var start = 0
+        var end = bytes.count
+        trimASCIIWhitespace(bytes, start: &start, end: &end)
+        guard end - start >= 20 else { return nil }
+
+        var index = start
+        guard let day = parseDigits(bytes, index: &index, end: end, minDigits: 1, maxDigits: 2),
+              index < end, bytes[index] == 0x2D /* '-' */
+        else { return nil }
+        index += 1
+        guard let month = parseMonth(bytes, index: &index, end: end),
+              index < end, bytes[index] == 0x2D /* '-' */
+        else { return nil }
+        index += 1
+        guard let year = parseDigits(bytes, index: &index, end: end, minDigits: 4, maxDigits: 4),
+              (1600 ... 9999).contains(year),
+              day >= 1, day <= daysInMonth(year: year, month: month),
+              skipASCIISpaces(bytes, index: &index, end: end) > 0
+        else { return nil }
+
+        guard let hour = parseDigits(bytes, index: &index, end: end, minDigits: 1, maxDigits: 2),
+              (0 ... 23).contains(hour),
+              index < end, bytes[index] == 0x3A /* ':' */
+        else { return nil }
+        index += 1
+        guard let minute = parseDigits(bytes, index: &index, end: end, minDigits: 2, maxDigits: 2),
+              (0 ... 59).contains(minute),
+              index < end, bytes[index] == 0x3A /* ':' */
+        else { return nil }
+        index += 1
+        guard let second = parseDigits(bytes, index: &index, end: end, minDigits: 2, maxDigits: 2),
+              (0 ... 59).contains(second),
+              skipASCIISpaces(bytes, index: &index, end: end) > 0,
+              let tzOffset = parseTimeZoneOffset(bytes, index: &index, end: end),
+              index == end
+        else { return nil }
+
+        let days = daysFromCivil(year: year, month: month, day: day)
+        let epochSeconds = Int64(days) * 86400 + Int64(hour * 3600 + minute * 60 + second - tzOffset)
+        return Date(timeIntervalSince1970: TimeInterval(epochSeconds))
+    }
+
+    private static func parseRFC5322Bytes(_ bytes: UnsafeBufferPointer<UInt8>) -> Date? {
+        var start = 0
+        var end = bytes.count
+        trimASCIIWhitespace(bytes, start: &start, end: &end)
+        guard end - start >= 15 else { return nil }
+
+        // Strip trailing parenthesized comments such as " (UTC)" or " (CEST)" without copying.
+        while end > start, bytes[end - 1] == 0x29 /* ')' */ {
+            var openIndex = end - 2
+            var foundOpen = false
+            while openIndex >= start {
+                if bytes[openIndex] == 0x28 /* '(' */ {
+                    foundOpen = true
+                    break
+                }
+                openIndex -= 1
+            }
+            guard foundOpen else { break }
+            var candidateEnd = openIndex
+            trimTrailingASCIIWhitespace(bytes, start: start, end: &candidateEnd)
+            guard candidateEnd > start else { break }
+            end = candidateEnd
+        }
+
+        var index = start
+        var expectedWeekday: Int?
+        if end - index >= 4, bytes[index + 3] == 0x2C /* ',' */ {
+            guard let weekday = parseWeekday(bytes, index: &index, end: end) else { return nil }
+            expectedWeekday = weekday
+            index += 1 // skip ','
+            _ = skipASCIISpaces(bytes, index: &index, end: end)
+        }
+
+        guard let day = parseDigits(bytes, index: &index, end: end, minDigits: 1, maxDigits: 2),
+              skipASCIISpaces(bytes, index: &index, end: end) > 0,
+              let month = parseMonth(bytes, index: &index, end: end),
+              skipASCIISpaces(bytes, index: &index, end: end) > 0,
+              let year = parseDigits(bytes, index: &index, end: end, minDigits: 4, maxDigits: 4),
+              (1600 ... 9999).contains(year),
+              day >= 1, day <= daysInMonth(year: year, month: month),
+              skipASCIISpaces(bytes, index: &index, end: end) > 0
+        else { return nil }
+
+        guard let hour = parseDigits(bytes, index: &index, end: end, minDigits: 1, maxDigits: 2),
+              (0 ... 23).contains(hour),
+              index < end, bytes[index] == 0x3A /* ':' */
+        else { return nil }
+        index += 1
+        guard let minute = parseDigits(bytes, index: &index, end: end, minDigits: 2, maxDigits: 2),
+              (0 ... 59).contains(minute)
+        else { return nil }
+
+        var second = 0
+        if index < end, bytes[index] == 0x3A /* ':' */ {
+            index += 1
+            guard let parsedSecond = parseDigits(bytes, index: &index, end: end, minDigits: 2, maxDigits: 2),
+                  (0 ... 59).contains(parsedSecond)
+            else { return nil }
+            second = parsedSecond
+        }
+
+        let tzOffset: Int
+        if index == end {
+            tzOffset = 0
+        } else {
+            guard skipASCIISpaces(bytes, index: &index, end: end) > 0,
+                  let parsedOffset = parseTimeZoneOffset(bytes, index: &index, end: end),
+                  index == end
+            else { return nil }
+            tzOffset = parsedOffset
+        }
+
+        let days = daysFromCivil(year: year, month: month, day: day)
+        if let expectedWeekday {
+            let actualWeekday = ((days + 4) % 7 + 7) % 7
+            guard actualWeekday == expectedWeekday else { return nil }
+        }
+        let epochSeconds = Int64(days) * 86400 + Int64(hour * 3600 + minute * 60 + second - tzOffset)
+        return Date(timeIntervalSince1970: TimeInterval(epochSeconds))
+    }
+
+    private static func trimASCIIWhitespace(_ bytes: UnsafeBufferPointer<UInt8>, start: inout Int, end: inout Int) {
+        while start < end, isASCIIWhitespace(bytes[start]) {
+            start += 1
+        }
+        trimTrailingASCIIWhitespace(bytes, start: start, end: &end)
+    }
+
+    private static func trimTrailingASCIIWhitespace(_ bytes: UnsafeBufferPointer<UInt8>, start: Int, end: inout Int) {
+        while end > start, isASCIIWhitespace(bytes[end - 1]) {
+            end -= 1
+        }
+    }
+
+    private static func isASCIIWhitespace(_ byte: UInt8) -> Bool {
+        byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D
+    }
+
+    private static func skipASCIISpaces(_ bytes: UnsafeBufferPointer<UInt8>, index: inout Int, end: Int) -> Int {
+        let initial = index
+        while index < end, bytes[index] == 0x20 || bytes[index] == 0x09 {
+            index += 1
+        }
+        return index - initial
+    }
+
+    private static func parseDigits(
+        _ bytes: UnsafeBufferPointer<UInt8>,
+        index: inout Int,
+        end: Int,
+        minDigits: Int,
+        maxDigits: Int
+    ) -> Int? {
+        var value = 0
+        var count = 0
+        while index < end, count < maxDigits {
+            let byte = bytes[index]
+            guard byte >= 0x30, byte <= 0x39 else { break }
+            value = value * 10 + Int(byte - 0x30)
+            index += 1
+            count += 1
+        }
+        guard count >= minDigits else { return nil }
+        // Do not consume a prefix of a longer digit run (e.g. 5-digit year or 3-digit minute).
+        if index < end, bytes[index] >= 0x30, bytes[index] <= 0x39 {
+            return nil
+        }
+        return value
+    }
+
+    private static func parseWeekday(_ bytes: UnsafeBufferPointer<UInt8>, index: inout Int, end: Int) -> Int? {
+        guard index + 3 <= end else { return nil }
+        let b0 = bytes[index] | 0x20
+        let b1 = bytes[index + 1] | 0x20
+        let b2 = bytes[index + 2] | 0x20
+        let key = (UInt32(b0) << 16) | (UInt32(b1) << 8) | UInt32(b2)
+        let weekday: Int
+        switch key {
+        case 0x73756E: weekday = 0 // sun
+        case 0x6D6F6E: weekday = 1 // mon
+        case 0x747565: weekday = 2 // tue
+        case 0x776564: weekday = 3 // wed
+        case 0x746875: weekday = 4 // thu
+        case 0x667269: weekday = 5 // fri
+        case 0x736174: weekday = 6 // sat
+        default: return nil
+        }
+        index += 3
+        return weekday
+    }
+
+    private static func parseMonth(_ bytes: UnsafeBufferPointer<UInt8>, index: inout Int, end: Int) -> Int? {
+        guard index + 3 <= end else { return nil }
+        let b0 = bytes[index] | 0x20
+        let b1 = bytes[index + 1] | 0x20
+        let b2 = bytes[index + 2] | 0x20
+        let key = (UInt32(b0) << 16) | (UInt32(b1) << 8) | UInt32(b2)
+        let month: Int
+        switch key {
+        case 0x6A616E: month = 1 // jan
+        case 0x666562: month = 2 // feb
+        case 0x6D6172: month = 3 // mar
+        case 0x617072: month = 4 // apr
+        case 0x6D6179: month = 5 // may
+        case 0x6A756E: month = 6 // jun
+        case 0x6A756C: month = 7 // jul
+        case 0x617567: month = 8 // aug
+        case 0x736570: month = 9 // sep
+        case 0x6F6374: month = 10 // oct
+        case 0x6E6F76: month = 11 // nov
+        case 0x646563: month = 12 // dec
+        default: return nil
+        }
+        index += 3
+        return month
+    }
+
+    private static func parseTimeZoneOffset(_ bytes: UnsafeBufferPointer<UInt8>, index: inout Int, end: Int) -> Int? {
+        let remaining = end - index
+        if remaining == 5, bytes[index] == 0x2B || bytes[index] == 0x2D {
+            let sign = bytes[index] == 0x2B ? 1 : -1
+            index += 1
+            guard let hours = parseFixedTwoDigits(bytes, index: &index, end: end),
+                  (0 ... 23).contains(hours),
+                  let minutes = parseFixedTwoDigits(bytes, index: &index, end: end),
+                  (0 ... 59).contains(minutes)
+            else { return nil }
+            return sign * (hours * 3600 + minutes * 60)
+        }
+        if remaining == 3 {
+            let isGMT = bytes[index] == 0x47 && bytes[index + 1] == 0x4D && bytes[index + 2] == 0x54
+            let isUTC = bytes[index] == 0x55 && bytes[index + 1] == 0x54 && bytes[index + 2] == 0x43
+            if isGMT || isUTC {
+                index += 3
+                return 0
+            }
+        } else if remaining == 2, bytes[index] == 0x55, bytes[index + 1] == 0x54 { // UT
+            index += 2
+            return 0
+        }
+        return nil
+    }
+
+    private static func parseFixedTwoDigits(_ bytes: UnsafeBufferPointer<UInt8>, index: inout Int, end: Int) -> Int? {
+        guard index + 2 <= end else { return nil }
+        let d0 = bytes[index]
+        let d1 = bytes[index + 1]
+        guard d0 >= 0x30, d0 <= 0x39, d1 >= 0x30, d1 <= 0x39 else { return nil }
+        index += 2
+        return Int(d0 - 0x30) * 10 + Int(d1 - 0x30)
+    }
+
+    private static func daysInMonth(year: Int, month: Int) -> Int {
+        switch month {
+        case 1, 3, 5, 7, 8, 10, 12: return 31
+        case 4, 6, 9, 11: return 30
+        case 2:
+            let isLeap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+            return isLeap ? 29 : 28
+        default: return 0
+        }
+    }
+
+    /// Howard Hinnant civil-from-days algorithm (proleptic Gregorian calendar, days since 1970-01-01).
+    private static func daysFromCivil(year: Int, month: Int, day: Int) -> Int {
+        let y = year - (month <= 2 ? 1 : 0)
+        let era = (y >= 0 ? y : y - 399) / 400
+        let yoe = y - era * 400
+        let doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        return era * 146_097 + doe - 719_468
     }
 
     private static func formatter(for format: String) -> DateFormatter {

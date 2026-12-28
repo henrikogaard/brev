@@ -32,56 +32,54 @@ struct MailProfilesSection: View {
 
     var body: some View {
         SectionScaffold(
-            title: String(localized: "Profiles", bundle: .module),
+            title: SettingsSubpage.profiles.title,
             subtitle: String(
                 localized: "A profile shows only some of your mailboxes, such as those for work.",
                 bundle: .module
             )
         ) {
-            SettingsGroup(title: "", subtitle: "", symbolName: "person.crop.rectangle.stack") {
-                let profiles = MailProfileStorage.decode(storedProfiles)
-                if !profiles.isEmpty {
-                    SettingsList(profiles, onMove: { source, destination in
-                        var moved = profiles
-                        moved.move(fromOffsets: source, toOffset: destination)
-                        save(moved)
-                    }) { profile in
-                        SettingsItemRow(
-                            title: profile.name,
-                            detail: mailboxNames(of: profile),
-                            onEdit: { editing = profile },
-                            deleteQuestion: String(
-                                localized: "Delete the profile “\(profile.name)”? No mailboxes or messages are removed.",
-                                bundle: .module
-                            ),
-                            onDelete: { save(profiles.filter { $0.id != profile.id }) }
-                        )
-                    }
+            SettingsListGroup {
+                if profiles.isEmpty { emptyRow } else { profileList }
+            } actions: {
+                SettingsButton(Self.newTitle, systemImage: SettingsButton.addSymbol) {
+                    editing = MailProfile(name: "", sourceIDs: mailboxes.map(\.id))
                 }
-                SettingsButtonRow {
-                    SettingsButton(Self.newTitle, systemImage: SettingsButton.addSymbol) {
-                        editing = MailProfile(name: "", sourceIDs: mailboxes.map(\.id))
-                    }
-                    .disabled(mailboxes.isEmpty)
-                }
-                if mailboxes.isEmpty {
-                    SettingsEmptyNote(settingsText(
-                        mac: String(localized: "Open the mail window to choose mailboxes for a profile.", bundle: .module),
-                        phone: String(localized: "Add an account to choose mailboxes for a profile.", bundle: .module)
-                    ))
-                }
+                .disabled(mailboxes.isEmpty)
             }
         }
-        .sheet(item: $editing) { profile in
-            MailProfileEditorSheet(profile: profile, mailboxes: mailboxes) { saved in
-                var profiles = MailProfileStorage.decode(storedProfiles)
-                if let index = profiles.firstIndex(where: { $0.id == saved.id }) {
-                    profiles[index] = saved
-                } else {
-                    profiles.append(saved)
-                }
-                save(profiles)
-            }
+        .settingsForm(item: $editing) { profile, isPushed in
+            MailProfileEditorSheet(profile: profile, mailboxes: mailboxes, isPushed: isPushed) {
+                editing = nil
+            } onSave: { store($0) }
+        }
+    }
+
+    private var profiles: [MailProfile] { MailProfileStorage.decode(storedProfiles) }
+
+    private var emptyRow: some View {
+        SettingsEmptyRow(
+            mailboxes.isEmpty
+                ? String(localized: "Add an account to choose mailboxes for a profile.", bundle: .module)
+                : String(localized: "No profiles yet.", bundle: .module)
+        )
+    }
+
+    private var profileList: some View {
+        SettingsList(profiles, onMove: { source, destination in
+            var moved = profiles
+            moved.move(fromOffsets: source, toOffset: destination)
+            save(moved)
+        }) { profile in
+            SettingsItemRow(
+                title: profile.name,
+                detail: mailboxNames(of: profile),
+                onEdit: { editing = profile },
+                deleteQuestion: String(
+                    localized: "Delete the profile “\(profile.name)”? No mailboxes or messages are removed.",
+                    bundle: .module
+                ),
+                onDelete: { save(profiles.filter { $0.id != profile.id }) }
+            )
         }
     }
 
@@ -97,6 +95,17 @@ struct MailProfilesSection: View {
         return names.formatted(.list(type: .and, width: .narrow))
     }
 
+    private func store(_ saved: MailProfile) {
+        var profiles = profiles
+        if let index = profiles.firstIndex(where: { $0.id == saved.id }) {
+            profiles[index] = saved
+        } else {
+            profiles.append(saved)
+        }
+        save(profiles)
+        editing = nil
+    }
+
     private func save(_ profiles: [MailProfile]) {
         storedProfiles = MailProfileStorage.encode(MailProfileSelectionPolicy.normalizedCustomProfiles(
             profiles, availableSourceIDs: mailboxes.map(\.id)
@@ -107,17 +116,26 @@ struct MailProfilesSection: View {
 /// Names one profile and picks its mailboxes.
 struct MailProfileEditorSheet: View {
     @Environment(\.brevTheme) private var theme
-    @Environment(\.dismiss) private var dismiss
     @State private var draft: MailProfile
 
     private let isNew: Bool
     private let mailboxes: [SettingsMailbox]
+    private let isPushed: Bool
+    private let onCancel: () -> Void
     private let onSave: (MailProfile) -> Void
 
-    init(profile: MailProfile, mailboxes: [SettingsMailbox], onSave: @escaping (MailProfile) -> Void) {
+    init(
+        profile: MailProfile,
+        mailboxes: [SettingsMailbox],
+        isPushed: Bool = false,
+        onCancel: @escaping () -> Void,
+        onSave: @escaping (MailProfile) -> Void
+    ) {
         _draft = State(initialValue: profile)
         isNew = profile.name.isEmpty
         self.mailboxes = mailboxes
+        self.isPushed = isPushed
+        self.onCancel = onCancel
         self.onSave = onSave
     }
 
@@ -129,11 +147,9 @@ struct MailProfileEditorSheet: View {
             systemImage: "person.crop.rectangle.stack",
             width: 440,
             canSave: draft.isValidForSaving,
-            onCancel: { dismiss() },
-            onSave: {
-                onSave(draft)
-                dismiss()
-            }
+            isPushed: isPushed,
+            onCancel: onCancel,
+            onSave: { onSave(draft) }
         ) {
             SettingsEditorField(String(localized: "Name", bundle: .module)) {
                 SettingsEditorTextField(

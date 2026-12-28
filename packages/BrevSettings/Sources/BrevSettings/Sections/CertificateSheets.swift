@@ -95,10 +95,20 @@ struct CertificateAddSheet: View {
     @Environment(\.brevTheme) private var theme
     @State private var password = ""
     @State private var address = ""
+    /// Keeps the dialog's content while it closes, when the model has let go of the file.
+    @State private var last: CertificateCandidate?
     let model: CertificatesModel
+    var isPushed = false
 
     var body: some View {
-        if let candidate = model.candidate {
+        content.onChange(of: model.candidate, initial: true) { _, candidate in
+            if let candidate { last = candidate }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if let candidate = model.candidate ?? last {
             SettingsEditorFrame(
                 title: String(localized: "Add Certificate", bundle: .module),
                 subtitle: candidate.fileName,
@@ -107,6 +117,7 @@ struct CertificateAddSheet: View {
                 canSave: canAdd(candidate),
                 isSaving: model.isBusy,
                 problem: candidate.problem,
+                isPushed: isPushed,
                 onCancel: model.cancel,
                 onSave: { save(candidate) }
             ) {
@@ -267,14 +278,12 @@ struct CertificateDetails: View {
     private var page: some View {
         SectionScaffold(title: record.label) {
             SettingsGroupStack {
-                SettingsGroup(title: "", subtitle: "", symbolName: "person.text.rectangle") {
+                SettingsGroup {
                     status
                     if let certificate { CertificateFacts(certificate: certificate) }
                 }
                 if let certificate {
-                    SettingsGroup(
-                        title: "", subtitle: record.hasPrivateMaterial ? Self.keyNote : "", symbolName: "square.and.arrow.up"
-                    ) { exports(certificate) }
+                    SettingsGroup(subtitle: record.hasPrivateMaterial ? Self.keyNote : "") { exports(certificate) }
                 }
             }
         }
@@ -326,7 +335,7 @@ struct CertificateDetails: View {
         _ title: String, note: String, action: String, perform: @escaping () -> Void
     ) -> some View {
         #if os(macOS)
-        SettingsValueRow(symbolName: "square.and.arrow.up", title: title, subtitle: note, value: "") {
+        SettingsValueRow(title: title, subtitle: note, value: "") {
             SettingsButton(Self.exportTitle, action: perform).accessibilityLabel(action)
         }
         #else

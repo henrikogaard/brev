@@ -24,8 +24,9 @@ struct PIMServerConnectForm: View {
     let account: BrevAccount?
     let kind: PIMSourceKind?
     let model: PIMSourceSettingsModel
-    /// Receives the new connection of a server without an account.
-    var onConnected: (PIMSource.ID) -> Void = { _ in }
+    /// Whether it is a page on a navigation stack, not a sheet. Its back button leaves it.
+    var isPushed = false
+    @State private var isConnected = false
 
     var body: some View {
         PIMSourceConnectSheet(
@@ -33,18 +34,15 @@ struct PIMServerConnectForm: View {
             accountAddress: account?.emailAddress,
             isSubmitting: model.isConnecting,
             connectError: model.lastError,
-            onSubmit: connect
-        )
-    }
-
-    private func connect(_ form: PIMDAVConnectForm) async {
-        let known = Set(model.sources.map(\.id))
-        guard await model.connectDAV(form, linkedAccountID: account?.id) else { return }
-        // The page shows the connection next. Without one there is nothing left to do here.
-        if let source = model.sources.first(where: { !known.contains($0.id) }) {
-            onConnected(source.id)
-        } else {
+            isPushed: isPushed
+        ) { form in
+            guard await model.connectDAV(form, linkedAccountID: account?.id) else { return }
+            isConnected = true
             dismiss()
+        }
+        .onDisappear {
+            // What the server answered belongs to the form that was given up.
+            if !isConnected { model.dismissError() }
         }
     }
 }
@@ -54,9 +52,7 @@ struct PIMServerConnectForm: View {
 /// finds the server by itself, and a server's own address.
 struct PIMSourceConnectSheet: View {
     @Environment(\.brevTheme) private var theme
-    #if os(macOS)
     @Environment(\.dismiss) private var dismiss
-    #endif
 
     /// The service to connect, or `nil` to let the user choose.
     let kind: PIMSourceKind?
@@ -65,6 +61,8 @@ struct PIMSourceConnectSheet: View {
     let isSubmitting: Bool
     /// The server's latest answer, shown once this form has been sent.
     let connectError: String?
+    /// Whether it is a page on a navigation stack, not a sheet. Its back button leaves it.
+    let isPushed: Bool
     let onSubmit: (PIMDAVConnectForm) async -> Void
 
     @State private var form: PIMDAVConnectForm
@@ -77,6 +75,7 @@ struct PIMSourceConnectSheet: View {
         accountAddress: String?,
         isSubmitting: Bool,
         connectError: String?,
+        isPushed: Bool = false,
         initialForm: PIMDAVConnectForm? = nil,
         /// Seeds the state after sending; only tests and previews pass true.
         hasSubmitted: Bool = false,
@@ -86,6 +85,7 @@ struct PIMSourceConnectSheet: View {
         self.accountAddress = accountAddress
         self.isSubmitting = isSubmitting
         self.connectError = connectError
+        self.isPushed = isPushed
         self.onSubmit = onSubmit
         _form = State(initialValue: initialForm ?? PIMDAVConnectForm(
             kind: kind.map(PIMDAVConnectForm.SourceKind.init), accountAddress: accountAddress
@@ -209,6 +209,20 @@ struct PIMSourceConnectSheet: View {
     }
     #else
     var body: some View {
+        if isPushed {
+            page
+        } else {
+            NavigationStack {
+                page.toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(String(localized: "Cancel", bundle: .module)) { dismiss() }
+                    }
+                }
+            }
+        }
+    }
+
+    private var page: some View {
         Form {
             Group {
                 if let failure {

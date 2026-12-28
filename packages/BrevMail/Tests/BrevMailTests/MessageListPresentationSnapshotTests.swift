@@ -330,6 +330,24 @@ struct MessageListPresentationSnapshotTests {
         #expect(snapshot.headersByThreadID["thread-b"]?.map(\.id) == ["other"])
     }
 
+    @Test("Date grouping preserves equal-date thread order and selection when no sections are folded")
+    func expandedDateSectionSelection() {
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let first = Self.header(id: "first", threadID: "group", date: date)
+        let second = Self.header(id: "second", threadID: "group", date: date)
+        let older = Self.header(id: "older", threadID: "group", date: date.addingTimeInterval(-60))
+        let single = Self.header(id: "single", date: date.addingTimeInterval(-86400))
+        let snapshot = MessageListPresentationSnapshot(
+            headers: [first, single], pinnedMessageIDs: [], groupByDate: true, collapsedDateSectionIDs: [],
+            referenceDate: date, sourceHeaders: [first, second, older, single], groupsThreads: true
+        )
+        #expect(snapshot.headersByThreadID["group"] == [older, first, second])
+        #expect(snapshot.headersByThreadID["single"] == [single])
+        #expect(snapshot.dateSections.flatMap(\.visibleHeaders) == [first, single])
+        #expect(snapshot.selectedRowID(selectedMessageID: second.id, selectedSourceID: nil, expandedThreadIDs: []) == first.id)
+        #expect(snapshot.selectedRowID(selectedMessageID: single.id, selectedSourceID: nil, expandedThreadIDs: []) == single.id)
+    }
+
     @Test("selection refreshes retained navigation at snooze expiry and clock rollback")
     @MainActor
     func selectionAtSnoozeBoundary() {

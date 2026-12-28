@@ -274,10 +274,10 @@ struct BrevApp: App {
                         calendarSnapshotProvider: { await session.cachedCalendarSnapshot() },
                         proactiveDailyBriefGenerator: session.proactiveDailyBriefGenerator,
                         mailboxToolRuntime: session.mailboxToolRuntime,
-                        availableAIProviders: session.availableAIProviders,
-                        onSelectAIProvider: { providerID, accountID in
+                        availableAssistants: session.availableAssistants,
+                        onSelectAssistant: { assistant, accountID in
                             Task {
-                                await session.selectActiveAIProvider(providerID, forAccountID: accountID)
+                                await session.selectAssistant(assistant, forAccountID: accountID)
                             }
                         }
                     )
@@ -395,9 +395,6 @@ struct BrevApp: App {
                 .brevRootAppearance(session: session)
             }
             .task {
-                await RetiredSecurityMaterialMigration.run()
-                RetiredPushRelayCleanup.run()
-                resetRetiredAlternateAppIcon()
                 await session.ensureAccountsRestored()
                 sessionRestoreAttempted = true
                 let storedAccountBackendIdentifiers = await (session.accountStore.accounts).map(\.backendIdentifier)
@@ -422,6 +419,11 @@ struct BrevApp: App {
                 // An App Intent can enqueue a compose request while the
                 // app was still launching; drain it once accounts exist.
                 consumeIntentHandoff()
+                resetRetiredAlternateAppIcon()
+                Task.detached(priority: .utility) {
+                    await RetiredSecurityMaterialMigration.run()
+                    RetiredPushRelayCleanup.run()
+                }
                 if AppSessionRestorePresentationPolicy.shouldShowRestoreErrorAlert(
                     accountRestoreErrorCount: session.accountRestoreErrors.count
                 ) {

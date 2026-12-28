@@ -45,62 +45,48 @@ struct RecentMailSearchGroup: View {
     static let attachmentsTitle = String(localized: "Attachments too", bundle: .module)
     static let savingTitle = String(localized: "Save data and power", bundle: .module)
 
+    private static let explanation = String(
+        localized: "Downloads mail you haven’t opened yet in the background, except Trash and Spam.", bundle: .module
+    )
+    private static let attachmentsNote = String(localized: "PDF and text files up to 10 MB.", bundle: .module)
+    private static let savingNote = String(
+        localized: "Waits on mobile networks, in Low Data Mode and in Low Power Mode.", bundle: .module
+    )
+
     var body: some View {
-        SettingsGroup(title: Self.title, subtitle: "", symbolName: "magnifyingglass") {
-            SettingsRowStack {
-                SettingsToggleRow(
-                    symbolName: "magnifyingglass",
-                    title: Self.switchTitle,
-                    subtitle: String(
-                        localized: "Downloads mail you haven’t opened yet in the background, except Trash and Spam.",
-                        bundle: .module
-                    ),
-                    isOn: binding(\.isEnabled),
-                    alwaysExplains: true
-                )
+        SettingsGroup(title: Self.title, subtitle: settingsPhoneNote(
+            settings.isEnabled ? Self.explanation + " " + Self.savingNote : Self.explanation
+        )) {
+            SettingsToggleRow(title: Self.switchTitle, subtitle: Self.explanation, isOn: binding(\.isEnabled))
                 .onReceive(NotificationCenter.default.publisher(for: .brevBackgroundIndexingSettingsDidChange)) { _ in
                     settings = settingsStore.backgroundIndexingSettings()
                 }
-                if settings.isEnabled {
-                    SettingsPickerRow(
-                        symbolName: "calendar",
-                        title: Self.windowTitle,
-                        subtitle: "",
-                        selection: binding(\.windowDays)
-                    ) {
-                        ForEach(BackgroundIndexingWindow.allCases) { Text(verbatim: $0.displayName).tag($0) }
-                    }
-                    SettingsToggleRow(
-                        symbolName: "paperclip",
-                        title: Self.attachmentsTitle,
-                        subtitle: String(localized: "PDF and text files up to 10 MB.", bundle: .module),
-                        isOn: binding(\.indexAttachments),
-                        alwaysExplains: true
-                    )
-                    SettingsToggleRow(
-                        symbolName: "leaf",
-                        title: Self.savingTitle,
-                        subtitle: String(
-                            localized: "Waits on mobile networks, in Low Data Mode and in Low Power Mode.",
-                            bundle: .module
-                        ),
-                        isOn: binding(\.requireUnmeteredNetworkAndPower),
-                        alwaysExplains: true
-                    )
-                    if let statusModel { statusRow(statusModel) }
+            if settings.isEnabled {
+                SettingsPickerRow(title: Self.windowTitle, selection: binding(\.windowDays)) {
+                    ForEach(BackgroundIndexingWindow.allCases) { Text(verbatim: $0.displayName).tag($0) }
                 }
+                SettingsToggleRow(
+                    title: Self.attachmentsTitle, subtitle: Self.attachmentsNote, isOn: binding(\.indexAttachments)
+                )
+                SettingsToggleRow(
+                    title: Self.savingTitle, subtitle: Self.savingNote, isOn: binding(\.requireUnmeteredNetworkAndPower)
+                )
+                if let statusModel { statusRow(statusModel) }
             }
         }
     }
 
     private func statusRow(_ model: BackgroundIndexingStatusModel) -> some View {
         let state = model.status.state
+        let isProblem = BackgroundIndexingStatusPresentation.isProblem(state)
         return HStack(alignment: .firstTextBaseline, spacing: SettingsLayout.symbolSpacing) {
-            SettingsSymbol(symbolName: BackgroundIndexingStatusPresentation.symbolName(status: model.status))
+            SettingsSymbol(
+                symbolName: BackgroundIndexingStatusPresentation.symbolName(status: model.status),
+                color: isProblem ? theme.warning : theme.textSecondary
+            )
             Text(verbatim: BackgroundIndexingStatusPresentation.summary(status: model.status, now: now))
-                .brevFont(.callout)
-                .foregroundStyle(BackgroundIndexingStatusPresentation.isProblem(state) ? theme.warning.color : theme.textSecondary
-                    .color)
+                .settingsListDetail()
+                .foregroundStyle((isProblem ? theme.warning : theme.textSecondary).color)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if state == .paused(.userPaused) {

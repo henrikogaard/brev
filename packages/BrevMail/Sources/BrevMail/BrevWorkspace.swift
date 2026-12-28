@@ -15,9 +15,16 @@ import BrevSettings
 import BrevThemes
 import SwiftUI
 
-/// The primary destinations in one Brev window.
-enum BrevSection: CaseIterable, Hashable {
+/// What one Brev window can show.
+enum BrevSection: Hashable {
     case mail, calendar, contacts, tasks
+    #if os(macOS)
+    /// Has its own ways in and out. iPhone and iPad present Settings as a sheet instead.
+    case settings
+    #endif
+
+    /// The sections the switcher offers.
+    static let switcher: [BrevSection] = [.mail, .calendar, .contacts, .tasks]
 
     init(link: PIMDeepLink) {
         switch link {
@@ -33,6 +40,9 @@ enum BrevSection: CaseIterable, Hashable {
         case .calendar: String(localized: "Calendar", bundle: .module)
         case .contacts: String(localized: "Contacts", bundle: .module)
         case .tasks: String(localized: "Tasks", bundle: .module)
+        #if os(macOS)
+        case .settings: String(localized: "Settings", bundle: .module)
+        #endif
         }
     }
 
@@ -42,6 +52,9 @@ enum BrevSection: CaseIterable, Hashable {
         case .calendar: "calendar"
         case .contacts: "person.2"
         case .tasks: "checklist"
+        #if os(macOS)
+        case .settings: "gearshape"
+        #endif
         }
     }
 }
@@ -68,6 +81,25 @@ final class BrevWorkspaceRoute {
             section = destination
         }
     }
+
+    #if os(macOS)
+    /// The section Settings was opened from, and leads back to.
+    private(set) var sectionBehindSettings = BrevSection.mail
+    /// The page Settings shall open. Settings sets it back to nil.
+    var settingsRequest: SettingsSection?
+    /// Whether the reader holds a reply. Its text is nowhere else, so the reader has to stay.
+    var hasDockedReply = false
+
+    /// Shows Settings, at `page` or where someone left it. Returns false while an editor
+    /// or a docked reply needs the window.
+    func openSettings(_ page: SettingsSection?) -> Bool {
+        guard !isEditing, !hasDockedReply else { return false }
+        if section != .settings { sectionBehindSettings = section }
+        settingsRequest = page
+        section = .settings
+        return true
+    }
+    #endif
 }
 
 /// Selection is owned by the main window. Auxiliary readers and standalone windows
@@ -82,6 +114,13 @@ final class BrevWorkspace {
     let route: BrevWorkspaceRoute
     let selection: Binding<BrevSection>
     fileprivate(set) var organizer: @MainActor (BrevSection) -> AnyView
+    #if os(macOS)
+    /// Settings for this window, once `settingsInMailWindow` has set it.
+    var settings: (@MainActor () -> AnyView)?
+    /// The window all of this is in.
+    weak var window: NSWindow?
+    let lastSettingsPlace = SettingsLastPlace()
+    #endif
 
     init(
         route: BrevWorkspaceRoute,
@@ -96,6 +135,14 @@ final class BrevWorkspace {
     func open(_ section: BrevSection) {
         guard selection.wrappedValue != section else { return }
         selection.wrappedValue = section
+    }
+
+    /// What fills the window in any section but Mail.
+    func screen(for section: BrevSection) -> AnyView {
+        #if os(macOS)
+        if section == .settings { return settings?() ?? AnyView(EmptyView()) }
+        #endif
+        return organizer(section)
     }
 }
 
@@ -239,6 +286,10 @@ private struct BrevWorkspaceOrganizerScreens {
             )
         case .mail:
             EmptyView()
+        #if os(macOS)
+        case .settings:
+            EmptyView()
+        #endif
         }
     }
 }
@@ -316,7 +367,7 @@ struct BrevSectionSwitcher: View {
     }
 
     private func sectionButtons(labelled: Bool) -> some View {
-        ForEach(BrevSection.allCases, id: \.self) { section in
+        ForEach(BrevSection.switcher, id: \.self) { section in
             let selected = selection == section
             Button {
                 if !selected { selection = section }

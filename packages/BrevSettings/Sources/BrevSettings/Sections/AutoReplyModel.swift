@@ -121,6 +121,14 @@ final class AutoReplyModel: Identifiable {
     }
 }
 
+extension AutoReplyModel: Hashable {
+    nonisolated static func == (one: AutoReplyModel, other: AutoReplyModel) -> Bool { one === other }
+
+    nonisolated func hash(into hasher: inout Hasher) {
+        hasher.combine(ObjectIdentifier(self))
+    }
+}
+
 extension VacationResponderSettings {
     /// Whether people get the reply, now or once it starts. Gmail leaves the
     /// switch on after the last day.

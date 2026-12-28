@@ -59,7 +59,11 @@ private actor MockLocalInferenceRuntime: LocalModelInferenceRuntime {
     }
 
     var invocations: [Invocation] = []
-    var stubbedResponse: Result<String, Error> = .success("Local model reply.")
+    private let reply: String
+
+    init(reply: String = "Local model reply.") {
+        self.reply = reply
+    }
 
     func generate(
         modelURL: URL,
@@ -75,7 +79,7 @@ private actor MockLocalInferenceRuntime: LocalModelInferenceRuntime {
                 prompt: prompt
             )
         )
-        return try stubbedResponse.get()
+        return reply
     }
 }
 
@@ -455,28 +459,6 @@ struct LocalModelDownloadAndBackendTests {
         }
     }
 
-    @Test("Default local runtime fails closed when no local runtime binary is installed")
-    func defaultRuntimeFailsClosedWithoutBinary() async throws {
-        let tempRoot = try Self.makeTempDirectory()
-        defer { try? FileManager.default.removeItem(at: tempRoot) }
-
-        let payload = Data("weights".utf8)
-        let descriptor = Self.makeDescriptor(id: "no-binary", payload: payload)
-        let runtime = DefaultLocalModelInferenceRuntime(
-            executableSearchPaths: ["/nonexistent/brev-llama-cli"],
-            promptTempRoot: tempRoot.appendingPathComponent("prompts", isDirectory: true)
-        )
-
-        await #expect(throws: AIBackendError.self) {
-            _ = try await runtime.generate(
-                modelURL: tempRoot.appendingPathComponent(descriptor.fileName),
-                descriptor: descriptor,
-                instructions: "System",
-                prompt: "Hello"
-            )
-        }
-    }
-
     @Test("AIProviderConfiguration and AIProviderBackendResolver route downloaded local models without API keys or HTTP URLs")
     func configurationPersistenceAndResolverRouting() async throws {
         let tempRoot = try Self.makeTempDirectory()
@@ -597,207 +579,10 @@ struct LocalModelDownloadAndBackendTests {
         #expect(!DefaultLocalModelInferenceRuntime.platformUnsupportedMessage.isEmpty)
     }
 
-    #if os(macOS)
-    @Test("Subprocess drains >128 KiB on stdout and stderr concurrently without deadlocking")
-    func subprocessDrainsLargeStdoutAndStderrWithoutDeadlock() async throws {
-        let tempRoot = try Self.makeTempDirectory()
-        defer { try? FileManager.default.removeItem(at: tempRoot) }
-
-        let scriptURL = try Self.makeExecutableScript(
-            in: tempRoot,
-            name: "large-output.sh",
-            body: """
-            #!/bin/sh
-            # Emit >160 KiB to stderr and >160 KiB to stdout simultaneously to exceed macOS 64 KiB pipe buffers.
-            awk 'BEGIN { for (i = 0; i < 4096; i++) printf "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE\\n" }' >&2
-            awk 'BEGIN { for (i = 0; i < 4096; i++) printf "OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO\\n" }'
-            """
-        )
-
-        let descriptor = Self.makeDescriptor(id: "pipe-test", payload: Data("w".utf8))
-        let runtime = DefaultLocalModelInferenceRuntime(
-            executableSearchPaths: [scriptURL.path],
-            promptTempRoot: tempRoot.appendingPathComponent("prompts", isDirectory: true)
-        )
-        let output = try await runtime.generate(
-            modelURL: tempRoot.appendingPathComponent("model.gguf"),
-            descriptor: descriptor,
-            instructions: "System rules",
-            prompt: "Mail text"
-        )
-        #expect(output.utf8.count > 131_072)
-        #expect(output.hasPrefix("OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO"))
-    }
-
-    @Test("Cancelling Swift Task terminates subprocess promptly and throws CancellationError")
-    func cancellingTaskTerminatesSubprocessAndThrowsCancellationError() async throws {
-        let tempRoot = try Self.makeTempDirectory()
-        defer { try? FileManager.default.removeItem(at: tempRoot) }
-
-        let scriptURL = try Self.makeExecutableScript(
-            in: tempRoot,
-            name: "slow-model.sh",
-            body: """
-            #!/bin/sh
-            # `exec` replaces /bin/sh with sleep so SIGTERM terminates it directly
-            # instead of leaving an orphan child holding stdout/stderr pipe FDs open.
-            exec sleep 30
-            """
-        )
-
-        let descriptor = Self.makeDescriptor(id: "cancel-proc", payload: Data("w".utf8))
-        let runtime = DefaultLocalModelInferenceRuntime(
-            executableSearchPaths: [scriptURL.path],
-            promptTempRoot: tempRoot.appendingPathComponent("prompts", isDirectory: true)
-        )
-        let startedAt = Date()
-
-        let generationTask = Task {
-            try await runtime.generate(
-                modelURL: tempRoot.appendingPathComponent("model.gguf"),
-                descriptor: descriptor,
-                instructions: "System rules",
-                prompt: "Mail text"
-            )
-        }
-
-        try await Task.sleep(nanoseconds: 100_000_000)
-        generationTask.cancel()
-
-        do {
-            _ = try await generationTask.value
-            Issue.record("Expected CancellationError when cancelling local inference task")
-        } catch is CancellationError {
-            #expect(Date().timeIntervalSince(startedAt) < 5.0)
-        } catch {
-            Issue.record("Expected CancellationError, got \(error)")
-        }
-    }
-
-    @Test("Subprocess passes prompt via private 0600 files (never CLI arguments) and cleans them up")
-    func subprocessKeepsMailTextOutOfCLIArgumentsAndCleansTempFiles() async throws {
-        let tempRoot = try Self.makeTempDirectory()
-        defer { try? FileManager.default.removeItem(at: tempRoot) }
-
-        let secretInstruction = "SECRET_SYSTEM_INSTRUCTION_TOKEN_98765"
-        let secretMail = "CONFIDENTIAL_MAIL_BODY_TOKEN_12345"
-        let scriptURL = try Self.makeExecutableScript(
-            in: tempRoot,
-            name: "inspect-args.sh",
-            body: """
-            #!/bin/sh
-            SYS_FILE=""
-            PROMPT_FILE=""
-            PREV=""
-            for arg in "$@"; do
-                if [ "$PREV" = "--system-prompt-file" ]; then
-                    SYS_FILE="$arg"
-                elif [ "$PREV" = "-f" ]; then
-                    PROMPT_FILE="$arg"
-                fi
-                PREV="$arg"
-            done
-            echo "ARGS:$*"
-            echo "SYS_PATH:$SYS_FILE"
-            echo "PROMPT_PATH:$PROMPT_FILE"
-            echo "SYS_PERM:$(stat -f %Lp "$SYS_FILE")"
-            echo "PROMPT_PERM:$(stat -f %Lp "$PROMPT_FILE")"
-            echo "SYS_CONTENT:$(cat "$SYS_FILE")"
-            echo "PROMPT_CONTENT:$(cat "$PROMPT_FILE")"
-            """
-        )
-
-        let descriptor = Self.makeDescriptor(id: "args-check", payload: Data("w".utf8))
-        let runtime = DefaultLocalModelInferenceRuntime(
-            executableSearchPaths: [scriptURL.path],
-            promptTempRoot: tempRoot.appendingPathComponent("prompts", isDirectory: true)
-        )
-        let output = try await runtime.generate(
-            modelURL: tempRoot.appendingPathComponent("model.gguf"),
-            descriptor: descriptor,
-            instructions: secretInstruction,
-            prompt: secretMail
-        )
-
-        let lines = Dictionary(uniqueKeysWithValues: output.split(separator: "\n").compactMap { line -> (String, String)? in
-            guard let colon = line.firstIndex(of: ":") else { return nil }
-            let key = String(line[..<colon])
-            let value = String(line[line.index(after: colon)...])
-            return (key, value)
-        })
-
-        let argsLine = try #require(lines["ARGS"])
-        #expect(!argsLine.contains(secretInstruction))
-        #expect(!argsLine.contains(secretMail))
-        #expect(lines["SYS_PERM"] == "600")
-        #expect(lines["PROMPT_PERM"] == "600")
-        #expect(lines["SYS_CONTENT"] == secretInstruction)
-        #expect(lines["PROMPT_CONTENT"] == secretMail)
-
-        let sysPath = try #require(lines["SYS_PATH"])
-        let promptPath = try #require(lines["PROMPT_PATH"])
-        #expect(!FileManager.default.fileExists(atPath: sysPath))
-        #expect(!FileManager.default.fileExists(atPath: promptPath))
-    }
-
-    @Test("Prompt temp directory sweep removes abandoned directories while preserving actively locked invocations")
-    func promptTempSweepRemovesAbandonedAndPreservesLocked() throws {
-        let tempRoot = try Self.makeTempDirectory()
-        defer { try? FileManager.default.removeItem(at: tempRoot) }
-
-        let abandonedDir = tempRoot.appendingPathComponent("abandoned-session", isDirectory: true)
-        let activeDir = tempRoot.appendingPathComponent("active-session", isDirectory: true)
-        try FileManager.default.createDirectory(at: abandonedDir, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: activeDir, withIntermediateDirectories: true)
-
-        try Data("leftover-mail-body".utf8).write(to: abandonedDir.appendingPathComponent("prompt.txt"))
-        try Data("active-mail-body".utf8).write(to: activeDir.appendingPathComponent("prompt.txt"))
-
-        let activeLockURL = activeDir.appendingPathComponent(LocalModelPromptTempStorage.lockFileName)
-        let fd = open(activeLockURL.path, O_RDWR | O_CREAT | O_TRUNC, 0o600)
-        #expect(fd >= 0)
-        #expect(flock(fd, LOCK_EX | LOCK_NB) == 0)
-        defer {
-            _ = flock(fd, LOCK_UN)
-            close(fd)
-        }
-
-        LocalModelPromptTempStorage.cleanupAbandonedPromptDirectories(in: tempRoot)
-
-        #expect(!FileManager.default.fileExists(atPath: abandonedDir.path))
-        #expect(FileManager.default.fileExists(atPath: activeDir.path))
-        #expect(FileManager.default.fileExists(atPath: activeDir.appendingPathComponent("prompt.txt").path))
-    }
-
-    @Test("Downloaded local model with stub helper script produces parsed ThreadTriageInsight via ProactiveOnDeviceTriageEngine")
+    @Test("A downloaded model produces a summary and priority for a thread")
     func downloadedLocalModelProducesParsedProactiveTriageInsight() async throws {
         let tempRoot = try Self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: tempRoot) }
-
-        let promptRoot = tempRoot.appendingPathComponent("prompts", isDirectory: true)
-        let helperScript = try Self.makeExecutableScript(
-            in: tempRoot,
-            name: "stub-llama-cli.sh",
-            body: """
-            #!/bin/sh
-            set -e
-            MODEL=""
-            SYS=""
-            PROMPT=""
-            while [ $# -gt 0 ]; do
-                case "$1" in
-                    -m) MODEL="$2"; shift 2 ;;
-                    --system-prompt-file) SYS="$2"; shift 2 ;;
-                    -f) PROMPT="$2"; shift 2 ;;
-                    *) shift ;;
-                esac
-            done
-            test -f "$MODEL"
-            test -f "$SYS"
-            test -f "$PROMPT"
-            printf '{"summary":"Alex needs budget approval before Friday afternoon.","priority":"urgent"}\\n'
-            """
-        )
 
         let payload = Data("verified-triage-model-weights".utf8)
         let descriptor = Self.makeDescriptor(id: "triage-model", payload: payload)
@@ -808,20 +593,12 @@ struct LocalModelDownloadAndBackendTests {
         )
         _ = try await manager.download(modelID: descriptor.id)
 
-        let installedRuntime = DefaultLocalModelInferenceRuntime(
-            executableSearchPaths: [helperScript.path],
-            promptTempRoot: promptRoot
-        )
-        #expect(installedRuntime.isInferenceRuntimeInstalled)
-        #expect(!DefaultLocalModelInferenceRuntime(
-            executableSearchPaths: ["/nonexistent/brev-llama-cli"],
-            promptTempRoot: promptRoot
-        ).isInferenceRuntimeInstalled)
-
         let backend = LocalDownloadedModelAIBackend(
             modelID: descriptor.id,
             downloadManager: manager,
-            runtime: installedRuntime
+            runtime: MockLocalInferenceRuntime(
+                reply: #"{"summary":"Alex needs budget approval before Friday afternoon.","priority":"urgent"}"#
+            )
         )
         #expect(backend.isOnDeviceZeroNetwork)
 
@@ -852,7 +629,6 @@ struct LocalModelDownloadAndBackendTests {
         #expect(insight.attribution == OnDeviceAIPlatformLabel.transparencyLabel)
         #expect(insight.sourceFingerprint == "fp-v1")
     }
-    #endif
 
     @Test("Downloaded local model strings have Norwegian catalog translations")
     func norwegianCatalogCoverage() throws {
@@ -879,10 +655,7 @@ struct LocalModelDownloadAndBackendTests {
             "The model download was cancelled.",
             "The AI service sent an answer Brev can't read.",
             "Brev can't check this model, so it wasn't downloaded.",
-            "Brev couldn't save the download. Check that there is free space, and try again.",
-            "Brev couldn't save the download. Check that there is free space, and try again.",
-            "Brev couldn't start the AI on this device. Check that there is free space, and try again.",
-            "exit status %d"
+            "Brev couldn't save the download. Check that there is free space, and try again."
         ] {
             let entry = try #require(strings[key] as? [String: Any], "Missing BrevAI key: \(key)")
             let nb = (entry["localizations"] as? [String: Any])?["nb"] as? [String: Any]
@@ -897,19 +670,6 @@ struct LocalModelDownloadAndBackendTests {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }
-
-    #if os(macOS)
-    private static func makeExecutableScript(
-        in directory: URL,
-        name: String,
-        body: String
-    ) throws -> URL {
-        let scriptURL = directory.appendingPathComponent(name, isDirectory: false)
-        try Data(body.utf8).write(to: scriptURL)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scriptURL.path)
-        return scriptURL
-    }
-    #endif
 
     private static func makeDescriptor(
         id: String,

@@ -65,6 +65,7 @@ private struct RuleEditor: View {
     let scope: RuleScope
     var problem: String?
     var isSaving = false
+    let isPushed: Bool
     let loadFolders: () async throws -> [Folder]
     let onCancel: () -> Void
     let onSave: () -> Void
@@ -84,6 +85,7 @@ private struct RuleEditor: View {
             canSave: draft.canSave,
             isSaving: isSaving,
             problem: problem,
+            isPushed: isPushed,
             onCancel: onCancel,
             onSave: onSave
         ) {
@@ -249,6 +251,7 @@ public struct ServerRuleEditorView: View {
     @State private var permissionRequirement: AccountPermissionRequiredError?
 
     private let backend: any MailBackend
+    private let isPushed: Bool
     private let onSave: (ServerRule) -> Void
     private let onClose: () -> Void
 
@@ -256,16 +259,19 @@ public struct ServerRuleEditorView: View {
     /// - Parameters:
     ///   - draft: The rule to edit.
     ///   - backend: The account whose provider runs the rule.
+    ///   - isPushed: Whether it is a page on a navigation stack and not a sheet.
     ///   - onSave: Receives the rule as the provider stored it.
     ///   - onClose: Closes the editor.
     public init(
         draft: RuleEditorDraft,
         backend: any MailBackend,
+        isPushed: Bool = false,
         onSave: @escaping (ServerRule) -> Void,
         onClose: @escaping () -> Void
     ) {
         _draft = State(initialValue: draft)
         self.backend = backend
+        self.isPushed = isPushed
         self.onSave = onSave
         self.onClose = onClose
     }
@@ -276,6 +282,7 @@ public struct ServerRuleEditorView: View {
             scope: .server(backend.extensionService(ServerRuleManaging.self)?.ruleFeatures ?? [.names, .disabling]),
             problem: saveError,
             isSaving: isSaving,
+            isPushed: isPushed,
             loadFolders: { try await backend.folders(in: sourceID) },
             onCancel: onClose,
             onSave: { Task { await save() } }
@@ -309,6 +316,7 @@ public struct ServerRuleEditorView: View {
 /// Edits a rule Brev runs itself.
 public struct LocalRuleEditorSheet: View {
     @State private var draft: RuleEditorDraft
+    private let isPushed: Bool
     private let loadFolders: () async throws -> [Folder]
     private let onSave: (ServerRule) -> Void
     private let onClose: () -> Void
@@ -316,16 +324,19 @@ public struct LocalRuleEditorSheet: View {
     /// Opens the editor.
     /// - Parameters:
     ///   - draft: The rule to edit.
+    ///   - isPushed: Whether it is a page on a navigation stack and not a sheet.
     ///   - loadFolders: Folders a rule can move mail to.
     ///   - onSave: Stores the edited rule.
     ///   - onClose: Closes the editor.
     public init(
         draft: RuleEditorDraft,
+        isPushed: Bool = false,
         loadFolders: @escaping () async throws -> [Folder] = { [] },
         onSave: @escaping (ServerRule) -> Void,
         onClose: @escaping () -> Void
     ) {
         _draft = State(initialValue: draft)
+        self.isPushed = isPushed
         self.loadFolders = loadFolders
         self.onSave = onSave
         self.onClose = onClose
@@ -335,6 +346,7 @@ public struct LocalRuleEditorSheet: View {
         RuleEditor(
             draft: $draft,
             scope: .local,
+            isPushed: isPushed,
             loadFolders: loadFolders,
             onCancel: onClose,
             onSave: {

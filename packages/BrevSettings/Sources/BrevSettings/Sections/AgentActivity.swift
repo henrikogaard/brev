@@ -15,15 +15,16 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
-/// One thing an agent asked for, and what Brev answered.
+/// One thing another app asked for, and what Brev answered.
 struct AgentActivityRow: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.timeZone) private var timeZone
     let entry: AgentAccessAuditEntry
     let locale: Locale
     /// Adds the details Brev noted, such as the number of results.
     var showsDetails = false
 
-    /// Tool names in plain words. An agent can also ask for a tool that does not exist.
+    /// Tool names in plain words. An app can also ask for a tool that does not exist.
     private static let summaries: [String: String] = Dictionary(
         AgentAccessToolSpec.exposedTools(
             for: AgentAccessSettings(isEnabled: true, allowCalendarAndTasksRead: true, allowAgentMemoryRead: true)
@@ -32,7 +33,9 @@ struct AgentActivityRow: View {
     )
 
     private var time: String {
-        entry.timestamp.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale))
+        entry.timestamp.formatted(
+            Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale, timeZone: timeZone)
+        )
     }
 
     var body: some View {
@@ -60,7 +63,7 @@ struct AgentActivityRow: View {
     }
 }
 
-/// Everything agents have asked for, newest first.
+/// Everything other apps have asked for, newest first.
 struct AgentActivitySheet: View {
     @State private var filter: Filter = .all
     @State private var limit = Self.pageSize
@@ -98,7 +101,7 @@ struct AgentActivitySheet: View {
     var body: some View {
         let matches = entries.filter { filter.matches($0.outcome) }
         BrevDialog(
-            AgentAccessText.activityTitle,
+            AgentAccessSection.activityTitle,
             subtitle: String(
                 localized: "The last \(AgentAccessAuditLogStore.maxEntries) requests, without the text of your mail",
                 bundle: .module
@@ -119,7 +122,7 @@ struct AgentActivitySheet: View {
                     .disabled(entries.isEmpty)
                 }
                 if matches.isEmpty {
-                    SettingsEmptyNote(String(localized: "Nothing here.", bundle: .module))
+                    SettingsEmptyRow(String(localized: "Nothing here.", bundle: .module))
                 } else {
                     SettingsList(Array(matches.prefix(limit))) {
                         AgentActivityRow(entry: $0, locale: locale, showsDetails: true)
@@ -133,7 +136,7 @@ struct AgentActivitySheet: View {
         .brevDialogSize(width: 560)
         .onChange(of: filter) { limit = Self.pageSize }
         .settingsConfirmation(
-            String(localized: "Clear the list of what agents have done?", bundle: .module),
+            String(localized: "Clear the list of what other apps have asked for?", bundle: .module),
             confirm: String(localized: "Clear", bundle: .module),
             isPresented: $isConfirming,
             action: onClear

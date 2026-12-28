@@ -16,7 +16,6 @@ import Foundation
 import SwiftUI
 
 struct AboutSectionInfoRow: Equatable {
-    let symbolName: String
     let label: String
     let value: String
 }
@@ -51,6 +50,12 @@ enum AboutSectionPresentation {
         return "\(short) (\(build))"
     }
 
+    /// The version without the build number, for the row that opens the page.
+    static var shortVersion: String {
+        displayVersion(bundleIdentifier: Bundle.main.bundleIdentifier, infoDictionary: Bundle.main.infoDictionary)
+            .components(separatedBy: " ").first ?? ""
+    }
+
     /// The name this build goes by, such as "Brev Nightly".
     static func appName(bundleIdentifier: String?, infoDictionary: [String: Any]?) -> String {
         guard isApp(bundleIdentifier) else { return "Brev" }
@@ -82,22 +87,31 @@ enum AboutSectionPresentation {
 
     static var infoRows: [AboutSectionInfoRow] {
         [
-            AboutSectionInfoRow(symbolName: "person", label: String(localized: "Author", bundle: .module), value: authorName),
-            AboutSectionInfoRow(
-                symbolName: "building.2", label: String(localized: "Provided by", bundle: .module), value: providerName
-            ),
-            AboutSectionInfoRow(
-                symbolName: "checkmark.seal", label: String(localized: "License", bundle: .module), value: "MIT"
-            )
+            AboutSectionInfoRow(label: String(localized: "Author", bundle: .module), value: authorName),
+            AboutSectionInfoRow(label: String(localized: "Provided by", bundle: .module), value: providerName),
+            AboutSectionInfoRow(label: String(localized: "License", bundle: .module), value: "MIT"),
         ]
     }
 }
 
+/// What this copy of Brev is, who makes it, and where to read more or report a problem.
 struct AboutSection: View {
     @Environment(\.brevTheme) private var theme
     #if os(macOS)
     @State private var showsLicenses = false
     #endif
+
+    private let updateActions: SettingsUpdateActions
+    /// Nil where updates come from the App Store.
+    private let ring: UpdateRing?
+
+    init(updateActions: SettingsUpdateActions = .unavailable, ring: UpdateRing? = nil) {
+        self.updateActions = updateActions
+        self.ring = ring
+    }
+
+    static let reportTitle = String(localized: "Report a Problem", bundle: .module)
+    static let licensesTitle = String(localized: "Third-party licenses", bundle: .module)
 
     private var version: String {
         AboutSectionPresentation.displayVersion(
@@ -107,9 +121,10 @@ struct AboutSection: View {
     }
 
     var body: some View {
-        SectionScaffold(title: String(localized: "About", bundle: .module)) {
+        SectionScaffold(title: SettingsSubpage.about.title) {
             SettingsGroupStack {
                 identity
+                if let ring { UpdateGroup(updateActions: updateActions, ring: ring) }
                 linksGroup
                 factsGroup
             }
@@ -120,37 +135,30 @@ struct AboutSection: View {
     }
 
     private var linksGroup: some View {
-        SettingsGroup(title: "", subtitle: "", symbolName: "link") {
-            SettingsRowStack {
-                SettingsLinkRow(
-                    symbolName: "exclamationmark.bubble",
-                    title: String(localized: "Report a Problem", bundle: .module),
-                    destination: AboutSectionPresentation.newIssueURL
-                )
-                SettingsLinkRow(
-                    symbolName: "hand.raised",
-                    title: String(localized: "Privacy promise", bundle: .module),
-                    destination: AboutSectionPresentation.privacyURL
-                )
-                SettingsLinkRow(
-                    symbolName: "chevron.left.forwardslash.chevron.right",
-                    title: String(localized: "Source code", bundle: .module),
-                    destination: AboutSectionPresentation.repositoryURL
-                )
-                #if os(macOS)
-                SettingsPageRow(symbolName: "doc.text", title: ThirdPartyLicensesSheet.title) { showsLicenses = true }
-                #endif
-            }
+        SettingsGroup {
+            SettingsLinkRow(title: Self.reportTitle, destination: AboutSectionPresentation.newIssueURL)
+            SettingsLinkRow(
+                title: String(localized: "Privacy promise", bundle: .module),
+                destination: AboutSectionPresentation.privacyURL
+            )
+            SettingsLinkRow(
+                title: String(localized: "Source code", bundle: .module),
+                destination: AboutSectionPresentation.repositoryURL
+            )
         }
     }
 
     private var factsGroup: some View {
-        SettingsGroup(title: "", subtitle: "", symbolName: "info.circle") {
-            SettingsRowStack {
-                ForEach(AboutSectionPresentation.infoRows, id: \.label) { row in
-                    SettingsValueRow(symbolName: row.symbolName, title: row.label, value: row.value)
-                }
+        SettingsGroup {
+            ForEach(AboutSectionPresentation.infoRows, id: \.label) { row in
+                SettingsValueRow(title: row.label, value: row.value)
             }
+            #if os(macOS)
+            SettingsValueRow(title: Self.licensesTitle, value: "") {
+                SettingsButton(String(localized: "Show", bundle: .module)) { showsLicenses = true }
+                    .accessibilityLabel(Self.licensesTitle)
+            }
+            #endif
         }
     }
 
@@ -206,7 +214,7 @@ struct ThirdPartyLicensesSheet: View {
     @Environment(\.brevTheme) private var theme
     let onClose: () -> Void
 
-    static let title = String(localized: "Third-Party Licenses", bundle: .module)
+    static let title = String(localized: "licenses.title", defaultValue: "Third-Party Licenses", bundle: .module)
 
     var body: some View {
         BrevDialog(

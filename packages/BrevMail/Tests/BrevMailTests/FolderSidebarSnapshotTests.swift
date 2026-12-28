@@ -200,7 +200,7 @@ struct FolderSidebarSnapshotTests {
             window.orderBack(nil)
             defer { window.close() }
             var result: [CGRect] = []
-            for destination in BrevSection.allCases {
+            for destination in BrevSection.switcher {
                 let button = try await MailHostedControl.element(in: window, containing: destination.title, role: .button)
                 result.append(button.frame.offsetBy(dx: -window.frame.minX, dy: 0))
             }
@@ -209,13 +209,13 @@ struct FolderSidebarSnapshotTests {
         let bounds = try #require(MailPaneColumnWidthPolicy.folderSidebar(platform: .macOS))
         for width in [bounds.minimum, bounds.ideal, bounds.maximum] {
             let reference = try await frames(for: .mail, width: width, available: width)
-            let slot = (width - 2 * (BrevSpacing.md + BrevSpacing.xs)) / CGFloat(BrevSection.allCases.count)
+            let slot = (width - 2 * (BrevSpacing.md + BrevSpacing.xs)) / CGFloat(BrevSection.switcher.count)
             for (index, frame) in reference.enumerated() {
                 #expect(abs(frame.width - slot) <= 1)
                 #expect(frame.height >= 36)
                 #expect(abs(frame.minX - BrevSpacing.md - BrevSpacing.xs - CGFloat(index) * slot) <= 1)
             }
-            for section in BrevSection.allCases where section != .mail {
+            for section in BrevSection.switcher where section != .mail {
                 let current = try await frames(for: section, width: width, available: 560)
                 #expect(current == reference)
             }

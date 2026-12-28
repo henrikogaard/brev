@@ -33,15 +33,15 @@ struct AccountUnsyncedChangesTests {
 
     @Test("removing an account without linked sources still says what is lost")
     func removalWithoutLinkedSources() {
-        #expect(AccountsSectionPresentation.removalMessage(linkedSources: [], unsyncedChanges: .init(mail: 2))
+        #expect(AccountsSectionPresentation.removalMessage(.init(unsyncedChanges: .init(mail: 2)))
             == Self.removal + " 2 mail drafts and changes exist only on this device and will be lost.")
-        #expect(AccountsSectionPresentation.removalMessage(linkedSources: []) == Self.removal)
+        #expect(AccountsSectionPresentation.removalMessage(.init()) == Self.removal)
     }
 
     @Test("removing an account with linked sources counts mail and source changes")
     func removalWithLinkedSources() {
         let message = AccountsSectionPresentation.removalMessage(
-            linkedSources: [Self.calendar], unsyncedChanges: .init(mail: 2, linkedSources: 3)
+            .init(linkedSources: [Self.calendar], unsyncedChanges: .init(mail: 2, linkedSources: 3))
         )
         #expect(message.contains("Calendar (Google)"))
         #expect(message.hasSuffix(" 2 mail drafts and changes exist only on this device and will be lost."
@@ -50,8 +50,8 @@ struct AccountUnsyncedChangesTests {
 
     @Test("signing out names the same losses as removing the account")
     func signOutNamesLosses() {
-        #expect(AccountsSectionPresentation.signOutMessage(unsyncedChanges: .init()) == Self.signOut)
-        #expect(AccountsSectionPresentation.signOutMessage(unsyncedChanges: .init(mail: 4, linkedSources: 2))
+        #expect(AccountsSectionPresentation.signOutMessage(.init()) == Self.signOut)
+        #expect(AccountsSectionPresentation.signOutMessage(.init(unsyncedChanges: .init(mail: 4, linkedSources: 2)))
             == Self.signOut + " 4 mail drafts and changes exist only on this device and will be lost."
             + " 2 unsynced calendar, contact and task changes will be lost.")
     }
@@ -60,20 +60,22 @@ struct AccountUnsyncedChangesTests {
     func googleAccountsNameOtherDevices() {
         let lost = " 2 mail drafts and changes exist only on this device and will be lost."
         #expect(AccountsSectionPresentation.removalMessage(
-            linkedSources: [], affectsOtherDevices: true, unsyncedChanges: .init(mail: 2)
+            .init(affectsOtherDevices: true, unsyncedChanges: .init(mail: 2))
         ) == Self.removal + Self.otherDevices + lost)
         #expect(AccountsSectionPresentation.removalMessage(
-            linkedSources: [Self.calendar], affectsOtherDevices: true, unsyncedChanges: .init(mail: 2)
+            .init(linkedSources: [Self.calendar], affectsOtherDevices: true, unsyncedChanges: .init(mail: 2))
         ).hasSuffix("provider data is never deleted." + Self.otherDevices + lost))
-        #expect(AccountsSectionPresentation.signOutMessage(affectsOtherDevices: true, unsyncedChanges: .init(mail: 2))
+        #expect(AccountsSectionPresentation.signOutMessage(
+            .init(affectsOtherDevices: true, unsyncedChanges: .init(mail: 2))
+        )
             == Self.signOut + Self.otherDevices + lost)
     }
 
     @Test("the counts come from the account's backend and its linked sources")
     func countsComeFromTheAccount() async {
-        let changes = await AccountUnsyncedChanges.load(
-            backend: UnsyncedMailBackend(), linkedSources: [Self.calendar]
-        ) { ids in
+        let backend = SampleMailBackend()
+        backend.unsyncedChanges = 5
+        let changes = await AccountUnsyncedChanges.load(backend: backend, linkedSources: [Self.calendar]) { ids in
             #expect(ids == ["cal"])
             return 3
         }
@@ -84,7 +86,7 @@ struct AccountUnsyncedChangesTests {
     func stoppedAccountWarns() async {
         let changes = await AccountUnsyncedChanges.load(backend: nil, linkedSources: []) { _ in 0 }
         #expect(changes.mail == nil)
-        #expect(AccountsSectionPresentation.signOutMessage(unsyncedChanges: changes) == Self.signOut
+        #expect(AccountsSectionPresentation.signOutMessage(.init(unsyncedChanges: changes)) == Self.signOut
             + " Brev cannot count this account's unsynced mail right now."
             + " Drafts and changes that exist only on this device will be lost.")
     }
@@ -123,50 +125,4 @@ struct AccountUnsyncedChangesTests {
             }
         }
     }
-}
-
-/// Five drafts and mail changes that never reached the server.
-private final class UnsyncedMailBackend: MailBackend {
-    let account = BrevAccount(id: "acct-1", displayName: "Me", emailAddress: "me@example.org")
-    let capabilities: BackendCapabilities = []
-
-    func unsyncedChangeCount() async -> Int { 5 }
-
-    func connect() async throws {}
-    func disconnect() async {}
-    func subscribeToChanges() -> AsyncStream<MailEvent> { AsyncStream { $0.finish() } }
-    func replayOfflineMutations() async {}
-    func mailboxes() async throws -> [Mailbox] { fatalError("unused") }
-    func currentMailbox() async throws -> Mailbox { fatalError("unused") }
-    func switchMailbox(id _: String) async throws { fatalError("unused") }
-    func folders() async throws -> [Folder] { fatalError("unused") }
-    func refresh(folder _: Folder) async throws { fatalError("unused") }
-    func createFolder(name _: String, parentID _: Folder.ID?) async throws -> Folder { fatalError("unused") }
-    func renameFolder(id _: Folder.ID, name _: String) async throws -> Folder { fatalError("unused") }
-    func deleteFolder(id _: Folder.ID) async throws { fatalError("unused") }
-    func flushFolder(id _: Folder.ID) async throws { fatalError("unused") }
-    func applyRetention(folderID _: Folder.ID, retentionDays _: Int?, keepsBodies _: Bool) async {}
-    func messages(in _: Folder, pageToken _: String?) async throws
-        -> (headers: [MessageHeader], nextPageToken: String?) { fatalError("unused") }
-    func body(for _: String) async throws -> MessageBody { fatalError("unused") }
-    func downloadAttachment(_: BrevBackend.Attachment) async throws -> Data { fatalError("unused") }
-    func setRead(_: Bool, for _: [String]) async throws { fatalError("unused") }
-    func setFlagged(_: Bool, for _: [String]) async throws { fatalError("unused") }
-    func setFlagColor(_: FlagColor?, for _: [String]) async throws { fatalError("unused") }
-    func move(messageIDs _: [String], to _: Folder) async throws { fatalError("unused") }
-    func delete(messageIDs _: [String]) async throws { fatalError("unused") }
-    func save(draft _: Draft) async throws -> Draft { fatalError("unused") }
-    func uploadAttachment(draftID _: String, data _: Data, filename _: String, mimeType _: String) async throws -> String {
-        fatalError("unused")
-    }
-
-    func discard(draftID _: String) async throws { fatalError("unused") }
-    func send(draft _: Draft) async throws -> SendResult { fatalError("unused") }
-    func listAliases() async throws -> [ServerAlias] { fatalError("unused") }
-    func listServerSignatures() async throws -> [ServerSignature] { fatalError("unused") }
-    func setJunk(_: Bool, for _: [String]) async throws { fatalError("unused") }
-    func blockSender(email _: String) async throws { fatalError("unused") }
-    func search(_: SearchQuery) async throws -> [MessageHeader] { fatalError("unused") }
-    func calendarEvent(from _: String) async throws -> CalendarEvent { fatalError("unused") }
-    func replyToCalendarInvite(messageID _: String, response _: AttendeeState) async throws { fatalError("unused") }
 }

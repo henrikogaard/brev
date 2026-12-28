@@ -84,9 +84,6 @@ enum InlineReplyStarter: Equatable, Sendable {
         hasReplyContext: Bool,
         availability: ComposeAIAvailabilityState
     ) -> Bool {
-        isInline
-            && hasReplyContext
-            && availability.settings.isAvailable
-            && availability.providerUnavailableReason == nil
+        isInline && hasReplyContext && availability.isReady
     }
 }

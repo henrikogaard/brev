@@ -115,7 +115,7 @@ public struct SecurityKeyMaterialSettings: Equatable, Codable, Sendable {
         }.count
     }
 
-    public struct Record: Equatable, Codable, Sendable, Identifiable {
+    public struct Record: Equatable, Hashable, Codable, Sendable, Identifiable {
         public let id: String
         public var family: SecurityKeyMaterialFamily
         public var label: String

@@ -63,7 +63,7 @@ struct PIMNativeChromePresentationTests {
 
     @Test("The main switcher includes Mail and every organizer in the same order")
     func workspaceDestinations() {
-        #expect(BrevSection.allCases == [.mail, .calendar, .contacts, .tasks])
+        #expect(BrevSection.switcher == [.mail, .calendar, .contacts, .tasks])
         #expect(BrevSection(link: .event(id: "event")) == .calendar)
         #expect(BrevSection(link: .contact(id: "person")) == .contacts)
         #expect(BrevSection(link: .task(id: "task")) == .tasks)

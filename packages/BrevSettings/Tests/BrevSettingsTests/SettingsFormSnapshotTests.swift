@@ -65,14 +65,37 @@ struct SettingsFormSnapshotTests {
     ) throws {
         let fixture = try Fixture(variant: variant)
         defer { fixture.cleanUp() }
-        let theme = fixture.theme
-        let view = content(fixture)
-            .brevTheme(theme)
-            .tint(theme.accent.color)
+        let size = CGSize(width: sizeClass == .regular ? 1024 : 375, height: height ?? variant.height)
+        compare(host(content(fixture), fixture, variant), name, variant: variant, sizeClass: sizeClass, size: size)
+    }
+
+    /// Like `snapshot`, for a page that fills its rows in `.task`. They run while a window shows it.
+    private func loadedSnapshot(_ name: String, height: CGFloat, _ content: (Fixture) -> some View) async throws {
+        let fixture = try Fixture(variant: .light)
+        defer { fixture.cleanUp() }
+        let size = CGSize(width: 375, height: height)
+        let host = host(content(fixture), fixture, .light)
+        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(500))
+        window.isHidden = true
+        window.rootViewController = nil
+        compare(host, name, variant: .light, sizeClass: .compact, size: size)
+    }
+
+    private func host(_ content: some View, _ fixture: Fixture, _ variant: Variant) -> UIViewController {
+        UIHostingController(rootView: content
+            .brevTheme(fixture.theme)
+            .tint(fixture.theme.accent.color)
             .environment(\.colorScheme, variant.isDark ? .dark : .light)
-            .environment(\.dynamicTypeSize, variant == .ax3 ? .accessibility3 : .large)
-        let host = UIHostingController(rootView: view)
-        let width: CGFloat = sizeClass == .regular ? 1024 : 375
+            .environment(\.dynamicTypeSize, variant == .ax3 ? .accessibility3 : .large))
+    }
+
+    private func compare(
+        _ host: UIViewController, _ name: String, variant: Variant, sizeClass: UIUserInterfaceSizeClass, size: CGSize
+    ) {
         let traits = UITraitCollection(traitsFrom: [
             UITraitCollection(displayScale: 2),
             UITraitCollection(horizontalSizeClass: sizeClass),
@@ -80,7 +103,7 @@ struct SettingsFormSnapshotTests {
         ])
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: width, height: height ?? variant.height), traits: traits),
+            as: .image(size: size, traits: traits),
             named: "\(name)-\(variant.rawValue)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil,
             testName: "forms"
@@ -112,15 +135,14 @@ struct SettingsFormSnapshotTests {
         try snapshot("accounts", variant: variant) { fixture in
             NavigationStack {
                 AccountsSection(
-                    accounts: [fixture.account],
-                    currentAccountID: fixture.account.id,
-                    settingsStore: fixture.store,
-                    onAddAccount: {},
-                    onSetDefault: { _ in },
-                    onSignOut: { _ in },
-                    onRemoveAccount: { _, _ in }
+                    model: AccountsSettingsModel(
+                        accounts: [fixture.account],
+                        currentAccountID: fixture.account.id,
+                        settingsStore: fixture.store
+                    ),
+                    settingsStore: fixture.store
                 )
-                .navigationTitle("Accounts")
+                .navigationTitle(SettingsPage.accounts.title)
             }
         }
     }
@@ -146,14 +168,12 @@ struct SettingsFormSnapshotTests {
         try snapshot("signin-codes", variant: variant, height: variant == .ax3 ? 2000 : nil) { fixture in
             let other = BrevAccount(id: "imap", displayName: "Work IMAP", emailAddress: "work@ogard.example")
             return NavigationStack {
-                Form {
-                    SignInCodeSettingsGroup(
-                        accounts: [fixture.account, other],
-                        settingsStore: fixture.store,
-                        isAvailable: { $0 == fixture.account.id }
-                    )
-                }
-                .navigationTitle("Notifications")
+                SignInCodesSection(
+                    accounts: [fixture.account, other],
+                    settingsStore: fixture.store,
+                    isAvailable: { $0 == fixture.account.id }
+                )
+                .navigationTitle(SettingsSubpage.signInCodes.title)
             }
         }
     }
@@ -193,6 +213,47 @@ struct SettingsFormSnapshotTests {
         }
     }
 
+    @Test("the other pages are forms with what their switches do below them", arguments: [
+        SettingsPage.mailboxes, .writing, .rules, .ai, .privacy, .storage, .general
+    ])
+    func page(_ page: SettingsPage) async throws {
+        try await loadedSnapshot("page-" + page.rawValue, height: page == .ai ? 1100 : 812) { fixture in
+            NavigationStack {
+                Self.section(page, fixture).navigationTitle(page.title)
+            }
+        }
+    }
+
+    /// A page with sample answers where it would ask the system or measure files.
+    @ViewBuilder
+    private static func section(_ page: SettingsPage, _ fixture: Fixture) -> some View {
+        let store = fixture.store
+        switch page {
+        case .mailboxes: MailboxViewSection(settingsStore: store)
+        case .writing: ComposeSection(settingsStore: store)
+        case .rules: RulesOverviewSection(settingsStore: store)
+        case .ai: AISection(
+                model: AIAssistantsModel(
+                    settingsStore: store,
+                    system: .init(availability: { .available }, canRunDownloadedModels: { false }, models: { _ in [] })
+                ),
+                settingsStore: store
+            )
+        case .privacy: PrivacySection(settingsStore: store)
+        case .storage: StorageSection(
+                accounts: [fixture.account],
+                backendProvider: { _ in
+                    MockBackend(extendedCapabilities: [.localAttachmentIndex], automaticDeliveryEnabled: false)
+                },
+                settingsStore: store,
+                attachmentConsentStore: AttachmentIndexConsentStore(defaults: fixture.defaults),
+                loadUsage: { MailStorageUsage(mailBytes: 125_000_000, localFolderBytes: 32_000_000) }
+            )
+        case .general: GeneralSection(settingsStore: store)
+        case .accounts, .appearance, .notifications, .developer: EmptyView()
+        }
+    }
+
     @Test("source switches align and collection names wrap at accessibility sizes", arguments: Variant.allCases)
     func pimSources(variant: Variant) async throws {
         let model = try await PIMSourcesFixture.model()
@@ -200,76 +261,10 @@ struct SettingsFormSnapshotTests {
             NavigationStack {
                 CalendarContactsSection(model: model)
                     .defaultAppStorage(fixture.defaults)
-                    .navigationTitle(SettingsSection.calendarContacts.compactTitle)
+                    .navigationTitle(SettingsSubpage.otherSources.title)
                     .navigationBarTitleDisplayMode(.inline)
             }
         }
-    }
-}
-
-/// Seeded Google calendar + contacts sources and a DAV calendar, so the
-/// snapshot shows source switches and a long contact-group list.
-@MainActor
-enum PIMSourcesFixture {
-    actor SourceStore: PIMSourceStore {
-        var records: [PIMSource]
-        init(_ records: [PIMSource]) { self.records = records }
-        func allSources() async throws -> [PIMSource] { records }
-        func save(_ source: PIMSource) async throws {}
-        func deleteSource(id: PIMSource.ID) async throws {}
-    }
-
-    actor CollectionStore: PIMCollectionStore {
-        var records: [PIMSource.ID: [PIMCollection]]
-        init(_ records: [PIMSource.ID: [PIMCollection]]) { self.records = records }
-        func collections(for sourceID: PIMSource.ID) async throws -> [PIMCollection] { records[sourceID] ?? [] }
-        func saveCollections(_ collections: [PIMCollection], for sourceID: PIMSource.ID) async throws {}
-        func deleteCollections(for sourceID: PIMSource.ID) async throws {}
-    }
-
-    struct LocalData: PIMSourceLocalDataStore {
-        func deleteSyncAndDraftData(for sourceID: PIMSource.ID) async throws {}
-        func deleteCachedContent(for sourceID: PIMSource.ID) async throws {}
-        func markCacheDisconnected(for sourceID: PIMSource.ID) async throws {}
-    }
-
-    static func model() async throws -> PIMSourceSettingsModel {
-        let sources = [
-            PIMSource(id: "g-cal", kind: .calendar, provider: .google, linkedAccountID: "demo",
-                      displayName: "henrik@ogard.example", syncEnabled: true, status: .ready),
-            PIMSource(id: "g-con", kind: .contacts, provider: .google, linkedAccountID: "demo",
-                      displayName: "henrik@ogard.example", status: .ready),
-            PIMSource(id: "dav", kind: .calendar, provider: .calDAV, displayName: "dav.example.com",
-                      endpointURL: URL(string: "https://dav.example.com/"), status: .ready)
-        ]
-        func collection(_ id: String, _ source: String, _ kind: PIMSourceKind, _ name: String,
-                        primary: Bool = false, readOnly: Bool = false, color: String? = nil) -> PIMCollection {
-            PIMCollection(id: id, sourceID: source, kind: kind, displayName: name, colorHex: color,
-                          isReadOnly: readOnly, isPrimary: primary, providerKey: id)
-        }
-        let groups = ["All contacts", "Blocked", "Family", "Coworkers", "Chat contacts", "Starred", "Friends"]
-        let collections: [PIMSource.ID: [PIMCollection]] = [
-            "g-cal": [collection("c1", "g-cal", .calendar, "henrik@ogard.example", primary: true, color: "#4FC3F7")],
-            "g-con": [collection("my", "g-con", .contacts, "My contacts", primary: true, readOnly: true)]
-                + groups.map { collection($0, "g-con", .contacts, $0, readOnly: true) },
-            "dav": [collection("qa", "dav", .calendar, "QA Calendar", color: "#E57373")]
-        ]
-        let credentials = InMemoryCalDAVCredentialStore()
-        let coordinator = PIMSourceCoordinator(
-            store: SourceStore(sources),
-            credentials: credentials,
-            localData: LocalData()
-        )
-        let model = PIMSourceSettingsModel(
-            coordinator: coordinator,
-            collectionService: PIMCollectionService(
-                coordinator: coordinator,
-                store: CollectionStore(collections),
-                credentials: credentials
-            )
-        )
-        await model.load()
-        return model
     }
 }
 

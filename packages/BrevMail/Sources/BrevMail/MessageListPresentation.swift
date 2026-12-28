@@ -247,49 +247,44 @@ enum MessageListPresentation {
         // Base64 body runs (encoded parts captured by the peek, or cached by
         // older builds) decode into markup the steps below strip.
         let decodedRuns = SnippetBase64RunDecoder.decodingBase64Runs(in: decodedEscapes)
-        let withoutMIMEFragments = replacing(
-            replacing(
-                replacing(
-                    replacing(
-                        replacing(
-                            replacing(decodedRuns, using: mimeFragmentRegex, with: " "),
-                            using: boundaryParameterRegex,
-                            with: " "
-                        ),
-                        using: contentDescriptionRegex,
-                        with: " "
-                    ),
-                    using: multipartDescriptionRegex,
-                    with: " "
-                ),
-                using: mergeTagRegex,
-                with: " "
-            ),
-            using: cssRuleRegex,
-            with: " "
-        )
-        let withoutStyleBlocks = replacing(withoutMIMEFragments, using: styleBlockRegex, with: " ")
-        let withoutNonContentMarkup = replacing(withoutStyleBlocks, using: scriptBlockRegex, with: " ")
-        // Doctype declarations and comments start with punctuation, not a
-        // letter, so the tag pattern above leaves them behind. A snippet cut
-        // mid-tag has no closing bracket left to match.
-        let withoutTags = replacing(
-            replacing(
-                replacing(withoutNonContentMarkup, using: tagRegex, with: " "),
-                using: declarationRegex,
-                with: " "
-            ),
-            using: truncatedTagRegex,
-            with: " "
-        )
-        let decodedEntities = withoutTags
-            .replacingOccurrences(of: "&nbsp;", with: " ")
-            .replacingOccurrences(of: "&amp;", with: "&")
-            .replacingOccurrences(of: "&lt;", with: "<")
-            .replacingOccurrences(of: "&gt;", with: ">")
-            .replacingOccurrences(of: "&quot;", with: "\"")
-            .replacingOccurrences(of: "&#39;", with: "'")
-        let collapsed = replacing(decodedEntities, using: whitespaceRegex, with: " ")
+        // The MIME and CSS patterns can backtrack over every word in ordinary
+        // prose. Check for mandatory ASCII delimiters after decoding, since
+        // quoted-printable and base64 runs can introduce markup.
+        var cleaned = decodedRuns
+        let mayContainMIMEHeader = cleaned.utf8.contains(UInt8(ascii: ":")) && cleaned.utf8.contains(UInt8(ascii: "-"))
+        if mayContainMIMEHeader {
+            cleaned = replacing(cleaned, using: mimeFragmentRegex, with: " ")
+        }
+        if cleaned.utf8.contains(UInt8(ascii: "=")) {
+            cleaned = replacing(cleaned, using: boundaryParameterRegex, with: " ")
+        }
+        if mayContainMIMEHeader {
+            cleaned = replacing(cleaned, using: contentDescriptionRegex, with: " ")
+        }
+        cleaned = replacing(cleaned, using: multipartDescriptionRegex, with: " ")
+        if cleaned.utf8.contains(UInt8(ascii: "|")) {
+            cleaned = replacing(cleaned, using: mergeTagRegex, with: " ")
+        }
+        if cleaned.utf8.contains(UInt8(ascii: "{")) {
+            cleaned = replacing(cleaned, using: cssRuleRegex, with: " ")
+        }
+        if cleaned.utf8.contains(UInt8(ascii: "<")) {
+            cleaned = replacing(cleaned, using: styleBlockRegex, with: " ")
+            cleaned = replacing(cleaned, using: scriptBlockRegex, with: " ")
+            cleaned = replacing(cleaned, using: tagRegex, with: " ")
+            cleaned = replacing(cleaned, using: declarationRegex, with: " ")
+            cleaned = replacing(cleaned, using: truncatedTagRegex, with: " ")
+        }
+        if cleaned.utf8.contains(UInt8(ascii: "&")) {
+            cleaned = cleaned
+                .replacingOccurrences(of: "&nbsp;", with: " ")
+                .replacingOccurrences(of: "&amp;", with: "&")
+                .replacingOccurrences(of: "&lt;", with: "<")
+                .replacingOccurrences(of: "&gt;", with: ">")
+                .replacingOccurrences(of: "&quot;", with: "\"")
+                .replacingOccurrences(of: "&#39;", with: "'")
+        }
+        let collapsed = replacing(cleaned, using: whitespaceRegex, with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         // Newsletters open with a brand link row and often repeat the
         // subject before any prose; the row already shows the subject.

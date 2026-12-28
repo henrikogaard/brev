@@ -153,9 +153,10 @@ test account once local OAuth and mailbox setup are ready.
       previews the generated reply before changing the draft.
 - [ ] Suggest Subject previews a generated subject line and applies it
       only through Replace Subject.
-- [ ] On an account/backend without `.aiWriter` capability, the compose
-      AI menu and settings AI row show a disabled unsupported-account
-      explanation instead of silently hiding AI Writer.
+- [ ] With no assistant for the account, the compose menu's AI Writer item
+      says that the account has no assistant and points to Settings → AI.
+- [ ] With "Write and improve drafts" off in Settings → AI, the composer and
+      the docked reply show no AI buttons, menus or reply starters.
 - [ ] On iOS, selected body text can use the same rewrite actions from
       the compose AI menu's selection path when the native edit menu
       does not expose custom actions.
@@ -180,16 +181,15 @@ test account once local OAuth and mailbox setup are ready.
 
 ## Fetch Schedule
 
-- [ ] Settings → Accounts shows a "Fetch schedule" group with an
-      interval picker (Manually / Every 5 min / Every 15 min / Every 30
-      min / Every hour) and a background fetch toggle.
+- [ ] Settings → Accounts shows a "Fetching" group with "Check for new
+      mail" (Automatic / Manually / Every 5 minutes / Every 15 minutes /
+      Every 30 minutes / Every hour).
 - [ ] Selecting "Manually" stops any automatic polling; Get Mail still
       works from the toolbar.
 - [ ] Selecting a polling interval fires a background refresh at
       approximately that interval while the app is in the foreground.
 - [ ] Changing the interval restarts the scheduler with the new interval
       without requiring an app relaunch.
-- [ ] Background fetch disabled disables the toggle text as expected.
 
 ## Junk and Block Sender
 
@@ -241,22 +241,26 @@ test account once local OAuth and mailbox setup are ready.
 - [ ] Clear cached avatars discards previously resolved external
       images.
 - [ ] AI Writer is off by default.
-- [ ] Enabling AI Writer requires explicit consent.
+- [ ] Enabling AI Writer requires explicit consent, and the question names
+      the assistant that gets the text.
 - [ ] Disabling AI Writer prevents compose AI actions from sending
       content.
-- [ ] BYOK/local provider panel is hidden until its v2 flag is enabled.
-- [ ] When a BYOK/local provider is configured, each AI invocation
-      shows a clear "Sent to: <provider/host>" label before generated
-      text is applied.
-- [ ] BYOK/local provider configuration rejects invalid endpoint URLs and
-      model IDs during save.
-- [ ] Local/Ollama setup does not probe localhost or make public-internet
-      calls during configuration; calls occur only after the user
-      explicitly invokes an AI action.
-- [ ] API keys are never shown in plaintext after save; saved key previews
-      and status text are redacted.
-- [ ] Removing a BYOK/local provider deletes its stored API key from the
-      device Keychain.
+- [ ] Settings → AI lists the AI apps installed on this Mac at once. One
+      click on Use makes an app the assistant, and one that can't start
+      says why and leaves the previous assistant in place.
+- [ ] Claude Code and Codex offer Set up, which says how large the
+      connector is and where it comes from before anything is downloaded.
+- [ ] An account set to "No AI" gets no help in the composer, the reader
+      or the chat, whichever assistant the others use.
+- [ ] Each AI answer shows a clear "Sent to: <provider/host>" label before
+      generated text is applied.
+- [ ] A provider can't be added with an invalid address, and its key is
+      never shown again after it is saved.
+- [ ] Opening Settings → AI contacts no server, local or remote. A model
+      server on this Mac, such as Ollama, is asked for its models only after
+      Use or Add.
+- [ ] Removing a provider deletes its stored API key from the device
+      Keychain and leaves its accounts without AI.
 
 ## Window, Toolbar, And Keyboard
 

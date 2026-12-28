@@ -12,7 +12,6 @@
 
 #if os(macOS)
 import AppKit
-import BrevAI
 import BrevBackend
 import BrevDesign
 @testable import BrevSettings
@@ -21,163 +20,165 @@ import SnapshotTesting
 import SwiftUI
 import Testing
 
-/// The Settings pages of the Mac as they look with real content in them.
+/// The Settings pages of the Mac as they look with real content in them, each without the sidebar.
 @Suite("Mac settings page snapshots", .serialized)
 @MainActor
 struct MacSettingsPagesSnapshotTests {
-    private static let size = CGSize(width: 1020, height: 860)
-    private static let personal = BrevAccount(
-        id: "personal", displayName: "Personal", emailAddress: "robin@example.org"
-    )
-    private static let work = BrevAccount(id: "work", displayName: "Work", emailAddress: "robin@example.com")
+    /// A page and how much room its content needs.
+    struct Page: Sendable, CustomTestStringConvertible {
+        let name: String
+        let place: SettingsPlace
+        let height: CGFloat
+        /// Something on the page that is only there once it has loaded.
+        let text: String
 
-    @Test("each page starts under its tabs and says things once", arguments: [
-        SettingsSection.profiles, .signature, .templates, .rules, .autoReply, .vipAndReminders, .privacy,
-        .preferenceSync, .importExport, .about,
+        var testDescription: String { name }
+
+        init(_ name: String, _ page: SettingsPage, _ height: CGFloat, _ text: String) {
+            self.name = name
+            place = SettingsPlace(page)
+            self.height = height
+            self.text = text
+        }
+
+        init(_ name: String, _ subpage: SettingsSubpage, _ height: CGFloat, _ text: String) {
+            self.name = name
+            place = SettingsPlace(subpage)
+            self.height = height
+            self.text = text
+        }
+    }
+
+    @Test("the pages in the sidebar", arguments: [
+        Page("accounts", .accounts, 390, "robin@example.com"),
+        Page("appearance", .appearance, 580, "Reading pane"),
+        Page("mailboxes", .mailboxes, 600, "Folders in the sidebar"),
+        Page("writing", .writing, 570, "Undo send"),
+        Page("notifications", .notifications, 590, "Quiet hours"),
+        Page("rules", .rules, 370, "Blocked senders"),
+        Page("privacy", .privacy, 390, "Remove tracking"),
+        Page("storage", .storage, 530, "Keep mail on this Mac"),
+        Page("general", .general, 460, "Time format"),
+        Page("developer", .developer, 360, "Demo mailbox mode"),
     ])
-    func page(_ section: SettingsSection) async throws {
-        try await capture(section, theme: .brevMonoLight)
+    func pages(_ page: Page) async throws {
+        try await snapshot(page, theme: .brevMonoLight)
     }
 
-    @Test("pages stay readable in a dark theme", arguments: [SettingsSection.profiles, .rules, .autoReply])
-    func darkPage(_ section: SettingsSection) async throws {
-        try await capture(section, theme: .brevMonoDark)
+    @Test("the pages behind them", arguments: [
+        Page("account", .account("personal"), 900, "Auto-Reply"),
+        Page("autoReply", .autoReply(nil), 290, "Auto-Reply"),
+        Page("folders", .folders("personal"), 760, "Travel"),
+        Page("otherSources", .otherSources, 1290, "QA Calendar"),
+        Page("appearanceDetails", .appearanceDetails, 870, "Fonts"),
+        Page("sidebarFolders", .sidebarFolders, 440, "Folders in the sidebar"),
+        Page("smartViews", .smartViews, 670, "New Smart View"),
+        Page("profiles", .profiles, 310, "Home"),
+        Page("signatures", .signatures, 530, "Robin Berg"),
+        Page("templates", .templates, 410, "Meeting"),
+        Page("writingDetails", .writingDetails, 320, "Quoted text"),
+        Page("notificationAccounts", .notificationAccounts, 450, "Work"),
+        Page("signInCodes", .signInCodes, 460, "Work"),
+        Page("mailRules", .mailRules, 610, "Newsletters"),
+        Page("followUps", .followUps, 180, "Follow-up reminders"),
+        Page("vipSenders", .vipSenders, 220, "Kim Dahl"),
+        Page("trustedSenders", .trustedSenders, 170, "Trusted senders"),
+        Page("blockedSenders", .blockedSenders, 170, "offers@example.net"),
+        Page("senderImages", .senderImages, 370, "Use Gravatar"),
+        Page("encryption", .encryption, 630, "Work S/MIME Identity"),
+        Page("importMail", .importMail, 310, "Import mail"),
+        Page("exportMail", .exportMail, 410, "Export mail"),
+        Page("backup", .backup, 180, "Brev backup"),
+        Page("storageDetails", .storageDetails, 940, "Local folders"),
+        Page("about", .about, 700, "Third-Party Licenses"),
+    ])
+    func subpages(_ page: Page) async throws {
+        try await snapshot(page, theme: .brevMonoLight)
     }
 
-    @Test("pages without content explain what they are for", arguments: [SettingsSection.profiles, .signature, .rules])
-    func emptyPage(_ section: SettingsSection) async throws {
-        try await capture(section, theme: .brevMonoLight, isEmpty: true)
+    @Test("pages stay readable in a dark theme", arguments: [
+        Page("accounts", .accounts, 390, "robin@example.com"),
+        Page("appearance", .appearance, 580, "Reading pane"),
+        Page("mailRules", .mailRules, 610, "Newsletters"),
+        Page("privacy", .privacy, 390, "Remove tracking"),
+    ])
+    func dark(_ page: Page) async throws {
+        try await snapshot(page, theme: .brevMonoDark)
     }
 
-    @Test("a profile is a name and a set of mailboxes")
-    func profileEditor() {
-        for theme in [BrevTheme.brevMonoLight, .brevMonoDark] {
-            let size = CGSize(width: 440, height: 440)
-            let view = MailProfileEditorSheet(
-                profile: MailProfile(
-                    id: "p1", name: "Work", sourceIDs: [MailSourceID(accountID: "work", mailboxID: "work")]
-                ),
-                mailboxes: Self.mailboxes, onSave: { _ in }
-            )
-            assertSnapshot(
-                of: host(view, size: size, theme: theme),
-                as: .image(precision: 0.99, perceptualPrecision: 0.98, size: size),
-                named: theme.mode == .dark ? "dark" : "light",
-                record: Self.isRecording ? .all : nil
-            )
-        }
+    @Test("pages without content say what they are for", arguments: [
+        Page("smartViews", .smartViews, 670, "New Smart View"),
+        Page("profiles", .profiles, 260, "New Profile"),
+        Page("signatures", .signatures, 390, "Signatures"),
+        Page("mailRules", .mailRules, 550, "Local rules"),
+        Page("vipSenders", .vipSenders, 220, "VIP senders"),
+    ])
+    func empty(_ page: Page) async throws {
+        try await snapshot(page, theme: .brevMonoLight, isEmpty: true)
     }
 
-    private static let mailboxes: [SettingsMailbox] = [personal, work].map { account in
-        SettingsMailbox(
-            account: account,
-            mailbox: Mailbox(id: account.id, email: account.emailAddress, displayName: account.displayName),
-            folders: []
-        )
-    }
+    // MARK: - The whole window
 
-    private func capture(
-        _ section: SettingsSection, theme: BrevTheme, isEmpty: Bool = false, testName: String = #function
-    ) async throws {
-        let suite = "MacSettingsPages-" + UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let store = SettingsPersistenceStore(defaults: defaults)
-        if !isEmpty { try fill(store) }
-        let accounts = [Self.personal, Self.work]
-        let backends = accounts.map { MockBackend(account: $0, automaticDeliveryEnabled: false) }
-        let view = SettingsView(
-            accountStore: InMemoryAccountStore(accounts: accounts, current: Self.personal),
-            activeTheme: .constant(theme),
-            sectionAvailability: .allVisible,
-            initialSection: section,
-            initialAccounts: accounts,
-            initialCurrentAccountID: Self.personal.id,
-            mailboxContext: SettingsMailboxContext(
-                selectedSourceID: Self.mailboxes[0].id, mailboxes: Self.mailboxes,
-                sidebarSourceIDs: Self.mailboxes.map(\.id)
+    @Test("a Settings window of its own lists every page next to the one on screen", arguments: ["light", "dark"])
+    func window(_ mode: String) async throws {
+        let fixture = try MacSettingsFixture()
+        defer { fixture.cleanUp() }
+        let theme: BrevTheme = mode == "dark" ? .brevMonoDark : .brevMonoLight
+        let image = try await LoadedSettingsImage.capture(
+            MacSettingsFixture.host(
+                fixture.settings(at: SettingsPlace(.accounts), theme: theme), theme: theme, fillsWindow: true
             ),
-            settingsStore: store,
-            backendProvider: { id in backends.first { $0.account.id == id } }
+            size: CGSize(width: 1000, height: 620), showing: "robin@example.com"
         )
-        let hosted = host(view, size: Self.size, theme: theme)
-        // Pages that ask the provider first show their answer.
-        for _ in 0 ..< 12 {
-            hosted.view.layoutSubtreeIfNeeded()
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        assertSnapshot(
-            of: hosted,
-            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: Self.size),
-            named: section.rawValue,
-            record: Self.isRecording ? .all : nil,
-            testName: testName
-        )
+        LoadedSettingsImage.assert(image, named: mode, testName: #function)
     }
 
-    private static let isRecording = ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES"
-
-    private func host(_ view: some View, size: CGSize, theme: BrevTheme) -> NSHostingController<some View> {
-        let isDark = theme.mode == .dark
-        let host = NSHostingController(rootView: view
-            .frame(width: size.width, height: size.height)
-            .background(theme.bgPrimary.color)
-            .brevTheme(theme)
-            .tint(theme.accent.color)
-            .environment(\.colorScheme, isDark ? .dark : .light)
-            .environment(\.controlActiveState, .key)
-            .environment(\.locale, Locale(identifier: "en_US")))
-        host.view.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
-        host.view.frame = CGRect(origin: .zero, size: size)
-        return host
+    @Test("text size and density change Settings too", arguments: ["small-compact", "large-spacious"])
+    func sizes(_ name: String) async throws {
+        let fixture = try MacSettingsFixture()
+        defer { fixture.cleanUp() }
+        let isLarge = name == "large-spacious"
+        fixture.store.defaults.set(
+            (isLarge ? MailboxTextSize.large : .small).rawValue, forKey: MailboxViewPreferenceKey.textSize
+        )
+        fixture.store.defaults.set(
+            (isLarge ? MailboxListDensity.spacious : .compact).rawValue, forKey: MailboxViewPreferenceKey.listDensity
+        )
+        let image = try await LoadedSettingsImage.capture(
+            MacSettingsFixture.host(
+                fixture.settings(at: SettingsPlace(.writing)), theme: .brevMonoLight, fillsWindow: true
+            ),
+            size: CGSize(width: 1000, height: 620), showing: "Undo send"
+        )
+        LoadedSettingsImage.assert(image, named: name, testName: #function)
     }
 
-    private func fill(_ store: SettingsPersistenceStore) throws {
-        let sources = Self.mailboxes.map(\.id)
-        store.defaults.set(MailProfileStorage.encode([
-            MailProfile(id: "p1", name: "Work", sourceIDs: [sources[1]]),
-            MailProfile(id: "p2", name: "Home", sourceIDs: sources),
-        ]), forKey: MailProfileStorage.storageKey)
-
-        var signatures = SignatureSettings.defaults
-        let signature = signatures.addSignature(
-            name: "Work", body: "Robin Berg\nExample AS · +47 00 00 00 00", isEnabled: true
+    @Test("transparency choices explain how much of the window they cover", arguments: WindowTransparencySelection.allCases)
+    func transparency(_ selection: WindowTransparencySelection) async throws {
+        let fixture = try MacSettingsFixture()
+        defer { fixture.cleanUp() }
+        var preferences = WindowAppearancePreferences.defaults
+        selection.apply(to: &preferences)
+        let view = WindowAppearanceControls(
+            preferences: .constant(preferences), unifiedTitlebar: .constant(true)
         )
-        signatures.setDefaultSignature(signatureID: signature.id, forAccountID: Self.work.id)
-        store.save(signatures)
+        .padding(24)
+        .frame(width: 680, height: 470, alignment: .topLeading)
+        let image = try await LoadedSettingsImage.capture(
+            MacSettingsFixture.host(view, theme: .brevMonoGrey), size: CGSize(width: 680, height: 470), showing: "Transparency"
+        )
+        LoadedSettingsImage.assert(image, named: String(describing: selection), testName: #function)
+    }
 
-        var templates = MessageTemplateSettings.defaults
-        templates.add(MessageTemplate(id: "t1", name: "Thanks", body: "Thank you, I will look at it today."))
-        templates.add(MessageTemplate(id: "t2", name: "Meeting", body: "Can we meet on Thursday?", subject: "Meeting"))
-        store.save(templates)
+    // MARK: - Drawing
 
-        var rules = LocalRulesSettings.defaults
-        rules.add(ServerRule(
-            id: "r1", name: "Receipts", isEnabled: true,
-            conditions: [.senderContains("shop@example.org")], actions: [.moveToFolder(id: "Receipts"), .markRead]
-        ))
-        rules.add(ServerRule(
-            id: "r2", name: "Newsletters", isEnabled: false,
-            conditions: [.subjectContains("Weekly")], actions: [.archive]
-        ))
-        store.save(rules)
-
-        var senders = VIPSenderSettings.defaults
-        senders.add(VIPSender(email: "kim@example.org", displayName: "Kim Dahl"))
-        store.save(senders)
-        var blocked = BlockedSendersSettings.defaults
-        blocked.block("offers@example.net")
-        blocked.save(to: store.defaults)
-
-        let day = try #require(DateComponents(
-            calendar: Calendar(identifier: .gregorian), year: 2026, month: 5, day: 28, hour: 9, minute: 30
-        ).date)
-        var reminders = FollowUpSettings.defaults
-        reminders.add(FollowUpReminder(
-            id: "f1", messageID: "m1", threadID: "m1", accountID: Self.personal.id,
-            dueAt: day.addingTimeInterval(7 * 86400), createdAt: day
-        ))
-        store.save(reminders)
+    private func snapshot(
+        _ page: Page, theme: BrevTheme, isEmpty: Bool = false, testName: String = #function
+    ) async throws {
+        let fixture = try MacSettingsFixture(isEmpty: isEmpty)
+        defer { fixture.cleanUp() }
+        let image = try await fixture.picture(of: page.place, theme: theme, height: page.height, showing: page.text)
+        LoadedSettingsImage.assert(image, named: page.name, testName: testName)
     }
 }
 #endif

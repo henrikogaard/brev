@@ -6,8 +6,9 @@ the suites in `.github/snapshots/ios.txt` on GitHub's `xcode-27` runner with
 Xcode 27.2, iOS 27.2 and an iPhone 17 Pro simulator that the job creates, the
 setup most references were recorded on. It fixes the test language and region
 to `en` / `en_US` so host locale settings cannot change dates, number formatting
-or localized controls. The job never records. It uploads the expected, actual
-and difference image of every mismatch as `ios-pixel-mismatches`.
+or localized controls. The job never changes a reference. It uploads the expected,
+actual and difference image of every mismatch as `ios-pixel-mismatches`, and the
+picture of a test that has no reference yet.
 
 The job becomes a gate when every mismatch has been explained and the
 maintainer has accepted the references. Until then, a red job means "look at
@@ -114,9 +115,12 @@ lane; the previously pending references are no longer deferred debt.
 The AppKit suites that are compiled out of an iOS destination are listed in
 `.github/snapshots/macos.txt` and compared on `xcode-27`, which runs macOS 27.
 Record macOS references on macOS 27 too: macOS 26 draws text differently and
-leaves the sidebar of a split view blank in an offscreen picture. Both
-comparisons fail when a listed suite runs no tests, so neither job can report
-success for comparing nothing.
+leaves the sidebar of a split view blank in an offscreen picture. The runner also
+draws dark switches, pickers and selected segments a shade darker than a Mac with
+macOS 27.3. A Settings picture with many of them can fail there and pass on
+GitHub, so take its reference from the job's `.actual.png`. Both comparisons fail
+when a listed suite runs no tests, so neither job can report success for
+comparing nothing.
 
 ## Explicitly deferred suites
 
