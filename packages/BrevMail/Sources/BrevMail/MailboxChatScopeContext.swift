@@ -119,19 +119,6 @@ struct MailboxChatScopeContext: Equatable, Sendable {
             return String(localized: "All folders", bundle: .module)
         }
     }
-
-    /// Tooltip on a disabled chip explaining what unlocks it — without it the
-    /// dimming reads as broken rather than as "not applicable here".
-    func chipDisabledHelp(for kind: MailboxChatScopeChipKind) -> String {
-        switch kind {
-        case .sender:
-            String(localized: "Select a message to search its sender.", bundle: .module)
-        case .folder:
-            String(localized: "Open one folder to search only there.", bundle: .module)
-        case .account:
-            String(localized: "View a single account to search all its folders.", bundle: .module)
-        }
-    }
 }
 
 /// Explicit retrieval intent for built-in Assistant starter prompts so clicking

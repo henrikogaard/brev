@@ -3464,17 +3464,6 @@
         }
       }
     },
-    "Clear search" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fjern søk"
-          }
-        }
-      }
-    },
     "Close Settings" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4054,17 +4043,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kunne ikke gi tilgang"
-          }
-        }
-      }
-    },
-    "Couldn't load folders: %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kunne ikke hente mapper: %@"
           }
         }
       }
@@ -8241,17 +8219,6 @@
         }
       }
     },
-    "No folders found for this account." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ingen mapper funnet for denne kontoen."
-          }
-        }
-      }
-    },
     "No local rules yet. Add one to enable deterministic local filtering." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -10429,17 +10396,6 @@
         }
       }
     },
-    "Restored accounts — sign in to finish" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gjenopprettede kontoer — logg inn for å fullføre"
-          }
-        }
-      }
-    },
     "Restored from a backup" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -11864,17 +11820,6 @@
                 }
               }
             }
-          }
-        }
-      }
-    },
-    "Sign in to an account to import into or export from a folder." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Logg på en konto for å importere til eller eksportere fra en mappe."
           }
         }
       }

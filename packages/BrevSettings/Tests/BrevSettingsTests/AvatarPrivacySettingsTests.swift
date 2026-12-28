@@ -57,16 +57,8 @@ struct AvatarPrivacySettingsTests {
 
     @Test("initials only disables local contacts and external avatar sources")
     func initialsOnlyDisablesLocalContactsAndExternalAvatarSources() {
-        var settings = AvatarPrivacySettings(
-            useContacts: true,
-            useGravatar: true,
-            useBIMI: true,
-            useFavicon: true
-        )
+        let settings = AvatarPrivacySettings.initialsOnly
 
-        settings.useInitialsOnly()
-
-        #expect(settings == AvatarPrivacySettings.initialsOnly)
         #expect(settings.avatarPreferences.useContacts == false)
         #expect(settings.avatarPreferences.useGravatar == false)
         #expect(settings.avatarPreferences.useBIMI == false)

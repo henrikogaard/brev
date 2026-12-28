@@ -17,7 +17,6 @@ struct DERElement {
     /// The kinds of element the certificate reader looks for.
     enum Tag {
         static let integer: UInt8 = 0x02
-        static let bitString: UInt8 = 0x03
         static let octetString: UInt8 = 0x04
         static let objectIdentifier: UInt8 = 0x06
         static let utcTime: UInt8 = 0x17

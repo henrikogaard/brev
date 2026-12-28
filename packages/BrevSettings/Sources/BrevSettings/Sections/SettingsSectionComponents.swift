@@ -29,7 +29,6 @@ enum SettingsLayout {
     static let rowInset: CGFloat = 14
     static let symbolWidth: CGFloat = 24
     static let symbolSpacing: CGFloat = BrevSpacing.sm
-    static let symbolColumn: CGFloat = symbolWidth + symbolSpacing
     /// Width of a slider at the end of a row. Menus and switches take their own width.
     static let trailingControlWidth: CGFloat = 240
     /// The narrowest a row label gets before its control moves below it.
@@ -40,19 +39,9 @@ enum SettingsLayout {
     /// The mail sidebar's selection radius (`FolderSidebarSelectionPresentation`).
     static let sidebarSelectionCornerRadius: CGFloat = 10
 
-    /// Leading/trailing inset shared by pane headers, scope bars and content.
     /// iOS menu pickers pad their label inside the tappable button; offset it
-    /// so the visible value lines up with neighbouring text and switches.
-    /// Measured on iOS 27: ~16 pt trailing inline, ~18 pt leading when stacked
-    /// (stacking only happens at accessibility sizes).
-    static let menuButtonInset: CGFloat = {
-        #if os(iOS)
-        BrevSpacing.lg
-        #else
-        0
-        #endif
-    }()
-
+    /// so the value lines up with the text above it when they are stacked,
+    /// which only happens at accessibility sizes. Measured on iOS 27: ~18 pt.
     static let stackedMenuButtonInset: CGFloat = {
         #if os(iOS)
         BrevSpacing.lg + BrevSpacing.xxs
@@ -61,6 +50,7 @@ enum SettingsLayout {
         #endif
     }()
 
+    /// Leading/trailing inset shared by pane headers, scope bars and content.
     static func paneHorizontalInset(_ density: MailboxListDensity) -> CGFloat {
         #if os(iOS)
         BrevSpacing.lg
@@ -1407,17 +1397,6 @@ extension View {
         #endif
     }
 
-    /// Puts a list row's symbol in the shared symbol column on macOS.
-    @ViewBuilder
-    func settingsListSymbol() -> some View {
-        #if os(iOS)
-        self
-        #else
-        frame(width: SettingsLayout.symbolWidth)
-            .accessibilityHidden(true)
-        #endif
-    }
-
     /// The title of a list row: the size of every other settings row on macOS.
     func settingsListTitle() -> some View {
         #if os(iOS)
@@ -1475,20 +1454,6 @@ private struct SettingsStackedControl: ViewModifier {
 }
 
 extension View {
-    /// The rounded surface of a group, for content that is not a stack of rows.
-    /// iOS rows already sit on the `Form`'s grouped surface, so nothing is added.
-    @ViewBuilder
-    func settingsGroupedSurface() -> some View {
-        #if os(iOS)
-        self
-        #else
-        padding(.horizontal, SettingsLayout.rowInset)
-            .padding(.vertical, BrevSpacing.md)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .brevQuietSurface(cornerRadius: BrevRadius.lg)
-        #endif
-    }
-
     /// A tile for one item nested inside a group, such as a rule or a template.
     /// macOS gives it the faint fill of the sidebar's account cards and no
     /// outline, so it does not read as a card in a card; on iOS the enclosing
@@ -1499,17 +1464,6 @@ extension View {
         self
         #else
         modifier(SettingsInlineSurface(cornerRadius: cornerRadius))
-        #endif
-    }
-
-    /// The box around a multi-line text editor, so every editable text area
-    /// in Settings shows where to type.
-    @ViewBuilder
-    func settingsEditorSurface() -> some View {
-        #if os(iOS)
-        self
-        #else
-        modifier(SettingsEditorSurface())
         #endif
     }
 }
@@ -1524,22 +1478,6 @@ private struct SettingsInlineSurface: ViewModifier {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .fill(theme.textPrimary.color.opacity(0.04))
         )
-    }
-}
-
-private struct SettingsEditorSurface: ViewModifier {
-    @Environment(\.brevTheme) private var theme
-
-    func body(content: Content) -> some View {
-        content
-            .scrollContentBackground(.hidden)
-            .padding(BrevSpacing.sm)
-            .background(theme.bgPrimary.color)
-            .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                    .strokeBorder(theme.controlBorder.color, lineWidth: 1)
-            }
     }
 }
 #endif

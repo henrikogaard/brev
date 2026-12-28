@@ -14658,17 +14658,6 @@
         }
       }
     },
-    "Open one folder to search only there." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Åpne én mappe for å søke bare der."
-          }
-        }
-      }
-    },
     "Open sign-in link?" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -17665,17 +17654,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Velg en melding for å spørre om avsenderen."
-          }
-        }
-      }
-    },
-    "Select a message to search its sender." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Velg en melding for å søke på avsenderen."
           }
         }
       }
@@ -22877,17 +22855,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Vis kilde"
-          }
-        }
-      }
-    },
-    "View a single account to search all its folders." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Vis én enkelt konto for å søke i alle mappene dens."
           }
         }
       }

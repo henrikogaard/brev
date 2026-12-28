@@ -27,10 +27,6 @@ struct MessageSecurityAnalysis: Equatable, Sendable {
         }, linkWarnings: linkWarnings)
     }
 
-    var hasWarnings: Bool {
-        !warnings.isEmpty || !linkWarnings.isEmpty
-    }
-
     func warning(for url: URL) -> MessageSecurityLinkWarning? {
         linkWarnings.first { $0.matches(url) }
     }

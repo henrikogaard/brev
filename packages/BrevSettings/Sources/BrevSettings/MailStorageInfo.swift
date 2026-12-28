@@ -24,10 +24,6 @@ struct MailStorageBreakdown: Equatable, Sendable {
     var totalBytes: Int64 {
         cacheBytes + draftStagingBytes + offlineMetadataBytes
     }
-
-    var totalObjectCount: Int {
-        cacheObjectCount + draftStagingObjectCount + offlineMetadataObjectCount
-    }
 }
 
 /// What takes room in Brev's own folder on this device.
