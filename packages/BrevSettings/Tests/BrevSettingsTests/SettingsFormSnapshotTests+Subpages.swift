@@ -26,14 +26,19 @@ extension SettingsFormSnapshotTests {
         let height: CGFloat
         /// The search result that led here, which opens the rows it is in.
         let row: String?
+        /// Whether the page loads everything anew each time it appears.
+        let startsOver: Bool
 
         var testDescription: String { name }
 
-        init(_ name: String, _ place: SettingsSubpage, _ height: CGFloat = 812, row: String? = nil) {
+        init(
+            _ name: String, _ place: SettingsSubpage, _ height: CGFloat = 812, row: String? = nil, startsOver: Bool = false
+        ) {
             self.name = name
             self.place = place
             self.height = height
             self.row = row
+            self.startsOver = startsOver
         }
     }
 
@@ -48,7 +53,7 @@ extension SettingsFormSnapshotTests {
         Subpage("templates", .templates),
         Subpage("writing-details", .writingDetails),
         Subpage("notification-accounts", .notificationAccounts),
-        Subpage("mail-rules", .mailRules, 1000),
+        Subpage("mail-rules", .mailRules, 1000, startsOver: true),
         Subpage("follow-ups", .followUps),
         Subpage("vip-senders", .vipSenders),
         Subpage("trusted-senders", .trustedSenders),
@@ -56,7 +61,7 @@ extension SettingsFormSnapshotTests {
         Subpage("sender-images", .senderImages),
         Subpage("encryption", .encryption, 1300),
         Subpage("encryption-details", .encryption, 2000, row: SecuritySection.certificatesTitle),
-        Subpage("export-mail", .exportMail),
+        Subpage("export-mail", .exportMail, startsOver: true),
         Subpage("backup", .backup),
         Subpage("storage-details", .storageDetails, 1300),
         Subpage("about", .about, 900)
@@ -67,7 +72,7 @@ extension SettingsFormSnapshotTests {
         try await sample.fillServer()
         try await loadedSnapshot(
             sample.settings(at: SettingsPlace(page.place), theme: .brevPaper, row: page.row), "subpage-" + page.name,
-            height: page.height
+            height: page.height, startsOver: page.startsOver
         )
     }
 
