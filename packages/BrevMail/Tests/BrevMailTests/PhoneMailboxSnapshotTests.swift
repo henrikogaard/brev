@@ -551,9 +551,9 @@ struct PhoneMailboxSnapshotTests {
             FolderSidebar(navigation: navigation, folders: [], sourceSections: [
                 MailSourceSection(id: source, account: account, mailbox: mailbox,
                                   folders: MockBackend.previewFolders)
-            ], onOpenCalendar: {}, onOpenContacts: {}, onOpenTasks: {})
-                .navigationTitle("Mailboxes")
-                .navigationBarTitleDisplayMode(.large)
+            ])
+            .navigationTitle("Mailboxes")
+            .navigationBarTitleDisplayMode(.large)
         }
         .background(theme.bgSecondary.color)
         .brevTheme(theme)

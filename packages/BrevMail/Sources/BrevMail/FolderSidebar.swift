@@ -170,15 +170,6 @@ public struct FolderSidebar: View {
     private let outboxPendingCount: Int
     private let onOpenOutbox: (() -> Void)?
     private let onOpenSettings: (() -> Void)?
-    /// Opens the Calendar browsing surface (ADR-0072). Nil hides the
-    /// footer entry — sessions without PIM wiring never show it.
-    private let onOpenCalendar: (() -> Void)?
-    /// Opens the Contacts browsing surface (ADR-0072). Nil hides the
-    /// footer entry — sessions without PIM wiring never show it.
-    private let onOpenContacts: (() -> Void)?
-    /// Opens the Tasks browsing surface (ADR-0072 #12). Nil hides the
-    /// footer entry — sessions without PIM wiring never show it.
-    private let onOpenTasks: (() -> Void)?
     private let onOpenMessages: (() -> Void)?
     /// "New Local Folder…" (ADR-0077) — always offered while a local backend
     /// exists, even when the local account is hidden for having no folders.
@@ -233,9 +224,6 @@ public struct FolderSidebar: View {
         outboxPendingCount: Int = 0,
         onOpenOutbox: (() -> Void)? = nil,
         onOpenSettings: (() -> Void)? = nil,
-        onOpenCalendar: (() -> Void)? = nil,
-        onOpenContacts: (() -> Void)? = nil,
-        onOpenTasks: (() -> Void)? = nil,
         onOpenMessages: (() -> Void)? = nil,
         onNewLocalFolder: (() -> Void)? = nil,
         onNewFolder: ((MailSourceID?) -> Void)? = nil
@@ -274,9 +262,6 @@ public struct FolderSidebar: View {
         self.outboxPendingCount = outboxPendingCount
         self.onOpenOutbox = onOpenOutbox
         self.onOpenSettings = onOpenSettings
-        self.onOpenCalendar = onOpenCalendar
-        self.onOpenContacts = onOpenContacts
-        self.onOpenTasks = onOpenTasks
         self.onOpenMessages = onOpenMessages
         self.onNewLocalFolder = onNewLocalFolder
         self.onNewFolder = onNewFolder
@@ -317,8 +302,6 @@ public struct FolderSidebar: View {
         return copy
     }
     #endif
-
-    @Environment(\.brevWorkspace) private var workspace
 
     public var body: some View {
         sidebarContent
@@ -714,65 +697,45 @@ public struct FolderSidebar: View {
 
     /// The Mailboxes screen as a borderless native sidebar: Favorites, Smart
     /// Views, and per-account collapsible sections using an Apple Mail two-rail
-    /// indent hierarchy, with Calendar/Contacts/Tasks anchored in a compact
-    /// bottom utility dock (#398).
+    /// indent hierarchy (#398). Calendar, Contacts and Tasks are in the window's switcher.
     private var mailboxesList: some View {
         let candidates = favoriteCandidates
         let favorites = MailboxFavorites(data: favoritesData).ordered(candidates, visibleOnly: true)
         let activeFavoriteID = activeSelectedFavorite(in: favorites)
-        // Give scrolling its own viewport. A safe-area inset still lets folder
-        // labels paint under the dock, especially on a short cover display.
-        return VStack(spacing: 0) {
-            List {
-                if !sourceSections.isEmpty {
-                    destinationRow(
-                        title: String(localized: "Home", bundle: .module),
-                        systemImage: "house",
-                        isSelected: navigation.isHomeSelected
-                    ) {
-                        selectedFavoriteID = nil
-                        activateDestination { navigation.selectHome() }
-                    }
-                    .accessibilityIdentifier("mail.home")
-                    favoritesListSection(favorites, hasCandidates: !candidates.isEmpty, activeFavoriteID: activeFavoriteID)
-                    if showsSmartViews,
-                       smartViewSettings.showInSidebar,
-                       smartViewSettings.orderedEntries.contains(where: \.isEnabled) {
-                        smartViewsListSection
-                    }
+        return List {
+            if !sourceSections.isEmpty {
+                destinationRow(
+                    title: String(localized: "Home", bundle: .module),
+                    systemImage: "house",
+                    isSelected: navigation.isHomeSelected
+                ) {
+                    selectedFavoriteID = nil
+                    activateDestination { navigation.selectHome() }
                 }
-                outboxListSection
-                if !FolderSidebarIOSPresentation.usesCompactUtilityDock {
-                    appsListSection
+                .accessibilityIdentifier("mail.home")
+                favoritesListSection(favorites, hasCandidates: !candidates.isEmpty, activeFavoriteID: activeFavoriteID)
+                if showsSmartViews,
+                   smartViewSettings.showInSidebar,
+                   smartViewSettings.orderedEntries.contains(where: \.isEnabled) {
+                    smartViewsListSection
                 }
-                accountListSections(activeFavoriteID: activeFavoriteID)
-                pluginListSection
             }
-            .listStyle(.sidebar)
-            .environment(\.defaultMinListRowHeight, sidebarMetrics.folderRowMinimumHeight)
-            .contentMargins(.horizontal, BrevSpacing.xs, for: .scrollContent)
-            .contentMargins(.top, 0, for: .scrollContent)
-            .scrollContentBackground(.hidden)
-            .listSectionSpacing(FolderSidebarIOSPresentation.sectionSpacing)
-            .brevIOSSoftScrollEdge()
-
-            if workspace == nil, FolderSidebarIOSPresentation.usesCompactUtilityDock, hasUtilityDockActions {
-                FolderSidebarUtilityDock(
-                    onOpenCalendar: onOpenCalendar,
-                    onOpenContacts: onOpenContacts,
-                    onOpenTasks: onOpenTasks
-                )
-            }
+            outboxListSection
+            accountListSections(activeFavoriteID: activeFavoriteID)
+            pluginListSection
         }
+        .listStyle(.sidebar)
+        .environment(\.defaultMinListRowHeight, sidebarMetrics.folderRowMinimumHeight)
+        .contentMargins(.horizontal, BrevSpacing.xs, for: .scrollContent)
+        .contentMargins(.top, 0, for: .scrollContent)
+        .scrollContentBackground(.hidden)
+        .listSectionSpacing(FolderSidebarIOSPresentation.sectionSpacing)
+        .brevIOSSoftScrollEdge()
         .sheet(item: $selectedPluginContribution) { definition in
             if let view = BrevPluginRegistry.shared.view(for: definition) {
                 view
             }
         }
-    }
-
-    private var hasUtilityDockActions: Bool {
-        onOpenCalendar != nil || onOpenContacts != nil || onOpenTasks != nil
     }
 
     private func listSectionHeader(_ title: String) -> some View {
@@ -1077,40 +1040,6 @@ public struct FolderSidebar: View {
                     isSelected: false
                 ) {
                     onOpenOutbox?()
-                }
-            }
-        }
-    }
-
-    /// Calendar, Contacts and Tasks sit above the accounts so they stay one
-    /// glance from the top however many folders an account expands to.
-    @ViewBuilder
-    private var appsListSection: some View {
-        if onOpenCalendar != nil || onOpenContacts != nil || onOpenTasks != nil {
-            Section {
-                if let onOpenCalendar {
-                    destinationRow(
-                        title: String(localized: "Calendar", bundle: .module),
-                        systemImage: "calendar",
-                        isSelected: false,
-                        action: onOpenCalendar
-                    )
-                }
-                if let onOpenContacts {
-                    destinationRow(
-                        title: String(localized: "Contacts", bundle: .module),
-                        systemImage: "person.crop.circle",
-                        isSelected: false,
-                        action: onOpenContacts
-                    )
-                }
-                if let onOpenTasks {
-                    destinationRow(
-                        title: String(localized: "Tasks", bundle: .module),
-                        systemImage: "checklist",
-                        isSelected: false,
-                        action: onOpenTasks
-                    )
                 }
             }
         }
@@ -3550,81 +3479,6 @@ private struct MailboxListRow<Accessory: View>: View {
 #endif
 
 #if os(iOS)
-/// Compact bottom utility dock hosting Calendar, Contacts, and Tasks inside
-/// the iOS/iPadOS folder sidebar so the sidebar list stays 100% Mail (#398).
-private struct FolderSidebarUtilityDock: View {
-    @Environment(\.brevTheme) private var theme
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    let onOpenCalendar: (() -> Void)?
-    let onOpenContacts: (() -> Void)?
-    let onOpenTasks: (() -> Void)?
-
-    var body: some View {
-        HStack(spacing: BrevSpacing.xxs) {
-            if let onOpenCalendar {
-                dockButton(
-                    title: String(localized: "Calendar", bundle: .module),
-                    systemImage: "calendar",
-                    action: onOpenCalendar
-                )
-            }
-            if let onOpenContacts {
-                dockButton(
-                    title: String(localized: "Contacts", bundle: .module),
-                    systemImage: "person.crop.circle",
-                    action: onOpenContacts
-                )
-            }
-            if let onOpenTasks {
-                dockButton(
-                    title: String(localized: "Tasks", bundle: .module),
-                    systemImage: "checklist",
-                    action: onOpenTasks
-                )
-            }
-        }
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.xs)
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(theme.separator.color.opacity(0.6))
-                .frame(height: 0.5)
-        }
-    }
-
-    private func dockButton(
-        title: String,
-        systemImage: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Group {
-                if dynamicTypeSize.isAccessibilitySize {
-                    Image(systemName: systemImage)
-                        .brevFont(.headline)
-                } else {
-                    VStack(spacing: 2) {
-                        Image(systemName: systemImage)
-                            .brevFont(.body)
-                        Text(verbatim: title)
-                            .brevFont(.caption)
-                            .fontWeight(.medium)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                    }
-                }
-            }
-            .foregroundStyle(theme.semanticAccent.color)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .contentShape(RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .help(title)
-    }
-}
-
 private struct MailboxUnreadCount: View {
     @Environment(\.brevTheme) private var theme
     let count: Int

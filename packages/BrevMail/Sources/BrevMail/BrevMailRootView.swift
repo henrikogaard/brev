@@ -584,7 +584,7 @@ public struct BrevMailRootView: View {
     /// "Sign In Again" action.
     private let onRequestReauthentication: ((BrevAccount) -> Void)?
     /// Opens the Calendar browsing surface (ADR-0072). Nil hides the
-    /// iOS sidebar entry and the corresponding Mac sender action.
+    /// corresponding Mac sender action.
     private let externalCalendar: (() -> Void)?
 
     // The Mac's docked composer owns unsaved text and attachments. Keep
@@ -612,15 +612,15 @@ public struct BrevMailRootView: View {
     }
 
     /// Opens the Contacts browsing surface (ADR-0072). Nil hides the
-    /// iOS sidebar entry and the corresponding Mac sender action.
+    /// corresponding Mac sender action.
     private let externalContacts: (() -> Void)?
     private var onOpenContacts: (() -> Void)? {
         guard let workspace = mailWorkspace else { return externalContacts }
         return { workspace.open(.contacts) }
     }
 
-    /// Opens the Tasks browsing surface (ADR-0072 #12). Nil hides the
-    /// iOS sidebar entry; macOS reaches the surface via the Window menu.
+    /// Opens the Tasks browsing surface (ADR-0072 #12). macOS also
+    /// reaches the surface via the Window menu.
     private let externalTasks: (() -> Void)?
     private var onOpenTasks: (() -> Void)? {
         guard let workspace = mailWorkspace else { return externalTasks }
@@ -2829,9 +2829,6 @@ public struct BrevMailRootView: View {
                 hasExternalSettingsHandler: onOpenSettings != nil,
                 presentSettings: { presentSettings() }
             ),
-            onOpenCalendar: onOpenCalendar,
-            onOpenContacts: onOpenContacts,
-            onOpenTasks: onOpenTasks,
             onOpenMessages: {
                 #if os(macOS)
                 // Activating a mailbox hands the keyboard to its message
