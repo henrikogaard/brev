@@ -318,12 +318,6 @@ struct BrevApp: App {
                 .brevTheme(session.theme)
             }
             .task {
-                reconcileBackgroundMail()
-                if !IsolatedMockConfiguration.isRequested() {
-                    await RetiredSecurityMaterialMigration.run()
-                    RetiredPushRelayCleanup.run()
-                }
-                updateController.startIfConfigured()
                 // A mailto: launch URL can arrive in the app delegate before
                 // this view subscribes to the notification below; drain it here.
                 consumePendingMailtoURL()
@@ -355,10 +349,24 @@ struct BrevApp: App {
                 session.syncBackgroundPanelSubscriptions()
                 session.syncSignInCodeArrivalSubscriptions()
                 BrevMacOSAppDelegate.currentSession = session
+                // After the mail is on screen: these read the Keychain.
+                reconcileBackgroundMail()
+                if !IsolatedMockConfiguration.isRequested() {
+                    Task.detached(priority: .utility) {
+                        await RetiredSecurityMaterialMigration.run()
+                        RetiredPushRelayCleanup.run()
+                    }
+                }
                 if !session.accountRestoreErrors.isEmpty,
                    !session.visibleBackends.isEmpty {
                     showRestoreErrorAlert = true
                 }
+            }
+            .task {
+                // Out of the way of the launch, and on its own: a mailbox that
+                // can't be opened must not keep Brev from updating.
+                try? await Task.sleep(for: .seconds(3))
+                updateController.startIfConfigured()
             }
             .onAppear {
                 session.mailboxWindowDidOpen()
