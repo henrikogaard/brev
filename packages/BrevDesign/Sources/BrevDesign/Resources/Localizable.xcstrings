@@ -877,6 +877,16 @@
           }
         }
       }
+    },
+    "Clear search": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fjern søk"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

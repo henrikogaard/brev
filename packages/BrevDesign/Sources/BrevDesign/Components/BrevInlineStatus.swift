@@ -122,7 +122,6 @@ public struct BrevInlineStatus: View {
     private let onAction: (() -> Void)?
     private let onDismiss: (() -> Void)?
     private let lineLimit: Int?
-    private let inset: Bool
     private let combinesInteractiveAccessibilityChildren = false
 
     public init(
@@ -131,8 +130,7 @@ public struct BrevInlineStatus: View {
         actionTitle: String? = nil,
         onAction: (() -> Void)? = nil,
         onDismiss: (() -> Void)? = nil,
-        lineLimit: Int? = 2,
-        inset: Bool = false
+        lineLimit: Int? = 2
     ) {
         self.message = message
         self.tone = tone
@@ -140,7 +138,6 @@ public struct BrevInlineStatus: View {
         self.onAction = onAction
         self.onDismiss = onDismiss
         self.lineLimit = lineLimit
-        self.inset = inset
     }
 
     public var body: some View {
@@ -173,23 +170,12 @@ public struct BrevInlineStatus: View {
         }
         .padding(.horizontal, BrevSpacing.md)
         .padding(.vertical, BrevSpacing.xs)
-        .background {
-            if inset {
-                RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                    .fill(theme.bgSecondary.color)
-            } else {
-                Rectangle().fill(theme.bgSecondary.color)
-            }
-        }
+        .background(theme.bgSecondary.color)
         .overlay(alignment: .bottom) {
-            if !inset {
-                Rectangle()
-                    .fill(BrevSeparator.color(for: theme))
-                    .frame(height: 0.5)
-            }
+            Rectangle()
+                .fill(BrevSeparator.color(for: theme))
+                .frame(height: 0.5)
         }
-        .padding(.horizontal, inset ? BrevSpacing.sm : 0)
-        .padding(.top, inset ? BrevSpacing.xxs : 0)
     }
 
     // MARK: - Form
@@ -232,10 +218,14 @@ public struct BrevInlineStatus: View {
                 messageText.frame(maxWidth: .infinity, alignment: .leading)
             }
             #else
-            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+            VStack(alignment: .leading, spacing: placement == .form ? BrevSpacing.sm : BrevSpacing.xs) {
                 messageText
-                actionButton
-                    .brevFont(.callout)
+                if placement == .form, let actionTitle, let onAction {
+                    BrevButton(verbatim: actionTitle, style: .secondary, size: .compact, action: onAction)
+                } else {
+                    actionButton
+                        .brevFont(.callout)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             #endif

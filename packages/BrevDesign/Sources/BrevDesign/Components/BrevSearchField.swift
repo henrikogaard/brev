@@ -267,3 +267,96 @@ private struct NativeSearchField: NSViewRepresentable {
     }
 }
 #endif
+
+#if os(iOS)
+/// A search field for what one page shows, such as the settings, the themes or all attachments.
+///
+/// Mail is searched from the field in the bar. Every other page has this one: a
+/// pill with a magnifier, and a button that clears it.
+public struct BrevSearchField: View {
+    /// What the field lies on.
+    public enum Surface: Sendable {
+        /// A page of its own.
+        case page
+        /// A page with groups of rows, such as Settings.
+        case groupedPage
+        /// A row in a group, which already is a frame.
+        case row
+    }
+
+    @Environment(\.brevTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Binding private var text: String
+    private let prompt: String
+    private let surface: Surface
+    private let isFocused: FocusState<Bool>.Binding
+
+    /// Creates a search field with a localized prompt. The page owns the focus,
+    /// so it can start the search or put the keyboard away.
+    public init(
+        text: Binding<String>,
+        prompt: String,
+        surface: Surface = .page,
+        isFocused: FocusState<Bool>.Binding
+    ) {
+        _text = text
+        self.prompt = prompt
+        self.surface = surface
+        self.isFocused = isFocused
+    }
+
+    /// The whole pill starts the search.
+    public var body: some View {
+        switch surface {
+        case .row:
+            field
+        case .page, .groupedPage:
+            field
+                .padding(.leading, BrevSpacing.lg)
+                .padding(.trailing, text.isEmpty ? BrevSpacing.lg : BrevSpacing.xs)
+                .background(surface == .page ? theme.bgSecondary.color : theme.bgPrimary.color, in: Capsule())
+                .contentShape(Capsule())
+                .onTapGesture { isFocused.wrappedValue = true }
+                .overlay {
+                    Capsule()
+                        .strokeBorder(isFocused.wrappedValue ? theme.semanticAccent.color : theme.border.color)
+                        .allowsHitTesting(false)
+                }
+        }
+    }
+
+    private var field: some View {
+        HStack(spacing: BrevSpacing.sm) {
+            // Large text needs the room while something is typed.
+            if !isFocused.wrappedValue || !dynamicTypeSize.isAccessibilitySize {
+                Image(systemName: "magnifyingglass")
+                    .brevFont(.body)
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                    .accessibilityHidden(true)
+            }
+            TextField(prompt, text: $text, prompt: Text(verbatim: prompt).foregroundStyle(theme.textSecondary.color))
+                .textFieldStyle(.plain)
+                .brevFont(.body)
+                .foregroundStyle(theme.textPrimary.color)
+                .focused(isFocused)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .onSubmit { isFocused.wrappedValue = false }
+                .padding(.vertical, BrevSpacing.xs)
+            if !text.isEmpty {
+                BrevIconButton(
+                    systemName: "xmark.circle.fill",
+                    verbatimLabel: String(localized: "Clear search", bundle: .module)
+                ) {
+                    text = ""
+                    isFocused.wrappedValue = true
+                }
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            }
+        }
+        .foregroundStyle(theme.textSecondary.color)
+        .frame(minHeight: BrevHitTarget.minimum)
+    }
+}
+#endif

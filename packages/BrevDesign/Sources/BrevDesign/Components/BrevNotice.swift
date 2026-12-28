@@ -18,12 +18,14 @@ import SwiftUI
 public struct BrevNotice<Actions: View>: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private let title: String
     private let detail: String?
     private let systemImage: String?
     private let tone: BrevInlineStatusTone
     private let isBusy: Bool
+    private let progress: Double?
     private let actions: Actions
 
     /// Creates a notice with buttons.
@@ -33,6 +35,7 @@ public struct BrevNotice<Actions: View>: View {
     ///   - systemImage: A symbol that says what the notice is about. The tone brings one otherwise.
     ///   - tone: Information stays neutral. Only something that went right or wrong gets a colour.
     ///   - isBusy: Shows a spinner instead of the symbol while something is still going on.
+    ///   - progress: How much is done, from 0 to 1, drawn as a line under the text.
     ///   - actions: Compact buttons. They stand after the text when there is room, and under it otherwise.
     public init(
         _ title: String,
@@ -40,6 +43,7 @@ public struct BrevNotice<Actions: View>: View {
         systemImage: String? = nil,
         tone: BrevInlineStatusTone = .info,
         isBusy: Bool = false,
+        progress: Double? = nil,
         @ViewBuilder actions: () -> Actions
     ) {
         self.title = title
@@ -47,6 +51,7 @@ public struct BrevNotice<Actions: View>: View {
         self.systemImage = systemImage
         self.tone = tone
         self.isBusy = isBusy
+        self.progress = progress
         self.actions = actions()
     }
 
@@ -56,16 +61,15 @@ public struct BrevNotice<Actions: View>: View {
             symbol
             if Actions.self == EmptyView.self {
                 texts
+            } else if typeSize.isAccessibilitySize {
+                stacked
             } else {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.md) {
                         texts.frame(minWidth: 160, idealWidth: 220)
-                        buttons.fixedSize()
+                        HStack(spacing: BrevSpacing.sm) { actions }.fixedSize()
                     }
-                    VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                        texts
-                        buttons
-                    }
+                    stacked
                 }
             }
         }
@@ -102,14 +106,26 @@ public struct BrevNotice<Actions: View>: View {
                 Text(verbatim: detail)
                     .foregroundStyle(theme.textSecondary.color)
             }
+            if let progress {
+                ProgressView(value: min(max(progress, 0), 1))
+                    .tint(theme.accent.color)
+                    .padding(.vertical, BrevSpacing.xs)
+            }
         }
         .brevFont(.callout)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var buttons: some View {
-        HStack(spacing: BrevSpacing.sm) { actions }
+    private var stacked: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            texts
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: BrevSpacing.sm) { actions }
+            } else {
+                HStack(spacing: BrevSpacing.sm) { actions }
+            }
+        }
     }
 }
 
@@ -119,8 +135,12 @@ public extension BrevNotice where Actions == EmptyView {
         _ title: String,
         detail: String? = nil,
         systemImage: String? = nil,
-        tone: BrevInlineStatusTone = .info
+        tone: BrevInlineStatusTone = .info,
+        isBusy: Bool = false,
+        progress: Double? = nil
     ) {
-        self.init(title, detail: detail, systemImage: systemImage, tone: tone) { EmptyView() }
+        self.init(
+            title, detail: detail, systemImage: systemImage, tone: tone, isBusy: isBusy, progress: progress
+        ) { EmptyView() }
     }
 }

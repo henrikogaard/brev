@@ -16,6 +16,7 @@ import SwiftUI
 /// The “…” at the end of a row, with what can be done to that row.
 public struct BrevOverflowMenu<Content: View>: View {
     @Environment(\.brevTheme) private var theme
+    @ScaledMetric(relativeTo: .body) private var symbolSize: CGFloat = 14
     #if os(macOS)
     @State private var isHovered = false
     #endif
@@ -38,7 +39,7 @@ public struct BrevOverflowMenu<Content: View>: View {
             content
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: 14, weight: .medium))
+                .font(.system(size: symbolSize, weight: .medium))
                 .foregroundStyle(theme.textSecondary.color)
             #if os(iOS)
                 .frame(minWidth: BrevHitTarget.minimum, minHeight: BrevHitTarget.minimum)
