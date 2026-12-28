@@ -451,6 +451,7 @@ public struct FolderSidebar: View {
                 let styles = preferences.resolved(in: folders, sourceID: target.sourceID)
                 FolderAppearanceEditor(
                     title: displayName(for: folder, sourceID: target.sourceID),
+                    isLabel: capabilitiesForSource(target.sourceID).contains(.labels),
                     role: folder.role,
                     symbol: systemImage(for: folder.role),
                     inherited: folder.parentID.flatMap { styles[$0] } ?? FolderAppearance(),
@@ -468,6 +469,7 @@ public struct FolderSidebar: View {
         }
         .sheet(isPresented: $showsFavoritesEditor) {
             MailboxFavoritesEditor(data: $favoritesData, candidates: favoriteCandidates)
+                .brevSheetAppearance(theme)
         }
         #if os(iOS)
         .sheet(isPresented: $showsSmartViewSettings) {

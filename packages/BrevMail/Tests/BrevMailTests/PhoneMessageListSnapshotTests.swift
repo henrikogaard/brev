@@ -79,7 +79,7 @@ struct PhoneMessageListSnapshotTests {
 
     @Test("unread rows show the accent dot and a semibold sender, read rows do not", arguments: [false, true])
     func unreadAndReadRows(dark: Bool) {
-        let theme = dark ? BrevTheme.brevMonoDark : BrevTheme.brevMonoLight
+        let theme = (dark ? BrevTheme.brevMonoDark : BrevTheme.brevMonoLight).withActionAccent
         let view = VStack(spacing: 0) {
             row(isRead: false)
             row(isRead: true)
@@ -99,7 +99,7 @@ struct PhoneMessageListSnapshotTests {
 
     @Test("Small compact rows keep subject and preview at cover width", arguments: [false, true])
     func smallestRows(dark: Bool) {
-        let theme = dark ? BrevTheme.brevMonoDark : BrevTheme.brevMonoLight
+        let theme = (dark ? BrevTheme.brevMonoDark : BrevTheme.brevMonoLight).withActionAccent
         let view = VStack(spacing: 0) {
             row(isRead: false, smallest: true)
             row(isRead: true, smallest: true)
@@ -120,7 +120,7 @@ struct PhoneMessageListSnapshotTests {
 
     @Test("Portrait Duo keeps the full inbox and account heading below its controls")
     func portraitDrawerHeading() {
-        let theme = BrevTheme.graphite
+        let theme = BrevTheme.graphite.withActionAccent
         let view = VStack(spacing: 0) {
             MailDrawerHeading(title: "Inbox", subtitle: "Alex Lund (private) · 3,937 unread")
             row(isRead: false)
@@ -140,7 +140,7 @@ struct PhoneMessageListSnapshotTests {
 
     @Test("compact All Inboxes row drops the repeated account line")
     func compactUnifiedRow() {
-        let theme = BrevTheme.brevMonoLight
+        let theme = BrevTheme.brevMonoLight.withActionAccent
         let view = row(isRead: false, sourceContext: "Work · henrik@work.example")
             .frame(width: 390, height: 110)
             .background(theme.bgPrimary.color)
@@ -156,7 +156,7 @@ struct PhoneMessageListSnapshotTests {
 
     @Test("selection mode rows show a scalable circle, ticked and unticked")
     func selectionRows() {
-        let theme = BrevTheme.brevMonoLight
+        let theme = BrevTheme.brevMonoLight.withActionAccent
         let view = VStack(spacing: 0) {
             row(isRead: false, isChecked: true, isInSelectionMode: true)
             row(isRead: true, isChecked: false, isInSelectionMode: true)
@@ -177,7 +177,7 @@ struct PhoneMessageListSnapshotTests {
         (390, false, true), (390, true, true), (280, false, true), (390, false, false)
     ] as [(CGFloat, Bool, Bool)])
     func selectionActions(width: CGFloat, dark: Bool, hasSelection: Bool) {
-        let theme = dark ? BrevTheme.graphite : BrevTheme.paper
+        let theme = (dark ? BrevTheme.graphite : BrevTheme.paper).withActionAccent
         let view = MailSelectionActionBar(
             selectionCount: hasSelection ? 2 : 0, isDisabled: false, showsArchive: true, isArchiveEnabled: true,
             canMove: true, onMove: {}, onArchive: {}, onDelete: {}, markMenu: { EmptyView() }
@@ -195,7 +195,7 @@ struct PhoneMessageListSnapshotTests {
 
     @Test("Select All and Cancel fit over search results at the smallest and largest widths", arguments: [320, 390] as [CGFloat])
     func selectionOverSearchResults(width: CGFloat) {
-        let theme = BrevTheme.paper
+        let theme = BrevTheme.paper.withActionAccent
         let view = MailSelectionToolbar(
             selectionCount: 12, allSelected: true, isDisabled: false, onToggleSelectAll: {}, onCancel: {}
         )
@@ -215,7 +215,7 @@ struct PhoneMessageListSnapshotTests {
 
     @Test("Nested selection distinguishes a checked reply from the open parent", arguments: [false, true])
     func expandedSelection(dark: Bool) {
-        let theme = dark ? BrevTheme.brevMonoDark : BrevTheme.brevMonoLight
+        let theme = (dark ? BrevTheme.brevMonoDark : BrevTheme.brevMonoLight).withActionAccent
         let reply = Self.header(isRead: false)
         let view = VStack(spacing: 0) {
             row(isRead: true, isInSelectionMode: true, expanded: true)
@@ -243,7 +243,7 @@ struct PhoneMessageListSnapshotTests {
 
     @Test("row at accessibility text size uses the stacked layout")
     func accessibilityRow() {
-        let theme = BrevTheme.brevMonoLight
+        let theme = BrevTheme.brevMonoLight.withActionAccent
         let view = row(isRead: false)
             .frame(width: 390, height: 520)
             .background(theme.bgPrimary.color)
@@ -260,7 +260,7 @@ struct PhoneMessageListSnapshotTests {
 
     @Test("phone date header is a plain heading without a disclosure chevron")
     func dateHeader() {
-        let theme = BrevTheme.brevMonoLight
+        let theme = BrevTheme.brevMonoLight.withActionAccent
         let view = VStack(spacing: 0) {
             MessageListDateSectionHeader(
                 title: "Yesterday",
@@ -290,13 +290,13 @@ struct PhoneMessageListSnapshotTests {
 
     @Test("empty state uses the system layout with readable, undimmed colours")
     func emptyState() {
-        let theme = BrevTheme.brevMonoLight
+        let theme = BrevTheme.brevMonoLight.withActionAccent
         let view = MessageListEmptyStateView(
             status: MessageListStatus(
                 title: "No messages",
                 icon: "tray",
                 subtitle: "This mailbox is empty.",
-                actionTitle: "Clear filters"
+                actionTitle: "Clear Filters"
             ),
             onAction: {}
         )
@@ -325,7 +325,7 @@ struct PhoneMessageListSnapshotTests {
 
     @Test("search footnote says results are incomplete after a failed server search, without a band")
     func searchFootnoteFailed() {
-        let theme = BrevTheme.brevMonoLight
+        let theme = BrevTheme.brevMonoLight.withActionAccent
         let view = searchFootnote(failed: true)
             .frame(width: 390, height: 90, alignment: .top)
             .background(theme.bgPrimary.color)
@@ -340,7 +340,7 @@ struct PhoneMessageListSnapshotTests {
 
     @Test("search footnote while the server is still searching, dark and at accessibility 3")
     func searchFootnoteServerStage() {
-        let theme = BrevTheme.brevMonoDark
+        let theme = BrevTheme.brevMonoDark.withActionAccent
         let view = VStack(spacing: 0) {
             searchFootnote(failed: false)
             searchFootnote(failed: false).dynamicTypeSize(.accessibility3)

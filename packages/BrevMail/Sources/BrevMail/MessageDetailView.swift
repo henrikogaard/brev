@@ -583,16 +583,10 @@ public struct MessageDetailView: View {
                     .foregroundStyle(theme.textSecondary.color)
             }
             if let composeFromPlaceholder {
-                Button(action: composeFromPlaceholder) {
-                    Label {
-                        Text("New Message", bundle: .module)
-                    } icon: {
-                        Image(systemName: "square.and.pencil")
-                    }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                .tint(theme.semanticAccent.color)
+                BrevButton(
+                    "New Message", systemImage: "square.and.pencil", style: .secondary, bundle: .module,
+                    action: composeFromPlaceholder
+                )
             }
         }
         .multilineTextAlignment(.center)
@@ -914,9 +908,7 @@ public struct MessageDetailView: View {
                             .foregroundStyle(theme.textPrimary.color)
                         // With little room the date gets shorter first, then the
                         // address. The sender's name is the last to give way.
-                        let shortDate = MessageReaderHeaderPresentation.shortDate(
-                            for: header.date, now: referenceDate ?? Date()
-                        )
+                        let shortDate = compactDate(of: header)
                         ViewThatFits(in: .horizontal) {
                             desktopSenderRow(header, address: .whole, date: dateLabel)
                             desktopSenderRow(header, address: .shortened, date: shortDate)
@@ -1085,7 +1077,7 @@ public struct MessageDetailView: View {
                         } label: {
                             Label(
                                 String(localized: "More message actions", bundle: .module),
-                                systemImage: "ellipsis.circle"
+                                systemImage: BrevSymbol.more
                             )
                         }
                         .accessibilityLabel(String(localized: "More message actions", bundle: .module))
@@ -1530,7 +1522,7 @@ public struct MessageDetailView: View {
             Menu {
                 readerMenuButtons(for: header)
             } label: {
-                Image(systemName: "ellipsis.circle")
+                Image(systemName: "ellipsis")
                     .font(.system(size: 14))
                     .foregroundStyle(theme.textSecondary.color)
                     .frame(width: 30, height: 24)
@@ -1642,7 +1634,7 @@ public struct MessageDetailView: View {
     private func phoneHeader(for header: MessageHeader) -> some View {
         let scale = scaledBodyMetric / 100
         let isLargeText = dynamicTypeSize.isAccessibilitySize
-        let shortDate = MessageReaderHeaderPresentation.shortDate(for: header.date, now: referenceDate ?? Date())
+        let shortDate = compactDate(of: header)
         let hasRecipients = !header.to.isEmpty || !header.cc.isEmpty
         let recipientSummary = recipientLine(header.to.isEmpty ? header.cc : header.to)
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
@@ -2111,7 +2103,15 @@ public struct MessageDetailView: View {
         else {
             return MessageListDatePresentation.unknownDateLabel
         }
-        return header.date.formatted(date: .abbreviated, time: .shortened)
+        return header.date.formatted(
+            Date.FormatStyle(date: .abbreviated, time: .shortened, locale: calendarClock.displayLocale)
+        )
+    }
+
+    private func compactDate(of header: MessageHeader) -> String {
+        MessageReaderHeaderPresentation.shortDate(
+            for: header.date, now: referenceDate ?? Date(), locale: calendarClock.displayLocale
+        )
     }
 
     private func canApplyInviteResponse(_ request: CalendarInviteResponseRequest) -> Bool {
@@ -3050,7 +3050,7 @@ public struct MessageDetailView: View {
         case .clientSideIMIP:
             guard let parsedInvite else {
                 throw MailBackendError.backendSpecific(
-                    message: String(localized: "The invitation is not loaded yet.", bundle: .module)
+                    message: String(localized: "The invitation hasn't loaded yet.", bundle: .module)
                 )
             }
             let payload = try CalendarInviteClientReplyComposer.compose(

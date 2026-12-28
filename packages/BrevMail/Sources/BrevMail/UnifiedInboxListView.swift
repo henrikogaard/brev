@@ -626,6 +626,7 @@ struct UnifiedInboxListView: View {
                                     .foregroundStyle(theme.accent.color)
                                     .frame(maxWidth: .infinity)
                                     .disabled(isLoading || isMutating)
+                                    .brevDisabledFade(isLoading || isMutating)
                                     .listRowSeparator(.hidden)
                                     .messageListThemedRowBackground()
                                 } else if let loadMoreErrorStatus {
@@ -1839,7 +1840,7 @@ struct UnifiedInboxListView: View {
             }
             .disabled(isMutationActionBlocked || moveSourceID == nil)
         } label: {
-            Image(systemName: "ellipsis.circle")
+            Image(systemName: "ellipsis")
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(theme.textSecondary.color)
                 .frame(width: 28, height: 28)
@@ -2523,7 +2524,7 @@ struct UnifiedInboxListView: View {
             Button {
                 swipeMoreItem = item
             } label: {
-                Label(String(localized: "More", bundle: .module), systemImage: "ellipsis.circle")
+                Label(String(localized: "More", bundle: .module), systemImage: BrevSymbol.more)
             }
             .tint(theme.textSecondary.color)
         default:

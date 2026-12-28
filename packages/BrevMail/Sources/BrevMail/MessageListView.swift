@@ -1223,7 +1223,7 @@ public struct MessageListView: View {
                     .disabled(isMutationActionBlocked)
             }
         } label: {
-            Image(systemName: "ellipsis.circle")
+            Image(systemName: "ellipsis")
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(theme.textSecondary.color)
                 .frame(width: 28, height: 28)
@@ -1286,11 +1286,9 @@ public struct MessageListView: View {
                             .controlSize(.small)
                             .padding(.bottom, BrevSpacing.md)
                     } else {
-                        Button(String(localized: "Load Older Messages", bundle: .module)) {
+                        BrevButton("Load Older Messages", style: .secondary, size: .compact, bundle: .module) {
                             Task { await loadMore() }
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
                         .padding(.bottom, BrevSpacing.md)
                     }
                 }
@@ -2528,7 +2526,7 @@ public struct MessageListView: View {
             Button {
                 swipeMoreHeader = header
             } label: {
-                Label(String(localized: "More", bundle: .module), systemImage: "ellipsis.circle")
+                Label(String(localized: "More", bundle: .module), systemImage: BrevSymbol.more)
             }
             .tint(theme.textSecondary.color)
         default:
@@ -5326,7 +5324,7 @@ struct MailboxFilterMenu: View {
                     Label(String(localized: "Home", bundle: .module), systemImage: "house")
                 }
             }
-            Section(String(localized: "Sort By", bundle: .module)) {
+            Section(String(localized: "Sort by", bundle: .module)) {
                 ForEach(MailboxSortOrder.allCases) { order in
                     Button {
                         sortOrderRaw = order.rawValue
@@ -5339,7 +5337,7 @@ struct MailboxFilterMenu: View {
                     }
                 }
             }
-            Section(String(localized: "Filter By", bundle: .module)) {
+            Section(String(localized: "Filter by", bundle: .module)) {
                 ForEach(Self.visibleFilters) { filter in
                     filterToggle(filter)
                 }
@@ -6649,14 +6647,18 @@ struct MessageListRow: View {
                     .accessibilityLabel(String(localized: "Flagged", bundle: .module))
             }
             if hasFollowUp {
-                Image(systemName: followUpDue ? "flag.fill" : "flag")
-                    .foregroundStyle(theme.warning.color)
-                    .font(fontFamily.font(size: max(12, textSize.captionPointSize)))
-                    .accessibilityLabel(
-                        followUpDue
-                            ? String(localized: "Follow-up reminder due", bundle: .module)
-                            : String(localized: "Follow-up reminder set", bundle: .module)
-                    )
+                Image(
+                    systemName: followUpDue
+                        ? FollowUpReminderPresentation.dueSymbolName
+                        : FollowUpReminderPresentation.symbolName
+                )
+                .foregroundStyle(theme.warning.color)
+                .font(fontFamily.font(size: max(12, textSize.captionPointSize)))
+                .accessibilityLabel(
+                    followUpDue
+                        ? String(localized: "Follow-up reminder due", bundle: .module)
+                        : String(localized: "Follow-up reminder set", bundle: .module)
+                )
             }
             if isBlockedSender {
                 Image(systemName: "nosign")

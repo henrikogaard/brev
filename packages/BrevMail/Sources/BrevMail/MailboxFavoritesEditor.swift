@@ -71,7 +71,7 @@ struct MailboxFavoritesEditor: View {
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(preferences.isVisible(favorite) ? .isSelected : [])
                         .tint(theme.accent.color)
-                        .listRowBackground(theme.bgPrimary.color)
+                        .brevSheetRow()
                         .listRowInsets(EdgeInsets(top: 0, leading: BrevSpacing.lg, bottom: 0, trailing: BrevSpacing.md))
                         .accessibilityAction(named: String(localized: "Move Up", bundle: .module)) {
                             move(favorite, by: -1)
@@ -88,12 +88,10 @@ struct MailboxFavoritesEditor: View {
                         data = updated.data
                     }
                 } footer: {
-                    Text(verbatim: Self.note)
+                    Text(verbatim: Self.note).brevGroupCaption()
                 }
             }
             .environment(\.editMode, .constant(.active))
-            .scrollContentBackground(.hidden)
-            .background(theme.bgSecondary.color)
             .navigationTitle(String(localized: "Favorites", bundle: .module))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -102,7 +100,6 @@ struct MailboxFavoritesEditor: View {
                 }
             }
         }
-        .tint(theme.accent.color)
         #endif
     }
 

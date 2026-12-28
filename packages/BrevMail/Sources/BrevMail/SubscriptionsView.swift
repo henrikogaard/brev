@@ -182,8 +182,10 @@ struct SubscriptionsView: View {
     @Environment(\.locale) private var locale
     #if os(macOS)
     @ScaledMetric(relativeTo: .body) private var avatarSize: CGFloat = 36
+    private static let senderWidth: CGFloat = 280
     #else
     @ScaledMetric(relativeTo: .body) private var avatarSize: CGFloat = 30
+    private static let senderWidth: CGFloat = 190
     #endif
 
     let refreshKey: Int
@@ -268,7 +270,10 @@ struct SubscriptionsView: View {
             row(for: group)
                 .listRowBackground(theme.bgPrimary.color)
                 .listRowSeparatorTint(theme.separator.color)
-                .listRowInsets(EdgeInsets(top: 0, leading: BrevSpacing.md, bottom: 0, trailing: BrevSpacing.md))
+                .listRowInsets(EdgeInsets(top: 0, leading: BrevSpacing.md, bottom: 0, trailing: BrevSpacing.xs))
+                // Lines start under the names, and none is needed under the bar.
+                .alignmentGuide(.listRowSeparatorLeading) { _ in avatarSize + BrevSpacing.md }
+                .listRowSeparator(group.id == groups.first?.id ? .hidden : .automatic, edges: .top)
                 .swipeActions(edge: .trailing) {
                     if canArchive(group) {
                         Button { archiveAll(group) } label: {
@@ -316,14 +321,21 @@ struct SubscriptionsView: View {
     private func row(for group: SubscriptionSenderGroup) -> some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
             ViewThatFits(in: .horizontal) {
+                // The same width for every name, so all rows get the same layout.
                 HStack(spacing: BrevSpacing.md) {
-                    sender(for: group).frame(minWidth: 280)
+                    sender(for: group)
+                        .frame(minWidth: Self.senderWidth, idealWidth: Self.senderWidth, maxWidth: .infinity)
                     actions(for: group)
                 }
                 VStack(alignment: .leading, spacing: BrevSpacing.xs) {
                     sender(for: group)
                     actions(for: group)
+                    #if os(macOS)
                         .padding(.leading, avatarSize + BrevSpacing.md)
+                    #else
+                        // The title, not the button's edge, lines up with the name.
+                        .padding(.leading, avatarSize)
+                    #endif
                 }
             }
             if archiveErrorGroupID == group.id {
@@ -337,7 +349,7 @@ struct SubscriptionsView: View {
         #if os(macOS)
         .padding(.vertical, BrevSpacing.md)
         #else
-        .padding(.vertical, BrevSpacing.xs)
+        .padding(.vertical, BrevSpacing.sm)
         #endif
     }
 
@@ -394,14 +406,10 @@ struct SubscriptionsView: View {
                 }
             }
             #else
-            Button { pendingConfirmationGroup = group } label: {
-                Text(verbatim: Self.unsubscribeTitle)
-                    .brevFont(.subheadline)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
+            BrevButton(verbatim: Self.unsubscribeTitle, style: .tertiary, size: .compact) {
+                pendingConfirmationGroup = group
             }
-            .buttonStyle(.bordered)
-            .frame(minHeight: BrevHitTarget.minimum)
+            .fixedSize()
             .disabled(group.unsubscribeOptions.methods.isEmpty)
             #endif
         }

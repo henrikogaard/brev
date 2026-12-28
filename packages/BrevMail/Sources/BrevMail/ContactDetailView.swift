@@ -105,7 +105,7 @@ public struct ContactDetailView: View {
                 PIMDetailSection(String(localized: "Notes", bundle: .module)) { PIMDetailNotes(text: note) }
             }
             if !duplicates.isEmpty {
-                PIMDetailSection(String(localized: "Possible Duplicates", bundle: .module)) { duplicateRows }
+                PIMDetailSection(String(localized: "Possible duplicates", bundle: .module)) { duplicateRows }
             }
             if PIMDetailOrigin.text(collection: collection, source: source) != nil {
                 PIMDetailSection {

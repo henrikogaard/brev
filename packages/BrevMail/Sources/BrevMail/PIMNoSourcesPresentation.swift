@@ -37,7 +37,7 @@ enum PIMNoSourcesPresentation {
         switch kind {
         case .calendar:
             Copy(
-                title: String(localized: "No Calendars", bundle: .module),
+                title: String(localized: "No calendars", bundle: .module),
                 message: String(
                     localized: "Connect a calendar account to see your events here.",
                     bundle: .module
@@ -46,7 +46,7 @@ enum PIMNoSourcesPresentation {
             )
         case .contacts:
             Copy(
-                title: String(localized: "No Address Books", bundle: .module),
+                title: String(localized: "No address books", bundle: .module),
                 message: String(
                     localized: "Connect a contacts account to see people here.",
                     bundle: .module
@@ -55,7 +55,7 @@ enum PIMNoSourcesPresentation {
             )
         case .tasks:
             Copy(
-                title: String(localized: "No Task Lists", bundle: .module),
+                title: String(localized: "No task lists", bundle: .module),
                 message: String(
                     localized: "Connect an account with task lists to see your tasks here.",
                     bundle: .module

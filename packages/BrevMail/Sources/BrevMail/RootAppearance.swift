@@ -21,6 +21,7 @@ import AppKit
 public extension View {
     /// Applies Brev's persisted theme pair while leaving follow-system mode
     /// unpinned so the operating system controls light and dark appearance.
+    /// Also writes every time inside with the clock chosen in Settings.
     func brevRootAppearance(
         session: AppSession,
         defaults: UserDefaults = .standard
@@ -32,6 +33,8 @@ public extension View {
 private struct BrevRootAppearanceModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.locale) private var locale
+    @AppStorage private var clockFormat: CalendarClockFormat
     @Bindable var session: AppSession
     let defaults: UserDefaults
     /// Cached at init and refreshed only when the persisted theme settings
@@ -45,6 +48,7 @@ private struct BrevRootAppearanceModifier: ViewModifier {
     init(session: AppSession, defaults: UserDefaults) {
         _session = Bindable(session)
         self.defaults = defaults
+        _clockFormat = AppStorage(wrappedValue: .system, CalendarClockFormat.key, store: defaults)
         _followsSystem = State(
             initialValue: ThemePreferences.followsSystemAppearance(defaults: defaults)
         )
@@ -68,6 +72,7 @@ private struct BrevRootAppearanceModifier: ViewModifier {
 
         content
             .environment(\.brevTheme, theme)
+            .environment(\.locale, clockFormat.locale(for: locale))
             .environment(\.composeContactLookup, session.composeContactLookup)
             .environment(\.pimEditingAccess, session.pimEditingAccess)
             .environment(\.accountPermissionGrant, session.accountPermissionGrant)

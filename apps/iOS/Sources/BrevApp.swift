@@ -336,26 +336,28 @@ struct BrevApp: App {
                     "Sign in to them again or remove them in Settings → Accounts."
                 )
             }
-            .alert(item: Binding<SignInCodeLinkConfirmation?>(
-                get: { pendingLink },
-                set: { value in
-                    guard value == nil, let id = pendingLink?.id else { return }
-                    // SwiftUI can reset the binding before dispatching the button action.
-                    Task { @MainActor in linkPresenter.clearPendingLinkConfirmation(id: id) }
-                }
-            )) { confirmation in
-                Alert(
-                    title: Text(confirmation.alertTitle),
-                    message: Text(confirmation.alertMessage),
-                    primaryButton: .default(Text(confirmation.openButtonTitle)) {
-                        linkPresenter.openConfirmedLink(confirmation) { url in
-                            _ = browserLinkOpener.open(url)
-                        }
-                    },
-                    secondaryButton: .cancel(Text(confirmation.cancelButtonTitle)) {
-                        linkPresenter.clearPendingLinkConfirmation(id: confirmation.id)
+            .alert(
+                pendingLink?.alertTitle ?? "",
+                isPresented: Binding(
+                    get: { pendingLink != nil },
+                    set: { isPresented in
+                        guard !isPresented, let id = pendingLink?.id else { return }
+                        // SwiftUI can reset the binding before dispatching the button action.
+                        Task { @MainActor in linkPresenter.clearPendingLinkConfirmation(id: id) }
                     }
-                )
+                ),
+                presenting: pendingLink
+            ) { confirmation in
+                Button(confirmation.openButtonTitle) {
+                    linkPresenter.openConfirmedLink(confirmation) { url in
+                        _ = browserLinkOpener.open(url)
+                    }
+                }
+                Button(confirmation.cancelButtonTitle, role: .cancel) {
+                    linkPresenter.clearPendingLinkConfirmation(id: confirmation.id)
+                }
+            } message: { confirmation in
+                Text(verbatim: confirmation.alertMessage)
             }
             // While Settings is open it presents the add-account sheet itself.
             .sheet(isPresented: Binding(

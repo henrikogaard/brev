@@ -153,7 +153,8 @@ struct TodayScheduleSection: View {
         let place = meeting?.host ?? event.location ?? event.calendarName
         return TodayRow(
             title: event.title,
-            detail: Text(verbatim: [time, place].filter { !$0.isEmpty }.joined(separator: " · ")),
+            detail: Text(verbatim: time),
+            secondDetail: place.isEmpty ? nil : Text(verbatim: place),
             lineLimit: 2
         ) {
             TodayRowSymbol(systemImage: event.meeting == nil ? "calendar" : "video")
@@ -225,7 +226,11 @@ struct TodayTasksSection: View {
             }
         ) {
             TodayRows(items: Array(tasks.prefix(limit))) { task in
-                TodayRow(title: task.title, detail: detail(task), lineLimit: 2) {
+                TodayRow(
+                    title: task.title, detail: detail(task),
+                    secondDetail: task.isOverdue && !task.listName.isEmpty ? Text(verbatim: task.listName) : nil,
+                    lineLimit: 2
+                ) {
                     TodayRowSymbol(systemImage: "checklist", tint: task.isOverdue ? theme.danger.color : nil)
                 } accessory: {
                     if let due = TodayPageView.taskDueText(task, now: now, locale: locale) {
@@ -238,9 +243,7 @@ struct TodayTasksSection: View {
     }
 
     private func detail(_ task: ProactiveTaskItem) -> Text? {
-        let list = Text(verbatim: task.listName)
-        guard task.isOverdue else { return task.listName.isEmpty ? nil : list }
-        let overdue = Text("Overdue", bundle: .module).foregroundColor(theme.danger.color)
-        return task.listName.isEmpty ? overdue : overdue + Text(verbatim: " · ") + list
+        if task.isOverdue { return Text("Overdue", bundle: .module).foregroundColor(theme.danger.color) }
+        return task.listName.isEmpty ? nil : Text(verbatim: task.listName)
     }
 }

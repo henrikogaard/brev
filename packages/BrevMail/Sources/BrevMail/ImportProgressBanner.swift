@@ -16,25 +16,27 @@ import SwiftUI
 
 /// Non-blocking import/sync affordance for the mailbox workspace chrome.
 struct ImportProgressBanner: View {
+    #if os(macOS)
     @Environment(\.brevTheme) private var theme
+    #endif
 
     let presentation: ImportProgressBannerPresentation
     let onAction: (() -> Void)?
-    /// Inset card chrome for placements beneath floating navigation bars.
-    var inset = false
 
     var body: some View {
         Group {
             #if os(macOS)
-            compactMacOSBody
+            band
             #else
-            standardBody
+            notice
             #endif
         }
         .modifier(BannerAccessibility(presentation: presentation))
     }
 
-    private var compactMacOSBody: some View {
+    #if os(macOS)
+    /// A band across the window.
+    private var band: some View {
         VStack(spacing: 0) {
             HStack(alignment: .center, spacing: BrevSpacing.sm) {
                 if presentation.showsDeterminateProgress, presentation.progressFraction == nil {
@@ -91,80 +93,34 @@ struct ImportProgressBanner: View {
         }
     }
 
-    private var standardBody: some View {
-        VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                HStack(alignment: .center, spacing: BrevSpacing.sm) {
-                    if presentation.showsDeterminateProgress, presentation.progressFraction == nil {
-                        ProgressView()
-                            .controlSize(.small)
-                            .accessibilityHidden(true)
-                    }
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(presentation.title)
-                            .brevFont(.footnote)
-                            .foregroundStyle(theme.textPrimary.color)
-
-                        if let message = presentation.message {
-                            Text(message)
-                                .brevFont(.footnote)
-                                .foregroundStyle(theme.textSecondary.color)
-                                // A repair message must be read in full.
-                                .lineLimit(presentation.action == nil ? 2 : nil)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    // Title and message read as one element so the repair
-                    // button after them stays separately focusable.
-                    .accessibilityElement(children: .combine)
-
-                    Spacer(minLength: 0)
-
-                    if let action = presentation.action, let onAction {
-                        Button(actionTitle(for: action), action: onAction)
-                            .buttonStyle(.borderless)
-                            .brevFont(.callout)
-                            .foregroundStyle(theme.accent.color)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                }
-
-                if presentation.showsDeterminateProgress, let fraction = presentation.progressFraction {
-                    ProgressView(value: fraction)
-                        .progressViewStyle(.linear)
-                        .tint(theme.accent.color)
-
-                    if let completed = presentation.progressCompleted,
-                       let total = presentation.progressTotal,
-                       total > 0 {
-                        Text(verbatim: "\(completed)/\(total)")
-                            .brevFont(.caption)
-                            .monospacedDigit()
-                            .foregroundStyle(theme.textSecondary.color)
-                    }
-                }
+    #else
+    /// The same notice as everywhere else in the app.
+    @ViewBuilder
+    private var notice: some View {
+        if let action = presentation.action, let onAction {
+            BrevNotice(presentation.title, detail: presentation.message, tone: tone) {
+                BrevButton(verbatim: actionTitle(for: action), style: .secondary, size: .compact, action: onAction)
             }
-            .padding(.horizontal, BrevSpacing.md)
-            .padding(.vertical, BrevSpacing.xs)
-            .background {
-                if inset {
-                    RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                        .fill(backgroundColor)
-                } else {
-                    Rectangle().fill(backgroundColor)
-                }
-            }
-            .overlay(alignment: .bottom) {
-                if !inset {
-                    BrevDivider()
-                }
-            }
-            .padding(.horizontal, inset ? BrevSpacing.sm : 0)
-            .padding(.top, inset ? BrevSpacing.xxs : 0)
+        } else {
+            BrevNotice(
+                presentation.title,
+                detail: presentation.message,
+                systemImage: "arrow.down.circle",
+                tone: tone,
+                isBusy: presentation.showsDeterminateProgress && presentation.progressFraction == nil,
+                progress: presentation.showsDeterminateProgress ? presentation.progressFraction : nil
+            )
         }
     }
+
+    private var tone: BrevInlineStatusTone {
+        switch presentation.style {
+        case .info: .info
+        case .warning: .warning
+        case .error: .danger
+        }
+    }
+    #endif
 
     private func actionTitle(for action: ImportProgressBannerAction) -> String {
         switch action {
@@ -175,6 +131,7 @@ struct ImportProgressBanner: View {
         }
     }
 
+    #if os(macOS)
     private var backgroundColor: Color {
         switch presentation.style {
         case .info:
@@ -185,6 +142,7 @@ struct ImportProgressBanner: View {
             return theme.danger.color.opacity(0.08)
         }
     }
+    #endif
 }
 
 /// Groups the banner for VoiceOver. A banner with a repair button keeps the

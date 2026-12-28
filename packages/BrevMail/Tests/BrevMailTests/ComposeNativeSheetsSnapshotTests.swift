@@ -41,11 +41,12 @@ struct ComposeNativeSheetsSnapshotTests {
         testName: String = #function,
         line: UInt = #line
     ) {
+        // The app gives every sheet its colours this way.
         let host = UIHostingController(rootView: view
-            .environment(\.brevTheme, theme.withActionAccent)
+            .brevSheetAppearance(theme.withActionAccent)
+            .background(theme.bgPrimary.color.ignoresSafeArea())
             .environment(\.locale, Locale(identifier: "en_US"))
             .environment(\.timeZone, TimeZone(identifier: "UTC")!)
-            .tint(theme.withActionAccent.accent.color)
             .htmlBodyRenderTarget(.staticSnapshot))
         // A real window gives navigation bars and the searchable drawer their
         // normal appearance; a detached hosting view renders them washed out.

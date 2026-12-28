@@ -85,14 +85,15 @@ struct ComposeLinkSheet: View {
                         .onSubmit { focusedField = .displayText }
                         .accessibilityLabel(Text("Address", bundle: .module))
                 } header: {
-                    Text("Address", bundle: .module)
+                    Text("Address", bundle: .module).brevGroupCaption()
                 } footer: {
                     if let validationError {
                         Text(validationError)
+                            .brevFont(.footnote)
                             .foregroundStyle(theme.danger.color)
                     }
                 }
-                .listRowBackground(theme.bgSecondary.color)
+                .brevSheetRow()
 
                 Section {
                     TextField(urlString, text: $displayText)
@@ -101,11 +102,11 @@ struct ComposeLinkSheet: View {
                         .onSubmit { attemptConfirm() }
                         .accessibilityLabel(Text("Text", bundle: .module))
                 } header: {
-                    Text("Text", bundle: .module)
+                    Text("Text", bundle: .module).brevGroupCaption()
                 } footer: {
-                    Text(textNote)
+                    Text(textNote).brevGroupCaption()
                 }
-                .listRowBackground(theme.bgSecondary.color)
+                .brevSheetRow()
 
                 if input.hasExistingLink {
                     Section {
@@ -114,9 +115,10 @@ struct ComposeLinkSheet: View {
                             dismiss()
                         } label: {
                             Text("Remove Link", bundle: .module)
+                                .foregroundStyle(theme.danger.color)
                         }
                     }
-                    .listRowBackground(theme.bgSecondary.color)
+                    .brevSheetRow()
                 }
             }
             .scrollContentBackground(.hidden)
@@ -208,7 +210,7 @@ struct ComposeLinkSheet: View {
     }
 
     private var addressPrompt: String {
-        String(localized: "https://example.com or name@example.com", bundle: .module)
+        String(localized: "example.com or name@example.com", bundle: .module)
     }
 
     private var textNote: String {

@@ -250,9 +250,7 @@ struct InitialMailboxSelectionSheet: View {
 
     private func note(_ text: String) -> some View {
         Text(verbatim: text)
-            .brevFont(.footnote)
-            .foregroundStyle(theme.textSecondary.color)
-            .textCase(nil)
+            .brevGroupCaption()
             .fixedSize(horizontal: false, vertical: true)
     }
     #else

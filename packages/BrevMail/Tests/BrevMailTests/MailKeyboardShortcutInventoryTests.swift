@@ -145,7 +145,7 @@ struct MailKeyboardShortcutInventoryTests {
             "Send", "Cancel / Close Compose", "Report Spam", "Undo Mail Action", "Redo",
             "Search Mail", "Command Palette…", "Import Mail…", "Export Mail…", "Settings", "Message Viewer",
         ]
-        let messageList = try #require(sections.first { $0.title == "Message List" }).entries.map(\.action)
+        let messageList = try #require(sections.first { $0.title == "Message list" }).entries.map(\.action)
         for entry in listed where !elsewhere.contains(entry.action) {
             guard entry.action == "Select All Messages" || !messageList.contains(entry.action) else { continue }
             #expect(menu.contains { $0.keys == entry.keys }, "\(entry.action) is not in the menu")

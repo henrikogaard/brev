@@ -88,4 +88,22 @@ struct CalendarEventRangeFormatterTests {
 
         #expect(formatted.contains(" – "))
     }
+
+    @Test("an event on one day says AM or PM once, and a longer one has both days in full")
+    func sameDayRange() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        calendar.locale = Locale(identifier: "en_US")
+        func range(to hours: Int) throws -> String {
+            let start = try #require(calendar.date(from: DateComponents(year: 2026, month: 6, day: 4, hour: 9)))
+            let end = try #require(calendar.date(byAdding: .hour, value: hours, to: start))
+            return CalendarEventRangeFormatter.string(
+                start: start, end: end, isAllDay: false, separator: "–", calendar: calendar
+            )
+            .replacingOccurrences(of: "\u{202F}", with: " ").replacingOccurrences(of: "\u{2009}", with: " ")
+        }
+        #expect(try range(to: 2) == "Thursday, Jun 4, 9:00 – 11:00 AM")
+        #expect(try range(to: 25) == "Thursday, Jun 4 at 9:00 AM – Friday, Jun 5 at 10:00 AM")
+        #expect(try range(to: 0) == "Thursday, Jun 4 at 9:00 AM")
+    }
 }

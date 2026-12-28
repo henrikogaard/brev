@@ -169,19 +169,19 @@ struct PIMNativeChromePresentationTests {
             switch kind {
             case .calendar:
                 expected = .init(
-                    title: "No Calendars",
+                    title: "No calendars",
                     message: "Connect a calendar account to see your events here.",
                     actionTitle: "Connect a Calendar…"
                 )
             case .contacts:
                 expected = .init(
-                    title: "No Address Books",
+                    title: "No address books",
                     message: "Connect a contacts account to see people here.",
                     actionTitle: "Connect Contacts…"
                 )
             case .tasks:
                 expected = .init(
-                    title: "No Task Lists",
+                    title: "No task lists",
                     message: "Connect an account with task lists to see your tasks here.",
                     actionTitle: "Connect Task Lists…"
                 )
@@ -491,13 +491,13 @@ struct PIMNativeChromePresentationTests {
     func newStringsAreTranslated() throws {
         let strings = try LocalizationCatalogTestSupport.loadCatalogStrings()
         let keys = [
-            "No Calendars",
+            "No calendars",
             "Connect a calendar account to see your events here.",
             "Connect a Calendar…",
-            "No Address Books",
+            "No address books",
             "Connect a contacts account to see people here.",
             "Connect Contacts…",
-            "No Task Lists",
+            "No task lists",
             "Connect an account with task lists to see your tasks here.",
             "Connect Task Lists…",
             "Show full month", "Show selected week",

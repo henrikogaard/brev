@@ -68,7 +68,7 @@ struct MessageNoteSheet: View {
     }
 
     private var privacyText: String {
-        String(localized: "Only you can see this note. It is not sent with the message.", bundle: .module)
+        String(localized: "Only you can see this note. It isn't sent with the message.", bundle: .module)
     }
 
     /// A new note needs text. Emptying an old one removes it.
@@ -105,14 +105,11 @@ struct MessageNoteSheet: View {
                         .brevSheetRow()
                 } header: {
                     Text(verbatim: subjectText)
-                        .brevFont(.footnote)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .textCase(nil)
+                        .brevGroupCaption()
                         .lineLimit(2)
                 } footer: {
                     Text(verbatim: privacyText)
-                        .brevFont(.footnote)
-                        .foregroundStyle(theme.textSecondary.color)
+                        .brevGroupCaption()
                 }
 
                 if note != nil {

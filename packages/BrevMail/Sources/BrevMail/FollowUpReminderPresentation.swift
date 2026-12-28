@@ -14,34 +14,50 @@ import BrevBackend
 import BrevSettings
 import Foundation
 
-enum FollowUpReminderPreset: String, CaseIterable, Sendable, Identifiable {
-    case laterToday
-    case tomorrow
-    case nextWeek
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .laterToday: return String(localized: "Later Today", bundle: .module)
-        case .tomorrow: return String(localized: "Tomorrow", bundle: .module)
-        case .nextWeek: return String(localized: "Next Week", bundle: .module)
-        }
-    }
-}
-
 enum FollowUpReminderPresentation {
     static let menuTitle = String(localized: "Follow Up", bundle: .module)
 
-    static func dueAt(for preset: FollowUpReminderPreset, now: Date = Date(), calendar: Calendar = .current) -> Date {
-        switch preset {
-        case .laterToday:
-            return calendar.date(byAdding: .hour, value: 4, to: now) ?? now.addingTimeInterval(4 * 3600)
-        case .tomorrow:
-            return calendar.date(byAdding: .day, value: 1, to: now) ?? now.addingTimeInterval(24 * 3600)
-        case .nextWeek:
-            return calendar.date(byAdding: .day, value: 7, to: now) ?? now.addingTimeInterval(7 * 24 * 3600)
+    /// The reminder's mark in menus, bars and the message list. Flags have their own.
+    static let symbolName = "bell"
+
+    /// The mark of a reminder whose time has come.
+    static let dueSymbolName = "bell.fill"
+
+    /// Where the date of your own starts: the time already set, or this time tomorrow.
+    static func initialCustomDate(existing: FollowUpReminder?, now: Date, calendar: Calendar) -> Date {
+        if let dueAt = existing?.dueAt, dueAt > now { return dueAt }
+        return calendar.date(byAdding: .day, value: 1, to: now) ?? now.addingTimeInterval(24 * 3600)
+    }
+
+    /// The quiet line under the choices: the time already set, and how the reminder shows itself.
+    static func note(
+        existing: FollowUpReminder?,
+        notificationsAreOff: Bool,
+        now: Date,
+        calendar: Calendar,
+        locale: Locale
+    ) -> String {
+        var sentences: [String] = []
+        if let dueAt = existing?.dueAt {
+            let time = ScheduleSendDateResolver.formattedScheduleDate(dueAt, calendar: calendar, locale: locale)
+            sentences.append(
+                dueAt > now
+                    ? String(localized: "The reminder is set for \(time).", bundle: .module)
+                    : String(localized: "The reminder was set for \(time).", bundle: .module)
+            )
         }
+        if notificationsAreOff {
+            sentences.append(String(
+                localized: "Notifications are off for Brev, so the reminder only shows as a bell in the message list.",
+                bundle: .module
+            ))
+        } else if existing == nil {
+            sentences.append(String(
+                localized: "You get a notification at the chosen time. The message stays where it is.",
+                bundle: .module
+            ))
+        }
+        return sentences.joined(separator: " ")
     }
 
     static func reminder(

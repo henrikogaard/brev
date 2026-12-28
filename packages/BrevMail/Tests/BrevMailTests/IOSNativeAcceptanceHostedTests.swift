@@ -295,7 +295,7 @@ struct IOSNativeAcceptanceHostedTests {
         @MainActor
         static var chrome: some View {
             VStack {
-                Text(verbatim: "Images are not loaded").brevFont(.callout)
+                Text(verbatim: "Images aren't loaded").brevFont(.callout)
                 Text(verbatim: attachmentName).brevFont(.callout)
             }
         }

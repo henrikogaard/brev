@@ -39,9 +39,9 @@ struct NewMailNotificationMessagePreview: Equatable, Sendable {
 enum NotificationPermissionPromptPolicy {
     /// Returns whether Brev should prompt the OS notification authorization dialog.
     ///
-    /// Prompts once after the user adds a real account when notifications default
-    /// to enabled and system permission has not yet been requested, while staying
-    /// silent in demo/mock mode and automated test/snapshot runs.
+    /// Prompts once, after the user adds a real account when notifications default
+    /// to enabled or when they set a reminder, while system permission has not yet
+    /// been requested. Stays silent in demo/mock mode and automated test/snapshot runs.
     static func shouldRequestAuthorization(
         notificationsEnabled: Bool,
         authorizationStatus: BrevNotificationAuthStatus,

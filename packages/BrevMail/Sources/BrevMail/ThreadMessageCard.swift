@@ -406,7 +406,9 @@ struct ThreadMessageCard: View {
     private var headerAccessibilityLabel: String {
         let sender = header.from.displayName
         let date = dateTextOverride
-            ?? header.date.formatted(date: .abbreviated, time: .shortened)
+            ?? header.date.formatted(
+                Date.FormatStyle(date: .abbreviated, time: .shortened, locale: calendarClock.displayLocale)
+            )
         let summary = MessageReaderHeaderPresentation.accessibilityLabel(senderName: sender, fullDate: date)
         guard !isExpanded, !header.snippet.isEmpty else { return summary }
         return "\(summary). \(header.snippet)"
@@ -487,7 +489,8 @@ struct ThreadMessageCard: View {
     /// Short date for the phone card header; an explicit override (previews,
     /// tests) wins so deterministic text stays deterministic.
     private var phoneDateText: some View {
-        Text(dateTextOverride ?? MessageReaderHeaderPresentation.shortDate(for: header.date))
+        Text(dateTextOverride
+            ?? MessageReaderHeaderPresentation.shortDate(for: header.date, locale: calendarClock.displayLocale))
             .font(.caption)
             .foregroundStyle(theme.textTertiary.color)
             .lineLimit(1)
@@ -541,7 +544,9 @@ struct ThreadMessageCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                     Text(dateTextOverride
-                        ?? MessageListDatePresentation.label(for: header.date, showsAbsoluteArrivalTime: true))
+                        ?? MessageListDatePresentation.label(
+                            for: header.date, showsAbsoluteArrivalTime: true, locale: calendarClock.displayLocale
+                        ))
                         .brevFont(.callout, desktopSize: 13)
                         .foregroundStyle(theme.textTertiary.color)
                         .lineLimit(1)
@@ -1251,7 +1256,7 @@ struct ThreadMessageCard: View {
         case .clientSideIMIP:
             guard let parsedInvite else {
                 throw MailBackendError.backendSpecific(
-                    message: String(localized: "The invitation is not loaded yet.", bundle: .module)
+                    message: String(localized: "The invitation hasn't loaded yet.", bundle: .module)
                 )
             }
             let payload = try CalendarInviteClientReplyComposer.compose(

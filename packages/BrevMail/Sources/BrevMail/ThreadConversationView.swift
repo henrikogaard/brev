@@ -1375,9 +1375,9 @@ public struct ThreadConversationView: View {
             #endif
         } label: {
             #if os(iOS)
-            Label(String(localized: "More message actions", bundle: .module), systemImage: "ellipsis.circle")
+            Label(String(localized: "More message actions", bundle: .module), systemImage: BrevSymbol.more)
             #else
-            Label(String(localized: "Conversation controls", bundle: .module), systemImage: "ellipsis.circle")
+            Label(String(localized: "Conversation controls", bundle: .module), systemImage: "ellipsis")
                 .labelStyle(.iconOnly)
                 .foregroundStyle(theme.textSecondary.color)
             #endif
@@ -1667,10 +1667,10 @@ public struct ThreadConversationView: View {
         Text("\(threadHeaders.count) messages", bundle: .module)
             .brevFont(.footnote)
             .foregroundStyle(theme.textSecondary.color)
-            .accessibilityLabel(String(
-                localized: "\(threadHeaders.count) messages from \(uniqueParticipants.count) participants",
-                bundle: .module
-            ))
+            .accessibilityLabel([
+                String(localized: "\(threadHeaders.count) messages", bundle: .module),
+                String(localized: "\(uniqueParticipants.count) participants", bundle: .module),
+            ].joined(separator: ", "))
     }
 
     #if os(macOS)

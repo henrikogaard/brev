@@ -27,7 +27,7 @@ enum CalendarEventRangeFormatter {
     ///   - start: Event start instant.
     ///   - end: Optional event end instant.
     ///   - isAllDay: Whether the event is an all-day (`VALUE=DATE`) event.
-    ///   - separator: The glyph placed between start and end (e.g. an en dash).
+    ///   - separator: The glyph placed between two days, e.g. an en dash. The system writes the hours of one day.
     ///   - calendar: Calendar, locale and time zone used to display timed events.
     static func string(
         start: Date,
@@ -47,14 +47,15 @@ enum CalendarEventRangeFormatter {
             return "\(first) \(separator) \(last.formatted(style))"
         }
         let style = CalendarGridLayout.displayStyle(.dateTime.weekday(.wide).month().day().hour().minute(), calendar: calendar)
-        let startText = start.formatted(style)
-        guard let end else { return startText }
-        let endText: String
-        if calendar.isDate(start, inSameDayAs: end) {
-            endText = end.formatted(CalendarGridLayout.displayStyle(.dateTime.hour().minute(), calendar: calendar))
-        } else {
-            endText = end.formatted(style)
+        guard let end, end > start else { return start.formatted(style) }
+        guard calendar.isDate(start, inSameDayAs: end) else {
+            return "\(start.formatted(style)) \(separator) \(end.formatted(style))"
         }
-        return "\(startText) \(separator) \(endText)"
+        // “Thursday, Jun 4, 9:00 – 9:30 AM”, as the system writes it.
+        var range = Date.IntervalFormatStyle().weekday(.wide).month().day().hour().minute()
+        range.calendar = calendar
+        range.timeZone = calendar.timeZone
+        range.locale = calendar.locale ?? .current
+        return (start ..< end).formatted(range)
     }
 }

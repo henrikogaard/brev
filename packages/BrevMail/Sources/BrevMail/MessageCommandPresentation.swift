@@ -883,7 +883,7 @@ public enum MessageCommandPresentation {
                     title: hasFollowUp
                         ? String(localized: "Change Follow-Up Reminder…", bundle: .module)
                         : String(localized: "setFollowUpReminder.menu", bundle: .module),
-                    symbolName: "flag",
+                    symbolName: FollowUpReminderPresentation.symbolName,
                     isEnabled: canFollowUp
                 ),
             ]

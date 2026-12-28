@@ -137,6 +137,21 @@ struct MacDialogSnapshotTests {
                 onCancel: {}
             )
         }
+        snapshot("follow-up", fittingWidth: 400) {
+            FollowUpDatePickerView(
+                header: Self.header,
+                existingReminder: FollowUpReminder(
+                    messageID: Self.header.id,
+                    threadID: Self.header.threadID,
+                    dueAt: Self.now.addingTimeInterval(60 * 60 * 24)
+                ),
+                now: { Self.now },
+                calendar: Self.calendar,
+                onConfirm: { _ in },
+                onRemove: {},
+                onCancel: {}
+            )
+        }
         snapshot("schedule-send", fittingWidth: 400) {
             ScheduleSendSheet(
                 scheduledDate: nil,

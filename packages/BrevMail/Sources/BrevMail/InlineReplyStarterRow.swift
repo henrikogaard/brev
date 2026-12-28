@@ -12,6 +12,7 @@
 
 #if os(macOS)
 import BrevDesign
+import BrevThemes
 import SwiftUI
 
 /// Starts the docked reply with AI Writer (#302): the person's own description

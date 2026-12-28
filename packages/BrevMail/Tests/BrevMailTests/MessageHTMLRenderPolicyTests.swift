@@ -154,7 +154,7 @@ struct MessageHTMLRenderPolicyTests {
         #expect(MessageRemoteContentPrivacyPresentation.resolve(
             ordinaryState.report
         ) == MessageRemoteContentPrivacyCopy(
-            title: "Images are not loaded",
+            title: "Images aren't loaded",
             explanation: "Loading them tells cdn.example.com that you opened this message, and roughly where you are.",
             primaryActionTitle: "Load Images"
         ))
@@ -174,7 +174,7 @@ struct MessageHTMLRenderPolicyTests {
         )
 
         #expect(MessageRemoteContentPrivacyPresentation.resolve(state.report)
-            .title == "Images are not loaded · Blocked 1 tracker")
+            .title == "Images aren't loaded · Blocked 1 tracker")
     }
 
     @Test("privacy copy summarizes longer host lists")

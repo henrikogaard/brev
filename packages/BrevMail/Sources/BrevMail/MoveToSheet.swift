@@ -118,9 +118,7 @@ public struct MoveToSheet: View {
                     } header: {
                         if let title = group.title {
                             Text(verbatim: title)
-                                .brevFont(.subheadline)
-                                .foregroundStyle(theme.textSecondary.color)
-                                .textCase(nil)
+                                .brevGroupCaption()
                         }
                     }
                 }

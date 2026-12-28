@@ -75,7 +75,7 @@ enum ImportProgressPresentation {
                 phase: .recoverableFailure,
                 title: String(localized: "Sign-in required", bundle: .module),
                 message: health.lastErrorDescription ?? String(
-                    localized: "Reconnect this account to keep syncing mail.",
+                    localized: "Brev can't get new mail for this account.",
                     bundle: .module
                 ),
                 style: .warning,

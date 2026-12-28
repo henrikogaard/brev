@@ -24,8 +24,8 @@ struct TimeChoice: Identifiable, Equatable {
 }
 
 /// Chooses a moment in the future: a few ready-made times, each taken with one
-/// click, and a date and time of your own. Snooze and Schedule Send share it,
-/// so the two look and work the same.
+/// click, and a date and time of your own. Snooze, Follow Up and Schedule Send
+/// share it, so they look and work the same.
 ///
 /// iOS presents a navigation-stack sheet with an inset-grouped list, where a
 /// date of your own has its own page. macOS opens the date under its row.
@@ -161,9 +161,7 @@ extension TimeChoiceSheet {
                 } header: {
                     if let context = wording.context, !context.isEmpty {
                         Text(verbatim: context)
-                            .brevFont(.footnote)
-                            .foregroundStyle(theme.textSecondary.color)
-                            .textCase(nil)
+                            .brevGroupCaption()
                             .lineLimit(2)
                     }
                 }
@@ -184,8 +182,7 @@ extension TimeChoiceSheet {
                 } footer: {
                     if let note = wording.note {
                         Text(verbatim: note)
-                            .brevFont(.footnote)
-                            .foregroundStyle(theme.textSecondary.color)
+                            .brevGroupCaption()
                     }
                 }
             }

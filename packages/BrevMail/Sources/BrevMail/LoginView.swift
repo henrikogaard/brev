@@ -247,13 +247,16 @@ public struct LoginView: View {
                 #endif
             }
         }
+        // The page is as tall as the window. Without this the stack shares that
+        // height between its rows and cuts the text at the first line.
+        .fixedSize(horizontal: false, vertical: true)
         #if os(iOS)
-        .padding(BrevSpacing.lg)
+            .padding(BrevSpacing.lg)
         #else
-        .padding(BrevSpacing.xxl)
+            .padding(BrevSpacing.xxl)
         #endif
-        .frame(maxWidth: 440)
-        .background(theme.bgPrimary.color, in: RoundedRectangle(cornerRadius: BrevRadius.lg))
+            .frame(maxWidth: 440)
+            .background(theme.bgPrimary.color, in: RoundedRectangle(cornerRadius: BrevRadius.lg))
     }
 
     private func providerRow(_ title: LocalizedStringKey, icon: Image, action: @escaping () -> Void) -> some View {

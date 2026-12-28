@@ -432,6 +432,32 @@ enum FolderSidebarPresentation {
             : String(localized: "newFolder.action", bundle: .module)
     }
 
+    /// Title of the sheet with a folder's icon and colour. Its menu item asks first.
+    static func customizeFolderTitle(isLabel: Bool) -> String {
+        isLabel
+            ? String(localized: "Customize Label", bundle: .module)
+            : String(localized: "Customize Folder", bundle: .module)
+    }
+
+    /// Title of the rename prompt. Its menu item asks first.
+    static func renameFolderTitle(isLabel: Bool) -> String {
+        isLabel
+            ? String(localized: "Rename Label", bundle: .module)
+            : String(localized: "Rename Folder", bundle: .module)
+    }
+
+    private static func hideFolderTitle(isLabel: Bool) -> String {
+        isLabel
+            ? String(localized: "Hide Label", bundle: .module)
+            : String(localized: "Hide Folder", bundle: .module)
+    }
+
+    private static func deleteFolderTitle(isLabel: Bool) -> String {
+        isLabel
+            ? String(localized: "Delete Label", bundle: .module)
+            : String(localized: "Delete Folder", bundle: .module)
+    }
+
     /// Whether a source exposes the provider-backed label/thread model used by
     /// the native sidebar presentation. The combination deliberately stays
     /// provider-neutral so generic IMAP sources keep their existing chrome.
@@ -663,108 +689,94 @@ enum FolderSidebarPresentation {
         // have produced inert menu entries (the honesty problem the UI/UX
         // consistency pass removed). Reintroduce an action only alongside a
         // real `FolderSidebar` handler.
-        let presentation = contextMenu(
+        //
+        // What this folder can do at all. An action that never applies to it is
+        // left out, as in every other context menu. While other work runs, the
+        // actions stay in place and are dimmed.
+        let possible = contextMenu(
             folder: folder,
             capabilities: capabilities,
-            isActionBlocked: isActionBlocked,
+            isActionBlocked: false,
             hasSourceIdentity: hasSourceIdentity,
             hasLocalAlias: hasLocalAlias
         )
+        let isLabel = capabilities.contains(.labels)
         var sections: [FolderSidebarContextMenuSection] = []
-        appendSection(
-            &sections,
-            actions: [
-                .init(
-                    action: .newSubfolder,
-                    title: subfolderActionTitle(capabilities: capabilities),
-                    symbolName: "folder.badge.plus",
-                    isEnabled: presentation.canCreateSubfolder
-                )
-            ]
+        func item(
+            _ action: FolderSidebarContextMenuAction,
+            _ title: String,
+            symbolName: String,
+            if isPossible: Bool,
+            role: FolderSidebarContextMenuRole? = nil
+        ) -> FolderSidebarContextMenuActionPresentation? {
+            guard isPossible else { return nil }
+            return FolderSidebarContextMenuActionPresentation(
+                action: action, title: title, symbolName: symbolName, isEnabled: !isActionBlocked, role: role
+            )
+        }
+        func append(_ items: FolderSidebarContextMenuActionPresentation?...) {
+            appendSection(&sections, actions: items.compactMap { $0 })
+        }
+        append(
+            item(
+                .newSubfolder, subfolderActionTitle(capabilities: capabilities),
+                symbolName: "folder.badge.plus", if: possible.canCreateSubfolder
+            )
         )
-        let disclosureAction: FolderSidebarContextMenuActionPresentation? = if hasChildren && isExpanded {
+        let disclosureAction: FolderSidebarContextMenuActionPresentation? = if hasChildren && isExpanded && canCollapseAll {
             .init(
                 action: .collapseAll,
                 title: String(localized: "Collapse All", bundle: .module),
-                symbolName: "rectangle.compress.vertical",
-                isEnabled: canCollapseAll
+                symbolName: "rectangle.compress.vertical"
             )
-        } else if hasChildren {
+        } else if hasChildren && !isExpanded && canExpandAll {
             .init(
                 action: .expandAll,
                 title: String(localized: "Expand All", bundle: .module),
-                symbolName: "rectangle.expand.vertical",
-                isEnabled: canExpandAll
+                symbolName: "rectangle.expand.vertical"
             )
         } else {
             nil
         }
-        appendSection(&sections, actions: disclosureAction.map { [$0] } ?? [])
-        appendSection(
-            &sections,
-            actions: [
-                .init(
-                    action: .markAllAsRead,
-                    title: String(localized: "Mark All as Read", bundle: .module),
-                    symbolName: "envelope.open",
-                    isEnabled: presentation.canMarkAllAsRead
-                )
-            ]
-        )
-        appendSection(
-            &sections,
-            actions: [
-                .init(
-                    action: .customizeFolder,
-                    title: String(localized: "Customize Folder", bundle: .module) + "…",
-                    symbolName: "paintpalette",
-                    isEnabled: presentation.canSetLocalName
-                ),
-                .init(
-                    action: .setLocalName,
-                    title: String(localized: "Set Local Name…", bundle: .module),
-                    symbolName: "textformat",
-                    isEnabled: presentation.canSetLocalName
-                ),
-                .init(
-                    action: .clearLocalName,
-                    title: String(localized: "Clear Local Name", bundle: .module),
-                    symbolName: "textformat.alt",
-                    isEnabled: presentation.canClearLocalName
-                ),
-                .init(
-                    action: .hideFromMailboxList,
-                    title: String(localized: "Hide from Mailbox List", bundle: .module),
-                    symbolName: "eye.slash",
-                    isEnabled: presentation.canHideFolder
-                )
-            ]
-        )
-        var editActions: [FolderSidebarContextMenuActionPresentation] = [
-            .init(
-                action: .renameFolder,
-                title: String(localized: "Rename Folder…", bundle: .module),
-                symbolName: "pencil",
-                isEnabled: presentation.canRenameFolder
-            ),
-            .init(
-                action: .deleteFolder,
-                title: String(localized: "deleteFolder.action", bundle: .module),
-                symbolName: "trash",
-                isEnabled: presentation.canDeleteFolder,
-                role: .destructive
+        append(disclosureAction)
+        append(
+            item(
+                .markAllAsRead, String(localized: "Mark All as Read", bundle: .module),
+                symbolName: "envelope.open", if: possible.canMarkAllAsRead
             )
-        ]
-        if presentation.canFlushFolder {
-            editActions.append(.init(
-                action: .flushFolder,
-                title: presentation.flushActionTitle,
-                symbolName: "trash.slash",
-                isEnabled: presentation.canFlushFolder,
-                role: .destructive
-            ))
-        }
-        appendSection(&sections, actions: editActions)
+        )
+        append(
+            item(
+                .customizeFolder, customizeFolderTitle(isLabel: isLabel).askingFirst,
+                symbolName: "paintpalette", if: possible.canSetLocalName
+            ),
+            item(
+                .setLocalName, String(localized: "Set Local Name…", bundle: .module),
+                symbolName: "textformat", if: possible.canSetLocalName
+            ),
+            item(
+                .clearLocalName, String(localized: "Clear Local Name", bundle: .module),
+                symbolName: "textformat.alt", if: possible.canClearLocalName
+            ),
+            item(
+                .hideFromMailboxList, hideFolderTitle(isLabel: isLabel),
+                symbolName: "eye.slash", if: possible.canHideFolder
+            )
+        )
+        append(
+            item(
+                .renameFolder, renameFolderTitle(isLabel: isLabel).askingFirst,
+                symbolName: "pencil", if: possible.canRenameFolder
+            ),
+            item(
+                .deleteFolder, deleteFolderTitle(isLabel: isLabel).askingFirst,
+                symbolName: "trash", if: possible.canDeleteFolder, role: .destructive
+            ),
+            item(
+                .flushFolder, possible.flushActionTitle,
+                symbolName: "trash.slash", if: possible.canFlushFolder, role: .destructive
+            )
+        )
         appendSection(
             &sections,
             actions: [

@@ -181,9 +181,9 @@ struct PIMDetailPage<Header: View, Facts: View, MenuItems: View>: View {
             }
         } label: {
             #if os(iOS)
-            Label(String(localized: "More actions", bundle: .module), systemImage: "ellipsis")
+            Label(String(localized: "More actions", bundle: .module), systemImage: BrevSymbol.more)
             #else
-            Image(systemName: "ellipsis.circle")
+            Image(systemName: "ellipsis")
                 .brevFont(.body, desktopSize: 16)
                 .foregroundStyle(theme.textSecondary.color)
             #endif
@@ -227,9 +227,7 @@ struct PIMDetailSection<Rows: View>: View {
         } header: {
             if let title {
                 Text(verbatim: title)
-                    .brevFont(.subheadline)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .textCase(nil)
+                    .brevGroupCaption()
             }
         }
         #else

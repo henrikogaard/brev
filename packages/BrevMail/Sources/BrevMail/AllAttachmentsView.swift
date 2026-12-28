@@ -217,26 +217,12 @@ struct AttachmentSearchFilterBar: View {
                 focusRequestID: focusRequestID
             )
             #else
-            HStack(spacing: BrevSpacing.xs) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(theme.textSecondary.color)
-                TextField(String(localized: "Search attachments", bundle: .module), text: $filter.query)
-                    .textFieldStyle(.plain)
-                    .brevFont(.body)
-                    .foregroundStyle(theme.textPrimary.color)
-                    .focused($isQueryFocused)
-                    .onChange(of: focusRequestID) { isQueryFocused = true }
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .submitLabel(.search)
-                    .frame(minHeight: 36)
-            }
-            .padding(.horizontal, BrevSpacing.sm)
-            .padding(.vertical, BrevSpacing.xs)
-            .background(
-                RoundedRectangle(cornerRadius: BrevRadius.sm)
-                    .fill(theme.bgSecondary.color)
+            BrevSearchField(
+                text: $filter.query,
+                prompt: String(localized: "Search attachments", bundle: .module),
+                isFocused: $isQueryFocused
             )
+            .onChange(of: focusRequestID) { isQueryFocused = true }
             #endif
 
             Menu {

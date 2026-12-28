@@ -90,18 +90,11 @@ struct PIMNoSourcesView: View {
                 .frame(maxWidth: 340)
         } actions: {
             if let onOpenSettings {
-                Button {
+                BrevButton(verbatim: copy.actionTitle, expands: true) {
                     onOpenSettings(PIMNoSourcesPresentation.settingsSection)
-                } label: {
-                    Text(copy.actionTitle)
-                        .frame(minWidth: 180, maxWidth: 200)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .frame(minHeight: 44)
-                .tint(theme.semanticAccent.color)
-                .foregroundStyle(theme.semanticAccent.contrastingForeground.color)
+                .frame(maxWidth: 260)
+                .environment(\.brevTheme, theme.withAccent(theme.semanticAccent))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -170,7 +170,7 @@ struct MailSingleKeyShortcutTests {
     @Test("the shortcuts window lists every single key once")
     func shortcutsWindow() {
         let section = MailKeyboardShortcutInventory.singleKeys
-        #expect(section.title == "Single Keys")
+        #expect(section.title == "Single keys")
         #expect(section.entries.map(\.shortcut) == ["J", "K", "E", "R", "S", "#", "H"])
         #expect(Set(section.entries.map(\.action)).count == section.entries.count)
     }

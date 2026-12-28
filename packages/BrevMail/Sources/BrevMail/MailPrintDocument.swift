@@ -12,6 +12,7 @@
 
 import BrevBackend
 import BrevDesign
+import BrevSettings
 import BrevThemes
 import Foundation
 
@@ -120,10 +121,11 @@ public enum MailPrintDocument {
             .replacingOccurrences(of: ">", with: "&gt;")
     }
 
-    private static let dateFormatter: DateFormatter = {
+    private static var dateFormatter: DateFormatter {
         let formatter = DateFormatter()
+        formatter.locale = CalendarClockFormat.displayLocale()
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
         return formatter
-    }()
+    }
 }

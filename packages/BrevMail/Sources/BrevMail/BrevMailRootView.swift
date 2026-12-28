@@ -82,7 +82,7 @@ private enum MailFolderNamePrompt: Equatable {
     case createSubfolder(MailFolderActionTarget, isLabel: Bool)
     /// Top-level folder (or label, for `.labels` accounts) in a server account.
     case createFolder(sourceID: MailSourceID?, accountName: String, isLabel: Bool)
-    case renameFolder(MailFolderActionTarget)
+    case renameFolder(MailFolderActionTarget, isLabel: Bool)
     case setLocalName(MailFolderActionTarget)
     case createLocalFolder
 
@@ -90,7 +90,7 @@ private enum MailFolderNamePrompt: Equatable {
         switch self {
         case .createSubfolder(_, let isLabel): return FolderSidebarPresentation.subfolderPromptTitle(isLabel: isLabel)
         case .createFolder(_, _, let isLabel): return FolderSidebarPresentation.newFolderPromptTitle(isLabel: isLabel)
-        case .renameFolder: return String(localized: "renameFolder.action", bundle: .module)
+        case .renameFolder(_, let isLabel): return FolderSidebarPresentation.renameFolderTitle(isLabel: isLabel)
         case .setLocalName: return String(localized: "setLocalName.action", bundle: .module)
         case .createLocalFolder: return String(localized: "newLocalFolder.action", bundle: .module)
         }
@@ -122,8 +122,10 @@ private enum MailFolderNamePrompt: Equatable {
                 : String(localized: "Parent folder: \(target.folder.name)", bundle: .module)
         case .createFolder(_, let accountName, _):
             return String(localized: "Account: \(accountName)", bundle: .module)
-        case .renameFolder(let target):
-            return String(localized: "Folder: \(target.folder.name)", bundle: .module)
+        case .renameFolder(let target, let isLabel):
+            return isLabel
+                ? String(localized: "Label: \(target.folder.name)", bundle: .module)
+                : String(localized: "Folder: \(target.folder.name)", bundle: .module)
         case .setLocalName(let target):
             return String(
                 localized: "A local name only changes how “\(target.folder.name)” appears in Brev. The server folder is untouched.",
@@ -3717,6 +3719,7 @@ public struct BrevMailRootView: View {
             sourceID: reminderSourceID
         )
         Task {
+            await requestNotificationPermission(isWanted: true)
             await notificationCenter.scheduleFollowUpReminder(reminder, subject: subject)
         }
     }
@@ -4183,7 +4186,7 @@ public struct BrevMailRootView: View {
                                 Text("Open Home at launch", bundle: .module)
                             }
                         } label: {
-                            Label(String(localized: "Home options", bundle: .module), systemImage: "ellipsis")
+                            Label(String(localized: "Home options", bundle: .module), systemImage: BrevSymbol.more)
                         }
                     }
                 }
@@ -4493,6 +4496,7 @@ public struct BrevMailRootView: View {
                         .contentShape(Rectangle())
                 }
                 .disabled(!canPresentCompose())
+                .brevDisabledFade(!canPresentCompose())
                 .accessibilityLabel(String(localized: "Compose", bundle: .module))
                 .help(String(localized: "Compose", bundle: .module))
             }
@@ -5265,7 +5269,7 @@ public struct BrevMailRootView: View {
                                 detailToolbarOverflowMenuContent
                             }
                         } label: {
-                            Image(systemName: "ellipsis.circle")
+                            Image(systemName: BrevSymbol.more)
                         }
                         .menuIndicator(.hidden)
                         .accessibilityLabel(String(localized: "More message actions", bundle: .module))
@@ -5348,7 +5352,7 @@ public struct BrevMailRootView: View {
                         guard let header = navigation.selectedHeader else { return }
                         presentFollowUp(for: header)
                     } label: {
-                        Image(systemName: "flag")
+                        Image(systemName: FollowUpReminderPresentation.symbolName)
                     }
                     .disabled(navigation.presentedSheet != nil)
                     .accessibilityLabel(String(localized: "Follow Up", bundle: .module))
@@ -5394,7 +5398,7 @@ public struct BrevMailRootView: View {
                     }
                     .disabled(visibleRefreshTarget == nil || !canStartRefresh())
                 } label: {
-                    Image(systemName: "ellipsis.circle")
+                    Image(systemName: BrevSymbol.more)
                 }
                 .menuIndicator(.hidden)
                 .accessibilityLabel(String(localized: "More message actions", bundle: .module))
@@ -5463,14 +5467,17 @@ public struct BrevMailRootView: View {
                 Button {
                     presentCreateTask(for: header)
                 } label: {
-                    Label(String(localized: "Create Task", bundle: .module), systemImage: "checklist")
+                    Label(String(localized: "createTask.menu", bundle: .module), systemImage: "checklist")
                 }
                 .disabled(isMessageWorkBlocked || navigation.presentedSheet != nil)
 
                 Button {
                     presentFollowUp(for: header)
                 } label: {
-                    Label(String(localized: "Follow Up", bundle: .module), systemImage: "flag")
+                    Label(
+                        FollowUpReminderPresentation.menuTitle.askingFirst,
+                        systemImage: FollowUpReminderPresentation.symbolName
+                    )
                 }
                 .disabled(navigation.presentedSheet != nil)
 
@@ -5489,7 +5496,7 @@ public struct BrevMailRootView: View {
                         Button {
                             presentMoveToFolder(for: header)
                         } label: {
-                            Label(String(localized: "Move", bundle: .module), systemImage: "folder")
+                            Label(String(localized: "move.menu", bundle: .module), systemImage: "folder")
                         }
                         .disabled(isMessageWorkBlocked)
                     }
@@ -6678,7 +6685,10 @@ public struct BrevMailRootView: View {
         guard canStartCommandMutation() else { return }
         clearRootStatus()
         folderConfirmation = nil
-        folderNamePrompt = .renameFolder(MailFolderActionTarget(folder: folder, sourceID: sourceID))
+        folderNamePrompt = .renameFolder(
+            MailFolderActionTarget(folder: folder, sourceID: sourceID),
+            isLabel: backend(for: sourceID).capabilities.contains(.labels)
+        )
         folderNameDraft = folder.name
     }
 
@@ -6773,7 +6783,7 @@ public struct BrevMailRootView: View {
                 let created = try await createFolder(name: trimmedName, parentID: nil, sourceID: sourceID)
                 selectCreatedFolder(created, sourceID: sourceID)
             }
-        case .renameFolder(let target):
+        case .renameFolder(let target, _):
             await performFolderMutation(sourceFolderID: target.folder.id) {
                 let priorFolders = sourceSections.first { $0.id == target.sourceID }?.folders ?? []
                 let renamed = try await renameFolder(
@@ -7489,8 +7499,8 @@ public struct BrevMailRootView: View {
             )
             FollowUpDatePickerView(
                 header: header,
-                sourceID: payloadSourceID,
                 existingReminder: existingReminder,
+                notificationsAreOff: notificationCenter.authorizationStatus == .denied,
                 onConfirm: { dueAt in
                     var settings = settingsStore.followUpSettings()
                     if let existingReminder {
@@ -7510,6 +7520,7 @@ public struct BrevMailRootView: View {
                     settingsStore.save(settings)
                     NotificationCenter.default.post(name: .brevFollowUpDidChange, object: nil)
                     Task {
+                        await requestNotificationPermission(isWanted: true)
                         await notificationCenter.scheduleFollowUpReminder(reminder, subject: header.subject)
                     }
                     onClose?()
@@ -8549,7 +8560,7 @@ public struct BrevMailRootView: View {
                   }
               ) else {
             rootStatus = MailRootStatus(message: String(
-                localized: "Mailbox folders are not ready. Wait for the mailbox to load and try again.",
+                localized: "The folders haven't loaded yet. Try again in a moment.",
                 bundle: .module
             ))
             return false
@@ -9363,6 +9374,27 @@ public struct BrevMailRootView: View {
         )
     }
 
+    /// Asks for permission to notify, once, when something needs it: new mail
+    /// when its notifications are on, or a reminder the person sets.
+    /// - Parameter isWanted: Whether there is anything to notify about.
+    private func requestNotificationPermission(isWanted: Bool) async {
+        await notificationCenter.currentAuthorizationStatus()
+        let hasRealAccounts = backends.contains {
+            $0.account.backendIdentifier != BrevAccount.demoBackendIdentifier
+        }
+        let isMockMode = ProcessInfo.processInfo.environment["BREV_USE_MOCK"] == "1"
+            || ProcessInfo.processInfo.environment["BREV_ISOLATED_MOCK"] == "1"
+        guard NotificationPermissionPromptPolicy.shouldRequestAuthorization(
+            notificationsEnabled: isWanted,
+            authorizationStatus: notificationCenter.authorizationStatus,
+            hasRealAccounts: hasRealAccounts,
+            isMockMode: isMockMode,
+            hasPromptedThisSession: hasPromptedNotificationAuthorization
+        ) else { return }
+        hasPromptedNotificationAuthorization = true
+        _ = await notificationCenter.requestAuthorization()
+    }
+
     /// Register the notification delegate, install the new-mail
     /// category, and wire the action closures to the primary backend.
     /// Re-runs on view recreation but the delegate identity is stable
@@ -9389,22 +9421,7 @@ public struct BrevMailRootView: View {
         }
 
         notificationCenter.setupNotificationCategories()
-        await notificationCenter.currentAuthorizationStatus()
-        let hasRealAccounts = backends.contains {
-            $0.account.backendIdentifier != BrevAccount.demoBackendIdentifier
-        }
-        let isMockMode = ProcessInfo.processInfo.environment["BREV_USE_MOCK"] == "1"
-            || ProcessInfo.processInfo.environment["BREV_ISOLATED_MOCK"] == "1"
-        if NotificationPermissionPromptPolicy.shouldRequestAuthorization(
-            notificationsEnabled: NotificationSettings.load().notificationsEnabled,
-            authorizationStatus: notificationCenter.authorizationStatus,
-            hasRealAccounts: hasRealAccounts,
-            isMockMode: isMockMode,
-            hasPromptedThisSession: hasPromptedNotificationAuthorization
-        ) {
-            hasPromptedNotificationAuthorization = true
-            _ = await notificationCenter.requestAuthorization()
-        }
+        await requestNotificationPermission(isWanted: NotificationSettings.load().notificationsEnabled)
         await notificationCenter.cancelInactiveFollowUpReminders(
             settingsProvider: { settingsStore.followUpSettings() }
         )

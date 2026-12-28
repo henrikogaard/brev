@@ -57,14 +57,7 @@ struct SnoozePickerView: View {
                 context: header.subject,
                 confirm: String(localized: "snooze.action", bundle: .module)
             ),
-            choices: SnoozeSchedule.suggestions(now: now(), calendar: calendar).map { suggestion in
-                TimeChoice(
-                    id: suggestion.id,
-                    title: suggestion.option.title,
-                    symbolName: suggestion.option.symbolName,
-                    date: suggestion.wakeDate
-                )
-            },
+            choices: SnoozeSchedule.choices(now: now(), calendar: calendar),
             customDate: now().addingTimeInterval(3 * 3600),
             now: now,
             calendar: calendar,
@@ -79,6 +72,20 @@ struct SnoozePickerView: View {
         #else
         String(localized: "snooze.action", bundle: .module)
         #endif
+    }
+}
+
+extension SnoozeSchedule {
+    /// The ready-made times as rows of a ``TimeChoiceSheet``, for Snooze and Follow Up.
+    static func choices(now: Date, calendar: Calendar) -> [TimeChoice] {
+        suggestions(now: now, calendar: calendar).map { suggestion in
+            TimeChoice(
+                id: suggestion.id,
+                title: suggestion.option.title,
+                symbolName: suggestion.option.symbolName,
+                date: suggestion.wakeDate
+            )
+        }
     }
 }
 

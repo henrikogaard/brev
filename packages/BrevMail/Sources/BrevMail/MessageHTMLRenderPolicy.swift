@@ -94,7 +94,7 @@ enum MessageRemoteContentPrivacyPresentation {
         let trackers = MessageTrackerNote.text(trackerCount: report.likelyTrackerCount)
         // A message whose only pictures are trackers has nothing else to show.
         let images = report.assetCount > report.likelyTrackerCount || trackers == nil
-            ? String(localized: "Images are not loaded", bundle: .module)
+            ? String(localized: "Images aren't loaded", bundle: .module)
             : nil
         return MessageRemoteContentPrivacyCopy(
             title: [images, trackers].compactMap(\.self).joined(separator: " · "),

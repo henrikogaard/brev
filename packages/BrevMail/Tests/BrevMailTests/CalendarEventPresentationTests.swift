@@ -84,8 +84,13 @@ struct CalendarEventPresentationTests {
         let range = "00:05 – 13:05"
         #expect(CalendarEventPresentation.agendaTimeText(for: occurrence, calendar: calendar) == range)
         #expect(CalendarEventPresentation.accessibilityLabel(for: occurrence, calendar: calendar).contains(range))
-        #expect(CalendarEventPresentation.detailRangeText(for: occurrence, calendar: calendar).contains(range))
-        #expect(CalendarEventPresentation.detailRangeText(for: occurrence.event, calendar: calendar).contains(range))
+        // The system writes the detail's range, with narrow spaces around the dash.
+        for detail in [
+            CalendarEventPresentation.detailRangeText(for: occurrence, calendar: calendar),
+            CalendarEventPresentation.detailRangeText(for: occurrence.event, calendar: calendar)
+        ] {
+            #expect(detail.replacingOccurrences(of: "\u{2009}", with: " ").contains(range))
+        }
         #expect(CalendarGridLayout.hourLabel(13, calendar: calendar).hasPrefix("13"))
         #expect(CalendarClockFormat.system.locale(for: american) == american)
         calendar.locale = CalendarClockFormat.twelveHour.locale(for: Locale(identifier: "en_GB"))

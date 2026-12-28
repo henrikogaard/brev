@@ -31,8 +31,6 @@ struct ComposeDescriptionSheet: View {
             .onAppear { isWriting = true }
     }
 
-    private var title: String { ComposeAIAction.draftFromPrompt.title }
-
     private var question: String {
         String(localized: "What should the message say?", bundle: .module)
     }
@@ -71,7 +69,7 @@ struct ComposeDescriptionSheet: View {
                     }
                 }
             }
-            .navigationTitle(Text(verbatim: title))
+            .navigationTitle(Text("Description", bundle: .module))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -89,13 +87,11 @@ struct ComposeDescriptionSheet: View {
 
     private func line(_ text: String) -> some View {
         Text(verbatim: text)
-            .brevFont(.footnote)
-            .foregroundStyle(theme.textSecondary.color)
-            .textCase(nil)
+            .brevGroupCaption()
     }
     #else
     private var platformBody: some View {
-        BrevDialog(title, subtitle: serviceLabel, systemImage: "sparkles") {
+        BrevDialog(ComposeAIAction.draftFromPrompt.title, subtitle: serviceLabel, systemImage: "sparkles") {
             BrevFormField(question, note: example) {
                 TextEditor(text: $description)
                     .focused($isWriting)

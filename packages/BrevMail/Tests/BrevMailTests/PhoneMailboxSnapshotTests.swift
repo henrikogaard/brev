@@ -32,7 +32,7 @@ struct PhoneMailboxSnapshotTests {
 
     @Test("Ask Brev shows the mailbox, provider and editable questions on a folded phone")
     func askBrev() {
-        let theme = BrevTheme.graphite
+        let theme = BrevTheme.graphite.withActionAccent
         let source = MailSourceID(accountID: "studio", mailboxID: "office")
         let view = AssistantDestinationView(
             sourceID: source,
@@ -56,7 +56,7 @@ struct PhoneMailboxSnapshotTests {
 
     @Test("Home keeps Ask, the next plan and replies in view", arguments: [false, true])
     func home(dark: Bool) {
-        let theme: BrevTheme = dark ? .graphite : .paper
+        let theme = (dark ? BrevTheme.graphite : .paper).withActionAccent
         let now = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 17, hour: 9))!
         let source = MailSourceID(accountID: "studio", mailboxID: "office")
         let person = Correspondent(name: "Ingrid Dahl", email: "ingrid@example.org")
@@ -134,8 +134,8 @@ struct PhoneMailboxSnapshotTests {
     func outbox(accessibility: Bool) {
         let theme = BrevTheme.brevMonoLight.withActionAccent
         let view = OutboxFixture.list()
-            .background(theme.bgPrimary.color)
-            .brevTheme(theme)
+            .brevSheetAppearance(theme)
+            .background(theme.bgPrimary.color.ignoresSafeArea())
             .environment(\.dynamicTypeSize, accessibility ? .accessibility3 : .large)
             .environment(\.locale, Locale(identifier: "en_US"))
             .environment(\.timeZone, TimeZone(secondsFromGMT: 0)!)
@@ -158,7 +158,7 @@ struct PhoneMailboxSnapshotTests {
 
     @Test("attachment controls retain their tap targets when selected and unselected")
     func attachmentToggle() {
-        let theme = BrevTheme.brevMonoLight
+        let theme = BrevTheme.brevMonoLight.withActionAccent
         let view = VStack(spacing: 0) {
             ForEach([false, true], id: \.self) { selected in
                 HStack {
@@ -266,8 +266,10 @@ struct PhoneMailboxSnapshotTests {
         let candidates = MailboxFavorite.candidates(sections: sections)
         var preferences = MailboxFavorites(data: Data())
         preferences.setVisible(true, id: candidates[3].id)
+        let theme = BrevTheme.brevMonoLight.withActionAccent
         let view = MailboxFavoritesEditor(data: .constant(preferences.data), candidates: candidates)
-            .brevTheme(.brevMonoLight)
+            .brevSheetAppearance(theme)
+            .background(theme.bgPrimary.color.ignoresSafeArea())
         let host = lightHost(view)
         assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)),
                        named: "favorites-editor",
@@ -354,7 +356,7 @@ struct PhoneMailboxSnapshotTests {
     func searchPanel(dark: Bool) {
         let sender = MailSearchSenderSuggestion(email: "studio@example.org", name: "Studio North")
         let set = MailSearchSuggestionSet(senders: [sender], fieldTokens: [.field(.from), .field(.subject)])
-        let theme: BrevTheme = dark ? .graphite : .paper
+        let theme = (dark ? BrevTheme.graphite : .paper).withActionAccent
         let panel = MailSearchSuggestionPanel(
             navigation: MailNavigationState(searchText: "Studio"), recents: .constant([]),
             set: set, executions: [], finish: {}
@@ -370,7 +372,7 @@ struct PhoneMailboxSnapshotTests {
 
     @Test("a sender prefix leaves room for message results above the keyboard", arguments: [true, false])
     func liveSearchResults(dark: Bool) {
-        let theme: BrevTheme = dark ? .graphite : .paper
+        let theme = (dark ? BrevTheme.graphite : .paper).withActionAccent
         let headers = ["Your weekly playlist", "Your new track is ready"].map { subject in
             MessageHeader(id: subject, threadID: subject, folderID: "inbox",
                           from: Correspondent(name: "Suno", email: "studio@example.org"),
@@ -413,7 +415,7 @@ struct PhoneMailboxSnapshotTests {
 
     @Test("the count sits above the results and the scope beside the field", arguments: [true, false])
     func searchCountAndScope(dark: Bool) {
-        let theme: BrevTheme = dark ? .graphite : .paper
+        let theme = (dark ? BrevTheme.graphite : .paper).withActionAccent
         let view = VStack(spacing: 0) {
             MailSearchResultHeader(resultCount: 2, isSearching: false)
             MailSearchResultHeader(resultCount: 50, isSearching: false, hasMore: true)
@@ -572,7 +574,7 @@ struct PhoneMailboxSnapshotTests {
 
     @Test("phone folder hierarchy", arguments: [false, true])
     func mailboxes(dark: Bool) throws {
-        let theme = dark ? BrevTheme.brevMonoDark : .brevMonoLight
+        let theme = (dark ? BrevTheme.brevMonoDark : .brevMonoLight).withActionAccent
         let defaults = try #require(UserDefaults(suiteName: "PhoneMailboxSnapshots-" + UUID().uuidString))
         let navigation = MailNavigationState()
         let account = BrevAccount(id: "account", displayName: "Personal", emailAddress: "me@example.org")
@@ -599,7 +601,7 @@ struct PhoneMailboxSnapshotTests {
 
     @Test("phone sidebar distinguishes account sections from nested folders", arguments: [false, true])
     func twoAccountMailboxes(dark: Bool) throws {
-        let theme = dark ? BrevTheme.brevMonoDark : .brevMonoLight
+        let theme = (dark ? BrevTheme.brevMonoDark : .brevMonoLight).withActionAccent
         let defaults = try #require(UserDefaults(suiteName: "TwoAccountSidebar-" + UUID().uuidString))
         let navigation = MailNavigationState()
         let account = BrevAccount(id: "account", displayName: "Henrik Øgård", emailAddress: "henrik@example.org")
@@ -637,7 +639,7 @@ struct PhoneMailboxSnapshotTests {
 
     @Test("mailboxes list with apps at the largest accessibility size")
     func mailboxesAccessibility5() throws {
-        let theme = BrevTheme.brevMonoLight
+        let theme = BrevTheme.brevMonoLight.withActionAccent
         let defaults = try #require(UserDefaults(suiteName: "MailboxesAX5-" + UUID().uuidString))
         let navigation = MailNavigationState()
         let account = BrevAccount(id: "account", displayName: "Henrik Øgård", emailAddress: "henrik@example.org")
@@ -679,7 +681,7 @@ struct PhoneMailboxSnapshotTests {
 
     @Test("iPad sidebar wraps long account names instead of truncating them")
     func ipadSidebarLongAccountName() throws {
-        let theme = BrevTheme.brevMonoLight
+        let theme = BrevTheme.brevMonoLight.withActionAccent
         let defaults = try #require(UserDefaults(suiteName: "IPadSidebar-" + UUID().uuidString))
         let navigation = MailNavigationState()
         let account = BrevAccount(id: "account", displayName: "Henrik Øgård", emailAddress: "henrik@example.org")
@@ -718,7 +720,7 @@ struct PhoneMailboxSnapshotTests {
 
     @Test("phone message typography (search is the system field, not drawn here)", arguments: [false, true])
     func inbox(dark: Bool) {
-        let theme = dark ? BrevTheme.brevMonoDark : .brevMonoLight
+        let theme = (dark ? BrevTheme.brevMonoDark : .brevMonoLight).withActionAccent
         let header = MessageHeader(
             id: "message", threadID: "thread", folderID: "inbox",
             from: Correspondent(name: "Harbour Logistics", email: "team@example.org"),
@@ -755,7 +757,7 @@ struct PhoneMailboxSnapshotTests {
         arguments: [DynamicTypeSize.accessibility3, .accessibility5]
     )
     func compactAccessibilityHeading(size: DynamicTypeSize) {
-        let theme = BrevTheme.graphite
+        let theme = BrevTheme.graphite.withActionAccent
         let category: UIContentSizeCategory = size == .accessibility5
             ? .accessibilityExtraExtraExtraLarge
             : .accessibilityExtraLarge

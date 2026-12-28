@@ -25,6 +25,7 @@ struct OutboxNotice: Equatable {
 /// have yet. It draws plain values; ``OutboxView`` loads them and does the work.
 struct OutboxList: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.locale) private var locale
 
     let scheduled: [PendingScheduledSend]
     let changes: [PendingMutation]
@@ -124,13 +125,15 @@ struct OutboxList: View {
                 }
             }
             if !scheduled.isEmpty {
-                Section(scheduledTitle) {
+                Section {
                     ForEach(scheduled) { scheduledRow($0) }
+                } header: {
+                    Text(verbatim: scheduledTitle).brevGroupCaption()
                 }
                 .brevSheetRow()
             }
             if !changes.isEmpty {
-                Section(changesTitle) {
+                Section {
                     ForEach(changes) { change in
                         changeText(change)
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
@@ -141,6 +144,8 @@ struct OutboxList: View {
                                 }
                             }
                     }
+                } header: {
+                    Text(verbatim: changesTitle).brevGroupCaption()
                 }
                 .brevSheetRow()
                 Section {
@@ -157,6 +162,7 @@ struct OutboxList: View {
                         .modifier(DiscardAllQuestion(isPresented: $confirmsDiscardAll, onDiscard: onDiscardAll))
                 }
                 .disabled(isBusy)
+                .brevDisabledFade(isBusy)
                 .brevSheetRow()
             }
         }
@@ -187,19 +193,21 @@ struct OutboxList: View {
             Text(verbatim: change.kind.operationDescription(in: folders))
                 .brevFont(.body)
                 .foregroundStyle(theme.textPrimary.color)
-            HStack(spacing: BrevSpacing.xs) {
-                if !change.messageIDs.isEmpty {
-                    Text("\(change.messageIDs.count) messages", bundle: .module)
-                    Text(verbatim: "·").accessibilityHidden(true)
-                }
-                Text(
-                    "Waiting since \(change.createdAt.formatted(date: .abbreviated, time: .shortened))",
-                    bundle: .module
-                )
+            let since = Text("Waiting since \(Self.time(of: change.createdAt, locale: locale))", bundle: .module)
+            if change.messageIDs.isEmpty {
+                since.outboxDetail()
+            } else {
+                FactPair(first: Text("\(change.messageIDs.count) messages", bundle: .module), second: since)
+                    .outboxDetail()
             }
-            .outboxDetail()
         }
         .accessibilityElement(children: .combine)
+    }
+
+    /// The time of a change made today, and the day before the time of an older one.
+    static func time(of date: Date, calendar: Calendar = .current, locale: Locale) -> String {
+        let time = Date.FormatStyle(date: nil, time: nil, locale: locale).hour().minute()
+        return date.formatted(calendar.isDateInToday(date) ? time : time.day().month(.abbreviated))
     }
 }
 

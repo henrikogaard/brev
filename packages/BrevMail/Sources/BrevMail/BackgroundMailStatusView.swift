@@ -13,6 +13,7 @@
 #if os(macOS)
 import BrevBackend
 import BrevDesign
+import BrevSettings
 import SwiftUI
 
 /// Immutable snapshot of the background-mail status shown in the menu bar
@@ -52,6 +53,7 @@ public struct BackgroundMailStatusPresentation: Equatable, Sendable {
             isRefreshing: coordinator.isRefreshing,
             isManualSchedule: coordinator.isManualSchedule
         )
+        timeLocale = CalendarClockFormat.displayLocale()
         showsCounts = coordinator.menu.showsCounts
         inboxes = coordinator.menu.inboxes
         meetings = coordinator.menu.meetings

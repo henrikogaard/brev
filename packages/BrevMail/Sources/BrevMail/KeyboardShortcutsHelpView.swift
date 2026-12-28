@@ -259,9 +259,9 @@ enum MailKeyboardShortcutInventory {
         ]
         let sections: [MailKeyboardShortcutSection] = [
             .init(title: String(localized: "Messages", bundle: .module), entries: messages),
-            .init(title: String(localized: "Message Actions", bundle: .module), entries: actions),
+            .init(title: String(localized: "Message actions", bundle: .module), entries: actions),
             .init(title: String(localized: "Navigation", bundle: .module), entries: navigation),
-            .init(title: String(localized: "Message List", bundle: .module), entries: messageList),
+            .init(title: String(localized: "Message list", bundle: .module), entries: messageList),
             .init(title: String(localized: "Mailbox", bundle: .module), entries: mailbox),
         ]
         #if os(macOS)
@@ -286,7 +286,7 @@ extension MailKeyboardShortcutInventory {
             MailKeyboardShortcut(action: action, shortcut: key.keyLabel, isMacOSOnly: true)
         }
         return MailKeyboardShortcutSection(
-            title: String(localized: "Single Keys", bundle: .module),
+            title: String(localized: "Single keys", bundle: .module),
             entries: [
                 entry(String(localized: "Next Message", bundle: .module), .next),
                 entry(String(localized: "Previous Message", bundle: .module), .previous),

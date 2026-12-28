@@ -11,6 +11,7 @@
  */
 
 import BrevDesign
+import BrevThemes
 import SwiftUI
 
 /// What AI Writer suggests, below the message until the person uses it or

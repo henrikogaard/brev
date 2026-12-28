@@ -180,9 +180,7 @@ public struct ContactEditorView: View {
 
     private func sectionHeader(_ title: String) -> some View {
         Text(verbatim: title)
-            .brevFont(.footnote)
-            .foregroundStyle(theme.textSecondary.color)
-            .textCase(nil)
+            .brevGroupCaption()
     }
 
     private func nameRow(_ title: String, _ text: Binding<String>, _ content: UITextContentType) -> some View {
@@ -555,8 +553,7 @@ public struct ContactEditorView: View {
                 TextField(String(localized: "Groups", bundle: .module), text: categoriesBinding)
             } footer: {
                 Text("Separate groups with commas.", bundle: .module)
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textSecondary.color)
+                    .brevGroupCaption()
             }
             .brevSheetRow()
         }

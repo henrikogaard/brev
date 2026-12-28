@@ -23,7 +23,6 @@ import SwiftUI
 struct TodayPageView: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.locale) private var locale
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// The user's display name, for the greeting.
     let displayName: String?
@@ -239,19 +238,32 @@ struct TodayPageView: View {
     }
 
     private var dateTitle: some View {
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: BrevSpacing.xs))
-            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: BrevSpacing.sm))
         let day = Self.dateTitle(now, locale: locale)
-        return layout {
-            Text(verbatim: day.weekday)
-                .font(.system(.largeTitle, design: .serif, weight: .medium))
-                .foregroundStyle(theme.textPrimary.color)
-            Text(verbatim: [day.date, profileName].compactMap { $0 }.joined(separator: " · "))
-                .brevFont(.title)
-                .fontWeight(.regular)
-                .foregroundStyle(theme.textSecondary.color)
+        let weekday = Text(verbatim: day.weekday)
+            .font(.system(.largeTitle, design: .serif, weight: .medium))
+            .foregroundStyle(theme.textPrimary.color)
+        let profile = profileName.map { Text(verbatim: $0) }
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
+                weekday
+                FactPair(first: Text(verbatim: day.date), second: profile).fixedSize()
+            }
+            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
+                    weekday
+                    Text(verbatim: day.date).fixedSize()
+                }
+                profile
+            }
+            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                weekday
+                Text(verbatim: day.date)
+                profile
+            }
         }
+        .brevFont(.title)
+        .fontWeight(.regular)
+        .foregroundStyle(theme.textSecondary.color)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }

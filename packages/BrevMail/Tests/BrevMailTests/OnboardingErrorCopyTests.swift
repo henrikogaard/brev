@@ -107,7 +107,7 @@ struct OnboardingErrorCopyTests {
             "Your device is locked, so Brev can't read your saved sign-in yet. Unlock your device, then try again.",
             "This version of Brev can't sign in with Google. You can still add a Gmail account with an app password.",
             "Sign-in required",
-            "Reconnect this account to keep syncing mail.",
+            "Brev can't get new mail for this account.",
             "Sign-in required to continue syncing mail.",
             "Connecting",
             "Downloading mail",

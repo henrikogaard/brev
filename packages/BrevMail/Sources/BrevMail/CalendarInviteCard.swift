@@ -47,6 +47,7 @@ struct EventDateTile: View {
 struct CalendarInviteCard: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     let event: CalendarEvent
     /// Decides the language, the clock and the time zone of the date and the times.
@@ -76,10 +77,10 @@ struct CalendarInviteCard: View {
                     Text(verbatim: time)
                         .foregroundStyle(theme.textPrimary.color)
                     if let place {
-                        Text(verbatim: place).lineLimit(2)
+                        Text(verbatim: place).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                     }
                     if let organizer {
-                        Text(verbatim: organizer).lineLimit(1)
+                        Text(verbatim: organizer).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                     }
                 }
                 .brevFont(.callout)

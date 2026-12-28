@@ -67,4 +67,27 @@ extension View {
             Text("Future messages from this address won't reach your inbox.", bundle: .module)
         }
     }
+
+    /// Asks before a message is sent that may lack a file or go outside the company.
+    /// - Parameters:
+    ///   - warning: What the question is about. Any answer clears it.
+    ///   - onSend: Runs when the answer is Send Anyway.
+    func sendAnywayAlert(
+        warning: Binding<ComposeSendGuardWarning?>,
+        onSend: @escaping () -> Void
+    ) -> some View {
+        alert(
+            warning.wrappedValue?.title ?? "",
+            isPresented: Binding(
+                get: { warning.wrappedValue != nil },
+                set: { if !$0 { warning.wrappedValue = nil } }
+            ),
+            presenting: warning.wrappedValue
+        ) { _ in
+            Button(String(localized: "Send Anyway", bundle: .module), action: onSend)
+            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+        } message: { warning in
+            Text(verbatim: warning.message)
+        }
+    }
 }

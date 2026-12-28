@@ -72,7 +72,7 @@ struct MailSearchStatusView: View {
                     localized: "Some results couldn't be loaded. Brev is still searching the other mailboxes.",
                     bundle: .module
                 )
-                : String(localized: "Some results couldn't be loaded. Search again.", bundle: .module)
+                : String(localized: "Some results couldn't be loaded.", bundle: .module)
         }
         if !progress.isSearching, progress.unverifiedSourceCount > 0 {
             return String(

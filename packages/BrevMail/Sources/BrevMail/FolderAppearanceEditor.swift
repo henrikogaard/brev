@@ -32,17 +32,20 @@ struct FolderAppearanceEditor: View {
     @State private var draft: FolderAppearance
 
     let title: String
+    /// Whether the account calls its folders labels.
+    let isLabel: Bool
     let role: FolderRole
     let symbol: String
     let inherited: FolderAppearance
     let save: (FolderAppearance) -> Void
 
     init(
-        title: String, role: FolderRole, symbol: String,
+        title: String, isLabel: Bool = false, role: FolderRole, symbol: String,
         inherited: FolderAppearance, initial: FolderAppearance,
         save: @escaping (FolderAppearance) -> Void
     ) {
         self.title = title
+        self.isLabel = isLabel
         self.role = role
         self.symbol = symbol
         self.inherited = inherited
@@ -51,10 +54,11 @@ struct FolderAppearanceEditor: View {
     }
 
     private var preview: FolderAppearance { draft.inheriting(inherited) }
+    private var sheetTitle: String { FolderSidebarPresentation.customizeFolderTitle(isLabel: isLabel) }
 
     var body: some View {
         #if os(macOS)
-        BrevDialog(String(localized: "Customize Folder", bundle: .module), systemImage: "paintbrush") {
+        BrevDialog(sheetTitle, systemImage: "paintbrush") {
             controls
         } footer: {
             BrevDialogActions(
@@ -72,9 +76,7 @@ struct FolderAppearanceEditor: View {
             }
             .background(theme.bgPrimary.color)
             .foregroundStyle(theme.textPrimary.color)
-            .navigationTitle(dynamicTypeSize.isAccessibilitySize
-                ? Text("Folder", bundle: .module)
-                : Text("Customize Folder", bundle: .module))
+            .navigationTitle(dynamicTypeSize.isAccessibilitySize ? title : sheetTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

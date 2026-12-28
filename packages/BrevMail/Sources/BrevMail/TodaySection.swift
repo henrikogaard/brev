@@ -137,6 +137,8 @@ struct TodayRow<Picture: View, Accessory: View>: View {
     let title: String
     var isStrong = false
     var detail: Text?
+    /// Stands after the detail, or under it when there is no room.
+    var secondDetail: Text?
     /// How many lines the title and the detail may take each.
     var lineLimit = 1
     @ViewBuilder let picture: Picture
@@ -172,13 +174,13 @@ struct TodayRow<Picture: View, Accessory: View>: View {
                     .foregroundStyle(theme.textPrimary.color)
             }
             if let detail {
-                detail
+                FactPair(first: detail, second: secondDetail)
                 #if os(macOS)
-                .brevFont(.callout)
+                    .brevFont(.callout)
                 #else
-                .brevFont(.subheadline)
+                    .brevFont(.subheadline)
                 #endif
-                .foregroundStyle(theme.textSecondary.color)
+                    .foregroundStyle(theme.textSecondary.color)
             }
         }
         .lineLimit(typeSize.isAccessibilitySize ? nil : lineLimit)

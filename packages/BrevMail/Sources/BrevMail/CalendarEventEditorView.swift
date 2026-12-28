@@ -185,9 +185,7 @@ public struct CalendarEventEditorView: View {
 
     private func sectionHeader(_ title: String) -> some View {
         Text(verbatim: title)
-            .brevFont(.footnote)
-            .foregroundStyle(theme.textSecondary.color)
-            .textCase(nil)
+            .brevGroupCaption()
     }
     #endif
 
@@ -507,8 +505,7 @@ public struct CalendarEventEditorView: View {
         } footer: {
             if !draft.attendeeEmails.isEmpty {
                 Text("They may get an invitation by email when you save.", bundle: .module)
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textSecondary.color)
+                    .brevGroupCaption()
             }
         }
         .brevSheetRow()

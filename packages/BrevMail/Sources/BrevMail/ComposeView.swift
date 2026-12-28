@@ -247,6 +247,7 @@ enum ComposeRichTextCommand: CaseIterable {
 public struct ComposeView: View {
     @StateObject private var htmlPreviewWebViewStore = HTMLBodyWebViewStore()
     @Environment(\.brevTheme) private var theme
+    @Environment(\.locale) private var locale
     @Environment(\.composeContactLookup) private var composeContactLookup
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -1043,9 +1044,7 @@ public struct ComposeView: View {
                 )
                 .brevSheetAppearance(theme)
             }
-            .alert(item: $pendingSendGuardWarning) { warning in
-                warning.alert { startSend(bypassingSendGuard: true) }
-            }
+            .sendAnywayAlert(warning: $pendingSendGuardWarning) { startSend(bypassingSendGuard: true) }
         #if os(iOS)
         return content
             .onChange(of: scenePhase) { _, phase in
@@ -1339,12 +1338,10 @@ public struct ComposeView: View {
     @ViewBuilder
     private var scheduledSendBanner: some View {
         if let scheduledSendDate {
+            let time = ScheduleSendDateResolver.formattedScheduleDate(scheduledSendDate, locale: locale)
             BrevDivider()
             BrevInlineStatus(
-                message: String(
-                    localized: "Scheduled to send at \(ScheduleSendDateResolver.formattedScheduleDate(scheduledSendDate)).",
-                    bundle: .module
-                ),
+                message: String(localized: "Scheduled to send at \(time).", bundle: .module),
                 tone: .info,
                 actionTitle: String(localized: "Clear", bundle: .module),
                 onAction: clearScheduledSendDate,
@@ -2210,7 +2207,7 @@ public struct ComposeView: View {
         Menu {
             moreMenuContent
         } label: {
-            toolbarControlIcon("ellipsis.circle")
+            toolbarControlIcon(BrevSymbol.more)
         }
         #if os(macOS)
         .menuStyle(.button)
@@ -2296,7 +2293,10 @@ public struct ComposeView: View {
                     Label(String(localized: "Request Read Receipt", bundle: .module), systemImage: "envelope.badge")
                 }
                 Toggle(isOn: $remindIfNoReply) {
-                    Label(String(localized: "Remind Me If No Reply in 3 Days", bundle: .module), systemImage: "bell.badge")
+                    Label(
+                        String(localized: "Remind Me If No Reply in 3 Days", bundle: .module),
+                        systemImage: FollowUpReminderPresentation.symbolName
+                    )
                 }
                 .disabled(isBusy)
                 .accessibilityIdentifier("brev-compose-no-reply-follow-up")
@@ -6607,17 +6607,6 @@ public struct ComposeView: View {
 
     func clearScheduledSendDate() {
         scheduledSendDate = nil
-    }
-}
-
-extension ComposeSendGuardWarning {
-    func alert(onConfirm: @escaping () -> Void) -> Alert {
-        Alert(
-            title: Text(title),
-            message: Text(message),
-            primaryButton: .default(Text("Send Anyway", bundle: .module), action: onConfirm),
-            secondaryButton: .cancel()
-        )
     }
 }
 

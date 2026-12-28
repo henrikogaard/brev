@@ -75,6 +75,14 @@ struct SnoozeScheduleTests {
         ])
     }
 
+    @Test("Later today is only offered while it is still today")
+    func laterTodayStaysToday() {
+        #expect(wake(.laterToday, now: Self.date(5, 20, 59)) == Self.date(5, 23, 59))
+        #expect(wake(.laterToday, now: Self.date(5, 21)) == nil)
+        let suggestions = SnoozeSchedule.suggestions(now: Self.date(5, 23), calendar: Self.calendar)
+        #expect(suggestions.map(\.option) == [.tomorrowMorning, .thisWeekend, .nextWeek])
+    }
+
     @Test("A custom wake must lie in the future")
     func customWakeValidity() {
         let now = Self.date(5, 10)

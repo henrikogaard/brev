@@ -12,21 +12,24 @@
 
 import Foundation
 
-/// A quick snooze choice offered by the snooze picker.
+/// A quick choice offered by the Snooze and Follow Up sheets.
 enum SnoozeQuickOption: String, CaseIterable, Identifiable {
     case laterToday, thisEvening, tomorrowMorning, thisWeekend, nextWeek
 
     var id: String { rawValue }
 
     /// The moment the message should return, or nil when the option does not
-    /// apply at `now` (This evening after 17:00, This weekend from Friday on).
+    /// apply at `now` (Later today less than three hours before midnight, This
+    /// evening after 17:00, This weekend from Friday on).
     /// - Parameters:
     ///   - now: The reference "current" time.
     ///   - calendar: Calendar (and time zone) that decides day boundaries.
     func wakeDate(now: Date, calendar: Calendar) -> Date? {
         switch self {
         case .laterToday:
-            return calendar.date(byAdding: .hour, value: 3, to: now)
+            guard let later = calendar.date(byAdding: .hour, value: 3, to: now),
+                  calendar.isDate(later, inSameDayAs: now) else { return nil }
+            return later
         case .thisEvening:
             guard let cutoff = calendar.date(bySettingHour: 17, minute: 0, second: 0, of: now),
                   now < cutoff else { return nil }
