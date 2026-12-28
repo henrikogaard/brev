@@ -5740,8 +5740,8 @@ public struct BrevMailRootView: View {
         guard let spotlightIndexer, !headers.isEmpty else { return }
         let activeAccountID = selectedSourceSection?.account.id ?? selectedBackend.account.id
         let activeFolders = selectedSourceSection?.folders ?? folders
-        Task {
-            await spotlightIndexer.indexCachedHeaders(
+        Task(priority: .background) {
+            await spotlightIndexer.scheduleIndexCachedHeaders(
                 headers,
                 accountID: activeAccountID,
                 folders: activeFolders
