@@ -13,13 +13,9 @@
 @testable import BrevAI
 import Foundation
 import Testing
-#if os(macOS)
-import Darwin
-import Dispatch
-#endif
 
-@Suite("Sandbox-safe ACP Client, ACPAgentBackend, and ACPBridgeHost (Slice 5)")
-struct ACPClientAndBridgeTests {
+@Suite("Conversations with an AI app over ACP")
+struct ACPClientAndBackendTests {
     /// In-memory fake ACP agent transport that records outbound frames and simulates
     /// streaming updates, auth methods, and unauthorized fs/terminal/permission probes.
     private final class FakeACPTransport: ACPTransport, @unchecked Sendable {
@@ -60,13 +56,8 @@ struct ACPClientAndBridgeTests {
                     "result": [
                         "protocolVersion": 1,
                         "agentInfo": ["name": "fake-vibe-acp", "version": "1.2.0"],
-                        "authMethods": [
-                            ["id": "vibe-setup", "name": "Sign in with Mistral Vibe", "description": "Connect Le Chat"],
-                        ],
                     ],
                 ])
-            case "authenticate":
-                emit(["jsonrpc": "2.0", "id": id as Any, "result": ["authenticated": true]])
             case "session/new":
                 emit(["jsonrpc": "2.0", "id": id as Any, "result": ["sessionId": "sess-42"]])
             case "session/prompt":
@@ -160,40 +151,8 @@ struct ACPClientAndBridgeTests {
         }
     }
 
-    @Test("ACPBridgeSocketConfiguration isolates stable, nightly, and test builds within 100-byte sun_path limit")
-    func socketPathIsolationAndCap() {
-        let group = URL(fileURLWithPath: "/tmp/g", isDirectory: true)
-        let stable = ACPBridgeSocketConfiguration.defaultSocketURL(
-            bundleIdentifier: "eu.brevmail.brev",
-            groupContainerURL: group
-        )
-        let nightly = ACPBridgeSocketConfiguration.defaultSocketURL(
-            bundleIdentifier: "eu.brevmail.brev.nightly",
-            groupContainerURL: group
-        )
-        let test = ACPBridgeSocketConfiguration.defaultSocketURL(
-            bundleIdentifier: "eu.brevmail.brev.test.20261212",
-            groupContainerURL: group
-        )
-        #expect(stable.lastPathComponent == "acp-bridge.sock")
-        #expect(nightly.lastPathComponent == "acp-bridge-nightly.sock")
-        #expect(test.lastPathComponent.hasPrefix("acp-bridge-"))
-        #expect(Set([stable.path, nightly.path, test.path]).count == 3)
-
-        let deepGroup = URL(
-            fileURLWithPath: "/Users/" + String(repeating: "very-long-home/", count: 8),
-            isDirectory: true
-        )
-        let bounded = ACPBridgeSocketConfiguration.defaultSocketURL(
-            bundleIdentifier: "eu.brevmail.brev.test.deep",
-            groupContainerURL: deepGroup,
-            temporaryDirectoryURL: URL(fileURLWithPath: "/tmp", isDirectory: true)
-        )
-        #expect(bounded.path.utf8.count <= ACPBridgeSocketConfiguration.maxSocketPathUTF8Bytes)
-    }
-
     @Test(
-        "ACPClient enforces fs=null & terminal=false, attaches only brev-mcp, streams updates, and auto-denies permission/fs probes"
+        "ACPClient offers no files and no terminal, attaches only brev-mcp, streams updates, and refuses permission and file requests"
     )
     func acpClientHandshakeStreamingAndFailClosedSecurity() async throws {
         let transport = FakeACPTransport()
@@ -201,23 +160,18 @@ struct ACPClientAndBridgeTests {
 
         let initResult = try await client.initialize()
         #expect(initResult.agentName == "fake-vibe-acp")
-        #expect(initResult.authMethods.first?.id == "vibe-setup")
-
-        try await client.authenticate(methodID: "vibe-setup")
 
         let mcpSpec = ACPMCPServerSpec.brevMCP(
             helperPath: "/Applications/Brev.app/Contents/Helpers/brev-mcp",
             socketPath: "/tmp/mcp.sock"
         )
-        let sessionID = try await client.newSession(cwd: "/tmp/empty-scratch", brevMCPServer: mcpSpec)
+        let sessionID = try await client.newSession(cwd: "/tmp/empty-scratch", toolServer: mcpSpec)
         #expect(sessionID == "sess-42")
 
         let backend = ACPAgentBackend(
             identifier: "acp-vibe",
             displayName: "Mistral Vibe",
-            client: client,
-            sessionCWD: "/tmp/empty-scratch",
-            brevMCPServer: mcpSpec
+            client: client
         )
         #expect(!backend.isOnDeviceZeroNetwork)
         #expect(backend.capabilities.contains(.externalAgentSession))
@@ -259,11 +213,11 @@ struct ACPClientAndBridgeTests {
         #expect(deniedCount == 2)
 
         let frames = transport.snapshotFrames()
-        // Verify initialize advertised fs: null and terminal: false.
+        // Verify initialize advertised neither files nor a terminal.
         let initFrame = try #require(frames.first { ($0["method"] as? String) == "initialize" })
         let initParams = try #require(initFrame["params"] as? [String: Any])
         let caps = try #require(initParams["clientCapabilities"] as? [String: Any])
-        #expect(caps["fs"] is NSNull)
+        #expect(caps["fs"] as? [String: Bool] == ["readTextFile": false, "writeTextFile": false])
         #expect((caps["terminal"] as? Bool) == false)
 
         // Verify session/new attached ONLY brev-mcp.
@@ -287,172 +241,6 @@ struct ACPClientAndBridgeTests {
         await client.close()
     }
 
-    #if os(macOS)
-    /// Runs blocking POSIX socket read loops on GCD (off the Swift concurrency cooperative pool)
-    /// and serializes `shutdown(SHUT_RDWR)` before `close(fd)` so teardown never races `read(2)`.
-    private final class TestPeerSocket: @unchecked Sendable {
-        let fd: Int32
-        private let lock = NSLock()
-        private var readerActive = false
-        private var shutdownRequested = false
-        private var closed = false
-        private var exitContinuations: [CheckedContinuation<Void, Never>] = []
-
-        init(connectingTo url: URL) throws {
-            let socketFD = socket(AF_UNIX, SOCK_STREAM, 0)
-            try #require(socketFD >= 0)
-            do {
-                // Match the real bridge. A late reply after teardown must fail the write
-                // without delivering SIGPIPE to the entire test process.
-                var noSigPipe: Int32 = 1
-                let status = setsockopt(socketFD, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
-                try #require(status == 0)
-
-                var addr = sockaddr_un()
-                addr.sun_family = sa_family_t(AF_UNIX)
-                let path = Array(url.path.utf8) + [0]
-                try #require(path.count <= MemoryLayout.size(ofValue: addr.sun_path))
-                withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: path) }
-                let result = withUnsafePointer(to: &addr) { ptr in
-                    ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
-                        connect(socketFD, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
-                    }
-                }
-                try #require(result == 0)
-                fd = socketFD
-            } catch {
-                Darwin.close(socketFD)
-                throw error
-            }
-        }
-
-        var isShutdown: Bool {
-            lock.withLock { shutdownRequested || closed }
-        }
-
-        func startReader(_ body: @escaping @Sendable (Int32) -> Void) {
-            let canStart: Bool = lock.withLock {
-                guard !closed, !shutdownRequested, !readerActive, fd >= 0 else { return false }
-                readerActive = true
-                return true
-            }
-            guard canStart else { return }
-            let socketFD = fd
-            DispatchQueue.global(qos: .userInitiated).async { [self] in
-                defer {
-                    let continuations: [CheckedContinuation<Void, Never>] = lock.withLock {
-                        readerActive = false
-                        if shutdownRequested, !closed, socketFD >= 0 {
-                            Darwin.close(socketFD)
-                            closed = true
-                        }
-                        let pending = exitContinuations
-                        exitContinuations.removeAll()
-                        return pending
-                    }
-                    for continuation in continuations {
-                        continuation.resume()
-                    }
-                }
-                body(socketFD)
-            }
-        }
-
-        func waitForReaderExit() async {
-            await withCheckedContinuation { continuation in
-                let shouldResumeNow: Bool = lock.withLock {
-                    if !readerActive {
-                        return true
-                    }
-                    exitContinuations.append(continuation)
-                    return false
-                }
-                if shouldResumeNow {
-                    continuation.resume()
-                }
-            }
-        }
-
-        func close() {
-            lock.withLock {
-                guard !closed, fd >= 0 else { return }
-                if !shutdownRequested {
-                    shutdownRequested = true
-                    _ = Darwin.shutdown(fd, SHUT_RDWR)
-                }
-                if !readerActive {
-                    Darwin.close(fd)
-                    closed = true
-                }
-            }
-        }
-    }
-
-    @Test(
-        "ACPBridgeHost binds 0600 AF_UNIX socket, verifies same-UID getpeereid, receives bridge/hello, and multiplexes detect_agents"
-    )
-    func bridgeHostReverseMuxUnixSocketIntegration() async throws {
-        let shortDir = URL(fileURLWithPath: "/tmp/brev-acpt-\(UUID().uuidString.prefix(6))", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: shortDir) }
-        let socketURL = shortDir.appendingPathComponent("ab.sock", isDirectory: false)
-
-        let host = ACPBridgeHost(socketURL: socketURL)
-        try await host.start()
-        defer { Task { await host.stop() } }
-
-        // Verify 0600 socket permissions.
-        var st = stat()
-        #expect(stat(socketURL.path, &st) == 0)
-        #expect((st.st_mode & 0o777) == 0o600)
-
-        // Simulate unsandboxed brev-agent-bridge connecting to Brev.app's socket.
-        let peer = try TestPeerSocket(connectingTo: socketURL)
-        defer { peer.close() }
-
-        // Send bridge/hello from simulated bridge peer.
-        let helloLine =
-            #"{"jsonrpc":"2.0","method":"bridge/hello","params":{"bridgeVersion":"1.0.0","bridgePID":1234,"protocolVersion":1}}"# +
-            "\n"
-        _ = helloLine.utf8CString.withUnsafeBufferPointer { ptr in
-            write(peer.fd, ptr.baseAddress, helloLine.utf8.count)
-        }
-
-        // Wait briefly for host to process bridge/hello.
-        for _ in 0 ..< 25 {
-            if await host.connectedBridgeHello != nil { break }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        #expect(await host.isBridgeConnected)
-        #expect(await host.connectedBridgeHello?.bridgePID == 1234)
-
-        // Spawn reader/responder off the Swift cooperative pool to answer bridge/detect_agents.
-        peer.startReader { socketFD in
-            var buf = [UInt8](repeating: 0, count: 4096)
-            let n = read(socketFD, &buf, buf.count)
-            guard n > 0 else { return }
-            let incoming = Data(buf[0 ..< n])
-            guard let obj = try? JSONSerialization.jsonObject(with: incoming) as? [String: Any],
-                  let id = obj["id"] as? Int
-            else { return }
-            let reply = """
-            {"jsonrpc":"2.0","id":\(
-                id
-            ),"result":{"agents":[{"id":"opencode","displayName":"OpenCode","command":"opencode","arguments":["acp"],"resolvedPath":"/opt/homebrew/bin/opencode","isInstalled":true}]}}
-            """ + "\n"
-            _ = reply.utf8CString.withUnsafeBufferPointer { ptr in
-                write(socketFD, ptr.baseAddress, reply.utf8.count)
-            }
-        }
-
-        let detected = try await host.detectAgents()
-        await peer.waitForReaderExit()
-        #expect(detected.count == 1)
-        #expect(detected.first?.id == "opencode")
-        #expect(detected.first?.isInstalled == true)
-
-        await host.stop()
-    }
-
     @Test("ACPAgentBackend coalesces concurrent ensureSession calls and ACPClient serializes concurrent prompts safely")
     func concurrentSessionInitAndSerializedPrompts() async throws {
         let transport = SerializedConcurrencyTransport()
@@ -464,9 +252,7 @@ struct ACPClientAndBridgeTests {
         let backend = ACPAgentBackend(
             identifier: "acp-concurrent",
             displayName: "Concurrent Harness",
-            client: client,
-            sessionCWD: "/tmp/empty-scratch",
-            brevMCPServer: mcpSpec
+            client: client
         )
 
         let collectTurn: @Sendable (String) async throws -> String = { prompt in
@@ -507,9 +293,7 @@ struct ACPClientAndBridgeTests {
         let backend = ACPAgentBackend(
             identifier: "acp-ephemeral",
             displayName: "Ephemeral Harness",
-            client: client,
-            sessionCWD: "/tmp/empty-scratch",
-            brevMCPServer: ACPMCPServerSpec.brevMCP(helperPath: "/bin/brev-mcp", socketPath: "/tmp/m.sock")
+            client: client
         )
 
         // Two generateReply calls + one shortcut call MUST each use a fresh ephemeral ACP session (never shared "default").
@@ -540,9 +324,7 @@ struct ACPClientAndBridgeTests {
         let backend = ACPAgentBackend(
             identifier: "acp-init-race",
             displayName: "Init Race Harness",
-            client: client,
-            sessionCWD: "/tmp/empty-scratch",
-            brevMCPServer: ACPMCPServerSpec.brevMCP(helperPath: "/bin/brev-mcp", socketPath: "/tmp/m.sock")
+            client: client
         )
 
         let turnTask = Task<String, Error> {
@@ -588,56 +370,6 @@ struct ACPClientAndBridgeTests {
         await client.close()
     }
 
-    @Test("ACPBridgeHost drains burst frames strictly FIFO before disconnect and enforces control request timeouts")
-    func bridgeHostOrderedBurstDrainAndControlTimeout() async throws {
-        let shortDir = URL(fileURLWithPath: "/tmp/brev-acpt-\(UUID().uuidString.prefix(6))", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: shortDir) }
-        let socketURL = shortDir.appendingPathComponent("ab.sock", isDirectory: false)
-
-        // Short 150ms control timeout to verify timeout failure without hanging.
-        let host = ACPBridgeHost(socketURL: socketURL, controlTimeoutNanoseconds: 150_000_000)
-        try await host.start()
-        defer { Task { await host.stop() } }
-
-        let peer = try TestPeerSocket(connectingTo: socketURL)
-        defer { peer.close() }
-
-        // Wait until bridge attaches.
-        for _ in 0 ..< 25 {
-            if await host.isBridgeConnected { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-
-        // Send bridge/hello first and verify FIFO processing before testing stalled timeout teardown.
-        let helloLine =
-            #"{"jsonrpc":"2.0","method":"bridge/hello","params":{"bridgeVersion":"2.0.0","bridgePID":5678,"protocolVersion":1}}"# +
-            "\n"
-        _ = helloLine.utf8CString.withUnsafeBufferPointer { ptr in
-            write(peer.fd, ptr.baseAddress, helloLine.utf8.count)
-        }
-        for _ in 0 ..< 25 {
-            if await host.connectedBridgeHello?.bridgePID == 5678 { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(await host.connectedBridgeHello?.bridgePID == 5678)
-
-        // Stalled bridge (never replies to detectAgents) must fail cleanly on timeout and terminate the stalled peer.
-        do {
-            _ = try await host.detectAgents()
-            Issue.record("Expected timeout error from stalled bridge")
-        } catch let error as ACPError {
-            guard case .remoteError(let code, let msg) = error else {
-                Issue.record("Unexpected ACPError: \(error)")
-                return
-            }
-            #expect(code == -32008)
-            #expect(msg.contains("timed out"))
-        }
-        #expect(await host.isBridgeConnected == false)
-        await host.stop()
-    }
-    #endif
-
     @Test("cancelled ACP prompt drains trailing updates or replaces session so the next prompt is never contaminated")
     func cancelledPromptDrainsAndNeverContaminatesNextPrompt() async throws {
         // Case 1: Subprocess sends trailing stale chunks after cancel, then terminal response -> drained cleanly!
@@ -646,9 +378,7 @@ struct ACPClientAndBridgeTests {
         let drainingBackend = ACPAgentBackend(
             identifier: "acp-cancel-drain",
             displayName: "Draining ACP",
-            client: drainingClient,
-            sessionCWD: "/tmp/scratch",
-            brevMCPServer: ACPMCPServerSpec.brevMCP(helperPath: "/bin/brev-mcp", socketPath: "/tmp/m.sock")
+            client: drainingClient
         )
 
         let cancelledTask = Task {
@@ -674,9 +404,7 @@ struct ACPClientAndBridgeTests {
         let hungBackend = ACPAgentBackend(
             identifier: "acp-cancel-hung",
             displayName: "Hung ACP",
-            client: hungClient,
-            sessionCWD: "/tmp/scratch",
-            brevMCPServer: ACPMCPServerSpec.brevMCP(helperPath: "/bin/brev-mcp", socketPath: "/tmp/m.sock")
+            client: hungClient
         )
 
         let hungTask = Task {
@@ -708,14 +436,12 @@ struct ACPClientAndBridgeTests {
             identifier: "acp-partitioned",
             displayName: "Partitioned Harness",
             client: client,
-            sessionCWD: "/tmp/scratch",
-            brevMCPServer: ACPMCPServerSpec.brevMCP(helperPath: "/bin/brev-mcp", socketPath: "/tmp/m.sock"),
-            sessionMCPServerProvider: { accountID in
-                await mcpProviderCalled.record(accountID ?? "nil")
+            toolServer: { accountID in
+                await mcpProviderCalled.record(accountID)
                 return ACPMCPServerSpec(
                     name: "brev-mcp",
                     command: "/bin/brev-mcp",
-                    args: ["--socket", "/tmp/m.sock", "--session-token", "tok-\(accountID ?? "none")"]
+                    args: ["--socket", "/tmp/m.sock", "--session-token", "tok-\(accountID)"]
                 )
             }
         )
@@ -758,153 +484,6 @@ struct ACPClientAndBridgeTests {
         await client.close()
     }
 
-    #if os(macOS)
-    @Test(
-        "ACPBridgeHost drops obsolete generation frames and isolates connection FD lifetime across reconnect",
-        arguments: [false, true]
-    )
-    func bridgeHostIsolatesConnectionLifetimeAcrossReconnect(afterDisconnect: Bool) async throws {
-        let shortDir = URL(fileURLWithPath: "/tmp/brev-acpr-\(UUID().uuidString.prefix(6))", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: shortDir) }
-        let socketURL = shortDir.appendingPathComponent("ab.sock", isDirectory: false)
-
-        let host = ACPBridgeHost(socketURL: socketURL, controlTimeoutNanoseconds: 2_000_000_000)
-        try await host.start()
-        defer { Task { await host.stop() } }
-
-        func writeFrame(_ frame: String, to fd: Int32) throws {
-            try frame.utf8CString.withUnsafeBufferPointer { ptr in
-                let count = write(fd, ptr.baseAddress, frame.utf8.count)
-                guard count >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-                try #require(count == frame.utf8.count)
-            }
-        }
-
-        func waitForHello(_ pid: Int32?) async throws {
-            for _ in 0 ..< 100 {
-                if await host.connectedBridgeHello?.bridgePID == pid { return }
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            try #require(await host.connectedBridgeHello?.bridgePID == pid)
-        }
-
-        // The host shuts the old socket down at once but closes it only when its
-        // read loop exits, so the old peer gets EPIPE shortly after the hello is
-        // cleared, not at the same moment. A write here cannot block: the host
-        // either still drains the socket or has already shut it down.
-        func expectBrokenPipe(writing frame: String, to fd: Int32) async throws {
-            for _ in 0 ..< 150 {
-                do {
-                    try writeFrame(frame, to: fd)
-                } catch let error as POSIXError where error.code == .EPIPE {
-                    return
-                }
-                try await Task.sleep(for: .milliseconds(20))
-            }
-            #expect(throws: POSIXError(.EPIPE)) { try writeFrame(frame, to: fd) }
-        }
-
-        let peer1 = try TestPeerSocket(connectingTo: socketURL)
-        defer { peer1.close() }
-        let hello1 = "{\"jsonrpc\":\"2.0\",\"method\":\"bridge/hello\",\"params\":{\"bridgeVersion\":\"1.0\",\"bridgePID\":101,\"protocolVersion\":1}}\n"
-        try writeFrame(hello1, to: peer1.fd)
-        try await waitForHello(101)
-
-        let peer2 = try TestPeerSocket(connectingTo: socketURL)
-        defer { peer2.close() }
-        let staleHello = "{\"jsonrpc\":\"2.0\",\"method\":\"bridge/hello\",\"params\":{\"bridgeVersion\":\"stale\",\"bridgePID\":999,\"protocolVersion\":1}}\n"
-        if afterDisconnect {
-            try await waitForHello(nil)
-            try await expectBrokenPipe(writing: staleHello, to: peer1.fd)
-        } else {
-            // The old peer can still accept bytes until the host replaces it.
-            do {
-                try writeFrame(staleHello, to: peer1.fd)
-            } catch let error as POSIXError where error.code == .EPIPE {}
-        }
-
-        let hello2 = "{\"jsonrpc\":\"2.0\",\"method\":\"bridge/hello\",\"params\":{\"bridgeVersion\":\"2.0\",\"bridgePID\":202,\"protocolVersion\":1}}\n"
-        try writeFrame(hello2, to: peer2.fd)
-        try await waitForHello(202)
-
-        // Keep the old descriptor open to test the host's shutdown, not a local close.
-        try await expectBrokenPipe(writing: staleHello, to: peer1.fd)
-        #expect(await host.isBridgeConnected)
-        #expect(await host.connectedBridgeHello?.bridgePID == 202)
-        await host.stop()
-    }
-
-    @Test("R4-M6: BridgeConnection never invokes close(fd) before shutdown(fd, SHUT_RDWR) completes")
-    func bridgeConnectionSerializesShutdownBeforeClose() throws {
-        var pair: [Int32] = [-1, -1]
-        #expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
-        let readEnd = pair[0]
-        let peerEnd = pair[1]
-        defer { close(peerEnd) }
-
-        final class EventLog: @unchecked Sendable {
-            private let lock = NSLock()
-            private var items: [String] = []
-            func append(_ event: String) {
-                lock.withLock { items.append(event) }
-            }
-
-            func snapshot() -> [String] {
-                lock.withLock { items }
-            }
-        }
-        let events = EventLog()
-        let readerStarted = DispatchSemaphore(value: 0)
-        let enteredShutdown = DispatchSemaphore(value: 0)
-        let allowShutdownFinish = DispatchSemaphore(value: 0)
-        let readerFinished = DispatchSemaphore(value: 0)
-
-        let connection = BridgeConnection(
-            fd: readEnd,
-            generation: 1,
-            shutdownFD: { fd in
-                events.append("shutdown-start")
-                _ = Darwin.shutdown(fd, SHUT_RDWR)
-                enteredShutdown.signal()
-                // Hold inside shutdown while the reader exits so closeFDIfIdle runs during the gap.
-                allowShutdownFinish.wait()
-                events.append("shutdown-end")
-            },
-            closeFD: { fd in
-                events.append("close")
-                _ = Darwin.close(fd)
-            }
-        )
-
-        // Use dedicated OS threads so parallel Swift Testing tasks can never starve the global queue.
-        Thread.detachNewThread {
-            readerStarted.signal()
-            connection.runReadLoop(
-                yield: { _ in },
-                finish: { readerFinished.signal() }
-            )
-        }
-        #expect(readerStarted.wait(timeout: .now() + 2) == .success)
-
-        // Start shutdown on a dedicated thread; it pauses right after Darwin.shutdown.
-        let shutdownDone = DispatchSemaphore(value: 0)
-        Thread.detachNewThread {
-            connection.shutdownAndCloseWhenIdle()
-            shutdownDone.signal()
-        }
-
-        #expect(enteredShutdown.wait(timeout: .now() + 2) == .success)
-        // Reader unblocks and exits while shutdownHandler is still executing.
-        #expect(readerFinished.wait(timeout: .now() + 2) == .success)
-        // Close MUST NOT have occurred yet!
-        #expect(events.snapshot() == ["shutdown-start"])
-
-        allowShutdownFinish.signal()
-        #expect(shutdownDone.wait(timeout: .now() + 2) == .success)
-        #expect(events.snapshot() == ["shutdown-start", "shutdown-end", "close"])
-    }
-    #endif
-
     @Test("R4-H2: consent invalidation during cached isSessionUsable check fails closed without creating a new session")
     func consentInvalidationDuringCachedUsabilityCheckFailsClosed() async throws {
         let transport = SerializedConcurrencyTransport()
@@ -912,9 +491,7 @@ struct ACPClientAndBridgeTests {
         let backend = ACPAgentBackend(
             identifier: "acp-usability-race",
             displayName: "Usability Race Harness",
-            client: client,
-            sessionCWD: "/tmp/scratch",
-            brevMCPServer: ACPMCPServerSpec.brevMCP(helperPath: "/bin/brev-mcp", socketPath: "/tmp/m.sock")
+            client: client
         )
 
         // Establish cached session 1 for acct-a.
@@ -957,7 +534,7 @@ struct ACPClientAndBridgeTests {
         _ = try await client.initialize()
         let sessionID = try await client.newSession(
             cwd: "/tmp/scratch",
-            brevMCPServer: ACPMCPServerSpec.brevMCP(helperPath: "/bin/brev-mcp", socketPath: "/tmp/m.sock")
+            toolServer: ACPMCPServerSpec.brevMCP(helperPath: "/bin/brev-mcp", socketPath: "/tmp/m.sock")
         )
         #expect(await client.isConnected == true)
 
@@ -980,204 +557,10 @@ struct ACPClientAndBridgeTests {
         await #expect(throws: ACPError.transportClosed) {
             _ = try await client.newSession(
                 cwd: "/tmp/scratch",
-                brevMCPServer: ACPMCPServerSpec.brevMCP(helperPath: "/bin/brev-mcp", socketPath: "/tmp/m.sock")
+                toolServer: ACPMCPServerSpec.brevMCP(helperPath: "/bin/brev-mcp", socketPath: "/tmp/m.sock")
             )
         }
     }
-
-    #if os(macOS)
-    @Test("ACPBridgeHost gives local model inference a dedicated response deadline without disconnecting unrelated sessions")
-    func bridgeHostLocalInferenceUsesSeparateResponseDeadline() async throws {
-        let shortDir = URL(fileURLWithPath: "/tmp/brev-acpinf-\(UUID().uuidString.prefix(6))", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: shortDir) }
-        let socketURL = shortDir.appendingPathComponent("ab.sock", isDirectory: false)
-
-        // Short 150ms control timeout, longer 1.2s local inference timeout.
-        let host = ACPBridgeHost(
-            socketURL: socketURL,
-            controlTimeoutNanoseconds: 150_000_000,
-            localInferenceTimeoutNanoseconds: 1_200_000_000
-        )
-        try await host.start()
-        defer { Task { await host.stop() } }
-
-        let peer = try TestPeerSocket(connectingTo: socketURL)
-        defer { peer.close() }
-        for _ in 0 ..< 40 where await !host.isBridgeConnected {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(await host.isBridgeConnected == true)
-
-        // Background responder on GCD (off the cooperative pool): replies to first run_local_model after 350ms
-        // (> 150ms control timeout, < 1.2s inference timeout), and intentionally ignores the second run_local_model.
-        peer.startReader { socketFD in
-            var buffer = Data()
-            var temp = [UInt8](repeating: 0, count: 4096)
-            var inferenceCount = 0
-            while true {
-                let n = read(socketFD, &temp, temp.count)
-                if n <= 0 { break }
-                buffer.append(temp, count: n)
-                while let nl = buffer.firstIndex(of: 0x0A) {
-                    let line = buffer.prefix(upTo: nl)
-                    buffer.removeSubrange(...nl)
-                    guard let obj = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
-                          let id = obj["id"] as? Int,
-                          let method = obj["method"] as? String
-                    else { continue }
-                    if method == "bridge/run_local_model" {
-                        inferenceCount += 1
-                        if inferenceCount == 1 {
-                            Thread.sleep(forTimeInterval: 0.35)
-                            guard !peer.isShutdown else { return }
-                            let reply = "{\"jsonrpc\":\"2.0\",\"id\":\(id),\"result\":{\"output\":\"slow-local-reply\"}}\n"
-                            _ = reply.utf8CString.withUnsafeBufferPointer { ptr in
-                                write(socketFD, ptr.baseAddress, reply.utf8.count)
-                            }
-                        }
-                        // Second inference call intentionally stalls past localInferenceTimeoutNanoseconds.
-                    } else if method == "bridge/detect_agents" {
-                        let reply = "{\"jsonrpc\":\"2.0\",\"id\":\(id),\"result\":{\"agents\":[]}}\n"
-                        _ = reply.utf8CString.withUnsafeBufferPointer { ptr in
-                            write(socketFD, ptr.baseAddress, reply.utf8.count)
-                        }
-                    }
-                }
-            }
-        }
-
-        // 1. Slow local inference (350ms > 150ms control timeout) MUST succeed!
-        let output = try await host.runLocalModelInference(modelPath: "/tmp/m.gguf", prompt: "Hi", maxTokens: 32)
-        #expect(output == "slow-local-reply")
-        #expect(await host.isBridgeConnected == true)
-
-        // 2. Timed-out local inference MUST fail with -32008 WITHOUT disconnecting the bridge!
-        do {
-            _ = try await host.runLocalModelInference(modelPath: "/tmp/m.gguf", prompt: "Slow", maxTokens: 32)
-            Issue.record("Expected inference timeout error")
-        } catch let error as ACPError {
-            guard case .remoteError(code: -32008, _) = error else {
-                Issue.record("Unexpected ACPError: \(error)")
-                return
-            }
-        }
-        #expect(await host.isBridgeConnected == true)
-        let agentsAfterTimeout = try await host.detectAgents()
-        #expect(agentsAfterTimeout.isEmpty)
-        await host.stop()
-    }
-
-    @Test("ACPBridgeHost sends bridge/cancel_local_model on task cancellation and timeout without disconnecting")
-    func bridgeHostPropagatesLocalInferenceCancellationAndTimeout() async throws {
-        final class InferenceFrameRecorder: @unchecked Sendable {
-            private let lock = NSLock()
-            private var startedIDs: [String] = []
-            private var cancelledIDs: [String] = []
-
-            func recordStart(_ id: String) {
-                lock.withLock { startedIDs.append(id) }
-            }
-
-            func recordCancel(_ id: String) {
-                lock.withLock { cancelledIDs.append(id) }
-            }
-
-            func snapshot() -> (started: [String], cancelled: [String]) {
-                lock.withLock { (startedIDs, cancelledIDs) }
-            }
-        }
-
-        let shortDir = URL(fileURLWithPath: "/tmp/brev-acpcnl-\(UUID().uuidString.prefix(6))", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: shortDir) }
-        let socketURL = shortDir.appendingPathComponent("ab.sock", isDirectory: false)
-
-        let host = ACPBridgeHost(
-            socketURL: socketURL,
-            controlTimeoutNanoseconds: 200_000_000,
-            localInferenceTimeoutNanoseconds: 250_000_000
-        )
-        try await host.start()
-        defer { Task { await host.stop() } }
-
-        let peer = try TestPeerSocket(connectingTo: socketURL)
-        defer { peer.close() }
-        for _ in 0 ..< 40 where await !host.isBridgeConnected {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(await host.isBridgeConnected == true)
-
-        let recorder = InferenceFrameRecorder()
-        peer.startReader { socketFD in
-            var buffer = Data()
-            var temp = [UInt8](repeating: 0, count: 4096)
-            while true {
-                let n = read(socketFD, &temp, temp.count)
-                if n <= 0 { break }
-                buffer.append(temp, count: n)
-                while let nl = buffer.firstIndex(of: 0x0A) {
-                    let line = buffer.prefix(upTo: nl)
-                    buffer.removeSubrange(...nl)
-                    guard let obj = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
-                          let method = obj["method"] as? String
-                    else { continue }
-                    let params = obj["params"] as? [String: Any]
-                    if method == "bridge/run_local_model", let inferenceID = params?["inferenceID"] as? String {
-                        recorder.recordStart(inferenceID)
-                    } else if method == "bridge/cancel_local_model", let inferenceID = params?["inferenceID"] as? String {
-                        recorder.recordCancel(inferenceID)
-                    } else if method == "bridge/detect_agents", let id = obj["id"] as? Int {
-                        let reply = "{\"jsonrpc\":\"2.0\",\"id\":\(id),\"result\":{\"agents\":[]}}\n"
-                        _ = reply.utf8CString.withUnsafeBufferPointer { ptr in
-                            write(socketFD, ptr.baseAddress, reply.utf8.count)
-                        }
-                    }
-                }
-            }
-        }
-
-        // 1. Task cancellation propagates bridge/cancel_local_model with the exact inferenceID.
-        let cancelledTask = Task {
-            try await host.runLocalModelInference(modelPath: "/tmp/m.gguf", prompt: "Cancel me", maxTokens: 32)
-        }
-        for _ in 0 ..< 50 where recorder.snapshot().started.isEmpty {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        cancelledTask.cancel()
-        do {
-            _ = try await cancelledTask.value
-            Issue.record("Expected CancellationError")
-        } catch is CancellationError {
-            // Expected
-        }
-        for _ in 0 ..< 50 where recorder.snapshot().cancelled.isEmpty {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        let afterCancel = recorder.snapshot()
-        #expect(afterCancel.started.count == 1)
-        #expect(afterCancel.cancelled == afterCancel.started)
-        #expect(await host.isBridgeConnected == true)
-
-        // 2. Response timeout also propagates bridge/cancel_local_model without disconnecting the bridge.
-        do {
-            _ = try await host.runLocalModelInference(modelPath: "/tmp/m.gguf", prompt: "Time out", maxTokens: 32)
-            Issue.record("Expected timeout error")
-        } catch let error as ACPError {
-            guard case .remoteError(code: -32008, _) = error else {
-                Issue.record("Unexpected ACPError: \(error)")
-                return
-            }
-        }
-        for _ in 0 ..< 50 where recorder.snapshot().cancelled.count < 2 {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        let afterTimeout = recorder.snapshot()
-        #expect(afterTimeout.started.count == 2)
-        #expect(afterTimeout.cancelled == afterTimeout.started)
-        #expect(await host.isBridgeConnected == true)
-        #expect(try await host.detectAgents().isEmpty)
-        await host.stop()
-    }
-    #endif
 
     @Test(
         "ACPAgentBackend restores prior conversation history when replacing a tainted session while staying incremental on reuse"
@@ -1188,9 +571,7 @@ struct ACPClientAndBridgeTests {
         let backend = ACPAgentBackend(
             identifier: "acp-history-test",
             displayName: "History Agent",
-            client: client,
-            sessionCWD: "/tmp/scratch",
-            brevMCPServer: ACPMCPServerSpec.brevMCP(helperPath: "/bin/brev-mcp", socketPath: "/tmp/m.sock")
+            client: client
         )
 
         func collect(_ request: AIAgentTurnRequest) async throws -> String {
@@ -1295,6 +676,25 @@ struct ACPClientAndBridgeTests {
         #expect(!prompts[4].text.contains("Prior conversation history"))
         #expect(!prompts[4].text.contains("Found invoice #42 for 500 NOK."))
         #expect(prompts[4].text.contains("Make it shorter."))
+    }
+}
+
+private extension ACPAgentBackend {
+    /// A backend for an agent that is already running.
+    convenience init(
+        identifier: String,
+        displayName: String,
+        client: ACPClient,
+        toolServer: @escaping @Sendable (String) async -> ACPMCPServerSpec = { _ in
+            .brevMCP(helperPath: "/Applications/Brev.app/Contents/Helpers/brev-mcp", socketPath: "/tmp/m.sock")
+        }
+    ) {
+        self.init(
+            identifier: identifier,
+            displayName: displayName,
+            connect: { ACPConnection(client: client, folder: "/tmp/empty-scratch") },
+            toolServer: toolServer
+        )
     }
 }
 

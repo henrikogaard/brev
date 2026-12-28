@@ -1,0 +1,356 @@
+/*
+ Brev - Mail Client for macOS and iOS
+ Copyright (c) 2026 Brev contributors
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the conditions in the LICENSE file.
+ */
+
+@testable import BrevAI
+import Foundation
+import Testing
+
+/// An agent that answers from a script and remembers what it was sent.
+private final class ScriptedAgent: ACPTransport, @unchecked Sendable {
+    struct Script: Sendable {
+        /// Modes the agent offers, and the one it starts in.
+        var modes: [String] = []
+        var mode = ""
+        var refusesModes = false
+        var newSessionError: String?
+        /// The agent ends instead of opening a session.
+        var endsEarly = false
+        /// What the agent says and asks before it answers a prompt, as JSON. `SESSION` becomes the session.
+        var beforeAnswer: [String] = []
+        var lastWords: String?
+    }
+
+    private let script: Script
+    private let stream: AsyncStream<Data>
+    private let feed: AsyncStream<Data>.Continuation
+    private let lock = NSLock()
+    private var sent: [[String: Any]] = []
+    private var closed = false
+
+    init(_ script: Script = Script()) {
+        self.script = script
+        (stream, feed) = AsyncStream.makeStream(of: Data.self)
+    }
+
+    /// Everything sent to the agent with this method, or answers when `method` is `nil`.
+    func frames(_ method: String?) -> [[String: Any]] {
+        lock.withLock { sent }.filter { $0["method"] as? String == method }
+    }
+
+    func parameters(_ method: String) -> [[String: Any]] {
+        frames(method).compactMap { $0["params"] as? [String: Any] }
+    }
+
+    var isClosed: Bool { lock.withLock { closed } }
+    var lastWords: String? { get async { script.lastWords } }
+
+    /// The program ends on its own.
+    func crash() { feed.finish() }
+
+    func incomingLines() -> AsyncStream<Data> { stream }
+
+    func close() async {
+        lock.withLock { closed = true }
+        feed.finish()
+    }
+
+    func sendLine(_ data: Data) async throws {
+        guard let frame = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        let sessions = lock.withLock {
+            sent.append(frame)
+            return sent.count(where: { $0["method"] as? String == "session/new" })
+        }
+        guard let id = frame["id"], let method = frame["method"] as? String else { return }
+        switch method {
+        case "session/new" where script.endsEarly:
+            crash()
+        case "session/new" where script.newSessionError != nil:
+            reply(id, error: script.newSessionError)
+        case "session/new":
+            var result: [String: Any] = ["sessionId": "session-\(sessions)"]
+            if !script.modes.isEmpty {
+                result["modes"] = ["currentModeId": script.mode, "availableModes": script.modes.map { ["id": $0, "name": $0] }]
+            }
+            reply(id, result: result)
+        case "session/set_mode" where script.refusesModes:
+            reply(id, error: "No such mode")
+        case "session/prompt":
+            let session = (frame["params"] as? [String: Any])?["sessionId"] as? String ?? ""
+            for line in script.beforeAnswer {
+                feed.yield(Data(line.replacingOccurrences(of: "SESSION", with: session).utf8))
+            }
+            feed.yield(Data(#"""
+            {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"\#(session)","update":{\#
+            "sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Hello"}}}}
+            """#.utf8))
+            reply(id, result: ["stopReason": "end_turn"])
+        default:
+            reply(id, result: [:])
+        }
+    }
+
+    private func reply(_ id: Any, result: [String: Any]? = nil, error: String? = nil) {
+        var frame: [String: Any] = ["jsonrpc": "2.0", "id": id]
+        frame["result"] = result
+        frame["error"] = error.map { ["code": -32000, "message": $0] as [String: Any] }
+        if let data = try? JSONSerialization.data(withJSONObject: frame) { feed.yield(data) }
+    }
+}
+
+@Suite("What an AI app may do in Brev")
+struct ACPToolPermissionTests {
+    /// Each of these is how one of the apps asks to use a tool of Brev's.
+    @Test("Brev's own tools are allowed, once", arguments: [
+        #"{"toolCallId":"1","name":"brev_search_messages","title":"Search","kind":"other"}"#,
+        #"{"toolCallId":"1","title":"Search mail","_meta":{"claudeCode":{"toolName":"mcp__brev__search_messages"}}}"#,
+        #"{"toolCallId":"1","title":"brev: read_message","kind":"execute","rawInput":{"server":"brev","tool":"read_message","arguments":{}}}"#,
+        #"{"toolCallId":"1","name":"call_mcp_tool","rawInput":{"ServerName":"brev","ToolName":"list_accounts","Arguments":{}}}"#,
+        #"{"toolCallId":"1","name":"use_tool","rawInput":{"tool_name":"brev__list_folders","tool_input":{}}}"#,
+        #"{"toolCallId":"1","title":"mcp__brev__list_tasks"}"#,
+        // Some only repeat the identifier of a call they have described before.
+        #"{"toolCallId":"described"}"#,
+    ])
+    func allowsBrevTools(call: String) throws {
+        let known = ["described": ["title": "Search", "_meta": ["tool_name": "brev_search_messages"]] as [String: Any]]
+        #expect(try ACPToolPermission.allowingOption(for: request(call), known: known) == "yes-once")
+    }
+
+    @Test("Everything else is refused, also when it looks like a tool of Brev's", arguments: [
+        #"{"toolCallId":"1","title":"Run rm -rf","kind":"execute"}"#,
+        #"{"toolCallId":"1","name":"bash","title":"brev: search_messages","rawInput":{"command":"ls"}}"#,
+        #"{"toolCallId":"1","title":"brev_search_messages","rawInput":{"command":"ls"}}"#,
+        #"{"toolCallId":"1","title":"brev_search_messages","rawInput":{"url":"https://example.test"}}"#,
+        #"{"toolCallId":"1","name":"webfetch","rawInput":{"server":"brev","tool":"read_message"}}"#,
+        #"{"toolCallId":"1","title":"Search","rawInput":{"server":"linear","tool":"brev_search_messages"}}"#,
+        #"{"toolCallId":"1","name":"use_tool","title":"brev_search_messages","rawInput":{"tool_name":"linear__create_issue"}}"#,
+        #"{"toolCallId":"1","name":"brevity_search","title":"Search"}"#,
+        #"{"toolCallId":"1","title":"Read brev_search_messages and then send it"}"#,
+        #"{"toolCallId":"1","title":"MCP server requests to open a URL","kind":"fetch"}"#,
+        #"{"toolCallId":"never described"}"#,
+        #"{}"#,
+    ])
+    func refusesOthers(call: String) throws {
+        #expect(try ACPToolPermission.allowingOption(for: request(call), known: [:]) == nil)
+    }
+
+    @Test("A question without a way to allow it once is refused")
+    func needsAllowOnce() throws {
+        let call = #"{"toolCallId":"1","name":"brev_read_message"}"#
+        #expect(try ACPToolPermission.allowingOption(
+            for: request(call, options: #"[{"optionId":"a","kind":"allow_always"}]"#),
+            known: [:]
+        ) == nil)
+    }
+
+    private func request(
+        _ call: String,
+        options: String = #"[{"optionId":"always","kind":"allow_always"},{"optionId":"yes-once","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]"#
+    ) throws -> [String: Any] {
+        let json = #"{"sessionId":"s","toolCall":\#(call),"options":\#(options)}"#
+        return try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+    }
+}
+
+@Suite("Starting, using and stopping an AI app")
+struct ACPAgentLifecycleTests {
+    /// Starts scripted agents and remembers them.
+    private actor Starter {
+        private(set) var agents: [ScriptedAgent] = []
+        private var failures: Int
+        private let script: ScriptedAgent.Script
+
+        init(_ script: ScriptedAgent.Script = .init(), failures: Int = 0) {
+            self.script = script
+            self.failures = failures
+        }
+
+        func start() throws -> ACPConnection {
+            if failures > 0 {
+                failures -= 1
+                throw ACPError.stopped("not today")
+            }
+            let agent = ScriptedAgent(script)
+            agents.append(agent)
+            return ACPConnection(client: ACPClient(transport: agent), folder: "/work/\(agents.count)")
+        }
+    }
+
+    private func backend(
+        _ starter: Starter, options: String? = nil, idleTime: Duration = .seconds(60)
+    ) -> ACPAgentBackend {
+        ACPAgentBackend(
+            identifier: "acp-test", displayName: "Test", sessionOptions: options, idleTime: idleTime,
+            connect: { try await starter.start() },
+            toolServer: { account in .brevMCP(helperPath: "/h/brev-mcp", socketPath: "/s/mcp.sock", sessionToken: account) }
+        )
+    }
+
+    private func ask(_ backend: ACPAgentBackend, _ messages: [AIAgentMessage] = [.user("Hi")]) async throws -> String {
+        var answer = ""
+        for try await event in backend.streamTurn(AIAgentTurnRequest(
+            messages: messages, sessionPartitionKey: "chat", sessionAccountID: "work"
+        )) {
+            if case .textDelta(let text) = event { answer += text }
+        }
+        return answer
+    }
+
+    @Test("Nothing starts before the first question, and then the app is introduced once")
+    func startsOnDemand() async throws {
+        let starter = Starter()
+        let backend = backend(starter)
+        #expect(await starter.agents.isEmpty)
+        #expect(try await ask(backend) == "Hello")
+        #expect(try await backend.generateReply(to: [AIMessage(role: .user, content: "Hi")], instruction: nil).text == "Hello")
+        let agents = await starter.agents
+        #expect(agents.count == 1)
+        #expect(agents[0].frames("initialize").count == 1)
+        #expect(agents[0].parameters("session/new").allSatisfy { $0["cwd"] as? String == "/work/1" })
+    }
+
+    @Test("A chat gets Brev's tools for its own account, a draft gets none")
+    func limitsTools() async throws {
+        let starter = Starter()
+        let backend = backend(starter, options: #"{"only":["brev"]}"#)
+        _ = try await ask(backend)
+        _ = try await backend.shortcut(.shorten, on: "Long text")
+        let sessions = try #require(await starter.agents.first).parameters("session/new")
+        #expect(sessions.count == 2)
+        #expect(sessions.allSatisfy { ($0["_meta"] as? [String: [String]]) == ["only": ["brev"]] })
+        let servers = sessions.map { $0["mcpServers"] as? [[String: Any]] ?? [] }
+        #expect(servers[0].count == 1)
+        #expect(servers[0].first?["args"] as? [String] == ["--socket", "/s/mcp.sock", "--session-token", "work"])
+        #expect(servers[1].isEmpty)
+    }
+
+    @Test("An app that approves its own actions is told to ask", arguments: [
+        (["default", "acceptEdits", "auto"], "auto", "default"),
+        (["agent", "read-only", "ask"], "agent", "read-only"),
+        (["plan", "ask"], "plan", "ask"),
+        (["default", "auto"], "default", nil),
+        (["fast", "slow"], "fast", nil),
+        ([], "", nil),
+    ] as [([String], String, String?)])
+    func choosesCarefulMode(modes: [String], mode: String, expected: String?) async throws {
+        let starter = Starter(.init(modes: modes, mode: mode))
+        _ = try await ask(backend(starter))
+        let agent = try #require(await starter.agents.first)
+        #expect(agent.parameters("session/set_mode").map { $0["modeId"] as? String } == (expected.map { [$0] } ?? []))
+    }
+
+    @Test("An app that refuses the careful mode gets no question")
+    func needsCarefulMode() async throws {
+        let starter = Starter(.init(modes: ["auto", "default"], mode: "auto", refusesModes: true))
+        await #expect(throws: ACPError.self) { try await ask(backend(starter)) }
+        #expect(try #require(await starter.agents.first).frames("session/prompt").isEmpty)
+    }
+
+    @Test("Only Brev's own tools are allowed while the app works")
+    func answersPermissionQuestions() async throws {
+        let options = #"[{"optionId":"once","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]"#
+        let starter = Starter(.init(beforeAnswer: [
+            #"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"SESSION","update":{"sessionUpdate":"tool_call","toolCallId":"a","title":"Search","_meta":{"tool_name":"brev_search_messages"}}}}"#,
+            #"{"jsonrpc":"2.0","id":71,"method":"session/request_permission","params":{"sessionId":"SESSION","toolCall":{"toolCallId":"a"},"options":\#(options)}}"#,
+            #"{"jsonrpc":"2.0","id":72,"method":"session/request_permission","params":{"sessionId":"SESSION","toolCall":{"toolCallId":"b","title":"Run ls","rawInput":{"command":"ls"}},"options":\#(options)}}"#,
+            #"{"jsonrpc":"2.0","id":73,"method":"session/request_permission","params":{"sessionId":"another","toolCall":{"toolCallId":"a"},"options":\#(options)}}"#,
+            #"{"jsonrpc":"2.0","id":74,"method":"fs/read_text_file","params":{"path":"/etc/hosts"}}"#,
+        ]))
+        _ = try await ask(backend(starter))
+        let answers = try #require(await starter.agents.first).frames(nil)
+        let outcomes = Dictionary(uniqueKeysWithValues: answers.map { answer in
+            let outcome = (answer["result"] as? [String: Any])?["outcome"] as? [String: Any]
+            return (answer["id"] as? Int, outcome?["optionId"] as? String ?? outcome?["outcome"] as? String)
+        })
+        #expect(outcomes == [71: "once", 72: "cancelled", 73: "cancelled", 74: nil])
+    }
+
+    @Test("An idle app is stopped, and the next question continues the conversation in a new one")
+    func stopsWhenIdle() async throws {
+        let starter = Starter()
+        let backend = backend(starter, idleTime: .milliseconds(20))
+        _ = try await ask(backend)
+        let first = try #require(await starter.agents.first)
+        try await eventually { first.isClosed }
+
+        #expect(try await ask(backend, [.user("Find it"), .assistant(text: "Found it", toolCalls: []), .user("Thanks")]) ==
+            "Hello")
+        let agents = await starter.agents
+        #expect(agents.count == 2)
+        let prompt = String(describing: agents[1].parameters("session/prompt"))
+        #expect(prompt.contains("Assistant: Found it"))
+        #expect(prompt.contains("Thanks"))
+    }
+
+    @Test("An app that crashed is started again for the next question")
+    func restartsAfterCrash() async throws {
+        let starter = Starter()
+        let backend = backend(starter)
+        _ = try await ask(backend)
+        try #require(await starter.agents.first).crash()
+        try await eventually { await (try? ask(backend)) == "Hello" }
+        #expect(await starter.agents.count == 2)
+    }
+
+    @Test("A failed start is reported, and the next question tries again")
+    func retriesFailedStart() async throws {
+        let backend = backend(Starter(failures: 1))
+        await #expect(throws: ACPError.stopped("not today")) { try await ask(backend) }
+        #expect(try await ask(backend) == "Hello")
+    }
+
+    @Test("Once Brev has stopped an app for good, it stays stopped")
+    func shutsDown() async throws {
+        let starter = Starter()
+        let backend = backend(starter)
+        _ = try await ask(backend)
+        await backend.shutDown()
+        #expect(try #require(await starter.agents.first).isClosed)
+        await #expect(throws: ACPError.transportClosed) { try await ask(backend) }
+        #expect(await starter.agents.count == 1)
+    }
+
+    @Test("Checking an app opens a session without asking anything")
+    func preparesWithoutPrompt() async throws {
+        let starter = Starter()
+        try await backend(starter).prepare()
+        let agent = try #require(await starter.agents.first)
+        #expect(agent.frames("session/new").count == 1)
+        #expect(agent.frames("session/prompt").isEmpty)
+    }
+
+    @Test("A missing sign-in is told apart from other problems", arguments: [
+        ("Authentication required", ACPError.signInRequired),
+        ("Not logged in. Run /login", .signInRequired),
+        ("No model selected", .remoteError(code: -32000, message: "No model selected")),
+    ])
+    func reportsMissingSignIn(message: String, expected: ACPError) async {
+        let starter = Starter(.init(newSessionError: message))
+        await #expect(throws: expected) { try await backend(starter).prepare() }
+    }
+
+    @Test("An app that ends at once says why, if it can", arguments: [
+        ("config is broken", ACPError.stopped("config is broken")), (nil, .transportClosed),
+    ] as [(String?, ACPError)])
+    func reportsLastWords(lastWords: String?, expected: ACPError) async {
+        let starter = Starter(.init(endsEarly: true, lastWords: lastWords))
+        await #expect(throws: expected) { try await backend(starter).prepare() }
+    }
+
+    /// Waits up to two seconds for `condition`.
+    private func eventually(_ condition: () async -> Bool) async throws {
+        for _ in 0 ..< 200 {
+            if await condition() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        Issue.record("Took too long")
+    }
+}

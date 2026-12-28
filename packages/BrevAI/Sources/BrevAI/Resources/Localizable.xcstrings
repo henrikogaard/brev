@@ -133,17 +133,6 @@
         }
       }
     },
-    "Could not prepare private temporary prompt files for local inference.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kunne ikke klargjøre private midlertidige ledetekstfiler for lokal inferens."
-          }
-        }
-      }
-    },
     "Could not save the local model on this device: %@": {
       "extractionState": "manual",
       "localizations": {
@@ -370,108 +359,6 @@
         }
       }
     },
-    "Brev Agent Bridge is not connected. Install or start brev-agent-bridge in Settings to use local CLI agents.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev Agent Bridge is not connected. Install or start brev-agent-bridge in Settings to use local CLI agents."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev Agent Bridge er ikke tilkoblet. Installer eller start brev-agent-bridge i Innstillinger for å bruke lokale CLI-agenter."
-          }
-        }
-      }
-    },
-    "The local ACP agent process disconnected unexpectedly.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The local ACP agent process disconnected unexpectedly."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Den lokale ACP-agentprosessen ble uventet koblet fra."
-          }
-        }
-      }
-    },
-    "Local ACP agent sent an invalid response: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local ACP agent sent an invalid response: %@"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Den lokale ACP-agenten sendte et ugyldig svar: %@"
-          }
-        }
-      }
-    },
-    "Local ACP agent returned an error: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local ACP agent returned an error: %@"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Den lokale ACP-agenten returnerte en feil: %@"
-          }
-        }
-      }
-    },
-    "ACP session must be initialized before sending prompts.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ACP session must be initialized before sending prompts."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ACP-økten må startes før forespørsler kan sendes."
-          }
-        }
-      }
-    },
-    "Sign in to this local CLI agent before using it in Mailbox Chat.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sign in to this local CLI agent before using it in Mailbox Chat."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Logg inn på denne lokale CLI-agenten før du bruker den i postkassechatten."
-          }
-        }
-      }
-    },
     "Model discovery is not applicable for on-device providers.": {
       "extractionState": "manual",
       "localizations": {
@@ -587,40 +474,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Serverfeil (%lld): %@"
-          }
-        }
-      }
-    },
-    "exit status %d": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "exit status %d"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "avslutningsstatus %d"
-          }
-        }
-      }
-    },
-    "Sign in with ChatGPT is not configured in this build. You can use an OpenAI API key, or connect your local Codex CLI once the local agent bridge is enabled.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sign in with ChatGPT is not configured in this build. You can use an OpenAI API key, or connect your local Codex CLI once the local agent bridge is enabled."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Innlogging med ChatGPT er ikke konfigurert i dette bygget. Du kan bruke en OpenAI-API-nøkkel, eller koble til det lokale Codex CLI-et når den lokale agentbroen er slått på."
           }
         }
       }
@@ -1050,28 +903,6 @@
         }
       }
     },
-    "The downloaded model weights are verified on this device, but no compatible local inference runtime is installed yet.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "De nedlastede modellvektene er verifisert på denne enheten, men ingen kompatibel lokal kjøretid for inferens er installert ennå."
-          }
-        }
-      }
-    },
-    "The local model runtime failed to generate a response: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Den lokale modellkjøretiden kunne ikke generere et svar: %@"
-          }
-        }
-      }
-    },
     "The model download exceeded the expected file size and was cancelled.": {
       "extractionState": "manual",
       "localizations": {
@@ -1200,6 +1031,171 @@
           "stringUnit": {
             "state": "translated",
             "value": "AI-forespørselen din behandles av kontoens leverandør og brukes som standard ikke til modelltrening."
+          }
+        }
+      }
+    },
+    "The assistant app stopped. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI-appen stoppet. Prøv igjen."
+          }
+        }
+      }
+    },
+    "The assistant app stopped: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI-appen stoppet: %@"
+          }
+        }
+      }
+    },
+    "The assistant app sent an answer Brev can't read: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI-appen sendte et svar Brev ikke kan lese: %@"
+          }
+        }
+      }
+    },
+    "The assistant app reported a problem: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI-appen meldte om et problem: %@"
+          }
+        }
+      }
+    },
+    "The conversation was reset. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Samtalen ble nullstilt. Prøv igjen."
+          }
+        }
+      }
+    },
+    "The assistant app is not signed in. Open it in Terminal, sign in there, and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI-appen er ikke logget inn. Åpne den i Terminal, logg inn der, og prøv igjen."
+          }
+        }
+      }
+    },
+    "%@ is not installed on this Mac.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ er ikke installert på denne Mac-en."
+          }
+        }
+      }
+    },
+    "%@ is missing on this Mac. Install it and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ mangler på denne Mac-en. Installer det og prøv igjen."
+          }
+        }
+      }
+    },
+    "The assistant app did not start. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI-appen startet ikke. Prøv igjen."
+          }
+        }
+      }
+    },
+    "The assistant app did not start: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI-appen startet ikke: %@"
+          }
+        }
+      }
+    },
+    "There is no connector for this app on this Mac.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Det finnes ingen kobling til denne appen på denne Mac-en."
+          }
+        }
+      }
+    },
+    "The connector could not be downloaded: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koblingen kunne ikke lastes ned: %@"
+          }
+        }
+      }
+    },
+    "The downloaded file is not the one Brev expects, so it was removed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filen som ble lastet ned, er ikke den Brev venter, så den ble fjernet."
+          }
+        }
+      }
+    },
+    "The connector could not be unpacked.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koblingen kunne ikke pakkes ut."
+          }
+        }
+      }
+    },
+    "Sign in with ChatGPT is not configured in this build. You can use an OpenAI API key, or choose Codex on this Mac.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Innlogging med ChatGPT er ikke satt opp i denne versjonen. Du kan bruke en OpenAI-API-nøkkel eller velge Codex på denne Mac-en."
           }
         }
       }

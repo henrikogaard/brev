@@ -21,6 +21,13 @@ public struct AgentRun: Sendable {
     public let folder: String
     /// Lines from the client, in order. Ends when the client does.
     public let lines: AsyncStream<Data>
+
+    /// Creates a run.
+    public init(id: String, folder: String, lines: AsyncStream<Data>) {
+        self.id = id
+        self.folder = folder
+        self.lines = lines
+    }
 }
 
 /// The app's link to Brev's helper.
@@ -254,8 +261,9 @@ private final class AgentHelperEventRelay: NSObject, AgentHelperEvents, @uncheck
 
     func end(_ id: String, problem: String?) {
         guard let listener = lock.withLock({ listeners.removeValue(forKey: id) }) else { return }
-        listener.feed.finish()
+        // In this order, so whoever reads the lines finds the reason when they end.
         listener.onEnd(problem)
+        listener.feed.finish()
     }
 
     func endAll() {
