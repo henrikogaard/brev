@@ -141,7 +141,7 @@ commands, stop rules and results are in
 
 ## On-Device Spotlight Search & Apple Handoff
 
-- **CoreSpotlight indexing (`CoreSpotlightIndexer`, `SpotlightIndexingSettings`):** Opt-in, device-local, **off by default**, and excluded from iCloud preference sync (`PreferenceSyncAllowlist`) and `.brevbackup`. Indexes only already-cached headers locally with zero network calls, stays disabled in mock/demo mode, excludes Trash and Spam, redacts detected sign-in codes/links via `SignInCodeDetector`, and purges immediately on opt-out, account removal, or deletion/Trash/Spam moves.
+- **CoreSpotlight indexing (`CoreSpotlightIndexer`, `SpotlightIndexingSettings`):** Opt-in, device-local, **off by default**, and excluded from iCloud preference sync (`PreferenceSyncAllowlist`) and `.brevbackup`. Indexes only already-cached headers locally with zero network calls, waits until five seconds after launch and gathers headers into batches at background priority, stays disabled in mock/demo mode, excludes Trash and Spam, redacts detected sign-in codes/links via `SignInCodeDetector`, and purges both the index and what is waiting for it immediately on opt-out, account removal, or deletion/Trash/Spam moves.
 - **Apple Handoff (`BrevHandoffActivity`):** Advertises `eu.brevmail.brev.view-message` and `eu.brevmail.brev.compose` via Apple's system `NSUserActivity` Continuity transport outside mock/demo mode (`isEligibleForSearch = false`, `isEligibleForPublicIndexing = false`) with bounded, credential-free payloads and local account validation on continuation; adds zero Brev-operated network endpoints.
 
 ## GDPR & Crash Reporting
