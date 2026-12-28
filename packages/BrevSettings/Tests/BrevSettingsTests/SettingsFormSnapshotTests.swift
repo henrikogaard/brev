@@ -202,19 +202,6 @@ struct SettingsFormSnapshotTests {
         }
     }
 
-    @Test("mail setup offers optional sync for DAV services", arguments: Variant.allCases)
-    func sourceSetup(variant: Variant) async throws {
-        let model = try await PIMSourcesFixture.model()
-        try snapshot("source-setup", variant: variant) { _ in
-            PIMSourceOnboardingView(
-                account: BrevAccount(id: "new", displayName: "Work", emailAddress: "work@example.org"),
-                model: model,
-                kinds: PIMSourceKind.allCases,
-                onFinish: {}
-            )
-        }
-    }
-
     @Test("the other pages are forms with what their switches do below them", arguments: [
         SettingsPage.mailboxes, .writing, .rules, .ai, .privacy, .storage, .general
     ])
@@ -256,14 +243,14 @@ struct SettingsFormSnapshotTests {
         }
     }
 
-    @Test("source switches align and collection names wrap at accessibility sizes", arguments: Variant.allCases)
+    @Test("a service's page lines up its switches and wraps long names", arguments: Variant.allCases)
     func pimSources(variant: Variant) async throws {
         let model = try await PIMSourcesFixture.model()
         try snapshot("pim-sources", variant: variant) { fixture in
             NavigationStack {
-                CalendarContactsSection(model: model)
+                PIMServiceSection(sourceID: "g-con", model: model)
                     .defaultAppStorage(fixture.defaults)
-                    .navigationTitle(SettingsSubpage.otherSources.title)
+                    .navigationTitle(SettingsSubpage.service("g-con").title)
                     .navigationBarTitleDisplayMode(.inline)
             }
         }

@@ -27,7 +27,7 @@ struct AIWriterCopyLocalizationTests {
 
     private static let keys = [
         "Replace Draft", "Replace Subject", "Replace Selection",
-        "Draft from Prompt", "Draft Reply", "Suggest Subject",
+        "Write from Description", "Draft Reply", "Suggest Subject",
     ] + AIShortcutAction.allCases.map(ComposeAIAction.shortcutTitle) + availabilityKeys
 
     @Test("AI Writer copy has a Norwegian translation", arguments: keys)

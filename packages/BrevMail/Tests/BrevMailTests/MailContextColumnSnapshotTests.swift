@@ -405,7 +405,7 @@ struct MailContextColumnSnapshotTests {
                 initialTurns: [
                     .user("Did Ada pay the invoice?"),
                     .clarification(
-                        text: "I couldn't find cached messages from ada@example.com that answer that yet.",
+                        text: "I couldn't find any mail from ada@example.com on this device that answers that.",
                         providerLabel: MailboxChatProviderLabelPolicy.localClarification()
                     ),
                 ]

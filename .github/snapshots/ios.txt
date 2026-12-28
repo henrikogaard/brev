@@ -25,6 +25,7 @@ BrevMail PIMNativeChromeSnapshotTests
 BrevMail PIMRootViewSnapshotTests
 BrevMail PhoneMailboxSnapshotTests
 BrevMail PhoneMessageListSnapshotTests
+BrevMail ReaderNoticeSnapshotTests
 BrevMail RelatedConversationFootnoteSnapshotTests
 BrevMail SnoozePickerSnapshotTests
 BrevSettings BrevSettingsSnapshotTests/davConnectSheetRendersSubmissionError()

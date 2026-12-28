@@ -12,6 +12,7 @@
 
 #if canImport(UIKit)
 import BrevBackend
+import BrevDesign
 @testable import BrevMail
 import BrevSettings
 import BrevThemes
@@ -99,6 +100,48 @@ struct ComposeNativeSheetsSnapshotTests {
         )
     }
 
+    @Test("Write from Description asks with an example and names the service")
+    func description() {
+        snapshot(
+            ComposeDescriptionSheet(
+                description: .constant("Thank Alex for the report and ask for the numbers behind page 4."),
+                serviceLabel: "Sent to: Snapshot AI",
+                onWrite: {},
+                onClose: {}
+            ),
+            named: "description"
+        )
+    }
+
+    @Test("an AI suggestion under a message on iPhone", arguments: [false, true])
+    func suggestion(largeText: Bool) {
+        let preview = ComposeAIPreviewState(
+            id: 1,
+            action: .shortcut(.formal, scope: .wholeDraft),
+            request: ComposeAIShortcutRequest(
+                action: .formal, bodyText: "tuesday is fine, see you then", target: .wholeDraft
+            ),
+            providerLabel: "Sent to: Snapshot AI",
+            phase: .success("Tuesday suits me well. I look forward to seeing you then.")
+        )
+        snapshot(
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                BrevDivider()
+                ComposeAIPreviewPanel(preview: preview, isDocked: false, horizontalInset: BrevSpacing.xl) {
+                    ComposeAIPreviewActions(
+                        preview: preview, canReplace: true, canInsert: true, canRetry: true,
+                        onReplace: {}, onInsert: {}, onCopy: {}, onRetry: {}, onCancel: {}
+                    )
+                }
+                .background(BrevWindowSurfaceBackground(role: .utility))
+            }
+            .dynamicTypeSize(largeText ? .accessibility3 : .large),
+            named: largeText ? "ax3" : "standard",
+            size: CGSize(width: 390, height: 700)
+        )
+    }
+
     @Test("Schedule Send offers ready-made times and a page for a date of your own")
     func scheduleSendSheet() {
         let now = Date(timeIntervalSince1970: 1_779_960_600)
@@ -151,10 +194,9 @@ struct ComposeNativeSheetsSnapshotTests {
         ])
         snapshot(
             TemplatePickerView(
-                templateSettings: .constant(settings),
+                templateSettings: settings,
                 accountID: nil,
-                currentSubject: "",
-                currentBody: "",
+                canSaveMessage: true,
                 onInsert: { _ in },
                 onSaveAsTemplate: { _ in }
             ),
@@ -162,10 +204,9 @@ struct ComposeNativeSheetsSnapshotTests {
         )
         snapshot(
             TemplatePickerView(
-                templateSettings: .constant(.defaults),
+                templateSettings: .defaults,
                 accountID: nil,
-                currentSubject: "",
-                currentBody: "",
+                canSaveMessage: false,
                 onInsert: { _ in },
                 onSaveAsTemplate: { _ in }
             ),

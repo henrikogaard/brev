@@ -62,31 +62,33 @@ struct CompactSettingsRowSnapshotTests {
                                             traits: .init(displayScale: 2)), named: "signature-\(Int(width))")
     }
 
-    @Test("template and local-rule actions fit narrow settings content", arguments: [216.0, 271.0])
-    func compactRows(width: Double) {
-        let view = VStack(spacing: 20) {
-            TemplateRow(
-                template: MessageTemplate(name: "Delivery follow-up", body: "Thanks for the update. Please confirm delivery."),
-                scopeTitle: "All accounts",
-                onPin: {},
-                onMoveUp: {},
-                onMoveDown: {},
-                canMoveUp: true,
-                canMoveDown: true,
-                onEdit: {},
-                onDelete: {}
-            )
-            LocalRuleRow(rule: ServerRule(id: "rule", name: "Invoices from suppliers", isEnabled: true,
-                                          conditions: [.subjectContains("Invoice")], actions: [.flag]),
-                         isFirst: false, isLast: false, onToggle: { _ in }, onEdit: {},
-                         onMoveUp: {}, onMoveDown: {}, onDelete: {})
-            Spacer()
+    @Test("templates and rules fit a narrow phone", arguments: ["templates", "rules"])
+    func compactItems(page: String) throws {
+        let suite = "CompactItems-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsPersistenceStore(defaults: defaults)
+        var templates = MessageTemplateSettings.defaults
+        templates.templates = [
+            MessageTemplate(name: "Delivery follow-up", body: "Thanks for the update. Please confirm delivery.")
+        ]
+        store.save(templates)
+        var rules = LocalRulesSettings.defaults
+        rules.add(ServerRule(id: "rule", name: "Invoices from suppliers", isEnabled: true,
+                             conditions: [.subjectContains("Invoice")], actions: [.flag]))
+        store.save(rules)
+        let view = NavigationStack {
+            if page == "templates" {
+                TemplatesSection(settingsStore: store)
+            } else {
+                RulesSection(settingsStore: store, accounts: [], currentAccountID: nil) { _ in nil }
+            }
         }
         .brevTheme(.brevMonoLight)
         .environment(\.colorScheme, .light)
         let host = UIHostingController(rootView: view)
-        assertSnapshot(of: host, as: .image(size: CGSize(width: width, height: 420),
-                                            traits: .init(displayScale: 2)), named: "compact-\(Int(width))")
+        assertSnapshot(of: host, as: .image(size: CGSize(width: 320, height: 568),
+                                            traits: .init(displayScale: 2)), named: "\(page)-320")
     }
 }
 #endif

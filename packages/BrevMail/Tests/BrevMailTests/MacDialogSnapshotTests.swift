@@ -13,6 +13,7 @@
 #if os(macOS)
 import AppKit
 import BrevBackend
+import BrevCalendar
 import BrevDesign
 @testable import BrevMail
 import BrevSettings
@@ -71,13 +72,13 @@ struct MacDialogSnapshotTests {
     @Test("tasks and notes from a message")
     func taskAndNote() throws {
         let task = try #require(MessageTaskDraftBuilder.draft(for: Self.header, accountID: "acct"))
-        snapshot("create-task", size: CGSize(width: 460, height: 520)) {
+        snapshot("create-task") {
             MessageTaskSheet(draft: task, create: { _ in throw CancellationError() }, onClose: {})
         }
-        snapshot("task-unavailable", size: CGSize(width: 400, height: 160)) {
+        snapshot("task-unavailable") {
             MessageTaskUnavailableSheet(onClose: {})
         }
-        snapshot("note", size: CGSize(width: 460, height: 420)) {
+        snapshot("note") {
             MessageNoteSheet(header: Self.header, note: nil, onSave: { _ in }, onDelete: {}, onClose: {})
         }
     }
@@ -87,14 +88,26 @@ struct MacDialogSnapshotTests {
         let draft = try #require(
             MessageEventDraftBuilder.draft(for: Self.header, accountID: "acct", referenceDate: Self.now)
         )
-        snapshot("create-meeting", size: CGSize(width: 460, height: 600)) {
+        snapshot("create-meeting") {
             MessageEventSheet(draft: draft, create: { _ in throw CancellationError() }, onClose: {})
+        }
+    }
+
+    @Test("saying what a message should say")
+    func description() {
+        snapshot("description") {
+            ComposeDescriptionSheet(
+                description: .constant("Thank Alex for the report and ask for the numbers behind page 4."),
+                serviceLabel: "Sent to: Snapshot AI",
+                onWrite: {},
+                onClose: {}
+            )
         }
     }
 
     @Test("choosing a folder")
     func moveTo() {
-        snapshot("move-to", size: CGSize(width: 380, height: 440)) {
+        snapshot("move-to", size: CGSize(width: 400, height: 460)) {
             MoveToSheet(
                 allFolders: Self.folders,
                 messageIDs: ["m1"],
@@ -149,7 +162,7 @@ struct MacDialogSnapshotTests {
 
     @Test("inserting a link")
     func link() {
-        snapshot("link", fittingWidth: 440) {
+        snapshot("link") {
             ComposeLinkSheet(
                 input: ComposeLinkSheetInput(
                     urlString: "https://example.com/plan",
@@ -192,18 +205,99 @@ struct MacDialogSnapshotTests {
         }
     }
 
-    @Test("the frame around Google Drive sheets")
-    func driveFrame() {
-        snapshot("drive-frame", size: CGSize(width: 560, height: 420)) {
-            GoogleDriveSheetChrome(title: "Save to Google Drive") {
-                Text(verbatim: "Drive content")
+    @Test("the steps before a Google Drive file is attached")
+    func drive() {
+        let size = CGSize(width: 560, height: 420)
+        let title = "Attach from Google Drive"
+        let file = GoogleDrivePick(
+            id: "1", name: "Plans for the spring", mimeType: "application/vnd.google-apps.document",
+            url: "https://docs.google.com/1"
+        )
+        snapshot("drive-permission", size: size) {
+            GoogleDriveSheetChrome(title: title) {
+                GoogleDriveStep(problem: nil) { GoogleDriveOptInPrompt(isEnabling: false, onEnable: {}) }
+            }
+        }
+        snapshot("drive-file", size: size) {
+            GoogleDriveSheetChrome(title: title) {
+                GoogleDriveStep(problem: "Google Drive didn't answer. Check your internet connection and try again.") {
+                    GoogleDriveChosenFile(pick: file, onChoose: { _ in }, onPickAgain: {})
+                }
             }
         }
     }
 
+    @Test("cleaning up from Today says who the mail is from")
+    func cleanUp() {
+        let source = MailSourceID(accountID: "acct", mailboxID: "box")
+        func item(_ sender: String, _ category: QuickSweepCategory) -> QuickSweepMessageRef {
+            QuickSweepMessageRef(
+                sourceID: source,
+                header: MessageHeader(
+                    id: sender, threadID: sender, folderID: "inbox",
+                    from: Correspondent(name: sender, email: "news@example.org"),
+                    subject: "Offer", snippet: "", date: Self.now
+                ),
+                category: category
+            )
+        }
+        snapshot("clean-up") {
+            TodayCleanUpSheet(
+                summary: QuickSweepSummary(
+                    expiredSignInItems: [item("GitHub", .expiredSignIn)],
+                    resolvedAlertItems: [],
+                    unreadPromotionItems: ["Northwind", "The Coastal Post", "Studio Nord"].map {
+                        item($0, .unreadPromotions)
+                    }
+                ),
+                onSweep: { _ in },
+                onClose: {}
+            )
+        }
+    }
+
+    @Test("a sender's contact card")
+    func contact() {
+        let contact = PIMContact(
+            id: "c", sourceID: "s1", collectionID: "c1", providerItemKey: "c", displayName: "Alex Rivera",
+            givenName: "Alex", familyName: "Rivera", organization: "Northwind", jobTitle: "Finance",
+            emails: [.init(label: "work", value: "alex@example.org")], syncedAt: Self.now
+        )
+        snapshot("contact") {
+            SenderContactDetailSheet(
+                contact: contact, actions: MailSenderContactActions(), onClose: {}, onChanged: {}, onOpenInContacts: {}
+            )
+        }
+    }
+
+    @Test("every keyboard shortcut in one window")
+    func shortcuts() {
+        snapshot("shortcuts", size: CGSize(width: 440, height: 520)) { KeyboardShortcutsHelpView() }
+    }
+
+    @Test("choosing favorites and their order")
+    func favorites() {
+        let candidates = MailboxFavorite.candidates(sections: [("work", "Work"), ("private", "Private")].map { id, name in
+            let account = BrevAccount(id: id, displayName: name, emailAddress: "\(id)@example.org")
+            return MailSourceSection(
+                id: MailSourceID(accountID: id, mailboxID: id),
+                account: account,
+                mailbox: Mailbox(id: id, email: account.emailAddress, displayName: name),
+                folders: [
+                    Folder(id: "inbox", name: "Inbox", role: .inbox),
+                    Folder(id: "drafts", name: "Drafts", role: .drafts),
+                    Folder(id: "sent", name: "Sent", role: .sent)
+                ]
+            )
+        })
+        var favorites = MailboxFavorites()
+        favorites.setVisible(true, id: candidates[3].id)
+        snapshot("favorites") { MailboxFavoritesEditor(data: .constant(favorites.data), candidates: candidates) }
+    }
+
     @Test("choosing mailboxes the first time")
     func mailboxes() {
-        snapshot("choose-mailboxes", size: CGSize(width: 480, height: 440)) {
+        snapshot("choose-mailboxes") {
             InitialMailboxSelectionSheet(
                 sourceSections: Self.sections(),
                 initialPreferences: .init(),

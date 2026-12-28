@@ -113,18 +113,15 @@ struct CompactSettingsHostedIOSTests {
         #expect(SignInCodeSettings.load(from: reopened) == saved)
     }
 
-    @Test("Compose format choices use the selected language and retain the same stored values", arguments: ["en", "nb"])
+    @Test("Two message formats are offered, and the one stored under its old name still counts", arguments: ["en", "nb"])
     func composeFormatCopy(language: String) throws {
         let path = try #require(Bundle.module.path(forResource: language, ofType: "lproj"))
         let bundle = try #require(Bundle(path: path))
-        let formats = ComposeMessageFormat.allCases
-        let titles = formats.map { $0.localizedTitle(in: bundle) }
-        #expect(formats.map(\.rawValue) == ["automatic", "richText", "plainText"])
-        if language == "nb" {
-            #expect(titles == ["Automatisk", "Rik tekst", "Ren tekst"])
-        } else {
-            #expect(titles == ["Automatic", "Rich Text", "Plain Text"])
-        }
+        #expect(ComposeMessageFormat.allCases.map(\.rawValue) == ["automatic", "richText", "plainText"])
+        #expect(ComposeMessageFormat.choices == [.automatic, .plainText])
+        #expect(ComposeMessageFormat.richText.title == ComposeMessageFormat.automatic.title)
+        let titles = [String(localized: "Rich Text", bundle: bundle), String(localized: "Plain Text", bundle: bundle)]
+        #expect(titles == (language == "nb" ? ["Rik tekst", "Ren tekst"] : ["Rich Text", "Plain Text"]))
     }
 
     @available(iOS 18, *)
@@ -137,15 +134,12 @@ struct CompactSettingsHostedIOSTests {
         // would still measure the process language in both cases.
         let path = try #require(Bundle.module.path(forResource: language, ofType: "lproj"))
         let bundle = try #require(Bundle(path: path))
-        let codes = String(localized: "Show one-time codes", bundle: bundle)
-        let links = String(localized: "Show sign-in links", bundle: bundle)
-        let reason = String(
-            localized: "Not available for this account yet. Brev only enables this where the provider's sender checks have been verified.",
-            bundle: bundle
-        )
+        let codes = String(localized: "Codes", bundle: bundle)
+        let links = String(localized: "Links", bundle: bundle)
+        let reason = String(localized: "Not available for this account yet", bundle: bundle)
         if language == "nb" {
-            #expect(codes == "Vis engangskoder")
-            #expect(links == "Vis innloggingslenker")
+            #expect(codes == "Koder")
+            #expect(links == "Lenker")
             #expect(reason.hasPrefix("Ikke tilgjengelig"))
         }
         var lines: [Int] = []
@@ -167,7 +161,7 @@ struct CompactSettingsHostedIOSTests {
         }
         try await withWindow(card, defaults: defaults, size: CGSize(width: 320, height: 852), accessibility: true) { window in
             #expect(lines.count >= 3)
-            #expect(lines.filter { $0 > 1 }.count >= 3)
+            #expect(lines.contains { $0 > 1 })
             #expect(!lines.contains(0))
             let controls = switches(in: window)
             #expect(controls.count == 2)
@@ -279,7 +273,7 @@ struct CompactSettingsHostedIOSTests {
         case .appearance:
             AppearanceSection(activeTheme: .constant(.graphite), settingsStore: store)
         case .sources:
-            try await CalendarContactsSection(model: PIMSourcesFixture.model())
+            try await PIMServiceSection(sourceID: "g-con", model: PIMSourcesFixture.model())
         case .ai:
             AISection(model: AIAssistantsModel(settingsStore: store), settingsStore: store)
         }

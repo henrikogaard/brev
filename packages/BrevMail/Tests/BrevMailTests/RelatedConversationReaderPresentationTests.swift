@@ -58,21 +58,21 @@ struct RelatedConversationReaderPresentationTests {
         #expect(value.status == .loading)
     }
 
-    @Test("a failed lookup offers Load and Retry and reports the failure")
+    @Test("a failed lookup offers Load again and reports the failure")
     func failedOffersRetry() {
         let value = presentation(remoteLoadDidFail: true, remoteLoadAttempted: true)
-        #expect(value.menuItems == [.loadRelatedMail, .retry])
+        #expect(value.menuItems == [.loadRelatedMail])
         #expect(value.status == .failed)
     }
 
-    @Test("partial coverage offers Retry and Spam and Trash inclusion")
+    @Test("partial coverage offers Load again and Spam and Trash inclusion")
     func partialOffersRetryAndScope() {
         let value = presentation(
             remoteLoadAttempted: true,
             coverage: .partial,
             hasExcludedFolders: true
         )
-        #expect(value.menuItems == [.retry, .includeSpamAndTrash])
+        #expect(value.menuItems == [.loadRelatedMail, .includeSpamAndTrash])
         #expect(value.status == .partial)
     }
 
@@ -131,7 +131,7 @@ struct RelatedConversationReaderControllerPresentationTests {
         )
     }
 
-    @Test("a failing remote lookup surfaces the failed footnote and Retry")
+    @Test("a failing remote lookup surfaces the failed footnote and can be started again")
     func failedLookup() async throws {
         let backend = MockBackend(
             account: Self.account,
@@ -152,7 +152,7 @@ struct RelatedConversationReaderControllerPresentationTests {
         await controller.awaitSettled()
 
         let after = RelatedConversationReaderPresentation(controller: controller)
-        #expect(after.menuItems == [.loadRelatedMail, .retry])
+        #expect(after.menuItems == [.loadRelatedMail])
         #expect(after.status == .failed)
     }
 }

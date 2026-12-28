@@ -43,6 +43,7 @@ BrevMail PIMEditorConflictSnapshotTests
 BrevMail PeopleUpdatesSnapshotTests
 BrevMail ProactiveTriageSnapshotTests
 BrevMail ReaderMeasureSnapshotTests
+BrevMail ReaderNoticeSnapshotTests
 BrevMail ReaderToolbarSnapshotTests
 BrevMail RelatedConversationBarSnapshotTests
 BrevMail SavedSearchEditorViewSnapshotTests

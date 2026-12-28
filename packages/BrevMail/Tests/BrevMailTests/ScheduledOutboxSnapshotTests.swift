@@ -22,36 +22,19 @@ import Testing
 @Suite("Scheduled outbox snapshots")
 @MainActor
 struct ScheduledOutboxSnapshotTests {
-    @Test("scheduled rows distinguish waiting, delivery and review with compact controls", arguments: [false, true])
-    func states(dark: Bool) {
-        let theme = dark ? BrevTheme.brevMonoDark : .brevMonoLight
-        let date = Date(timeIntervalSince1970: 1_788_780_000)
-        let entries = [
-            PendingScheduledSend(draftID: "waiting", scheduledFor: date, subject: "Monday project update"),
-            PendingScheduledSend(draftID: "delivering", scheduledFor: date, subject: "Meeting notes", state: .delivering),
-            PendingScheduledSend(
-                draftID: "review",
-                scheduledFor: date,
-                subject: "Proposal for the new office",
-                state: .needsReview,
-                lastError: "Delivery could not be confirmed. Check Sent before trying again."
-            )
-        ]
-        let view = VStack(alignment: .leading, spacing: 16) {
-            ForEach(entries) { entry in
-                ScheduledOutboxRow(entry: entry, isBusy: false, canEdit: true, onChange: {}, onMoveToDrafts: {})
-            }
-        }
-        .padding(16).frame(width: 620, height: 355)
-        .background(theme.bgPrimary.color).brevTheme(theme).tint(theme.accent.color)
-        .environment(\.colorScheme, dark ? .dark : .light)
-        .environment(\.locale, Locale(identifier: "en_US"))
-        .environment(\.timeZone, TimeZone(secondsFromGMT: 0)!)
+    @Test("the Outbox lists mail to send, then changes to sync", arguments: [false, true])
+    func outbox(dark: Bool) {
+        let theme = (dark ? BrevTheme.brevMonoDark : .brevMonoLight).withActionAccent
+        let view = OutboxFixture.list()
+            .frame(width: 520, height: 520)
+            .background(theme.bgPrimary.color).brevTheme(theme).tint(theme.accent.color)
+            .environment(\.colorScheme, dark ? .dark : .light)
+            .environment(\.locale, Locale(identifier: "en_US"))
+            .environment(\.timeZone, TimeZone(secondsFromGMT: 0)!)
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        host.view.frame = CGRect(x: 0, y: 0, width: 620, height: 355)
-        assertSnapshot(of: host, as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 620, height: 355)),
-                       named: dark ? "scheduled-dark" : "scheduled-light",
+        assertSnapshot(of: host, as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 520, height: 520)),
+                       named: dark ? "outbox-dark" : "outbox-light",
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 }

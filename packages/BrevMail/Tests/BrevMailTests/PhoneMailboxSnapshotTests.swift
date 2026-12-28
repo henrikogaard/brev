@@ -116,6 +116,39 @@ struct PhoneMailboxSnapshotTests {
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
+    @Test("the last setup step offers calendar, contacts and tasks", arguments: [false, true])
+    func accountServices(dark: Bool) async throws {
+        let services = try AccountServicesSetupFixture.setup()
+        await services.model.load()
+        let view = AccountServicesSetupView(account: services.account, model: services.model, onFinish: {})
+            .brevTheme(dark ? .brevMonoDark : .brevMonoLight)
+            .environment(\.colorScheme, dark ? .dark : .light)
+        let host = UIHostingController(rootView: view)
+        host.overrideUserInterfaceStyle = dark ? .dark : .light
+        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)),
+                       named: dark ? "dark" : "light",
+                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+    }
+
+    @Test("the Outbox fits a phone", arguments: [false, true])
+    func outbox(accessibility: Bool) {
+        let theme = BrevTheme.brevMonoLight.withActionAccent
+        let view = OutboxFixture.list()
+            .background(theme.bgPrimary.color)
+            .brevTheme(theme)
+            .environment(\.dynamicTypeSize, accessibility ? .accessibility3 : .large)
+            .environment(\.locale, Locale(identifier: "en_US"))
+            .environment(\.timeZone, TimeZone(secondsFromGMT: 0)!)
+        let host = lightHost(view)
+        let traits = UITraitCollection(traitsFrom: [
+            .init(displayScale: 2),
+            .init(preferredContentSizeCategory: accessibility ? .accessibilityExtraLarge : .large)
+        ])
+        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: traits),
+                       named: accessibility ? "accessibility" : "standard",
+                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+    }
+
     // UIKit controls otherwise inherit the simulator's last appearance during a light fixture.
     private func lightHost<Content: View>(_ view: Content) -> UIHostingController<Content> {
         let host = UIHostingController(rootView: view)
@@ -129,9 +162,8 @@ struct PhoneMailboxSnapshotTests {
         let view = VStack(spacing: 0) {
             ForEach([false, true], id: \.self) { selected in
                 HStack {
-                    AttachmentReadingToggle(isIncluded: .constant(selected), compact: false)
+                    AttachmentReadingToggle(isIncluded: .constant(selected))
                     Spacer(minLength: 0)
-                    AttachmentReadingToggle(isIncluded: .constant(selected), compact: true)
                 }
             }
         }
@@ -147,22 +179,27 @@ struct PhoneMailboxSnapshotTests {
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
-    @Test("Profiles show mailbox choices before creation and while editing", arguments: [false, true])
-    func profiles(editing: Bool) {
+    @Test("Profiles list the built-in one, your own and the way to a new one", arguments: [false, true])
+    func profiles(hasOwn: Bool) throws {
+        let defaults = try #require(UserDefaults(suiteName: "PhoneProfiles-" + UUID().uuidString))
         let account = BrevAccount.preview
-        let sections = MockBackend.previewMailboxes(for: account).map { mailbox in
-            MailSourceSection(id: MailSourceID(accountID: account.id, mailboxID: mailbox.id),
-                              account: account, mailbox: mailbox, folders: [])
+        let mailboxes = MockBackend.previewMailboxes(for: account).map { mailbox in
+            SettingsMailbox(account: account, mailbox: mailbox, folders: [])
         }
-        let work = MailProfile(name: "Work", sourceIDs: sections.suffix(1).map(\.id))
-        let view = MailProfileManagementSheet(
-            availableSources: sections, customProfiles: editing ? [work] : [], onSave: { _ in }
+        if hasOwn {
+            let work = MailProfile(id: "work", name: "Work", sourceIDs: mailboxes.suffix(1).map(\.id))
+            defaults.set(MailProfileStorage.encode([work]), forKey: MailProfileStorage.storageKey)
+        }
+        let view = MailProfilesSheet(
+            context: SettingsMailboxContext(mailboxes: mailboxes, sidebarSourceIDs: mailboxes.map(\.id)),
+            settingsStore: SettingsPersistenceStore(defaults: defaults),
+            onClose: {}
         )
-        .brevTheme(editing ? .brevMonoLight : .brevMonoDark)
-        .environment(\.colorScheme, editing ? .light : .dark)
+        .brevTheme(hasOwn ? .brevMonoLight : .brevMonoDark)
+        .environment(\.colorScheme, hasOwn ? .light : .dark)
         .environment(\.horizontalSizeClass, .compact)
         let host = UIHostingController(rootView: view)
-        host.overrideUserInterfaceStyle = editing ? .light : .dark
+        host.overrideUserInterfaceStyle = hasOwn ? .light : .dark
         // Attach the sheet before measuring the scroll view's navigation inset.
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 610))
         window.overrideUserInterfaceStyle = host.overrideUserInterfaceStyle
@@ -177,7 +214,7 @@ struct PhoneMailboxSnapshotTests {
             .init(userInterfaceStyle: host.overrideUserInterfaceStyle),
         ])
         assertSnapshot(of: host, as: .image(size: window.bounds.size, traits: traits),
-                       named: editing ? "work" : "create",
+                       named: hasOwn ? "work" : "none",
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
@@ -434,7 +471,7 @@ struct PhoneMailboxSnapshotTests {
     @Test("summary retry has a touch-sized layout")
     func summaryRetry() {
         let view = ThreadAISummaryPanel(
-            state: .failure(message: "Summary unavailable. Try again.", providerLabel: "Configured provider"),
+            state: .failure(message: "The AI service took too long to answer. Try again.", providerLabel: "OpenAI"),
             onRetry: {}
         )
         .brevTheme(.brevMonoLight)

@@ -43,7 +43,7 @@ struct LoginViewSnapshotTests {
 
     /// The steps of adding or repairing an account. Every one uses the same page.
     enum SetupStep: String, CaseIterable, Sendable {
-        case address, servers, jmap, outlook, repair, repairFailure
+        case address, servers, jmap, outlook, repair, repairFailure, services
     }
 
     @Test("The setup steps share one page", arguments: SetupStep.allCases, [false, true])
@@ -57,6 +57,8 @@ struct LoginViewSnapshotTests {
             jmapAccountSetupCoordinator: { _ in fatalError("snapshot") },
             imapAccountDiscoveryCoordinator: { MailAccountAutodiscovery.manualFallback(forEmailAddress: $0) }
         )
+        let services = try AccountServicesSetupFixture.setup()
+        await services.model.load()
         let view = Group {
             switch step {
             // With one way in, the provider list would hold one row.
@@ -69,6 +71,8 @@ struct LoginViewSnapshotTests {
                 )
             case .repair, .repairFailure:
                 MailAccountSetupSheet(session: session, initialEmailAddress: "hello@fastmail.com", onClose: {})
+            case .services:
+                AccountServicesSetupView(account: services.account, model: services.model, onFinish: {})
             }
         }
         .brevTheme(dark ? BrevTheme.brevMonoDark : BrevTheme.brevMonoLight)

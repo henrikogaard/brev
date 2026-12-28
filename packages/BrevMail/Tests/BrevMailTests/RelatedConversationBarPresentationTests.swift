@@ -108,10 +108,10 @@ struct RelatedConversationBarPresentationTests {
         #expect(value.actions.isEmpty)
     }
 
-    @Test("a failed lookup reports it and offers Retry and Load related mail again")
+    @Test("a failed lookup reports it and offers one way to try again")
     func failedShowsRetry() {
         let value = presentation(remoteLoadDidFail: true, remoteLoadAttempted: true)
         #expect(value.status == .failed)
-        #expect(value.actions == [.retry, .loadRelatedMail])
+        #expect(value.actions == [.retry])
     }
 }

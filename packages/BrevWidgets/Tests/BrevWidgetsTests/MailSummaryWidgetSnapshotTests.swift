@@ -21,91 +21,115 @@ import WidgetKit
 @Suite("Mail summary widget snapshots", .serialized)
 @MainActor
 struct MailSummaryWidgetSnapshotTests {
-    // The widget shows the age of each date against the real clock, so keep the age fixed instead of the date:
-    // 2 days, 3 hours and 15 minutes. The extra minutes keep the hours the same while a test runs.
-    // It is one number, because the compiler on CI gives up on the sum.
-    private let fixedDate = Date(timeIntervalSinceNow: -184_500)
+    /// The moment the widget shows: 9 October 2026 at 10:20 in Greenwich.
+    private let now = Date(timeIntervalSince1970: 1_791_541_200)
 
-    private var populatedEntry: MailSummaryEntry {
-        MailSummaryEntry(
-            date: fixedDate,
-            snapshot: WidgetSnapshot(
-                generatedAt: fixedDate,
-                totalUnread: 7,
-                previews: [
-                    WidgetMessagePreview(
-                        senderName: "Ina Nordmann",
-                        subject: "Re: Release checklist",
-                        receivedAt: fixedDate,
-                        accountName: "Privat"
-                    ),
-                    WidgetMessagePreview(
-                        senderName: "Ola Hansen",
-                        subject: "Lunch tomorrow?",
-                        receivedAt: fixedDate.addingTimeInterval(-3600),
-                        accountName: "Work"
-                    ),
-                    WidgetMessagePreview(
-                        senderName: "GitHub",
-                        subject: "[brev] New comment on pull request",
-                        receivedAt: fixedDate.addingTimeInterval(-7200),
-                        accountName: "Work"
-                    )
-                ]
+    /// The colours Brev writes for the Paper and Graphite themes.
+    private let palette = WidgetPalette(
+        background: WidgetColor(light: "#FAF9F6", dark: "#1C1C1D"),
+        text: WidgetColor(light: "#232220", dark: "#F3F2F0"),
+        secondaryText: WidgetColor(light: "#5D5A53", dark: "#BBBBC0"),
+        accent: WidgetColor(light: "#75552F", dark: "#C9C9CD")
+    )
+    private let home = WidgetColor(light: "#1F6FEB", dark: "#6CA8FF")
+    private let work = WidgetColor(light: "#C4362E", dark: "#FF8A80")
+
+    private var previews: [WidgetMessagePreview] {
+        [
+            preview("Ina Nordmann", "Re: Release checklist", minutesAgo: 8, account: "Privat", color: home, isUnread: true),
+            preview("Ola Hansen", "Lunch tomorrow?", minutesAgo: 95, account: "Work", color: work, isUnread: true),
+            preview(
+                "GitHub",
+                "[brev] New comment on pull request",
+                minutesAgo: 1500,
+                account: "Work",
+                color: work,
+                isUnread: false
             )
+        ]
+    }
+
+    private func preview(
+        _ sender: String,
+        _ subject: String,
+        minutesAgo: Double,
+        account: String,
+        color: WidgetColor,
+        isUnread: Bool
+    ) -> WidgetMessagePreview {
+        WidgetMessagePreview(
+            senderName: sender,
+            subject: subject,
+            receivedAt: now.addingTimeInterval(-60 * minutesAgo),
+            accountName: account,
+            accountColor: color,
+            isUnread: isUnread
         )
     }
 
-    @Test("small and medium families render previews in both schemes", arguments: [
+    private func snapshot(unread: Int, previews: [WidgetMessagePreview]) -> WidgetSnapshot {
+        WidgetSnapshot(generatedAt: now, totalUnread: unread, previews: previews, palette: palette)
+    }
+
+    @Test("the newest messages have the theme's colours, clock times and unread marks", arguments: [
         (WidgetFamily.systemSmall, false),
         (WidgetFamily.systemSmall, true),
         (WidgetFamily.systemMedium, false),
         (WidgetFamily.systemMedium, true)
-    ])
+    ] as [(WidgetFamily, Bool)])
     func populated(family: WidgetFamily, dark: Bool) {
-        let size = widgetSize(for: family)
-        let view = MailSummaryWidgetView(entry: populatedEntry, familyOverride: family)
-            .environment(\.colorScheme, dark ? .dark : .light)
-            // A change to or from summer time would move the hours.
-            .environment(\.timeZone, .gmt)
-            .frame(width: size.width, height: size.height)
-        let host = NSHostingController(rootView: view)
-        host.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        host.view.frame = CGRect(origin: .zero, size: size)
-        assertSnapshot(
-            of: host,
-            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: size),
-            named: "populated-\(family == .systemMedium ? "medium" : "small")-\(dark ? "dark" : "light")",
-            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        assertWidget(
+            snapshot(unread: 7, previews: previews),
+            family: family,
+            dark: dark,
+            named: "populated-\(family == .systemMedium ? "medium" : "small")-\(dark ? "dark" : "light")"
         )
     }
 
-    @Test("medium family renders the empty state", arguments: [false, true])
+    /// Before Brev has written anything the widget has only the system's colours.
+    @Test("a widget nobody has opened Brev for says so", arguments: [false, true])
     func empty(dark: Bool) {
-        let size = widgetSize(for: .systemMedium)
-        let view = MailSummaryWidgetView(entry: MailSummaryEntry(date: fixedDate, snapshot: nil), familyOverride: .systemMedium)
-            .environment(\.colorScheme, dark ? .dark : .light)
+        assertWidget(nil, family: .systemMedium, dark: dark, named: "empty-medium-\(dark ? "dark" : "light")")
+    }
+
+    @Test("a widget without messages says why", arguments: [false, true])
+    func withoutMessages(previewsOff: Bool) {
+        assertWidget(
+            snapshot(unread: previewsOff ? 7 : 0, previews: []),
+            family: .systemSmall,
+            dark: false,
+            named: previewsOff ? "previews-off" : "caught-up"
+        )
+    }
+
+    private func assertWidget(
+        _ snapshot: WidgetSnapshot?,
+        family: WidgetFamily,
+        dark: Bool,
+        named name: String,
+        testName: String = #function
+    ) {
+        // The exact points matter less than the shape: 1:1 for small, about 2:1 for medium.
+        let size = family == .systemMedium ? CGSize(width: 329, height: 155) : CGSize(width: 158, height: 158)
+        let background = WidgetColors(snapshot?.palette, isDark: dark).background
+        let view = MailSummaryWidgetView(entry: MailSummaryEntry(date: now, snapshot: snapshot), familyOverride: family)
+            // The system adds the margin and the background around a real widget.
+            .padding(16)
             .frame(width: size.width, height: size.height)
+            .background { Rectangle().fill(background) }
+            .environment(\.colorScheme, dark ? .dark : .light)
+            .environment(\.locale, Locale(identifier: "en_US"))
+            .environment(\.timeZone, .gmt)
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         host.view.frame = CGRect(origin: .zero, size: size)
         assertSnapshot(
             of: host,
             as: .image(precision: 0.99, perceptualPrecision: 0.98, size: size),
-            named: "empty-medium-\(dark ? "dark" : "light")",
-            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+            named: name,
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil,
+            testName: testName
         )
-    }
-
-    /// Home-screen size classes: the exact points matter less than
-    /// the aspect — 1:1 for small, ~2:1 for medium.
-    private func widgetSize(for family: WidgetFamily) -> CGSize {
-        switch family {
-        case .systemMedium:
-            CGSize(width: 329, height: 155)
-        default:
-            CGSize(width: 158, height: 158)
-        }
     }
 }
 

@@ -45,7 +45,7 @@ struct SignInCodePanelSnapshotTests {
             onDismiss: {}
         )
         .padding(16)
-        .frame(width: 400, height: 100)
+        .frame(width: 440, height: 100)
         .background(theme.bgPrimary.color)
         .brevTheme(theme)
         .environment(\.colorScheme, theme.mode.colorScheme)
@@ -55,7 +55,7 @@ struct SignInCodePanelSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 400, height: 100)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 440, height: 100)),
             named: "signin-code-panel-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

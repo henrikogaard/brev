@@ -308,7 +308,7 @@ struct FolderSidebarSnapshotTests {
         }
     }
 
-    @Test("Desktop Favorites and editor support both sizing extremes", arguments: [false, true], [false, true])
+    @Test("Desktop Favorites support both sizing extremes", arguments: [false, true], [false, true])
     func desktopFavorites(large: Bool, dark: Bool) throws {
         let suite = "DesktopFavorites-" + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -344,26 +344,6 @@ struct FolderSidebarSnapshotTests {
             of: organizerImage(of: host, size: CGSize(width: 260, height: 480)),
             as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: name,
-            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
-        )
-        let editor = MailboxFavoritesEditor(data: .constant(preferences.data), candidates: candidates)
-            .brevTheme(theme)
-            .environment(\.colorScheme, theme.mode.colorScheme)
-            .defaultAppStorage(defaults)
-        let editorHost = NSHostingController(rootView: editor)
-        editorHost.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 440),
-                              styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentViewController = editorHost
-        window.layoutIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-        defer { window.contentViewController = nil; window.close() }
-        // Native list separators vary slightly in shade between macOS renderers.
-        assertSnapshot(
-            of: editorHost,
-            as: .image(perceptualPrecision: 0.98, size: CGSize(width: 520, height: 440)),
-            named: "editor-" + name,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }

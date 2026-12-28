@@ -38,11 +38,7 @@ struct MessageAttachmentCardSnapshotTests {
             ("Team photo.jpeg", "JPEG · 2.1 MB", true, false),
             ("Budget.xlsx", "XLSX · 88 KB", false, true),
         ]
-        let view = LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 220, maximum: 320), spacing: BrevSpacing.sm)],
-            alignment: .leading,
-            spacing: BrevSpacing.sm
-        ) {
+        let view = LazyVGrid(columns: MessageAttachmentCard.gridColumns, alignment: .leading, spacing: BrevSpacing.sm) {
             ForEach(files, id: \.name) { file in
                 MessageAttachmentCard(
                     name: file.name, subtitle: file.subtitle,

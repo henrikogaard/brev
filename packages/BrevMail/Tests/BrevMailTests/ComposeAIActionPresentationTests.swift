@@ -32,7 +32,7 @@ struct ComposeAIActionPresentationTests {
             "shortcut.translate.wholeDraft",
             "suggestSubject"
         ])
-        #expect(actions[0].title == "Draft from Prompt")
+        #expect(actions[0].title == "Write from Description")
         #expect(actions[0].symbolName == "text.badge.plus")
         #expect(actions[1].title == "Improve Writing")
         #expect(actions[1].symbolName == AIShortcutAction.improveWriting.symbolName)
