@@ -288,11 +288,7 @@ struct AssistantDestinationView: View {
         .onReceive(NotificationCenter.default.publisher(for: AttachmentIndexConsentStore.didChangeNotification)) { _ in
             refreshAttachmentIndexingAvailability()
         }
-        .modifier(MailboxChatAIConsentAlert(
-            showAIConsent: $showAIConsent,
-            aiEnabled: $aiEnabled,
-            aiConsentGiven: $aiConsentGiven
-        ))
+        .modifier(AIConsentAlert(isPresented: $showAIConsent, assistant: aiBackend))
     }
 
     @ViewBuilder

@@ -142,7 +142,7 @@ private struct VacationResponderPane: View {
             if lastLoadedAccountID != backend.account.id {
                 if let loadError {
                     SettingsInfoCallout(symbolName: "exclamationmark.triangle", message: loadError, tone: .warning)
-                    SettingsButton(String(localized: "Try Again", bundle: .module)) {
+                    SettingsButton(String(localized: "Try again", bundle: .module)) {
                         Task { await load(force: true) }
                     }
                     .disabled(isLoading)

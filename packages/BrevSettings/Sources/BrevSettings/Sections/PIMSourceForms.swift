@@ -118,45 +118,18 @@ struct PIMSourceConnection: Hashable, Identifiable {
     }
 }
 
-/// Shows the forms that connect a DAV source or ask for a new password for one.
-///
-/// Attach it to a page, outside its `Form`: a navigation stack does not find a
-/// destination inside a lazy container, and a sheet on a group closes Settings
-/// (see `SettingsGroup`).
+/// Shows the forms that connect a DAV source or ask for a new password for one. Attach it to a page.
 struct PIMSourceForms: ViewModifier {
     let model: PIMSourceSettingsModel
     @Binding var connection: PIMSourceConnection?
-    #if os(iOS)
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    #endif
-
-    /// iPhone Settings is a stack inside a sheet; the forms push there
-    /// instead of nesting a second sheet (see `PIMSourceConnectSheet`).
-    private var pushesForms: Bool {
-        #if os(iOS)
-        horizontalSizeClass == .compact
-        #else
-        false
-        #endif
-    }
 
     func body(content: Content) -> some View {
         content
-            .navigationDestination(item: connectionBinding(pushed: true)) { connectForm($0, isPushed: true) }
-            .navigationDestination(item: reconnectionBinding(pushed: true)) { reconnectForm($0, isPushed: true) }
-            .sheet(item: connectionBinding(pushed: false)) { connectForm($0, isPushed: false) }
-            .sheet(item: reconnectionBinding(pushed: false)) { reconnectForm($0, isPushed: false) }
-    }
-
-    private func connectionBinding(pushed: Bool) -> Binding<PIMSourceConnection?> {
-        Binding(get: { pushesForms == pushed ? connection : nil }, set: { connection = $0 })
-    }
-
-    private func reconnectionBinding(pushed: Bool) -> Binding<PIMSource?> {
-        Binding(
-            get: { pushesForms == pushed ? model.credentialSheetSource : nil },
-            set: { model.credentialSheetSource = $0 }
-        )
+            .settingsForm(item: $connection) { connectForm($0, isPushed: $1) }
+            .settingsForm(item: Binding(
+                get: { model.credentialSheetSource },
+                set: { model.credentialSheetSource = $0 }
+            )) { reconnectForm($0, isPushed: $1) }
     }
 
     private func connectForm(_ connection: PIMSourceConnection, isPushed: Bool) -> some View {

@@ -513,7 +513,7 @@ public enum AIBackendError: Error, LocalizedError, Sendable, Equatable {
     public var errorDescription: String? {
         switch self {
         case .notEnabled:
-            String(localized: "AI Writer is not enabled. Enable it in Settings.", bundle: .module)
+            String(localized: "AI is off. Turn it on in Settings → AI.", bundle: .module)
         case .networkError(let msg):
             String(localized: "Network error: \(msg)", bundle: .module)
         case .serverError(let code, let msg):

@@ -35,6 +35,8 @@ public struct AgentClient: Identifiable, Equatable, Sendable {
     public let id: String
     /// Product name.
     public let name: String
+    /// Who makes it.
+    public let maker: String
     /// Where to get the client.
     public let website: URL?
     /// Extra options for `session/new`, as a JSON object. They switch off the client's own tools.
@@ -56,6 +58,7 @@ public struct AgentClient: Identifiable, Equatable, Sendable {
     init(
         id: String,
         name: String,
+        maker: String = "",
         website: String,
         commands: [Command] = [],
         connector: AgentConnector? = nil,
@@ -67,6 +70,7 @@ public struct AgentClient: Identifiable, Equatable, Sendable {
     ) {
         self.id = id
         self.name = name
+        self.maker = maker
         self.website = URL(string: website)
         self.commands = commands
         self.connector = connector
@@ -78,6 +82,9 @@ public struct AgentClient: Identifiable, Equatable, Sendable {
     }
 
     static let keychainReader = "/usr/bin/security"
+
+    /// The server its connector is downloaded from, or `nil` for a client that needs none.
+    public var connectorHost: String? { connector?.download?.url.host() }
 }
 
 extension AgentClient.Folders {
@@ -133,6 +140,7 @@ public enum AgentClientCatalog {
         AgentClient(
             id: "opencode",
             name: "OpenCode",
+            maker: "Anomaly",
             website: "https://opencode.ai",
             commands: [.init(program: "opencode", arguments: ["acp"])],
             folders: .init(
@@ -152,6 +160,7 @@ public enum AgentClientCatalog {
         AgentClient(
             id: "claude-code",
             name: "Claude Code",
+            maker: "Anthropic",
             website: "https://claude.com/product/claude-code",
             connector: .claude,
             folders: .init(
@@ -174,6 +183,7 @@ public enum AgentClientCatalog {
         AgentClient(
             id: "codex",
             name: "Codex",
+            maker: "OpenAI",
             website: "https://openai.com/codex/",
             connector: .codex,
             folders: .init(
@@ -198,6 +208,7 @@ public enum AgentClientCatalog {
         AgentClient(
             id: "mistral-vibe",
             name: "Mistral Vibe",
+            maker: "Mistral AI",
             website: "https://mistral.ai/products/vibe",
             commands: [.init(program: "vibe-acp")],
             folders: .init(
@@ -213,6 +224,7 @@ public enum AgentClientCatalog {
         AgentClient(
             id: "antigravity",
             name: "Antigravity",
+            maker: "Google",
             website: "https://antigravity.google",
             // With an empty settings folder it brings neither the user's own tool servers nor saved approvals.
             commands: [.init(program: "agy", arguments: ["acp", "--gemini-dir", "{scratch}/state"])],
@@ -222,6 +234,7 @@ public enum AgentClientCatalog {
         AgentClient(
             id: "grok",
             name: "Grok Build",
+            maker: "xAI",
             website: "https://x.ai/cli",
             commands: [.init(program: "grok", arguments: ["agent", "--no-leader", "stdio"])],
             folders: .init(
@@ -248,6 +261,7 @@ public enum AgentClientCatalog {
         AgentClient(
             id: "devin",
             name: "Devin",
+            maker: "Cognition",
             website: "https://docs.devin.ai/cli",
             commands: [.init(program: "devin", arguments: ["acp", "--process-model", "in-process"])],
             folders: .init(
@@ -268,6 +282,7 @@ public enum AgentClientCatalog {
         AgentClient(
             id: "gemini-cli",
             name: "Gemini CLI",
+            maker: "Google",
             website: "https://geminicli.com",
             commands: [.init(program: "gemini", arguments: ["--acp"])],
             folders: .init(
@@ -278,12 +293,14 @@ public enum AgentClientCatalog {
         AgentClient(
             id: "copilot",
             name: "GitHub Copilot",
+            maker: "GitHub",
             website: "https://github.com/features/copilot/cli/",
             commands: [.init(program: "copilot", arguments: ["--acp"])]
         ),
         AgentClient(
             id: "cursor",
             name: "Cursor",
+            maker: "Anysphere",
             website: "https://cursor.com/cli",
             commands: [.init(program: "cursor-agent", arguments: ["acp"])],
             folders: .init(own: [".cursor", ".config/cursor", ".local/share/cursor-agent", "Library/Keychains"])
@@ -291,6 +308,7 @@ public enum AgentClientCatalog {
         AgentClient(
             id: "goose",
             name: "Goose",
+            maker: "Block",
             website: "https://block.github.io/goose/",
             commands: [.init(program: "goose", arguments: ["acp"])],
             environment: ["GOOSE_MODE": "approve"]
@@ -298,24 +316,28 @@ public enum AgentClientCatalog {
         AgentClient(
             id: "kimi",
             name: "Kimi Code",
+            maker: "Moonshot AI",
             website: "https://moonshotai.github.io/kimi-code/",
             commands: [.init(program: "kimi", arguments: ["acp"])]
         ),
         AgentClient(
             id: "qwen-code",
             name: "Qwen Code",
+            maker: "Alibaba",
             website: "https://qwenlm.github.io/qwen-code-docs/",
             commands: [.init(program: "qwen", arguments: ["--acp"])]
         ),
         AgentClient(
             id: "kilo",
             name: "Kilo",
+            maker: "Kilo Code",
             website: "https://kilo.ai/",
             commands: [.init(program: "kilo", arguments: ["acp"])]
         ),
         AgentClient(
             id: "kiro",
             name: "Kiro",
+            maker: "Amazon",
             website: "https://kiro.dev",
             commands: [.init(program: "kiro-cli", arguments: ["acp"])],
             folders: .init(own: [".kiro", "Library/Application Support/kiro-cli", "Library/Keychains"])
@@ -323,12 +345,14 @@ public enum AgentClientCatalog {
         AgentClient(
             id: "cline",
             name: "Cline",
+            maker: "Cline Bot",
             website: "https://cline.bot/cli",
             commands: [.init(program: "cline", arguments: ["--acp"])]
         ),
         AgentClient(
             id: "auggie",
             name: "Auggie",
+            maker: "Augment Code",
             website: "https://www.augmentcode.com/",
             commands: [.init(program: "auggie", arguments: ["--acp"])],
             folders: .init(own: [".augment", "Library/Keychains"])

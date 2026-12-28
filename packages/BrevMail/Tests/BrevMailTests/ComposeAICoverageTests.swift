@@ -17,45 +17,15 @@ import Testing
 
 @Suite("Compose AI v1 coverage")
 struct ComposeAICoverageTests {
-    @Test("consent provider and unsupported states expose deterministic copy")
-    func consentProviderAndUnsupportedStatesExposeDeterministicCopy() {
-        let consentRequired = ComposeAIActionAvailability.disabledReason(
-            for: .shortcut(.improveWriting, scope: .wholeDraft),
-            in: ComposeAIAvailabilityState(
-                settings: AIWriterSettings(isEnabled: true, consentGiven: false),
-                hasProviderBackend: true,
-                backendSupportsAIWriter: true,
-                isBusy: false,
-                hasActiveRequest: false
-            ).context(bodyText: "Draft")
-        )
-        let preview = ComposeAIPreviewState(
-            id: 1,
-            action: .draftFromPrompt,
-            request: ComposeAIShortcutRequest(
-                action: .improveWriting,
-                bodyText: "Draft",
-                target: .wholeDraft
-            ),
-            providerLabel: AIWriterDisclosure.defaultProvider.transparencyLabel,
-            phase: .loading
-        )
-        let unsupported = ComposeAIActionAvailability.disabledReason(
-            for: .draftFromPrompt,
-            in: ComposeAIAvailabilityState(
-                settings: AIWriterSettings(isEnabled: true, consentGiven: true),
-                hasProviderBackend: false,
-                backendSupportsAIWriter: false,
-                isBusy: false,
-                hasActiveRequest: false
-            ).context(bodyText: "", promptText: "Draft")
-        )
+    @Test("turning AI on says who gets the text, or that it stays on the device")
+    func consentNamesTheAssistant() {
+        let cloud = AIConsentAlert.message(for: ConsentAIBackend(displayName: "Claude Code", isOnDeviceZeroNetwork: false))
+        let local = AIConsentAlert.message(for: ConsentAIBackend(displayName: "Apple", isOnDeviceZeroNetwork: true))
 
-        #expect(consentRequired == .consentRequired)
-        #expect(ComposeAIActionDisabledReason.consentRequired.title.contains("consent"))
-        #expect(preview.providerLabel == AIWriterDisclosure.defaultProvider.transparencyLabel)
-        #expect(unsupported == .unsupportedAccount)
-        #expect(AIWriterDisclosure.unsupportedAccountMessage.contains("server-side AI support"))
+        #expect(cloud.contains("sends the text it needs to Claude Code"))
+        #expect(local.contains("stays on this device"))
+        #expect(!local.contains("sends"))
+        #expect([cloud, local].allSatisfy { $0.contains("Settings → AI") })
     }
 
     @Test("manual smoke checklist covers v1 AI writer QA")
@@ -72,7 +42,7 @@ struct ComposeAICoverageTests {
             "provider transparency label",
             "selected-text rewrite actions",
             "AI Writer output appears in the composer preview panel",
-            "disabled unsupported-account explanation"
+            "says that the account has no assistant"
         ]
 
         for phrase in requiredPhrases {
@@ -118,4 +88,14 @@ struct ComposeAICoverageTests {
     private enum SmokeChecklistError: Error {
         case notFound
     }
+}
+
+private struct ConsentAIBackend: AIBackend {
+    let identifier = "test"
+    let displayName: String
+    var transparencyLabel: String { displayName }
+    let isOnDeviceZeroNetwork: Bool
+
+    func generateReply(to _: [AIMessage], instruction _: String?) async throws -> AIResponse { throw AIBackendError.notEnabled }
+    func shortcut(_: AIShortcutAction, on _: String) async throws -> AIResponse { throw AIBackendError.notEnabled }
 }

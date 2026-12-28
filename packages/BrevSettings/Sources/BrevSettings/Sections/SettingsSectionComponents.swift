@@ -121,14 +121,17 @@ func settingsText(mac: @autoclosure () -> String, phone: @autoclosure () -> Stri
 struct SettingsGroup<Content: View>: View {
     @Environment(\.brevTheme) private var theme
     let title: String
+    let note: String
     let subtitle: String
     let content: Content
 
     /// - Parameters:
     ///   - title: The heading. Leave it out for the first group of a page, whose title says enough.
+    ///   - note: A few words at the end of the heading on the Mac.
     ///   - subtitle: One short sentence below the rows, only when the rows need it.
-    init(title: String = "", subtitle: String = "", @ViewBuilder content: () -> Content) {
+    init(title: String = "", note: String = "", subtitle: String = "", @ViewBuilder content: () -> Content) {
         self.title = title
+        self.note = note
         self.subtitle = subtitle
         self.content = content()
     }
@@ -157,12 +160,20 @@ struct SettingsGroup<Content: View>: View {
         #else
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
             if !title.isEmpty {
-                Text(title)
-                    .id(title)
-                    .brevFont(.headline, desktopSize: SettingsLayout.groupTitleSize)
-                    .foregroundStyle(theme.textPrimary.color)
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(.horizontal, BrevSpacing.xxs)
+                HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
+                    Text(title)
+                        .id(title)
+                        .brevFont(.headline, desktopSize: SettingsLayout.groupTitleSize)
+                        .foregroundStyle(theme.textPrimary.color)
+                        .accessibilityAddTraits(.isHeader)
+                    if !note.isEmpty {
+                        Spacer(minLength: 0)
+                        Text(verbatim: note)
+                            .brevFont(.callout)
+                            .foregroundStyle(theme.textSecondary.color)
+                    }
+                }
+                .padding(.horizontal, BrevSpacing.xxs)
             }
             SettingsCard { content }
             if !subtitle.isEmpty {

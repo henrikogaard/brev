@@ -120,9 +120,14 @@ public struct AgentClientFinder: Sendable {
         AgentClientCatalog.all.map(status(of:)) + unknownPrograms().map(status(of:))
     }
 
+    /// Whether a command-line program with this name is installed.
+    public func hasProgram(_ name: String) -> Bool {
+        places.program(name) != nil
+    }
+
     /// Whether the local model runtime llama.cpp is installed.
     public var hasLocalModelRuntime: Bool {
-        AgentLocalModel.programNames.contains { places.program($0) != nil }
+        AgentLocalModel.programNames.contains(where: hasProgram)
     }
 
     func status(of client: AgentClient) -> AgentClientStatus {

@@ -51,10 +51,7 @@ public extension LocalAssistantSettings {
 
     /// The name of an app.
     func name(for clientID: String) -> String {
-        guard clientID == Self.customClientID else {
-            return AgentClientCatalog.resolve(id: clientID)?.name ?? clientID
-        }
-        return URL(fileURLWithPath: customCommand.trimmingCharacters(in: .whitespacesAndNewlines)).lastPathComponent
+        clientID == Self.customClientID ? customName : AgentClientCatalog.resolve(id: clientID)?.name ?? clientID
     }
 }
 

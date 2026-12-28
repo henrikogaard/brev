@@ -279,7 +279,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "KI-innstillinger"
+            "value": "AI-innstillinger"
           }
         }
       }
@@ -3155,17 +3155,6 @@
         }
       }
     },
-    "AI Writer is enabled for this account type, but no AI provider is available in this compose window.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI-skriver er aktivert for denne kontotypen, men ingen AI-leverandør er tilgjengelig i dette redigeringsvinduet."
-          }
-        }
-      }
-    },
     "AI Writer is off": {
       "extractionState": "manual",
       "localizations": {
@@ -3173,28 +3162,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "AI-skriver er av"
-          }
-        }
-      }
-    },
-    "AI Writer is turned off.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI-skriver er slått av."
-          }
-        }
-      }
-    },
-    "AI Writer is unavailable for this compose window.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI-skriver er ikke tilgjengelig i dette skrivevinduet."
           }
         }
       }
@@ -3210,17 +3177,6 @@
         }
       }
     },
-    "AI Writer needs consent before sending text.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI-skriver trenger samtykke før tekst sendes."
-          }
-        }
-      }
-    },
     "AI features are off": {
       "localizations": {
         "en": {
@@ -3232,7 +3188,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "KI-funksjoner er av"
+            "value": "AI-funksjoner er av"
           }
         }
       }
@@ -3248,7 +3204,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "KI-funksjoner er slått av."
+            "value": "AI-funksjoner er slått av."
           }
         }
       }
@@ -3264,7 +3220,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "KI-funksjoner trenger samtykke før meldingstekst sendes."
+            "value": "AI-funksjoner trenger samtykke før meldingstekst sendes."
           }
         }
       }
@@ -8381,17 +8337,6 @@
         }
       }
     },
-    "Enable": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aktiver"
-          }
-        }
-      }
-    },
     "Enable AI Assistant": {
       "extractionState": "manual",
       "localizations": {
@@ -8414,46 +8359,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Slå på KI-funksjoner"
-          }
-        }
-      }
-    },
-    "Enable AI Thread Summaries?": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enable AI thread summaries?"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aktiver AI-tråd­sammendrag?"
-          }
-        }
-      }
-    },
-    "Enable AI Writer?": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aktiver AI-skriver?"
-          }
-        }
-      }
-    },
-    "Enable AI...": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aktiver AI …"
+            "value": "Slå på AI-funksjoner"
           }
         }
       }
@@ -11230,17 +11136,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Postkasse­chat trenger en AI-leverandør for denne kontoen."
-          }
-        }
-      }
-    },
-    "Mailbox chat uses the same AI Writer consent and can be turned off any time in Settings.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Postkasse­chat bruker samme AI-skriver-samtykke og kan slås av når som helst i Innstillinger."
           }
         }
       }
@@ -18574,17 +18469,6 @@
         }
       }
     },
-    "This account does not support AI Writer.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Denne kontoen støtter ikke AI-skriver."
-          }
-        }
-      }
-    },
     "This account does not support importing mail.": {
       "extractionState": "manual",
       "localizations": {
@@ -20729,23 +20613,6 @@
         }
       }
     },
-    "enableAiWriter.menu": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enable AI Writer…"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aktiver AI-skriver …"
-          }
-        }
-      }
-    },
     "esc": {
       "extractionState": "manual",
       "localizations": {
@@ -22006,74 +21873,6 @@
         }
       }
     },
-    "This CLI agent is already authenticated or manages sign-in in Terminal.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This CLI agent is already authenticated or manages sign-in in Terminal."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Denne CLI-agenten er allerede logget inn eller håndterer innlogging i Terminal."
-          }
-        }
-      }
-    },
-    "Authenticated via %@.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Authenticated via %@."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Logget inn via %@."
-          }
-        }
-      }
-    },
-    "No compatible models were advertised by %@ at %@.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No compatible models were advertised by %@ at %@."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ på %2$@ oppga ingen kompatible modeller."
-          }
-        }
-      }
-    },
-    "Attached %@ directly on %@.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Attached %@ directly on %@."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Koblet direkte til %1$@ på %2$@."
-          }
-        }
-      }
-    },
     "Connect the source before re-authorizing it.": {
       "extractionState": "manual",
       "localizations": {
@@ -22087,23 +21886,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Koble til kilden før du godkjenner den på nytt."
-          }
-        }
-      }
-    },
-    "Agent access is disabled for this account in Settings → AI & Agents.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agent access is disabled for this account in Settings → AI & Agents."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agenttilgang er slått av for denne kontoen i Innstillinger → AI og agenter."
           }
         }
       }
@@ -26496,6 +26278,155 @@
           "stringUnit": {
             "state": "translated",
             "value": "Visningsvalg"
+          }
+        }
+      }
+    },
+    "Turn on AI?": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slå på AI?"
+          }
+        }
+      }
+    },
+    "Turn On": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slå på"
+          }
+        }
+      }
+    },
+    "When you ask for help, Brev sends the text it needs to %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Når du ber om hjelp, sender Brev teksten som trengs til %@."
+          }
+        }
+      }
+    },
+    "Brev helps when you ask for it, and the text stays on this device.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev hjelper når du ber om det, og teksten blir på denne enheten."
+          }
+        }
+      }
+    },
+    "You can turn AI off at any time in Settings → AI.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du kan slå av AI når som helst i Innstillinger → AI."
+          }
+        }
+      }
+    },
+    "ai.turnOn.menu": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn On AI…"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slå på AI …"
+          }
+        }
+      }
+    },
+    "No AI assistant for this account.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen AI-assistent for denne kontoen."
+          }
+        }
+      }
+    },
+    "AI is turned off.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI er slått av."
+          }
+        }
+      }
+    },
+    "AI needs your consent before it can send text.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI trenger samtykket ditt før den kan sende tekst."
+          }
+        }
+      }
+    },
+    "Choose one in Settings → AI.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velg en i Innstillinger → AI."
+          }
+        }
+      }
+    },
+    "Finish the current mail action first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fullfør den pågående e-posthandlingen først."
+          }
+        }
+      }
+    },
+    "A thread summary is already running.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Et sammendrag er allerede i gang."
+          }
+        }
+      }
+    },
+    "Open a thread before summarizing.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpne en samtale før du ber om et sammendrag."
           }
         }
       }

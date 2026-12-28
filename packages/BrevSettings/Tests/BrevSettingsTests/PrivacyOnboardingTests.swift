@@ -444,7 +444,7 @@ struct PrivacyOnboardingTests {
         try store.saveAIProviderAssignments(assignments)
         AIWriterSettings(isEnabled: false, consentGiven: false, proactiveOnDeviceTriageEnabled: false).save(to: defaults)
 
-        #expect(PrivacyOnboardingChoices.blocksOnDeviceAIOptInDueToExternalAccountRoutes(in: store))
+        #expect(PrivacyOnboardingChoices.onDeviceAIBlockReason(in: store) == .anotherAssistantIsChosen)
 
         let initial = PrivacyOnboardingChoices.load(from: store, appleIntelligenceAvailability: .available)
         var draft = initial
@@ -603,7 +603,6 @@ struct PrivacyOnboardingTests {
         AIWriterSettings(isEnabled: false, consentGiven: false, proactiveOnDeviceTriageEnabled: false).save(to: defaults)
 
         #expect(PrivacyOnboardingChoices.onDeviceAIBlockReason(in: store) == nil)
-        #expect(!PrivacyOnboardingChoices.blocksOnDeviceAIOptInDueToExternalAccountRoutes(in: store))
 
         let initial = PrivacyOnboardingChoices.load(from: store, appleIntelligenceAvailability: .available)
         var draft = initial
@@ -774,7 +773,7 @@ struct PrivacyOnboardingTests {
 
         #expect(
             plainTextSubtitle == String(
-                localized: "Requires the rich HTML reader in Settings → Reading → Mailbox View before remote images can load automatically.",
+                localized: "Messages show as plain text. Turn on formatting in Settings → Mailboxes first.",
                 bundle: PrivacySection.resourceBundle
             )
         )

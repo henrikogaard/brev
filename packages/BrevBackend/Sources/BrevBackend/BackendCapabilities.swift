@@ -44,8 +44,7 @@ public struct BackendCapabilities: OptionSet, Sendable, Hashable {
     /// events server-side (vs. parsing them locally).
     public static let serverSideIcsRender = BackendCapabilities(rawValue: 1 << 6)
 
-    /// The backend can request AI compose assistance.
-    public static let aiWriter = BackendCapabilities(rawValue: 1 << 7)
+    // Bit 7 was for mail servers with their own AI. The user chooses the assistant, not the server.
 
     /// The backend requires OAuth authentication; password / app-password
     /// flows are never offered (ADR-0028).

@@ -14,15 +14,14 @@ import BrevAI
 
 struct ComposeAIAvailabilityState: Equatable, Sendable {
     var settings: AIWriterSettings
+    /// Whether the account has an assistant. The mail server has no say in this.
     var hasProviderBackend: Bool
-    var backendSupportsAIWriter: Bool
     var isBusy: Bool
     var hasActiveRequest: Bool
 
-    var providerUnavailableReason: ComposeAIActionDisabledReason? {
-        if !backendSupportsAIWriter { return .unsupportedAccount }
-        if !hasProviderBackend { return .missingBackend }
-        return nil
+    /// Whether the compose window shows its AI buttons. They are hidden, not disabled, while AI can't help.
+    var isReady: Bool {
+        hasProviderBackend && settings.isAvailable && settings.isDraftingEnabled
     }
 
     func context(
@@ -34,9 +33,8 @@ struct ComposeAIAvailabilityState: Equatable, Sendable {
     ) -> ComposeAIActionContext {
         ComposeAIActionContext(
             hasBackend: hasProviderBackend,
-            isEnabled: settings.isEnabled,
+            isEnabled: settings.isEnabled && settings.isDraftingEnabled,
             hasConsent: settings.consentGiven,
-            supportsAI: backendSupportsAIWriter,
             isBusy: isBusy,
             hasActiveRequest: hasActiveRequest,
             bodyText: bodyText,

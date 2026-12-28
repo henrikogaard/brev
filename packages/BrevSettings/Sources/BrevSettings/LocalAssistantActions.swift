@@ -11,13 +11,18 @@
  */
 
 #if os(macOS)
+import AppKit
 import BrevAgentKit
-import Foundation
+import BrevAI
 
 /// What the AI page can do with AI apps on this Mac.
 public struct LocalAssistantActions: Sendable {
+    /// AI apps the sandboxed app can see by itself. Instant, so the list is there from the start.
+    public let seenClients: @Sendable () -> [AgentClientStatus]
     /// Lists AI apps, including those the sandboxed app can't see by itself.
     public let findClients: @Sendable () async throws -> [AgentClientStatus]
+    /// Installed programs that run models on this Mac and can answer Brev.
+    public let modelServers: @Sendable () -> [AIProviderKind]
     /// Starts an app and opens a conversation without asking anything. Throws if the app can't be used.
     public let tryOut: @Sendable (_ clientID: String) async throws -> Void
     /// Downloads the connector an app needs. `progress` gets the number of bytes so far.
@@ -27,17 +32,34 @@ public struct LocalAssistantActions: Sendable {
     /// Removes a downloaded connector.
     public let removeConnector: @Sendable (_ clientID: String) async throws -> Void
 
-    /// Creates the actions.
+    /// Creates the actions. What Brev can see for itself looks at this Mac unless a test says otherwise.
     public init(
+        seenClients: @escaping @Sendable () -> [AgentClientStatus] = { AgentClientFinder().find() },
         findClients: @escaping @Sendable () async throws -> [AgentClientStatus],
+        modelServers: @escaping @Sendable () -> [AIProviderKind] = LocalAssistantActions.installedModelServers,
         tryOut: @escaping @Sendable (String) async throws -> Void,
         installConnector: @escaping @Sendable (String, @escaping @Sendable (Int64) -> Void) async throws -> Void,
         removeConnector: @escaping @Sendable (String) async throws -> Void
     ) {
+        self.seenClients = seenClients
         self.findClients = findClients
+        self.modelServers = modelServers
         self.tryOut = tryOut
         self.installConnector = installConnector
         self.removeConnector = removeConnector
+    }
+
+    /// Looks for Ollama and LM Studio, as an app or a command-line program. Nothing is started or asked.
+    @Sendable
+    public static func installedModelServers() -> [AIProviderKind] {
+        let finder = AgentClientFinder()
+        func isInstalled(app: String, program: String) -> Bool {
+            NSWorkspace.shared.urlForApplication(withBundleIdentifier: app) != nil || finder.hasProgram(program)
+        }
+        var servers: [AIProviderKind] = []
+        if isInstalled(app: "com.electron.ollama", program: "ollama") { servers.append(.ollamaLocal) }
+        if isInstalled(app: "ai.elementlabs.lmstudio", program: "lms") { servers.append(.lmStudio) }
+        return servers
     }
 }
 #endif

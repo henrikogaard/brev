@@ -139,6 +139,7 @@ struct LocalAssistantRoutingTests {
             loginCoordinator: { AppSession.LoginResult(backend: MockBackend(account: Self.home), account: Self.home) },
             aiProviderBackendResolver: AIProviderBackendResolver(defaults: defaults, secretStore: Keys()),
             agentMemoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral()),
+            agentAccessLog: AgentAccessAuditLogStore(fileURL: nil, postsChangeNotification: false),
             aiSettingsDefaults: defaults
         )
         session.useAgentHelperForTesting(helper)

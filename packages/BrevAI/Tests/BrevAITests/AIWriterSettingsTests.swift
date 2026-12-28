@@ -68,8 +68,6 @@ struct AIWriterSettingsTests {
     func privacyCopyMatchesV1ProviderHostedDisclosure() {
         #expect(AIWriterDisclosure.defaultProvider.displayName == "Provider-hosted AI assistant")
         #expect(AIWriterDisclosure.defaultProvider.transparencyLabel == "Sent to: Provider-hosted AI")
-        #expect(AIWriterDisclosure.defaultProvider.consentMessage.contains("not used for model training"))
-        #expect(AIWriterDisclosure.unsupportedAccountMessage.contains("BYOK/local providers are planned for v2"))
     }
 
     @available(*, deprecated, message: "Exercises deprecated compatibility alias")

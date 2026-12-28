@@ -58,6 +58,12 @@ public struct LocalAssistantSettings: Codable, Equatable, Sendable {
         }
     }
 
+    /// The program in ``customCommand``, or an empty text while there is none.
+    public var customName: String {
+        let command = customCommand.trimmingCharacters(in: .whitespacesAndNewlines)
+        return command.isEmpty ? "" : URL(fileURLWithPath: command).lastPathComponent
+    }
+
     /// ``customArguments`` as a list. Quotes keep words together.
     public var customArgumentList: [String] {
         var list: [String] = []

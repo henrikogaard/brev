@@ -362,11 +362,7 @@ struct MailboxChatPanel: View {
                 .padding(BrevSpacing.lg)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .modifier(MailboxChatAIConsentAlert(
-            showAIConsent: $showAIConsent,
-            aiEnabled: $aiEnabled,
-            aiConsentGiven: $aiConsentGiven
-        ))
+        .modifier(AIConsentAlert(isPresented: $showAIConsent, assistant: aiBackend))
         .task(id: controllerConfigurationID) {
             guard !Task.isCancelled else { return }
             controller.configure(
@@ -1242,30 +1238,4 @@ struct MailboxChatPanel: View {
         ]
         .joined(separator: ":")
     }
-}
-
-struct MailboxChatAIConsentAlert: ViewModifier {
-    @Binding var showAIConsent: Bool
-    @Binding var aiEnabled: Bool
-    @Binding var aiConsentGiven: Bool
-
-    func body(content: Content) -> some View {
-        content.alert(String(localized: "Enable AI Writer?", bundle: .module), isPresented: $showAIConsent) {
-            Button(String(localized: "Enable", bundle: .module)) {
-                aiConsentGiven = true
-                aiEnabled = true
-            }
-            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-        } message: {
-            Text(Self.message)
-        }
-    }
-
-    private static let message = [
-        AIWriterDisclosure.defaultProvider.consentMessage,
-        String(
-            localized: "Mailbox chat uses the same AI Writer consent and can be turned off any time in Settings.",
-            bundle: .module
-        )
-    ].joined(separator: " ")
 }

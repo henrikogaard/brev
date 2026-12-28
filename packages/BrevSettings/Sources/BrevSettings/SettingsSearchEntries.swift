@@ -41,12 +41,12 @@ extension SettingsSearch {
         let rows = [
             Row(String(localized: "Default mailbox", bundle: .module), isOnPage: false),
             Row(
-                String(localized: "Sign out…", bundle: .module),
+                String(localized: "Sign out", bundle: .module),
                 terms: String(localized: "search.terms.signOut", bundle: .module),
                 isOnPage: false
             ),
             Row(
-                String(localized: "Remove account…", bundle: .module),
+                String(localized: "Remove account", bundle: .module),
                 terms: String(localized: "search.terms.removeAccount", bundle: .module),
                 isOnPage: false
             )
@@ -226,8 +226,23 @@ extension SettingsSearch {
 
     private static var aiPages: [[SettingsSearchEntry]] {
         [
-            page(.aiWriter, terms: String(localized: "search.terms.ai", bundle: .module)),
-            page(.agentAccess, terms: String(localized: "search.terms.agentAccess", bundle: .module))
+            page(.aiWriter, terms: String(localized: "search.terms.ai", bundle: .module), rows: [
+                Row(String(localized: "Assistant", bundle: .module)),
+                Row(String(localized: "Write and improve drafts", bundle: .module)),
+                Row(String(localized: "Summaries and priority", bundle: .module)),
+                Row(String(localized: "Calendar in summaries", bundle: .module)),
+                Row(String(localized: "My writing style", bundle: .module))
+            ]),
+            page(.aiWriter, SettingsPlace(.aiAccounts)),
+            page(.aiWriter, SettingsPlace(.aiMemory)),
+            page(.aiWriter, SettingsPlace(.aiDetails), isMacOnly: true, rows: [
+                Row(String(localized: "Your own command", bundle: .module)),
+                Row(String(localized: "Downloaded models", bundle: .module))
+            ]),
+            page(.agentAccess, terms: String(localized: "search.terms.agentAccess", bundle: .module), rows: [
+                Row(String(localized: "Connect an app", bundle: .module), isOnPage: false),
+                Row(String(localized: "Activity log", bundle: .module), isOnPage: false)
+            ])
         ]
     }
 

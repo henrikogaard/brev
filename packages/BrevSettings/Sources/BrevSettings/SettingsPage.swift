@@ -229,6 +229,10 @@ extension SettingsSectionAvailability {
         switch subpage {
         case .profiles: contains(SettingsSection.profiles)
         case .agentAccess: contains(SettingsSection.agentAccess)
+        #if os(iOS)
+        // Nothing on it works without a Mac.
+        case .aiDetails: false
+        #endif
         default: visiblePages.contains(subpage.page)
         }
     }

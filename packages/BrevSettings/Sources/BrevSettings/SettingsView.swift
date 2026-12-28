@@ -34,12 +34,14 @@ public struct SettingsView: View {
     @Binding private var activeTheme: BrevTheme
     @State private(set) var navigation: SettingsNavigationState
     @State private var accountsModel: AccountsSettingsModel
+    @State private var assistants: AIAssistantsModel
     @State private var pimSourceModel: PIMSourceSettingsModel?
     @State private var folderExportController = MailFolderExportController()
     /// The mailbox the page of a single account or mailbox starts with.
     @State private var selectedSourceID: MailSourceID?
 
     private let accountStore: any AccountStore
+    private let accountIDs: @MainActor () -> [BrevAccount.ID]
     private let settingsStore: SettingsPersistenceStore
     private let mailboxContext: SettingsMailboxContext
     private let updateActions: SettingsUpdateActions
@@ -49,7 +51,6 @@ public struct SettingsView: View {
     private let onAIProviderConfigurationChanged: () async -> Void
     private let agentMemoryController: AgentMemorySettingsController?
     #if os(macOS)
-    private var localAssistant: LocalAssistantActions?
     private var host: SettingsHost?
     #endif
     private let onSignInCodeConsentChanged: (BrevAccount.ID) -> Void
@@ -131,7 +132,7 @@ public struct SettingsView: View {
             )
         }
         _pimSourceModel = State(initialValue: sourceModel)
-        _accountsModel = State(initialValue: AccountsSettingsModel(
+        let accountsModel = AccountsSettingsModel(
             accounts: initialAccounts,
             currentAccountID: SettingsInitialAccountSelection.currentAccountID(
                 from: initialCurrentAccountID, accounts: initialAccounts
@@ -149,6 +150,13 @@ public struct SettingsView: View {
                 signInRestored: onSignInRestoredAccount
             ),
             backend: backendProvider
+        )
+        _accountsModel = State(initialValue: accountsModel)
+        accountIDs = { accountsModel.accounts.map(\.id) }
+        _assistants = State(initialValue: AIAssistantsModel(
+            settingsStore: settingsStore,
+            accountIDs: accountIDs,
+            onChange: onAIProviderConfigurationChanged
         ))
     }
 
@@ -163,7 +171,12 @@ public struct SettingsView: View {
     /// Lets the AI page find and set up the AI apps on this Mac.
     public func localAssistant(_ actions: LocalAssistantActions?) -> SettingsView {
         var view = self
-        view.localAssistant = actions
+        view._assistants = State(initialValue: AIAssistantsModel(
+            settingsStore: settingsStore,
+            localAssistant: actions,
+            accountIDs: accountIDs,
+            onChange: onAIProviderConfigurationChanged
+        ))
         return view
     }
     #endif
@@ -381,7 +394,7 @@ public struct SettingsView: View {
         case .rules:
             RulesOverviewSection(settingsStore: settingsStore)
         case .ai:
-            aiPage
+            AISection(model: assistants, settingsStore: settingsStore, memoryController: agentMemoryController)
         case .privacy:
             PrivacySection(
                 settingsStore: settingsStore, onAIProviderConfigurationChanged: onAIProviderConfigurationChanged
@@ -395,15 +408,6 @@ public struct SettingsView: View {
         case .developer:
             DeveloperSection(settingsStore: settingsStore, actions: developerActions)
         }
-    }
-
-    private var aiPage: some View {
-        AIWriterSection(
-            settingsStore: settingsStore,
-            accounts: accountsModel.accounts,
-            agentMemoryController: agentMemoryController,
-            onProviderConfigurationChanged: onAIProviderConfigurationChanged
-        )
     }
 
     @ViewBuilder
@@ -425,8 +429,7 @@ public struct SettingsView: View {
         case .vipSenders: VIPSendersSection(settingsStore: settingsStore)
         case .trustedSenders: TrustedSendersSection(settingsStore: settingsStore)
         case .blockedSenders: BlockedSendersSection(settingsStore: settingsStore)
-        case .aiAccounts, .aiMemory, .aiDetails: aiPage
-        case .agentAccess: AgentAccessSection(settingsStore: settingsStore, accounts: accountsModel.accounts)
+        case .aiAccounts, .aiMemory, .aiDetails, .agentAccess: aiScreen(for: subpage)
         case .about:
             AboutSection(
                 updateActions: updateActions,
@@ -434,6 +437,20 @@ public struct SettingsView: View {
                 ring: navigation.availability.contains(SettingsSection.updates) ? updateRing : nil
             )
         default: mailScreen(for: subpage)
+        }
+    }
+
+    @ViewBuilder
+    private func aiScreen(for subpage: SettingsSubpage) -> some View {
+        switch subpage {
+        case .aiAccounts: AIAccountsSection(model: assistants, accounts: accountsModel.accounts)
+        case .aiMemory:
+            if let agentMemoryController { AIMemorySection(controller: agentMemoryController) }
+        #if os(macOS)
+        case .aiDetails: AIDetailsSection(model: assistants)
+        case .agentAccess: AgentAccessSection(settingsStore: settingsStore, accounts: accountsModel.accounts)
+        #endif
+        default: EmptyView()
         }
     }
 

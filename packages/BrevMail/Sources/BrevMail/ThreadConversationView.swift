@@ -665,15 +665,7 @@ public struct ThreadConversationView: View {
                     }
                 }
             #endif
-                .alert(String(localized: "Enable AI Thread Summaries?", bundle: .module), isPresented: $showAISummaryConsent) {
-                    Button(String(localized: "Enable", bundle: .module)) {
-                        aiEnabled = true
-                        aiConsentGiven = true
-                    }
-                    Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-                } message: {
-                    Text(AIWriterDisclosure.defaultProvider.consentMessage)
-                }
+                .modifier(AIConsentAlert(isPresented: $showAISummaryConsent, assistant: aiBackend))
         }
     }
 
@@ -1476,10 +1468,10 @@ public struct ThreadConversationView: View {
     private var aiSummaryMenuItems: some View {
         if let reason = ThreadAISummaryAvailability.disabledReason(in: aiSummaryAvailabilityState) {
             if reason == .notEnabled || reason == .consentRequired {
-                Button(String(localized: "Enable AI...", bundle: .module)) {
+                Button(String(localized: "ai.turnOn.menu", bundle: .module)) {
                     showAISummaryConsent = true
                 }
-                Text(AIWriterDisclosure.defaultProvider.transparencyLabel)
+                Text(aiBackend?.transparencyLabel ?? "")
             } else {
                 Label(reason.title, systemImage: "exclamationmark.triangle")
             }
@@ -1676,7 +1668,7 @@ public struct ThreadConversationView: View {
         }
         .buttonStyle(.borderless)
         .disabled(!needsConsent && (reason != nil || aiSummaryMenuDisabled))
-        .help(aiBackend?.transparencyLabel ?? AIWriterDisclosure.defaultProvider.transparencyLabel)
+        .help(aiBackend?.transparencyLabel ?? "")
         .accessibilityLabel(String(localized: "Summarize Thread", bundle: .module))
     }
     #endif

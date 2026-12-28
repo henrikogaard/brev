@@ -29,6 +29,7 @@ extension RecipientSuggestionSettings: PersistedSettings {}
 extension NotificationSettings: PersistedSettings {}
 extension SignInCodeSettings: PersistedSettings {}
 extension AvatarPrivacySettings: PersistedSettings {}
+extension AgentAccessSettings: PersistedSettings {}
 extension SpotlightIndexingSettings: PersistedSettings {}
 extension FetchScheduleSettings: PersistedSettings {}
 extension PreferenceSyncSettings: PersistedSettings {}

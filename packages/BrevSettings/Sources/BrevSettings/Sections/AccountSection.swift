@@ -98,7 +98,7 @@ struct AccountSection: View {
             Text(verbatim: AccountsSectionPresentation.signOutMessage(consequences))
         }
         .confirmationDialog(
-            String(localized: "Remove account?", bundle: .module),
+            String(localized: "Remove this account?", bundle: .module),
             isPresented: isAsking(.remove)
         ) {
             removalButtons
@@ -269,11 +269,11 @@ struct AccountSection: View {
                 SettingsButton(
                     model.leavingAccountIDs.contains(account.id)
                         ? String(localized: "Signing out…", bundle: .module)
-                        : String(localized: "Sign out…", bundle: .module)
+                        : String(localized: "Sign out", bundle: .module)
                 ) {
                     ask(.signOut)
                 }
-                SettingsButton(String(localized: "Remove account…", bundle: .module), style: .destructive) {
+                SettingsButton(String(localized: "Remove account", bundle: .module), style: .destructive) {
                     ask(.remove)
                 }
             }

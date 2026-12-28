@@ -110,7 +110,7 @@ public struct SavedSearchEditorView: View {
     private var iOSMessageConditions: some View {
         Section {
             Picker(String(localized: "Match conditions", bundle: .module), selection: $presentation.matchMode) {
-                Text("all", bundle: .module).tag(SmartViewMatchMode.all)
+                Text("smartView.match.all", bundle: .module).tag(SmartViewMatchMode.all)
                 Text("any", bundle: .module).tag(SmartViewMatchMode.any)
             }
             .pickerStyle(.segmented)

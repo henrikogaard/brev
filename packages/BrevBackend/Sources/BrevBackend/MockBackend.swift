@@ -1185,7 +1185,6 @@ public extension BackendCapabilities {
         .snooze,
         .serverSideCalendarReply,
         .serverSideIcsRender,
-        .aiWriter,
         .oauthAuth,
         .providerAPI,
         .multipleMailboxes,

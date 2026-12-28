@@ -135,7 +135,10 @@ struct PrivacySection: View {
 
     private var imageNote: String {
         guard mailbox.useRichRenderer else {
-            return String(localized: "Messages show as plain text. Turn on formatting under Mailboxes first.", bundle: .module)
+            return String(
+                localized: "Messages show as plain text. Turn on formatting in Settings → Mailboxes first.",
+                bundle: .module
+            )
         }
         return imageLoading.wrappedValue == .trustedSenders
             ? Self.trustedSendersSubtitle(stripTrackingPixels: mailbox.stripTrackingPixels) : ""

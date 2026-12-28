@@ -1,39 +1,6 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    "AI Writer is not enabled. Enable it in Settings.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI-skriver er ikke aktivert. Aktiver den i Innstillinger."
-          }
-        }
-      }
-    },
-    "AI Writer sends your text to the configured account AI endpoint.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI-skriver sender teksten din til kontoens konfigurerte AI-endepunkt."
-          }
-        }
-      }
-    },
-    "AI Writer v1 requires an account backend with server-side AI support.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI-skriver v1 krever en kontobackend med AI-støtte på serversiden."
-          }
-        }
-      }
-    },
     "Apple Intelligence is currently unavailable on this device.": {
       "extractionState": "manual",
       "localizations": {
@@ -52,17 +19,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Apple Intelligence forbereder fortsatt modellen på enheten. Prøv igjen om litt."
-          }
-        }
-      }
-    },
-    "BYOK/local providers are planned for v2, so this account stays disabled until a provider is configured.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "BYOK og lokale leverandører er planlagt for v2, så denne kontoen forblir deaktivert til en leverandør er konfigurert."
           }
         }
       }
@@ -793,17 +749,6 @@
         }
       }
     },
-    "Only the content generated from your request is shared with the provider endpoint.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bare innholdet generert fra forespørselen din deles med leverandørens endepunkt."
-          }
-        }
-      }
-    },
     "Provider-hosted AI assistant": {
       "extractionState": "manual",
       "localizations": {
@@ -1024,17 +969,6 @@
         }
       }
     },
-    "Your AI request is processed by the account provider and is not used for model training by default.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI-forespørselen din behandles av kontoens leverandør og brukes som standard ikke til modelltrening."
-          }
-        }
-      }
-    },
     "The assistant app stopped. Try again.": {
       "extractionState": "manual",
       "localizations": {
@@ -1196,6 +1130,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Innlogging med ChatGPT er ikke satt opp i denne versjonen. Du kan bruke en OpenAI-API-nøkkel eller velge Codex på denne Mac-en."
+          }
+        }
+      }
+    },
+    "AI is off. Turn it on in Settings → AI.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI er av. Slå det på i Innstillinger → AI."
           }
         }
       }

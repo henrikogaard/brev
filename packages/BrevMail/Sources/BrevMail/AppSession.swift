@@ -538,6 +538,7 @@ public final class AppSession {
         backgroundIndexing backgroundIndexingCoordinator: BackgroundRecentIndexingCoordinator? = nil,
         spotlightIndexer: CoreSpotlightIndexer = CoreSpotlightIndexer(),
         agentMemoryStore: AgentMemoryStore? = nil,
+        agentAccessLog: AgentAccessAuditLogStore = .shared,
         aiSettingsDefaults: UserDefaults = .standard,
         widgetSnapshotPublisher: WidgetSnapshotPublisher? = nil
     ) {
@@ -715,7 +716,7 @@ public final class AppSession {
         let broker = LocalMCPBroker(
             backendsProvider: { [weak self] in self?.visibleBackends ?? [] },
             settingsProvider: { [aiSettingsDefaults] in AgentAccessSettings.load(from: aiSettingsDefaults) },
-            auditStore: .shared,
+            auditStore: agentAccessLog,
             approvalCoordinator: mcpApprovalCoordinator,
             calendarProvider: calendarSnapshotProvider,
             memoryStore: self.agentMemoryStore,

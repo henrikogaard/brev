@@ -19,10 +19,9 @@ import Testing
 @Suite("AI Writer copy localization")
 struct AIWriterCopyLocalizationTests {
     private static let availabilityKeys = [
-        "AI Writer is unavailable for this compose window.",
-        "AI Writer is turned off.",
-        "AI Writer needs consent before sending text.",
-        "This account does not support AI Writer.",
+        "No AI assistant for this account.",
+        "AI is turned off.",
+        "AI needs your consent before it can send text.",
         "Finish the current compose action first.",
         "AI Writer is already working.",
         "Write draft text before using this action.",
