@@ -15,21 +15,19 @@ import SwiftUI
 
 /// The neutral rounded selection fill shared by the PIM lists
 /// (calendar agenda, contacts, tasks) so they match the mail list's
-/// selection instead of the system accent List highlight.
+/// selection instead of the system accent List highlight. It has no bar at
+/// the leading edge, where an agenda row has the colour of its calendar.
 struct PIMSelectionRowBackground: View {
     @Environment(\.brevTheme) private var theme
     let isSelected: Bool
 
     var body: some View {
         if isSelected {
-            RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
+            let chrome = MessageListRowSelectionChrome.current
+            RoundedRectangle(cornerRadius: chrome.cornerRadius, style: .continuous)
                 .fill(BrevSelectionPalette(theme: theme).background.color)
-                .overlay(alignment: .leading) {
-                    Capsule().fill(theme.semanticAccent.color)
-                        .frame(width: 3)
-                        .padding(.vertical, BrevSpacing.sm)
-                }
-                .padding(.horizontal, BrevSpacing.xxs)
+                .padding(.horizontal, chrome.horizontalInset)
+                .padding(.vertical, chrome.verticalInset)
                 .allowsHitTesting(false)
         } else {
             Color.clear

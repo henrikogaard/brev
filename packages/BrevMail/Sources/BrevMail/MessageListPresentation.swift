@@ -26,17 +26,6 @@ struct MessageListFooterStatus: Equatable, Sendable {
     let actionTitle: String
 }
 
-struct MessageListSectionHeaderPresentation: Equatable, Sendable {
-    enum Style: Equatable, Sendable {
-        case date
-        case pinned
-    }
-
-    let title: String
-    let icon: String?
-    let style: Style
-}
-
 struct MessageListChromePresentation: Equatable, Sendable {
     let clearsSystemRowBackgrounds: Bool
     let rendersDateHeadersAsRows: Bool
@@ -47,6 +36,15 @@ struct MessageListRowSelectionChrome: Equatable, Sendable {
     let cornerRadius: CGFloat
     let horizontalInset: CGFloat
     let verticalInset: CGFloat
+
+    /// The geometry on this platform.
+    static var current: MessageListRowSelectionChrome {
+        #if os(macOS)
+        resolve(platform: .macOS)
+        #else
+        resolve(platform: .iPad)
+        #endif
+    }
 
     static func resolve(platform: MailPanePlatform) -> MessageListRowSelectionChrome {
         switch platform {
@@ -142,21 +140,6 @@ enum MessageListPresentation {
         clearsSystemRowBackgrounds: true,
         rendersDateHeadersAsRows: true
     )
-
-    static func sectionHeader(title: String) -> MessageListSectionHeaderPresentation {
-        if title == "Pinned" {
-            return MessageListSectionHeaderPresentation(
-                title: "PINNED",
-                icon: "pin.fill",
-                style: .pinned
-            )
-        }
-        return MessageListSectionHeaderPresentation(
-            title: title,
-            icon: nil,
-            style: .date
-        )
-    }
 
     /// Accessibility hint for toggling a collapsible date section (#363).
     ///

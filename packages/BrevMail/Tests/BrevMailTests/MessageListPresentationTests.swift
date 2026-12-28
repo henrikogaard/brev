@@ -310,28 +310,6 @@ struct MessageListPresentationTests {
         ))
     }
 
-    @Test("pinned section header uses standout presentation")
-    func pinnedSectionHeaderUsesStandoutPresentation() {
-        #expect(MessageListPresentation.sectionHeader(
-            title: "Pinned"
-        ) == MessageListSectionHeaderPresentation(
-            title: "PINNED",
-            icon: "pin.fill",
-            style: .pinned
-        ))
-    }
-
-    @Test("date section headers stay quiet")
-    func dateSectionHeadersStayQuiet() {
-        #expect(MessageListPresentation.sectionHeader(
-            title: "Today"
-        ) == MessageListSectionHeaderPresentation(
-            title: "Today",
-            icon: nil,
-            style: .date
-        ))
-    }
-
     @Test("listing previews discard markup and collapse whitespace")
     func listingPreviewsDiscardMarkupAndCollapseWhitespace() {
         #expect(MessageListPresentation.previewText(

@@ -241,10 +241,17 @@ struct PhoneMessageListSnapshotTests {
         )
     }
 
-    @Test("phone date header is a plain heading without a disclosure chevron")
+    @Test("Pinned and dates are plain headings without a disclosure chevron on the phone")
     func dateHeader() {
         let theme = BrevTheme.brevMonoLight.withActionAccent
         let view = VStack(spacing: 0) {
+            MessageListDateSectionHeader(
+                title: "Pinned",
+                count: 1,
+                isCollapsed: false,
+                isCollapsible: false,
+                onToggle: {}
+            )
             MessageListDateSectionHeader(
                 title: "Yesterday",
                 count: 2,
@@ -260,12 +267,12 @@ struct PhoneMessageListSnapshotTests {
                 onToggle: {}
             )
         }
-        .frame(width: 390, height: 70)
+        .frame(width: 390, height: 100)
         .background(theme.bgPrimary.color)
         .brevTheme(theme)
         assertSnapshot(
-            of: host(view, width: 390, height: 70, dark: false),
-            as: .image(size: CGSize(width: 390, height: 70), traits: .init(displayScale: 2)),
+            of: host(view, width: 390, height: 100, dark: false),
+            as: .image(size: CGSize(width: 390, height: 100), traits: .init(displayScale: 2)),
             named: "date-header",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

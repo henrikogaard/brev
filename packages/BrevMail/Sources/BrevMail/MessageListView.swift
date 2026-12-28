@@ -5641,6 +5641,7 @@ extension View {
 struct MessageListRow: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorSchemeContrast) private var contrast
     // Arrival labels are formatted from the environment rather than the process
     // locale so locale/time-zone overrides reach the row and snapshots stay
     // deterministic across machines.
@@ -6010,9 +6011,9 @@ struct MessageListRow: View {
                     hoverState: hoverState,
                     isSelected: isSelected,
                     selectionFill: rowSelectionFill,
-                    selectionBorder: isSelected ? theme.border.color.opacity(0.8) : nil,
+                    selectionBorder: isSelected && contrast == .increased ? theme.controlBorder.color : nil,
                     hoverFill: theme.bgSecondary.color,
-                    chrome: Self.selectionChrome
+                    chrome: .current
                 )
                 if isThreadExpanded, threadCount > 1 {
                     ThreadParentConnectorStem(
@@ -6198,14 +6199,6 @@ struct MessageListRow: View {
                 restingRingColor: theme.bgPrimary.color
             )
         }
-    }
-
-    private static var selectionChrome: MessageListRowSelectionChrome {
-        #if os(macOS)
-        MessageListRowSelectionChrome.resolve(platform: .macOS)
-        #else
-        MessageListRowSelectionChrome.resolve(platform: .iPad)
-        #endif
     }
 
     private var selectionPalette: MailSelectionPalette {
@@ -6660,7 +6653,7 @@ struct MessageListRow: View {
     }
 }
 
-/// Date-section header. Collapsible on the desktop; a plain, non-interactive heading on
+/// Section header: a date or "Pinned". Collapsible on the desktop; a plain, non-interactive heading on
 /// the phone, where iOS Mail has no date grouping and a tappable 18 pt strip invited
 /// stray taps (audit L3). Shared by the per-folder `MessageListView` and the
 /// `UnifiedInboxListView` so both group by date identically.
@@ -6676,11 +6669,10 @@ struct MessageListDateSectionHeader: View {
     let onToggle: () -> Void
 
     var body: some View {
-        let presentation = MessageListPresentation.sectionHeader(title: title)
         if isCollapsible {
             HStack(spacing: 0) {
                 Button(action: onToggle) {
-                    headerContent(presentation, showsDisclosure: true)
+                    headerContent(showsDisclosure: true)
                 }
                 .accessibilityLabel(
                     isCollapsed
@@ -6703,7 +6695,7 @@ struct MessageListDateSectionHeader: View {
             .buttonStyle(.plain)
             .mailDenseListChromeDynamicType()
         } else {
-            headerContent(presentation, showsDisclosure: false)
+            headerContent(showsDisclosure: false)
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(title)
                 .accessibilityValue(String(localized: "\(count) messages", bundle: .module))
@@ -6712,30 +6704,20 @@ struct MessageListDateSectionHeader: View {
         }
     }
 
-    private func headerContent(
-        _ presentation: MessageListSectionHeaderPresentation,
-        showsDisclosure: Bool
-    ) -> some View {
+    private func headerContent(showsDisclosure: Bool) -> some View {
         HStack(spacing: BrevSpacing.xs) {
             if showsDisclosure {
                 Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
                     .brevFont(.caption)
-                    .foregroundStyle(disclosureColor(for: presentation.style))
+                    .foregroundStyle(theme.textTertiary.color)
                     .frame(width: 12)
                     .accessibilityHidden(true)
             }
 
-            if let icon = presentation.icon {
-                Image(systemName: icon)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.accent.color)
-                    .accessibilityHidden(true)
-            }
-
-            Text(presentation.title)
+            Text(title)
                 .brevFont(.caption, desktopSize: MailListTypography(density: density).context)
                 .fontWeight(.semibold)
-                .foregroundStyle(titleColor(for: presentation.style))
+                .foregroundStyle(theme.textTertiary.color)
 
             Spacer(minLength: BrevSpacing.xs)
         }
@@ -6743,33 +6725,7 @@ struct MessageListDateSectionHeader: View {
         .padding(.horizontal, BrevSpacing.md)
         .padding(.vertical, verticalPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(backgroundColor(for: presentation.style))
-        .overlay(alignment: .leading) {
-            if presentation.style == .pinned {
-                Rectangle()
-                    .fill(theme.accent.color)
-                    .frame(width: 2)
-            }
-        }
         .contentShape(Rectangle())
-    }
-
-    private func disclosureColor(
-        for style: MessageListSectionHeaderPresentation.Style
-    ) -> Color {
-        style == .pinned ? theme.accent.color : theme.textTertiary.color
-    }
-
-    private func titleColor(
-        for style: MessageListSectionHeaderPresentation.Style
-    ) -> Color {
-        style == .pinned ? theme.accent.color : theme.textTertiary.color
-    }
-
-    private func backgroundColor(
-        for style: MessageListSectionHeaderPresentation.Style
-    ) -> Color {
-        style == .pinned ? theme.accentMuted.color.opacity(0.18) : Color.clear
     }
 
     private var verticalPadding: CGFloat {
@@ -6951,7 +6907,7 @@ private struct MessageListRowBackgroundView: View {
                 .fill(isSelected ? selectionFill : hoverFill)
                 .overlay {
                     if isSelected, let selectionBorder {
-                        shape.strokeBorder(selectionBorder, lineWidth: 0.5)
+                        shape.strokeBorder(selectionBorder)
                     }
                 }
                 .padding(.horizontal, chrome.horizontalInset)

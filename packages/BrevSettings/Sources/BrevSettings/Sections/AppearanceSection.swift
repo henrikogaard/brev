@@ -697,9 +697,7 @@ private struct ThemeMailPreview: View {
                     .fontWeight(.semibold)
                     .padding(BrevSpacing.sm)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(candidate.selection.color)
-                    .overlay(alignment: .leading) { candidate.accent.color.frame(width: 2) }
-                    .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
+                    .background(candidate.selection.color, in: RoundedRectangle(cornerRadius: BrevRadius.sm))
                 Text("Design team", bundle: .module)
                     .padding(.horizontal, BrevSpacing.sm)
             }
@@ -734,6 +732,7 @@ private struct ThemeMailPreview: View {
 
 private struct ThemeTile: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
     let candidate: BrevTheme
     let isSelected: Bool
 
@@ -761,8 +760,11 @@ private struct ThemeTile: View {
         .background(isSelected ? theme.selection.color : theme.bgSecondary.color)
         .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md))
         .overlay {
-            RoundedRectangle(cornerRadius: BrevRadius.md)
-                .strokeBorder(isSelected ? theme.semanticAccent.color : theme.border.color, lineWidth: isSelected ? 2 : 1)
+            if isSelected || contrast == .increased {
+                RoundedRectangle(cornerRadius: BrevRadius.md).strokeBorder(
+                    (isSelected ? theme.semanticAccent : theme.controlBorder).color, lineWidth: isSelected ? 2 : 1
+                )
+            }
         }
         .contentShape(RoundedRectangle(cornerRadius: BrevRadius.md))
     }
@@ -779,8 +781,7 @@ private struct ThemeSwatch: View {
                 VStack(spacing: unit) {
                     Capsule().fill(candidate.textPrimary.color)
                         .padding(unit * 0.6)
-                        .background(candidate.selection.color)
-                        .overlay(alignment: .leading) { accent.frame(width: 2) }
+                        .background(candidate.selection.color, in: RoundedRectangle(cornerRadius: unit * 0.6))
                     Capsule().fill(candidate.textSecondary.color.opacity(0.6))
                     Capsule().fill(candidate.textSecondary.color.opacity(0.6))
                 }
