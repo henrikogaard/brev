@@ -42,8 +42,8 @@ Brev with [sample mail](#running-the-macos-app-locally) before connecting an acc
 | Other mail providers | IMAP/SMTP with automatic discovery or manual setup, and JMAP for compatible servers such as Fastmail |
 | Calendar, Contacts and Tasks | Connect Google services individually, or use CalDAV for events and tasks and CardDAV for contacts |
 
-Choose **Mail only** during setup or add the services you use. Each new service
-syncs when you connect it. New connections offer editing by default where
+The last step of setup lists Calendar, Contacts and Tasks. Connect what you use
+or choose **Continue with Mail Only**. Each new service syncs when you connect it. New connections offer editing by default where
 the provider allows it. You can also choose read-only access.
 See [provider setup](docs/design/providers.md) and [Google configuration](docs/qa/google-integration-setup.md).
 
@@ -134,8 +134,8 @@ All screenshots use fictional data.
 - On Mac, reorder Favorites above your accounts and navigate folders with the
   keyboard. On iPhone, tap Edit next to Favorites to change the list.
 - Mailbox folders support creation, renaming and deletion where the provider
-  allows it. Folder appearance and notification sound are device-local. Test a
-  sound with **Test notification**. Incoming mail respects quiet hours and account mute.
+  allows it. Folder appearance and notification sound are device-local. Hear the
+  sound you chose with **Send a Test**. Incoming mail respects quiet hours and account mute.
 - Smart Views with all/any conditions for sender, recipients, subject/preview,
   date, message status, mailbox, and folder. Searches use cached mail from the
   active profile; Sent and Trash inclusion is explicit. Manage visibility and
@@ -154,12 +154,14 @@ All screenshots use fictional data.
   On iPhone and iPad, open a matching message while typing or tap a sender,
   From or Subject above the results to refine the search.
 - Reading pane: lazy body load, automatic mark-as-read, attachment
-  preview via Quick Look, RSVP banner for calendar invites,
+  preview via Quick Look, a card for calendar invitations, and
   Previous / Next message keyboard navigation (`⌘↑` / `⌘↓`).
+- Everything Brev has to say about a message, such as blocked images, a
+  signature or a suspicious sender, stands above it in the same calm notices.
 - Sandboxed `WKWebView` HTML renderer with JavaScript disabled,
-  `WKContentRuleList`-blocked subresources by default, and an
-  explicit "load remote images" override per message or per
-  sender/domain.
+  `WKContentRuleList`-blocked subresources by default. **Load Images**
+  shows them for one message, and its menu for everything from a
+  sender or a domain.
 - Threaded conversations support inline expansion and per-message actions.
   Related messages across folders use the local cache first. You can choose
   whether to fetch more from the provider.
@@ -170,7 +172,8 @@ All screenshots use fictional data.
 - Attach files, reply, reply all or forward with a choice of quote placement.
   Pick a signature per account, including “No signature”. Save or discard
   drafts, preview AI changes before applying them, and send once even if
-  you tap twice.
+  you tap twice. AI Writer changes only what you wrote. Your signature and the
+  quoted message stay as they are.
 - Drag-and-drop messages onto sidebar folders.
 - Gmail Send Later keeps a durable local queue with frozen message content.
   Outbox shows schedules for the selected account and supports time changes,
@@ -183,9 +186,9 @@ All screenshots use fictional data.
 - `BrevCalendar` ICS parser (RFC 5545 line-unfolding, escaped text,
   UTC / floating / all-day, ORGANIZER / ATTENDEE parsing) — used as
   the local invite parser for standards-based mail backends.
-- Inline invite banner in the reading pane (summary, start–end,
-  location, organizer) with single-flight Accept / Maybe / Decline
-  buttons gated on `serverSideCalendarReply`.
+- A card above the message shows the date, the time, the place and the
+  organizer, with single-flight Accept / Maybe / Decline buttons gated on
+  `serverSideCalendarReply`. **Open in Calendar** goes to the event.
 
 ### Calendar, Contacts, and Tasks
 
@@ -197,11 +200,12 @@ All screenshots use fictional data.
   iPhone Duo in portrait, tap the sidebar button to reveal the list over
   the reader. Choose a row or tap outside the list to return to the reader.
   A bent Duo keeps each pane on its own side of the hinge.
-- After adding a mail account, choose Mail only or connect individual
+- After adding a mail account, continue with mail only or connect individual
   services with Google or a compatible DAV server. Each new connection
   syncs immediately and follows the mail fetch schedule. Existing choices
-  stay in place. Open the account in Settings → Accounts and turn on
-  Background sync for an older paused source. New connections offer editing
+  stay in place. Calendar, Contacts and Tasks each have a page on the account
+  in Settings → Accounts. Turn on **Sync automatically** there for an older
+  paused source. New connections offer editing
   by default. You can choose read-only access instead. To enable editing
   later, choose **Edit** on an event, contact or task and confirm access
   for that service. Google may ask you to authorize the change. Server
@@ -325,8 +329,8 @@ All screenshots use fictional data.
   operations, source-aware paged loading, partial source-load
   warnings, safe source-scoped drag/drop, and ordered local
   Profiles that filter visible mailboxes without disconnecting
-  accounts. On iOS, tap the Mailboxes title, choose Manage Profiles, enter
-  a name and select the mailboxes to include. Tap Done to save.
+  accounts. On iOS, tap the Mailboxes title and choose **Manage Profiles…**.
+  Then tap **New Profile…**, enter a name and select the mailboxes to include.
 - Mailbox switching is single-flight across sidebar, Settings, and
   root paths; pending sign-out and pending mailbox states are
   surfaced inline.
