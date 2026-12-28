@@ -10,6 +10,9 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+#if os(macOS)
+import BrevAgentKit
+#endif
 @testable import BrevAI
 import Foundation
 import Testing
@@ -106,6 +109,22 @@ private final class ScriptedAgent: ACPTransport, @unchecked Sendable {
     }
 }
 
+/// Access to Brev's tools that remembers what happened to it.
+private actor RecordingTools: ACPToolAccess {
+    private(set) var attachmentsAllowed: [Bool] = []
+    private(set) var hasEnded = false
+
+    func open(accountID: String) -> ACPSessionTools {
+        ACPSessionTools(
+            server: .brevMCP(helperPath: "/h/brev-mcp", socketPath: "/s/mcp.sock", sessionToken: accountID)
+        ) { await self.setAttachments($0) }
+    }
+
+    func end() { hasEnded = true }
+
+    private func setAttachments(_ isAllowed: Bool) { attachmentsAllowed.append(isAllowed) }
+}
+
 @Suite("What an AI app may do in Brev")
 struct ACPToolPermissionTests {
     /// Each of these is how one of the apps asks to use a tool of Brev's.
@@ -165,6 +184,7 @@ struct ACPAgentLifecycleTests {
     /// Starts scripted agents and remembers them.
     private actor Starter {
         private(set) var agents: [ScriptedAgent] = []
+        let tools = RecordingTools()
         private var failures: Int
         private let script: ScriptedAgent.Script
 
@@ -180,7 +200,7 @@ struct ACPAgentLifecycleTests {
             }
             let agent = ScriptedAgent(script)
             agents.append(agent)
-            return ACPConnection(client: ACPClient(transport: agent), folder: "/work/\(agents.count)")
+            return ACPConnection(client: ACPClient(transport: agent), folder: "/work/\(agents.count)", tools: tools)
         }
     }
 
@@ -188,16 +208,17 @@ struct ACPAgentLifecycleTests {
         _ starter: Starter, options: String? = nil, idleTime: Duration = .seconds(60)
     ) -> ACPAgentBackend {
         ACPAgentBackend(
-            identifier: "acp-test", displayName: "Test", sessionOptions: options, idleTime: idleTime,
-            connect: { try await starter.start() },
-            toolServer: { account in .brevMCP(helperPath: "/h/brev-mcp", socketPath: "/s/mcp.sock", sessionToken: account) }
-        )
+            identifier: "acp-test", displayName: "Test", sessionOptions: options, idleTime: idleTime
+        ) { try await starter.start() }
     }
 
-    private func ask(_ backend: ACPAgentBackend, _ messages: [AIAgentMessage] = [.user("Hi")]) async throws -> String {
+    private func ask(
+        _ backend: ACPAgentBackend, _ messages: [AIAgentMessage] = [.user("Hi")], mayReadAttachments: Bool = false
+    ) async throws -> String {
         var answer = ""
         for try await event in backend.streamTurn(AIAgentTurnRequest(
-            messages: messages, sessionPartitionKey: "chat", sessionAccountID: "work"
+            messages: messages, sessionPartitionKey: "chat", sessionAccountID: "work",
+            mayReadAttachments: mayReadAttachments
         )) {
             if case .textDelta(let text) = event { answer += text }
         }
@@ -230,6 +251,16 @@ struct ACPAgentLifecycleTests {
         #expect(servers[0].count == 1)
         #expect(servers[0].first?["args"] as? [String] == ["--socket", "/s/mcp.sock", "--session-token", "work"])
         #expect(servers[1].isEmpty)
+    }
+
+    @Test("Attachments can be read only while a question that includes them is answered")
+    func limitsAttachments() async throws {
+        let starter = Starter()
+        let backend = backend(starter)
+        _ = try await ask(backend, mayReadAttachments: true)
+        #expect(await starter.tools.attachmentsAllowed == [true, false])
+        _ = try await ask(backend)
+        #expect(await starter.tools.attachmentsAllowed == [true, false, false, false])
     }
 
     @Test("An app that approves its own actions is told to ask", arguments: [
@@ -354,3 +385,62 @@ struct ACPAgentLifecycleTests {
         Issue.record("Took too long")
     }
 }
+
+#if os(macOS)
+@Suite("An AI app that Brev's helper runs")
+struct LocalAssistantConnectionTests {
+    /// Stands in for Brev's helper.
+    private actor Helper: AgentHelping {
+        private(set) var started: [(choice: AgentClientChoice, toolSocket: String?)] = []
+        private var agent: ScriptedAgent?
+        private var onEnd: (@Sendable (String?) -> Void)?
+        private let script: ScriptedAgent.Script
+
+        init(_ script: ScriptedAgent.Script = .init()) { self.script = script }
+
+        func start(
+            _ choice: AgentClientChoice, toolSocket: String?, onEnd: @escaping @Sendable (String?) -> Void
+        ) throws -> AgentRun {
+            started.append((choice, toolSocket))
+            let agent = ScriptedAgent(script)
+            self.agent = agent
+            self.onEnd = onEnd
+            return AgentRun(id: "run", folder: "/work", lines: agent.incomingLines())
+        }
+
+        func send(_ line: Data, to _: String) async { try? await agent?.sendLine(line) }
+
+        func stop(_: String) async {
+            await agent?.close()
+            onEnd?(nil)
+        }
+
+        func findClients() -> [AgentClientStatus] { [] }
+        func installConnector(for _: String, progress _: @escaping @Sendable (Int64) -> Void) {}
+        func removeConnector(for _: String) {}
+        func runLocalModel(at _: String, instructions _: String, prompt _: String, maxTokens _: Int) -> String { "" }
+        func removeOldBridge() {}
+    }
+
+    @Test("The helper starts the chosen app with Brev's socket, and access to mail ends when it stops")
+    func runsInHelper() async throws {
+        let helper = Helper()
+        let tools = RecordingTools()
+        let backend = ACPAgentBackend(
+            choice: .known("claude-code"), displayName: "Claude Code", helper: helper, toolSocket: "/s/mcp.sock"
+        ) { tools }
+        #expect(backend.identifier == "acp-claude-code")
+        try await backend.prepare()
+        let started = await helper.started
+        #expect(started.map(\.choice) == [.known("claude-code")])
+        #expect(started.map(\.toolSocket) == ["/s/mcp.sock"])
+        #expect(await !tools.hasEnded)
+
+        await backend.shutDown()
+        for _ in 0 ..< 200 where await !tools.hasEnded {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(await tools.hasEnded)
+    }
+}
+#endif

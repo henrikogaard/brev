@@ -38,6 +38,26 @@ public protocol AgentHelping: Sendable {
 
 extension AgentHelperLink: AgentHelping {}
 
+public extension LocalAssistantSettings {
+    /// The app in use, as the helper knows it. `nil` without an app.
+    var choice: AgentClientChoice? { clientID.flatMap(choice(for:)) }
+
+    /// An app as the helper knows it. `nil` for the user's own command while there is none.
+    func choice(for clientID: String) -> AgentClientChoice? {
+        guard clientID == Self.customClientID else { return .known(clientID) }
+        let command = customCommand.trimmingCharacters(in: .whitespacesAndNewlines)
+        return command.isEmpty ? nil : .custom(command: command, arguments: customArgumentList)
+    }
+
+    /// The name of an app.
+    func name(for clientID: String) -> String {
+        guard clientID == Self.customClientID else {
+            return AgentClientCatalog.resolve(id: clientID)?.name ?? clientID
+        }
+        return URL(fileURLWithPath: customCommand.trimmingCharacters(in: .whitespacesAndNewlines)).lastPathComponent
+    }
+}
+
 public extension ACPAgentBackend {
     /// Creates a backend for an AI app that Brev's helper runs.
     ///
@@ -45,13 +65,13 @@ public extension ACPAgentBackend {
     ///   - choice: The app.
     ///   - displayName: The app's name.
     ///   - toolSocket: The socket Brev's mail tools answer on. The app can reach no other program's socket.
-    ///   - toolServer: Brev's mail tools, limited to one account.
+    ///   - tools: Gives each run of the app its own access to Brev's mail tools.
     convenience init(
         choice: AgentClientChoice,
         displayName: String,
         helper: any AgentHelping,
         toolSocket: String,
-        toolServer: @escaping @Sendable (_ accountID: String) async -> ACPMCPServerSpec
+        tools: @escaping @Sendable () -> any ACPToolAccess
     ) {
         let client: AgentClient? = if case .known(let id) = choice { AgentClientCatalog.client(id: id) } else { nil }
         let name = switch choice {
@@ -61,10 +81,12 @@ public extension ACPAgentBackend {
         self.init(
             identifier: "acp-\(name)",
             displayName: displayName,
-            sessionOptions: client?.sessionOptions,
-            connect: { try await AgentHelperTransport.connect(to: choice, helper: helper, toolSocket: toolSocket) },
-            toolServer: toolServer
-        )
+            sessionOptions: client?.sessionOptions
+        ) {
+            try await AgentHelperTransport.connect(
+                to: choice, helper: helper, toolSocket: toolSocket, tools: tools()
+            )
+        }
     }
 }
 
@@ -91,12 +113,15 @@ private final class AgentHelperTransport: ACPTransport {
     }
 
     static func connect(
-        to choice: AgentClientChoice, helper: any AgentHelping, toolSocket: String
+        to choice: AgentClientChoice, helper: any AgentHelping, toolSocket: String, tools: any ACPToolAccess
     ) async throws -> ACPConnection {
         let ending = Ending()
-        let run = try await helper.start(choice, toolSocket: toolSocket) { ending.set($0) }
+        let run = try await helper.start(choice, toolSocket: toolSocket) { lastWords in
+            ending.set(lastWords)
+            Task { await tools.end() }
+        }
         let transport = AgentHelperTransport(helper: helper, run: run, ending: ending)
-        return ACPConnection(client: ACPClient(transport: transport), folder: run.folder)
+        return ACPConnection(client: ACPClient(transport: transport), folder: run.folder, tools: tools)
     }
 
     var lastWords: String? { get async { ending.lastWords } }

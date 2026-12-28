@@ -692,10 +692,18 @@ private extension ACPAgentBackend {
         self.init(
             identifier: identifier,
             displayName: displayName,
-            connect: { ACPConnection(client: client, folder: "/tmp/empty-scratch") },
-            toolServer: toolServer
+            connect: {
+                ACPConnection(client: client, folder: "/tmp/empty-scratch", tools: FixedTools(toolServer: toolServer))
+            }
         )
     }
+}
+
+private struct FixedTools: ACPToolAccess {
+    let toolServer: @Sendable (String) async -> ACPMCPServerSpec
+
+    func open(accountID: String) async -> ACPSessionTools { await ACPSessionTools(server: toolServer(accountID)) }
+    func end() async {}
 }
 
 private actor HistoryRecordingReplacementACPTransport: ACPTransport {

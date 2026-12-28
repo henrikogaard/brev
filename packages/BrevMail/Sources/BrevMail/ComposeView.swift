@@ -4372,28 +4372,12 @@ public struct ComposeView: View {
         await executeAIRequest(preview, backend: backend)
     }
 
-    private func currentVoiceStyleConsentPolicy(for aiBackend: any AIBackend) -> ComposeVoiceStyleContext.ConsentPolicy {
-        let allowVoiceMatching = AIWriterSettings.load(from: .standard).isComposeVoiceMatchingAvailable
-        guard allowVoiceMatching else {
-            return ComposeVoiceStyleContext.ConsentPolicy(
-                allowVoiceMatching: false,
-                allowSentSamples: false,
-                allowMemoryFacts: false
-            )
-        }
-        if aiBackend.capabilities.contains(.externalAgentSession) {
-            let access = AgentAccessSettings.load(from: .standard)
-            let accountConsented = access.isEnabled && access.isAccountEnabled(selectedComposeBackend.account.id)
-            return ComposeVoiceStyleContext.ConsentPolicy(
-                allowVoiceMatching: true,
-                allowSentSamples: accountConsented,
-                allowMemoryFacts: accountConsented && access.canReadAgentMemory
-            )
-        }
+    private func currentVoiceStyleConsentPolicy() -> ComposeVoiceStyleContext.ConsentPolicy {
+        let isAllowed = AIWriterSettings.load(from: .standard).isComposeVoiceMatchingAvailable
         return ComposeVoiceStyleContext.ConsentPolicy(
-            allowVoiceMatching: true,
-            allowSentSamples: true,
-            allowMemoryFacts: true
+            allowVoiceMatching: isAllowed,
+            allowSentSamples: isAllowed,
+            allowMemoryFacts: isAllowed
         )
     }
 
@@ -4409,13 +4393,13 @@ public struct ComposeView: View {
         )
     }
 
-    private func loadLocalVoiceStyleContext(for aiBackend: any AIBackend) async -> ComposeVoiceStyleContext {
+    private func loadLocalVoiceStyleContext() async -> ComposeVoiceStyleContext {
         let startingBackend = selectedComposeBackend
         return await ComposeVoiceStyleContext.loadLocalForPinnedBackend(
             startingBackend: startingBackend,
             currentAccountID: { selectedComposeBackend.account.id },
             recipientEmails: { currentVoiceStyleRecipients() },
-            consentPolicy: { currentVoiceStyleConsentPolicy(for: aiBackend) },
+            consentPolicy: { currentVoiceStyleConsentPolicy() },
             memoryStore: memoryStore
         )
     }
@@ -4424,7 +4408,7 @@ public struct ComposeView: View {
         guard AIWriterSettings.load(from: .standard).isAvailable,
               disabledReasonForPromptEntry() == nil
         else { return }
-        let voiceStyle = await loadLocalVoiceStyleContext(for: backend)
+        let voiceStyle = await loadLocalVoiceStyleContext()
         guard AIWriterSettings.load(from: .standard).isAvailable,
               disabledReasonForPromptEntry() == nil
         else { return }
@@ -4458,7 +4442,7 @@ public struct ComposeView: View {
         let originalText: String?
         switch action {
         case .draftReply:
-            let voiceStyle = await loadLocalVoiceStyleContext(for: backend)
+            let voiceStyle = await loadLocalVoiceStyleContext()
             context = ComposeAIGenerativeContext.replyDraft(
                 replyingTo: replyingTo,
                 draftBody: bodyText,
@@ -4467,7 +4451,7 @@ public struct ComposeView: View {
             applyTarget = .body
             originalText = context?.messages.map(\.content).joined(separator: "\n\n")
         case .replyStarter(let starter):
-            let voiceStyle = await loadLocalVoiceStyleContext(for: backend)
+            let voiceStyle = await loadLocalVoiceStyleContext()
             context = ComposeAIGenerativeContext.replyDraft(
                 replyingTo: replyingTo,
                 draftBody: bodyText,
@@ -4707,7 +4691,7 @@ public struct ComposeView: View {
                 currentSelection: bodySelection,
                 currentSubject: subject,
                 replyingTo: replyingTo,
-                loadVoiceStyle: { await loadLocalVoiceStyleContext(for: aiBackend) }
+                loadVoiceStyle: { await loadLocalVoiceStyleContext() }
             ) else {
                 updateAIPreview(loadingPreview) { current in
                     current.failed(with: ComposePresentation.aiShortcutStaleResponseMessage)

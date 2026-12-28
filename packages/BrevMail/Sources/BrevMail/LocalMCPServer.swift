@@ -405,23 +405,18 @@ public struct MCPClientContext: Equatable, Sendable {
     public let processName: String
     public let pid: Int32?
     public let clientInfoName: String?
-    /// Optional session-scoped account allowlist bound to an internal ACP session token.
-    /// Always intersected with current `AgentAccessSettings.enabledAccountIDs`; `nil` for standalone MCP clients.
-    public let sessionAllowedAccountIDs: Set<String>?
-    /// Optional server-issued ACP session token re-resolved against live grants on every check.
+    /// The key of an app that Brev started for its own assistant. Other programs have none.
     public let sessionToken: String?
 
     public init(
         processName: String,
         pid: Int32? = nil,
         clientInfoName: String? = nil,
-        sessionAllowedAccountIDs: Set<String>? = nil,
         sessionToken: String? = nil
     ) {
         self.processName = processName
         self.pid = pid
         self.clientInfoName = clientInfoName
-        self.sessionAllowedAccountIDs = sessionAllowedAccountIDs
         self.sessionToken = sessionToken
     }
 
@@ -478,8 +473,13 @@ public final class LocalMCPBroker {
     private let approvalTimeoutSeconds: TimeInterval
     private let now: @Sendable () -> Date
     private let toolRuntime: MailboxToolRuntime
-    /// Server-side capability tokens binding ACP-spawned `brev-mcp` helpers to a specific account scope.
-    private var sessionAllowedAccountsByToken: [String: Set<String>] = [:]
+    /// What the apps that Brev started for its own assistant may read, by their key.
+    private var assistantSessions: [String: AssistantSession] = [:]
+
+    private struct AssistantSession {
+        let accountID: String
+        var mayReadAttachments = false
+    }
 
     /// Creates a local MCP broker operating strictly on Brev's in-memory `MailBackend` instances.
     @MainActor
@@ -516,74 +516,44 @@ public final class LocalMCPBroker {
         await toolRuntime.clearSemanticIndex(accountID: accountID)
     }
 
-    /// Registers a server-side session token restricting an ACP-spawned `brev-mcp` helper to `allowedAccountIDs`
-    /// (always intersected with current `AgentAccessSettings.enabledAccountIDs`).
-    public func registerSessionScope(allowedAccountIDs: Set<String>) -> String {
+    /// Opens a session for an app that Brev started for its own assistant, and returns its key.
+    ///
+    /// The app may read this one account, whatever the user has chosen for programs outside Brev.
+    public func openAssistantSession(accountID: String) -> String {
         let token = UUID().uuidString.lowercased() + "-" + UUID().uuidString.lowercased()
-        sessionAllowedAccountsByToken[token] = allowedAccountIDs
+        assistantSessions[token] = AssistantSession(accountID: accountID)
         return token
     }
 
-    /// Revokes one previously issued ACP session scope token so future requests fail closed.
-    public func revokeSessionScope(token: String) {
-        sessionAllowedAccountsByToken.removeValue(forKey: token)
+    /// Says whether an assistant session may read attachments. The user decides that for each question.
+    public func setAttachmentReading(_ isAllowed: Bool, sessionToken: String) {
+        assistantSessions[sessionToken]?.mayReadAttachments = isAllowed
     }
 
-    /// Revokes every ACP session scope token that includes `accountID` (e.g. when consent changes).
-    public func revokeSessionScopes(forAccountID accountID: String) {
-        sessionAllowedAccountsByToken = sessionAllowedAccountsByToken.filter { _, accounts in
-            !accounts.contains(accountID)
-        }
+    /// Ends one assistant session. Its key opens nothing any more.
+    public func endAssistantSession(token: String) {
+        assistantSessions.removeValue(forKey: token)
     }
 
-    /// Revokes all registered ACP session scope tokens (e.g. when Agent Access master consent turns off).
-    public func revokeAllSessionScopes() {
-        sessionAllowedAccountsByToken.removeAll()
+    /// Ends the assistant sessions of an account, for example when the user no longer wants AI for it.
+    public func endAssistantSessions(accountID: String) {
+        assistantSessions = assistantSessions.filter { $0.value.accountID != accountID }
     }
 
-    private func resolvedClientContext(
-        from client: MCPClientContext,
-        sessionToken: String?
-    ) -> MCPClientContext {
-        guard let sessionToken, !sessionToken.isEmpty else {
-            return client
-        }
-        // Fail closed when a session token is unknown or has been revoked.
-        let tokenAccounts = sessionAllowedAccountsByToken[sessionToken] ?? []
-        let combined: Set<String> = if let existing = client.sessionAllowedAccountIDs {
-            existing.intersection(tokenAccounts)
-        } else {
-            tokenAccounts
-        }
-        return MCPClientContext(
-            processName: client.processName,
-            pid: client.pid,
-            clientInfoName: client.clientInfoName,
-            sessionAllowedAccountIDs: combined,
-            sessionToken: sessionToken
+    /// What `client` may reach right now. Looked up again before every answer, so a change counts at once.
+    private func effectiveSettings(for client: MCPClientContext) -> AgentAccessSettings {
+        guard let token = client.sessionToken else { return settingsProvider() }
+        guard let session = assistantSessions[token] else { return .defaults }
+        return AgentAccessSettings(
+            isEnabled: true,
+            enabledAccountIDs: [session.accountID],
+            allowCalendarAndTasksRead: true,
+            allowAgentMemoryRead: true
         )
     }
 
-    private func effectiveSettings(for client: MCPClientContext) -> AgentAccessSettings {
-        var settings = settingsProvider()
-        var effectiveAllowedAccounts = client.sessionAllowedAccountIDs
-        if let token = client.sessionToken, !token.isEmpty {
-            // Re-resolve the live session token grant on every check so revoking the token
-            // mid-flight (during a search, read, calendar query, or approval wait) fails closed.
-            let liveTokenAccounts = sessionAllowedAccountsByToken[token] ?? []
-            effectiveAllowedAccounts = effectiveAllowedAccounts.map { $0.intersection(liveTokenAccounts) }
-                ?? liveTokenAccounts
-        }
-        if let scopedAccounts = effectiveAllowedAccounts {
-            settings.enabledAccountIDs = settings.enabledAccountIDs.intersection(scopedAccounts)
-            // When a session-scoped ACP client's account is no longer opted in (or its token was revoked),
-            // fail closed on cross-account optional scopes (calendar/tasks and memory) as well.
-            if settings.enabledAccountIDs.isEmpty {
-                settings.allowCalendarAndTasksRead = false
-                settings.allowAgentMemoryRead = false
-            }
-        }
-        return settings
+    private func mayReadAttachments(_ client: MCPClientContext) -> Bool {
+        client.sessionToken.map { assistantSessions[$0]?.mayReadAttachments == true } ?? true
     }
 
     /// Handles one JSON-RPC 2.0 MCP payload and returns the serialized JSON-RPC response,
@@ -593,8 +563,12 @@ public final class LocalMCPBroker {
             return encodeJSON(errorResponse(id: NSNull(), code: -32700, message: "Parse error"))
         }
 
-        let sessionToken = object["_brevSessionToken"] as? String
-        let scopedClient = resolvedClientContext(from: client, sessionToken: sessionToken)
+        let scopedClient = MCPClientContext(
+            processName: client.processName,
+            pid: client.pid,
+            clientInfoName: client.clientInfoName,
+            sessionToken: object["_brevSessionToken"] as? String
+        )
 
         let id = object["id"]
         guard let method = object["method"] as? String else {
@@ -669,7 +643,9 @@ public final class LocalMCPBroker {
             return errorResponse(
                 id: id,
                 code: -32001,
-                message: "Agent access is disabled in Brev Settings → Agent access."
+                message: client.sessionToken == nil
+                    ? "Agent access is disabled in Brev Settings → Agent access."
+                    : "This conversation in Brev has ended."
             )
         }
 
@@ -1202,6 +1178,20 @@ public final class LocalMCPBroker {
             )
             return errorResponse(id: id, code: -32002, message: "Account not found.")
         }
+        guard mayReadAttachments(client) else {
+            recordAudit(
+                client: client,
+                toolName: "read_attachment_text",
+                accountID: accountID,
+                parameterSummary: "attachments_not_included",
+                outcome: .blockedDisabled
+            )
+            return errorResponse(
+                id: id,
+                code: -32001,
+                message: "The user has not included attachments in this message. The paperclip below the message field does that."
+            )
+        }
         guard toolRuntime.isAttachmentTextReadingEnabled(
             accountID: accountID,
             scope: .externalAgent(settings: settings)
@@ -1230,7 +1220,7 @@ public final class LocalMCPBroker {
             if let error = postAwaitAccountError(id: id, toolName: "read_attachment_text", accountID: accountID, client: client) {
                 return error
             }
-            guard toolRuntime.isAttachmentTextReadingEnabled(
+            guard mayReadAttachments(client), toolRuntime.isAttachmentTextReadingEnabled(
                 accountID: accountID,
                 scope: .externalAgent(settings: effectiveSettings(for: client))
             ) else {
@@ -2887,6 +2877,9 @@ public final class LocalMCPBroker {
                 ]
             ])
         }
+
+        // Many apps ask before they use a tool, unless it says that it only reads.
+        tools = tools.map { $0.merging(["annotations": ["readOnlyHint": true]]) { $1 } }
 
         tools.append(contentsOf: [
             [

@@ -351,6 +351,9 @@ public struct AIAgentTurnRequest: Equatable, Sendable {
     public let sessionPartitionKey: String?
     /// Optional active mail account ID bound to this session partition.
     public let sessionAccountID: String?
+    /// Whether the user has included attachments in this message. Only for apps that read mail through Brev's own
+    /// tools. Others get the text of attachments from ``tools``.
+    public let mayReadAttachments: Bool
 
     /// Creates a multi-turn streaming request.
     public init(
@@ -359,7 +362,8 @@ public struct AIAgentTurnRequest: Equatable, Sendable {
         maxOutputTokens: Int = 2048,
         temperature: Double? = nil,
         sessionPartitionKey: String? = nil,
-        sessionAccountID: String? = nil
+        sessionAccountID: String? = nil,
+        mayReadAttachments: Bool = false
     ) {
         self.messages = messages
         self.tools = tools
@@ -367,6 +371,7 @@ public struct AIAgentTurnRequest: Equatable, Sendable {
         self.temperature = temperature
         self.sessionPartitionKey = sessionPartitionKey
         self.sessionAccountID = sessionAccountID
+        self.mayReadAttachments = mayReadAttachments
     }
 }
 

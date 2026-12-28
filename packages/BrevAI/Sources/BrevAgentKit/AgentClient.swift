@@ -119,7 +119,7 @@ public enum AgentClientCatalog {
     }
 
     /// Returns a known client, or the one an identifier from ``found(program:)`` stands for.
-    static func resolve(id: String) -> AgentClient? {
+    public static func resolve(id: String) -> AgentClient? {
         if let client = client(id: id) { return client }
         guard id.hasPrefix(foundPrefix) else { return nil }
         let program = String(id.dropFirst(foundPrefix.count))

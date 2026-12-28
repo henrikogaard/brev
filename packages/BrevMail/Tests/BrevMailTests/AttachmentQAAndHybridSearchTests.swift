@@ -1262,9 +1262,9 @@ struct AttachmentQAAndHybridSearchTests {
         #expect(await brokerIndex.documentCount(accountID: "acc-broker-sem") == 0)
     }
 
-    @Test("Per-message attachment toggle capability gate excludes external ACP and non-tool-calling backends")
+    @Test("Attachments can be included for every assistant that uses tools")
     @MainActor
-    func supportsPerMessageAttachmentReadingExcludesACPAndNonToolBackends() {
+    func supportsPerMessageAttachmentReading() {
         let builtInToolBackend = ScriptedAttachmentQAAIBackend(
             rounds: [],
             capabilities: [.streaming, .toolCalling]
@@ -1280,7 +1280,7 @@ struct AttachmentQAAndHybridSearchTests {
 
         #expect(MailboxAgentRunner.supportsPerMessageAttachmentReading(for: builtInToolBackend))
         #expect(!MailboxAgentRunner.supportsPerMessageAttachmentReading(for: streamingOnlyBackend))
-        #expect(!MailboxAgentRunner.supportsPerMessageAttachmentReading(for: externalACPBackend))
+        #expect(MailboxAgentRunner.supportsPerMessageAttachmentReading(for: externalACPBackend))
         #expect(!MailboxAgentRunner.supportsPerMessageAttachmentReading(for: nil))
     }
 

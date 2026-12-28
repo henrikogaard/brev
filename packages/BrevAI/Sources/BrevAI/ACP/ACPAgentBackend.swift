@@ -12,16 +12,42 @@
 
 import Foundation
 
+/// Brev's mail tools in one session of an agent.
+public struct ACPSessionTools: Sendable {
+    let server: ACPMCPServerSpec
+    let allowAttachments: @Sendable (Bool) async -> Void
+
+    /// Creates tools for one session.
+    ///
+    /// - Parameters:
+    ///   - server: The program that offers the tools.
+    ///   - allowAttachments: Says before and after each question whether the agent may read attachments.
+    public init(server: ACPMCPServerSpec, allowAttachments: @escaping @Sendable (Bool) async -> Void = { _ in }) {
+        self.server = server
+        self.allowAttachments = allowAttachments
+    }
+}
+
+/// Access to Brev's mail tools for one run of an agent. It ends when the agent stops.
+public protocol ACPToolAccess: Sendable {
+    /// Opens the tools for a session, limited to one account.
+    func open(accountID: String) async -> ACPSessionTools
+    /// The agent has stopped.
+    func end() async
+}
+
 /// An agent that runs and is ready for sessions.
 public struct ACPConnection: Sendable {
     let client: ACPClient
     /// The agent's own empty work folder.
     let folder: String
+    let tools: any ACPToolAccess
 
     /// Creates a connection to an agent that was just started.
-    public init(client: ACPClient, folder: String) {
+    public init(client: ACPClient, folder: String, tools: any ACPToolAccess) {
         self.client = client
         self.folder = folder
+        self.tools = tools
     }
 }
 
@@ -46,14 +72,13 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
     ///   - sessionOptions: Extra options for this app's sessions, as a JSON object.
     ///   - idleTime: How long the app keeps running after its last answer.
     ///   - connect: Starts the app. Called for the first question, and for the next one after the app has stopped.
-    ///   - toolServer: Brev's mail tools, limited to one account. Drafts and other single answers get no tools.
+    ///     Conversations use the connection's tools. Drafts and other single answers get none.
     public init(
         identifier: String,
         displayName: String,
         sessionOptions: String? = nil,
         idleTime: Duration = .seconds(300),
-        connect: @escaping @Sendable () async throws -> ACPConnection,
-        toolServer: @escaping @Sendable (_ accountID: String) async -> ACPMCPServerSpec
+        connect: @escaping @Sendable () async throws -> ACPConnection
     ) {
         self.identifier = identifier
         self.displayName = displayName
@@ -61,9 +86,7 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
             localized: "Via local agent: \(displayName)",
             bundle: .module
         )
-        sessions = ACPSessionCoordinator(
-            sessionOptions: sessionOptions, idleTime: idleTime, connect: connect, toolServer: toolServer
-        )
+        sessions = ACPSessionCoordinator(sessionOptions: sessionOptions, idleTime: idleTime, connect: connect)
     }
 
     /// Starts the app and opens a session without asking anything, to find out whether the app can be used.
@@ -175,7 +198,7 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
         var promptText = Self.composePrompt(from: request, includeConversationHistory: includeHistory)
         var didEmitAnyEvent = false
         do {
-            for try await event in session.client.prompt(sessionID: session.id, text: promptText) {
+            try await ask(promptText, in: session, mayReadAttachments: request.mayReadAttachments) { event in
                 didEmitAnyEvent = true
                 onEvent(event)
             }
@@ -191,10 +214,26 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
             session = try await sessions.ensureSession(for: key, expectedEpoch: turnEpoch)
             includeHistory = await sessions.consumeFreshSession(session)
             promptText = Self.composePrompt(from: request, includeConversationHistory: includeHistory)
-            for try await event in session.client.prompt(sessionID: session.id, text: promptText) {
+            try await ask(
+                promptText, in: session, mayReadAttachments: request.mayReadAttachments, onEvent: onEvent
+            )
+        }
+    }
+
+    /// Asks one question. The user decides for each whether the app may read attachments.
+    private func ask(
+        _ text: String, in session: ACPSession, mayReadAttachments: Bool, onEvent: (AIStreamEvent) -> Void
+    ) async throws {
+        await session.tools?.allowAttachments(mayReadAttachments)
+        do {
+            for try await event in session.client.prompt(sessionID: session.id, text: text) {
                 onEvent(event)
             }
+        } catch {
+            await session.tools?.allowAttachments(false)
+            throw error
         }
+        await session.tools?.allowAttachments(false)
     }
 
     /// Test-only hook invoked right before `client.isSessionUsable` suspends inside `ensureSession`.
@@ -268,6 +307,7 @@ private struct ACPInvalidationEpoch: Equatable, Sendable {
 private struct ACPSession: Hashable, Sendable {
     let client: ACPClient
     let id: String
+    let tools: ACPSessionTools?
 
     static func == (left: Self, right: Self) -> Bool {
         left.client === right.client && left.id == right.id
@@ -292,7 +332,6 @@ private actor ACPSessionCoordinator {
     private let sessionOptions: String?
     private let idleTime: Duration
     private let connect: @Sendable () async throws -> ACPConnection
-    private let toolServer: @Sendable (String) async -> ACPMCPServerSpec
     private var connection: Task<ACPConnection, Error>?
     private var isShutDown = false
     private var users = 0
@@ -308,13 +347,11 @@ private actor ACPSessionCoordinator {
     init(
         sessionOptions: String?,
         idleTime: Duration,
-        connect: @escaping @Sendable () async throws -> ACPConnection,
-        toolServer: @escaping @Sendable (String) async -> ACPMCPServerSpec
+        connect: @escaping @Sendable () async throws -> ACPConnection
     ) {
         self.sessionOptions = sessionOptions
         self.idleTime = idleTime
         self.connect = connect
-        self.toolServer = toolServer
     }
 
     // MARK: The running app
@@ -372,10 +409,12 @@ private actor ACPSessionCoordinator {
         let app = try await connected()
         try await app.client.initialize()
         try Task.checkCancellation()
-        let tools: ACPMCPServerSpec? = if let accountID { await toolServer(accountID) } else { nil }
+        let tools: ACPSessionTools? = if let accountID { await app.tools.open(accountID: accountID) } else { nil }
         try Task.checkCancellation()
-        let id = try await app.client.newSession(cwd: app.folder, toolServer: tools, options: sessionOptions)
-        return ACPSession(client: app.client, id: id)
+        let id = try await app.client.newSession(
+            cwd: app.folder, toolServer: tools?.server, options: sessionOptions
+        )
+        return ACPSession(client: app.client, id: id, tools: tools)
     }
 
     // MARK: Sessions

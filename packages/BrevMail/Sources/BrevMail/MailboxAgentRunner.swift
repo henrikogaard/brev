@@ -389,7 +389,6 @@ public final class MailboxAgentRunner {
 
     private let toolRuntime: MailboxToolRuntime
     private let memoryStore: AgentMemoryStore
-    private let externalAccessSettingsProvider: @Sendable () -> AgentAccessSettings
     private let attachmentConsentNotificationCenter: NotificationCenter
     private let maxToolRounds: Int
     private let now: @Sendable () -> Date
@@ -398,28 +397,21 @@ public final class MailboxAgentRunner {
     public init(
         toolRuntime: MailboxToolRuntime,
         memoryStore: AgentMemoryStore = .shared,
-        externalAccessSettingsProvider: @escaping @Sendable () -> AgentAccessSettings = {
-            AgentAccessSettings.load(from: .standard)
-        },
         attachmentConsentNotificationCenter: NotificationCenter = .default,
         maxToolRounds: Int = MailboxAgentRunner.defaultMaxToolRounds,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.toolRuntime = toolRuntime
         self.memoryStore = memoryStore
-        self.externalAccessSettingsProvider = externalAccessSettingsProvider
         self.attachmentConsentNotificationCenter = attachmentConsentNotificationCenter
         self.maxToolRounds = max(1, maxToolRounds)
         self.now = now
     }
 
-    /// Returns `true` only for built-in tool-calling backends where Brev's per-message
-    /// `allowAttachmentReading` toggle actually governs `read_attachment_text` exposure
-    /// (excluding streaming-only/non-tool-calling backends and external ACP agent sessions).
+    /// Whether the user can include attachments in a message to this assistant. Only assistants that use tools can
+    /// read them.
     public static func supportsPerMessageAttachmentReading(for aiBackend: (any AIBackend)?) -> Bool {
-        guard let aiBackend else { return false }
-        return aiBackend.capabilities.contains(.toolCalling)
-            && !aiBackend.capabilities.contains(.externalAgentSession)
+        aiBackend?.capabilities.contains(.toolCalling) == true
     }
 
     /// Runs one user turn end-to-end, streaming deltas and returning either a grounded answer
@@ -477,26 +469,11 @@ public final class MailboxAgentRunner {
             }
         }
 
+        // An app on this Mac reads mail itself, with Brev's tools for the account of this conversation.
         let isExternalAgentSession = aiBackend.capabilities.contains(.externalAgentSession)
-        let externalSettings = isExternalAgentSession ? externalAccessSettingsProvider() : nil
-        let externalAccountConsented: Bool = if let externalSettings {
-            externalSettings.isEnabled
-                && (boundAccountID.map { externalSettings.isAccountEnabled($0) } ?? false)
-        } else {
-            false
-        }
-        let shouldInjectMemory = !isExternalAgentSession
-            || (externalAccountConsented && (externalSettings?.canReadAgentMemory ?? false))
-        let memorySummary = await shouldInjectMemory
-            ? ((try? memoryStore.promptSummary(maxBytes: 2048, now: now())) ?? "")
-            : ""
-        // Never leak selected sender, message, folder, or account metadata into an external ACP prompt
-        // unless Agent Access is enabled and the active account is explicitly opted in.
-        let promptContext = (isExternalAgentSession && !externalAccountConsented)
-            ? MailboxAgentActiveContext()
-            : activeContext
+        let memorySummary = await (try? memoryStore.promptSummary(maxBytes: 2048, now: now())) ?? ""
         let systemPrompt = Self.buildSystemPrompt(
-            activeContext: promptContext,
+            activeContext: activeContext,
             memorySummary: memorySummary,
             now: now()
         )
@@ -705,7 +682,8 @@ public final class MailboxAgentRunner {
                 tools: tools,
                 maxOutputTokens: 2048,
                 sessionPartitionKey: effectivePartitionKey,
-                sessionAccountID: boundAccountID
+                sessionAccountID: boundAccountID,
+                mayReadAttachments: canUseAttachmentTool
             )
 
             try Task.checkCancellation()

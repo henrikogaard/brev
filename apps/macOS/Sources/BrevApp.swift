@@ -219,10 +219,10 @@ struct BrevApp: App {
                         calendarSnapshotProvider: { await session.cachedCalendarSnapshot() },
                         proactiveDailyBriefGenerator: session.proactiveDailyBriefGenerator,
                         mailboxToolRuntime: session.mailboxToolRuntime,
-                        availableAIProviders: session.availableAIProviders,
-                        onSelectAIProvider: { providerID, accountID in
+                        availableAssistants: session.availableAssistants,
+                        onSelectAssistant: { assistant, accountID in
                             Task {
-                                await session.selectActiveAIProvider(providerID, forAccountID: accountID)
+                                await session.selectAssistant(assistant, forAccountID: accountID)
                             }
                         }
                     )
@@ -820,7 +820,6 @@ final class BrevMacOSAppDelegate: NSObject, NSApplicationDelegate {
     let notificationDelegate = BrevNotificationDelegate()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        AppSession.cleanupAbandonedLocalAIPromptFiles()
         UNUserNotificationCenter.current().delegate = notificationDelegate
         #if DEBUG
         let isDeveloperBuild = true
@@ -837,7 +836,6 @@ final class BrevMacOSAppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             Self.currentSession?.stopSleepWakeLifecycle()
         }
-        AppSession.terminateLocalAIAndCleanupPromptFiles()
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {

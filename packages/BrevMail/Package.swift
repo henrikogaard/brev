@@ -53,7 +53,8 @@ let package = Package(
                 "BrevAvatars",
                 "BrevWidgets",
                 "BrevCalendar",
-                "BrevAI"
+                "BrevAI",
+                .product(name: "BrevAgentKit", package: "BrevAI", condition: .when(platforms: [.macOS]))
             ],
             path: "Sources/BrevMail",
             resources: [.process("Resources")]
@@ -66,6 +67,7 @@ let package = Package(
                 "BrevJMAP",
                 "BrevMicrosoftGraph",
                 "BrevAI",
+                .product(name: "BrevAgentKit", package: "BrevAI", condition: .when(platforms: [.macOS])),
                 "BrevThemes",
                 .product(name: "SnapshotTesting", package: "swift-snapshot-testing")
             ],

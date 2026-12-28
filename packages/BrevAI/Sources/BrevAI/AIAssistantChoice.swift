@@ -51,6 +51,25 @@ public struct AIAssistantChoice: Equatable, Sendable {
     }
 }
 
+/// An assistant, as a menu shows it.
+public struct AIAssistantOption: Equatable, Identifiable, Sendable {
+    /// The assistant.
+    public let assistant: AIAssistantChoice.Assistant
+    /// Its name.
+    public let name: String
+    /// Where the text goes, in a few words.
+    public let label: String
+
+    public var id: AIAssistantChoice.Assistant { assistant }
+
+    /// Creates an option.
+    public init(assistant: AIAssistantChoice.Assistant, name: String, label: String) {
+        self.assistant = assistant
+        self.name = name
+        self.label = label
+    }
+}
+
 /// Reads and changes which assistant helps with which account.
 ///
 /// Several older settings hold the choice together: the app in use on this Mac, the default provider, and the
