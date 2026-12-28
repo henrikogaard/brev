@@ -439,6 +439,7 @@ struct SettingsButton: View {
         // A title that wraps would otherwise be centred.
         .multilineTextAlignment(.leading)
         .foregroundStyle(style == .destructive ? theme.danger.color : theme.accent.color)
+        // iOS doesn't fade a button that has a colour of its own.
         .brevDisabledFade(!isEnabled)
         .settingsConfirmation(confirmationTitle, confirm: confirmTitle, isPresented: $isConfirming, action: action)
         #else
