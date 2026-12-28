@@ -15,11 +15,15 @@ let package = Package(
         .iOS(.v17)
     ],
     products: [
-        .library(name: "BrevAI", targets: ["BrevAI"])
+        .library(name: "BrevAI", targets: ["BrevAI"]),
+        // Shared by the Mac app and its helper, which runs AI clients outside the app's sandbox.
+        .library(name: "BrevAgentKit", targets: ["BrevAgentKit"])
     ],
     targets: [
+        .target(name: "BrevAgentKit", path: "Sources/BrevAgentKit"),
         .target(
             name: "BrevAI",
+            dependencies: [.target(name: "BrevAgentKit", condition: .when(platforms: [.macOS]))],
             path: "Sources/BrevAI",
             resources: [.process("Resources")]
         ),
@@ -27,6 +31,11 @@ let package = Package(
             name: "BrevAITests",
             dependencies: ["BrevAI"],
             path: "Tests/BrevAITests"
+        ),
+        .testTarget(
+            name: "BrevAgentKitTests",
+            dependencies: ["BrevAgentKit"],
+            path: "Tests/BrevAgentKitTests"
         )
     ]
 )
