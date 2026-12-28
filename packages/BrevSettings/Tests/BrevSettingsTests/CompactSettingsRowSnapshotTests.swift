@@ -51,6 +51,31 @@ struct CompactSettingsRowSnapshotTests {
                        named: dark ? "custom-accent-dark" : "custom-accent-light", record: Self.recording)
     }
 
+    @Test("a value too long for the line starts where its title does")
+    func longChoice() {
+        let choices = [
+            ("Undo send", "10 seconds"),
+            ("Default mailbox", "henrik.with.a.long.name@ogard.example"),
+            ("Keep mail", "Everything from the last 12 months, with attachments")
+        ]
+        let view = SectionScaffold(title: "Choices") {
+            SettingsGroup {
+                ForEach(choices, id: \.0) { title, value in
+                    SettingsPickerRow(title: title, selection: .constant(value)) {
+                        Text(verbatim: value).tag(value)
+                    }
+                }
+            }
+        }
+        .brevTheme(.brevPaper)
+        .tint(BrevTheme.brevPaper.accent.color)
+        .environment(\.colorScheme, .light)
+        let host = UIHostingController(rootView: view)
+        assertSnapshot(of: host, as: .image(size: CGSize(width: 375, height: 300),
+                                            traits: .init(displayScale: 2)),
+                       named: "long-choice", record: Self.recording)
+    }
+
     @Test("signature name and controls fit a narrow phone", arguments: [320.0, 375.0])
     func compactSignature(width: Double) throws {
         let defaults = try #require(UserDefaults(suiteName: "CompactSignatures-" + UUID().uuidString))

@@ -584,17 +584,28 @@ struct SettingsPickerRow<Selection: Hashable, Content: View>: View {
 
     var body: some View {
         #if os(iOS)
-        // A native menu `Picker` row: the title leads and the current value
-        // trails, wrapping under the title at accessibility sizes.
-        Picker(selection: $selection) {
-            content
-        } label: {
-            Text(title)
-                .id(title)
-                .brevFont(.body)
-                .foregroundStyle(theme.textPrimary.color)
+        // A native menu `Picker` row: the title leads and the current value trails.
+        ViewThatFits(in: .horizontal) {
+            Picker(selection: $selection) {
+                content
+            } label: {
+                phoneTitle
+            }
+            .brevMenuPicker()
+            // A longer value goes under the title. The row's own second line starts at the margin of the
+            // menu's button, not at the title.
+            VStack(alignment: .leading, spacing: 0) {
+                phoneTitle
+                    .accessibilityHidden(true)
+                Picker(title, selection: $selection) {
+                    content
+                }
+                .labelsHidden()
+                .brevMenuPicker()
+                .padding(.leading, -BrevSpacing.md)
+            }
+            .padding(.top, BrevSpacing.sm)
         }
-        .brevMenuPicker()
         // The row is measured for a value on one line, so one that wraps fills it to its edges.
         .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? BrevSpacing.sm : 0)
         .accessibilityHint(subtitle)
@@ -615,6 +626,15 @@ struct SettingsPickerRow<Selection: Hashable, Content: View>: View {
         }
         #endif
     }
+
+    #if os(iOS)
+    private var phoneTitle: some View {
+        Text(title)
+            .id(title)
+            .brevFont(.body)
+            .foregroundStyle(theme.textPrimary.color)
+    }
+    #endif
 
     private var label: some View {
         SettingsRowLabel(title: title, subtitle: subtitle, account: account, mailbox: mailbox)
