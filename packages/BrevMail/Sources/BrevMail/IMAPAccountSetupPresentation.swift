@@ -12,13 +12,49 @@
 
 import BrevBackend
 import Foundation
+import SwiftUI
 
 enum IMAPAccountSetupPresentation {
+    /// One page of the account setup.
+    enum Step: Hashable, Sendable {
+        /// Google, Outlook or another account.
+        case providers
+        /// Only the email address.
+        case address
+        /// The password, or the provider's own sign-in.
+        case signIn
+        /// Every server detail, for an account the lookup could not settle.
+        case servers
+    }
+
+    /// Where setup starts. The provider list is skipped when it would offer
+    /// one choice only.
+    static func firstStep(offersProviderSignIn: Bool, offersEmailSetup: Bool, offersJMAP: Bool) -> Step {
+        if offersProviderSignIn { return .providers }
+        if offersEmailSetup { return .address }
+        return offersJMAP ? .servers : .providers
+    }
+
+    /// The step that follows a lookup or a shortcut. Details that are guessed,
+    /// typed by hand, or ask for a sign-in Brev cannot do need the server page.
+    static func step(
+        after path: SetupPath,
+        incomingAuthentication: MailServerAuthentication,
+        offersProviderSignIn: Bool
+    ) -> Step {
+        switch path {
+        case .manual:
+            return .servers
+        case .undiscovered, .discovered, .google, .outlook:
+            return offersProviderSignIn || isSupportedAuthentication(incomingAuthentication) ? .signIn : .servers
+        }
+    }
+
     /// How the user reached the current server/auth chrome.
     enum SetupPath: Equatable, Sendable {
-        /// Waiting for Find settings or a skip shortcut.
+        /// Nothing has been looked up yet.
         case undiscovered
-        /// Result of explicit Find settings.
+        /// The lookup found settings that need no review.
         case discovered
         /// Skip shortcut: Google OAuth (or app-password secondary).
         case google
@@ -28,7 +64,7 @@ enum IMAPAccountSetupPresentation {
         case manual
     }
 
-    /// Skip-discovery shortcuts under the email field.
+    /// Ways past the lookup: a provider's known servers, or typing them.
     enum SkipShortcut: String, CaseIterable, Identifiable, Sendable {
         case google
         case outlook
@@ -160,8 +196,21 @@ enum IMAPAccountSetupPresentation {
         }
     }
 
+    /// Shown before the lookup runs, because the lookup is a network call.
     static let privacyDisclosure = String(
-        localized: "Find settings uses DNS records for your domain first. If needed, provider HTTPS autoconfig may receive your full email address to return IMAP/SMTP settings.",
+        localized: "Brev looks up your domain in DNS first. If that isn't enough, your provider may receive your full email address to return the settings.",
+        bundle: .module
+    )
+    static let invalidEmailMessage = String(
+        localized: "Enter a valid email address, like name@example.org.",
+        bundle: .module
+    )
+    static let discoveryUnavailableMessage = String(
+        localized: "Automatic settings discovery is not available in this build. Enter IMAP and SMTP settings manually.",
+        bundle: .module
+    )
+    static let manualFallbackMessage = String(
+        localized: "Couldn't find the settings automatically. Check the suggested details with your mail provider.",
         bundle: .module
     )
     static let connectionTestSuccessMessage = String(
@@ -172,8 +221,8 @@ enum IMAPAccountSetupPresentation {
         localized: "Connection testing is not available in this build.",
         bundle: .module
     )
-    static let advancedSetupCaption = String(
-        localized: "Choose a provider shortcut or enter server details yourself.",
+    static let serverStepSubtitle = String(
+        localized: "Your mail provider can tell you what to enter here.",
         bundle: .module
     )
     static let emailFirstSubtitle = String(
@@ -181,9 +230,20 @@ enum IMAPAccountSetupPresentation {
         bundle: .module
     )
     static let keychainPrivacyNote = String(
-        localized: "Credentials are stored in Keychain. Brev connects directly to your mail provider.",
+        localized: "Your password stays in Keychain. Brev connects directly to your mail provider.",
         bundle: .module
     )
+
+    /// Names the provider that was found, so the step says who the password is for.
+    static func signInTitle(for discovery: MailAccountDiscoveryResult?) -> String {
+        guard let discovery else { return String(localized: "Add mail account", bundle: .module) }
+        return String(localized: "Sign in to \(discovery.displayName ?? discovery.domain)", bundle: .module)
+    }
+
+    /// Whether an address is known to sign in on the provider's own page.
+    static func usesProviderSignIn(emailAddress: String) -> Bool {
+        MailAccountAutodiscovery.profile(forEmailAddress: emailAddress)?.incoming?.authentication == .xoauth2
+    }
 
     struct OAuthAction: Equatable, Sendable {
         let provider: IMAPOAuthProvider
@@ -192,63 +252,6 @@ enum IMAPAccountSetupPresentation {
         let helpText: String
 
         var needsOutlookRecovery: Bool { provider == .microsoft && !isEnabled }
-    }
-
-    struct NativeExchangeGuidance: Equatable, Sendable {
-        let title: String
-        let message: String
-    }
-
-    static func showsAccountDetails(
-        path: SetupPath,
-        isReauthentication: Bool
-    ) -> Bool {
-        isReauthentication || path != .undiscovered
-    }
-
-    /// What Return does in the Email field.
-    enum EmailSubmitAction: Equatable, Sendable {
-        /// Details are still hidden: Return runs Find settings, the only way
-        /// forward, instead of moving focus to a field that is not on screen.
-        case findSettings
-        /// Details are already visible: Return moves on to the next field.
-        case advance
-    }
-
-    static func emailSubmitAction(showsAccountDetails: Bool) -> EmailSubmitAction {
-        showsAccountDetails ? .advance : .findSettings
-    }
-
-    static func showsAdvancedServerFields(
-        isAdvancedSetupExpanded: Bool,
-        visibility: ServerFieldVisibility
-    ) -> Bool {
-        isAdvancedSetupExpanded && visibility != .hidden
-    }
-
-    /// Whether the iPhone toolbar "Add" action shows. While OAuth sign-in is
-    /// the primary path the password submit cannot succeed, so it would only
-    /// compete with the "Sign in with ..." button.
-    static func showsToolbarAddAction(showsOAuthPrimary: Bool) -> Bool {
-        !showsOAuthPrimary
-    }
-
-    /// Whether the iPhone "Test connection" button shows inside the scroll
-    /// content: only next to editable manual IMAP/SMTP server fields.
-    static func showsInlineTestConnection(
-        isAdvancedSetupExpanded: Bool,
-        visibility: ServerFieldVisibility
-    ) -> Bool {
-        showsAdvancedServerFields(
-            isAdvancedSetupExpanded: isAdvancedSetupExpanded,
-            visibility: visibility
-        ) && visibility == .editable
-    }
-
-    enum ServerFieldVisibility: Equatable, Sendable {
-        case hidden
-        case summaryOnly
-        case editable
     }
 
     struct State: Equatable, Sendable {
@@ -306,47 +309,6 @@ enum IMAPAccountSetupPresentation {
             && authenticationWarning(state) == nil
     }
 
-    static func canDiscoverSettings(
-        emailAddress: String,
-        isDiscoveryAvailable: Bool
-    ) -> Bool {
-        isDiscoveryAvailable && isValidEmailAddress(emailAddress)
-    }
-
-    static func discoveryValidationMessage(
-        emailAddress: String,
-        isDiscoveryAvailable: Bool
-    ) -> String? {
-        guard isDiscoveryAvailable else {
-            return String(
-                localized: "Automatic settings discovery is not available in this build. Enter IMAP and SMTP settings manually.",
-                bundle: .module
-            )
-        }
-        guard isValidEmailAddress(emailAddress) else {
-            return String(localized: "Enter a valid email address before using Find settings.", bundle: .module)
-        }
-        return nil
-    }
-
-    static func serverFieldVisibility(
-        discovery: MailAccountDiscoveryResult?,
-        showServerFields: Bool,
-        path: SetupPath
-    ) -> ServerFieldVisibility {
-        if path == .manual || showServerFields {
-            return .editable
-        }
-
-        guard let discovery else {
-            return .hidden
-        }
-
-        // Confident matches stay behind "Show server settings". Manual fallback
-        // (guessed hosts) and the Manual skip path show fields up front.
-        return discovery.requiresManualReview ? .editable : .summaryOnly
-    }
-
     static func authenticationWarning(_ state: State, oauthAvailable: Bool = true) -> String? {
         let candidates: [(label: String, authentication: MailServerAuthentication)] = [
             (String(localized: "Incoming IMAP", bundle: .module), state.incomingAuthentication),
@@ -392,6 +354,26 @@ enum IMAPAccountSetupPresentation {
         server.usernameTemplate = usernameTemplate(template)
         let username = server.resolvedUsername(for: trimmed(emailAddress))
         return username.isEmpty ? nil : username
+    }
+
+    /// Shows a username template as the name it stands for and stores what is
+    /// typed. The template that means "the email address" stays, so the name
+    /// follows when the address is edited.
+    static func usernameBinding(
+        _ template: Binding<String>,
+        server: MailServerSettings?,
+        emailAddress: String
+    ) -> Binding<String> {
+        Binding(
+            get: { displayedUsername(template.wrappedValue, server: server, emailAddress: emailAddress) },
+            set: { template.wrappedValue = $0 == trimmed(emailAddress) ? "%EMAILADDRESS%" : $0 }
+        )
+    }
+
+    static func displayedUsername(_ template: String, server: MailServerSettings?, emailAddress: String) -> String {
+        guard !template.isEmpty else { return "" }
+        if let username = usernamePreview(template, server: server, emailAddress: emailAddress) { return username }
+        return template.contains("%") ? "" : template
     }
 
     static func usernameTemplateWarning(_ state: State) -> String? {
@@ -454,49 +436,6 @@ enum IMAPAccountSetupPresentation {
                 usernameTemplate: usernameTemplate(state.outgoingUsernameTemplate)
             ),
             requiresManualReview: true
-        )
-    }
-
-    static func discoveryGuidance(for discovery: MailAccountDiscoveryResult) -> String? {
-        let authentications = [
-            discovery.incoming?.authentication,
-            discovery.outgoing?.authentication,
-        ]
-        .compactMap { $0 }
-
-        if authentications.contains(.xoauth2) {
-            return oauthDiscoveryGuidance(for: discovery)
-        }
-
-        if authentications.contains(.encryptedPassword) {
-            return String(
-                localized: "Brev found encrypted-password challenge settings, which are not supported yet. Edit the account to use Password or App Password over TLS/STARTTLS before adding it.",
-                bundle: .module
-            )
-        }
-
-        if authentications.contains(.appPassword) {
-            return appPasswordGuidance(providerName: discovery.displayName)
-        }
-
-        if discovery.requiresManualReview {
-            return String(localized: "Review the discovered IMAP and SMTP settings before adding the account.", bundle: .module)
-        }
-
-        return nil
-    }
-
-    static func nativeExchangeGuidance(
-        for discovery: MailAccountDiscoveryResult,
-        isNativeMicrosoftGraphAvailable: Bool = false
-    ) -> NativeExchangeGuidance? {
-        guard isNativeMicrosoftGraphAvailable, providerKind(for: discovery) == .microsoft else { return nil }
-        return NativeExchangeGuidance(
-            title: String(localized: "Native Microsoft 365 (Graph) available", bundle: .module),
-            message: String(
-                localized: "Sign in with Microsoft connects via the native Microsoft Graph API, including Microsoft 365 tenants where IMAP is disabled. Standards IMAP/SMTP OAuth remains available as a fallback.",
-                bundle: .module
-            )
         )
     }
 
@@ -620,6 +559,11 @@ enum IMAPAccountSetupPresentation {
                 localized: "Fastmail requires an app password — not your login password. Create one in Fastmail → Settings → Privacy & Security → Connected apps & app passwords.",
                 bundle: .module
             )
+        case "Gmail", "Google Workspace":
+            return String(
+                localized: "Google requires an app password, not your normal password. Create one in your Google Account under Security → 2-Step Verification → App passwords.",
+                bundle: .module
+            )
         case "Yahoo Mail":
             return String(
                 localized: "Yahoo requires an app password — not your login password. Generate one in Yahoo → Account Security → Generate app password.",
@@ -642,6 +586,8 @@ enum IMAPAccountSetupPresentation {
         switch providerName {
         case "iCloud Mail":
             return URL(string: "https://appleid.apple.com/account/manage")
+        case "Gmail", "Google Workspace":
+            return URL(string: "https://myaccount.google.com/apppasswords")
         default:
             return nil
         }
@@ -650,7 +596,7 @@ enum IMAPAccountSetupPresentation {
     static func appPasswordHelpActionTitle(providerName: String?) -> String? {
         guard appPasswordHelpURL(providerName: providerName) != nil else { return nil }
         switch providerName {
-        case "iCloud Mail":
+        case "iCloud Mail", "Gmail", "Google Workspace":
             return String(localized: "Create app-specific password", bundle: .module)
         default:
             return nil
@@ -767,26 +713,6 @@ enum IMAPAccountSetupPresentation {
         case .generic:
             return String(
                 localized: "\(componentLabel) uses OAuth2. Prefer Sign in with Google or Microsoft when configured for this build, or use an IMAP/SMTP app password if your provider supports one.",
-                bundle: .module
-            )
-        }
-    }
-
-    private static func oauthDiscoveryGuidance(for discovery: MailAccountDiscoveryResult) -> String {
-        switch providerKind(for: discovery) {
-        case .microsoft:
-            return String(
-                localized: "Brev found Microsoft OAuth2 settings for \(discovery.displayName ?? discovery.domain). Prefer Sign in with Microsoft when configured; manual password IMAP/SMTP setup is usually blocked for Outlook and Microsoft 365 accounts.",
-                bundle: .module
-            )
-        case .google:
-            return String(
-                localized: "Brev found Google OAuth2 settings for \(discovery.displayName ?? discovery.domain). Prefer Sign in with Google when configured, or use manual IMAP/SMTP settings with a Google app password if the mailbox has 2-Step Verification enabled.",
-                bundle: .module
-            )
-        case .generic:
-            return String(
-                localized: "Brev found OAuth2 settings for \(discovery.displayName ?? discovery.domain). Prefer Sign in with Google or Microsoft when configured, or use manual IMAP/SMTP settings with an app password if your provider supports one.",
                 bundle: .module
             )
         }

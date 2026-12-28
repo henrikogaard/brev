@@ -15,12 +15,22 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
+/// Adds a mail account, or repairs the sign-in of one, step by step: provider,
+/// address, password and, when they are needed, the server details.
+///
+/// The steps share one ``AccountSetupPage``. iOS pushes them on a navigation
+/// stack. macOS swaps them in the same sheet.
 public struct IMAPAccountSetupSheet: View {
+    typealias Step = IMAPAccountSetupPresentation.Step
+
     @Environment(\.brevTheme) private var theme
     @Bindable private var session: AppSession
 
+    @State private var path: [Step] = []
     @State private var emailAddress = ""
     @State private var displayName = ""
+    /// The name the last lookup filled in, replaced when another one is found.
+    @State private var suggestedName = ""
     @State private var password = ""
     @State private var discovery: MailAccountDiscoveryResult?
     @State private var setupPath: IMAPAccountSetupPresentation.SetupPath = .undiscovered
@@ -38,139 +48,69 @@ public struct IMAPAccountSetupSheet: View {
     @State private var manageSieveHost = ""
     @State private var manageSievePort = "4190"
     @State private var manageSieveTLSMode = MailServerTLSMode.implicit
-    @State private var editingOutlook = false
     @State private var isDiscovering = false
     @State private var isTestingConnection = false
     @State private var localStatus: SetupStatus?
-    @State private var showServerFields = false
-    @State private var isAdvancedSetupExpanded = false
     @State private var hasRunReauthDiscovery = false
-    @State private var didStartDiscoveryProbe = false
+    @State private var serverProtocol: MailAccountSetupSheet.ProtocolChoice
     @State private var oauthSignInTask: Task<Void, Never>?
     @State private var nextOAuthSignInTaskRequestID = 0
     @State private var activeOAuthSignInTaskRequest: AuthenticationTaskRequest?
     @FocusState private var focusedField: Field?
 
-    private enum Field: Hashable { case email, displayName, password }
+    /// The address and the password also appear on the server step, which can be
+    /// on screen together with the step under it while iOS slides it in.
+    private enum Field: Hashable { case email, password, displayName, serverEmail, serverPassword }
 
     private let onClose: () -> Void
     private let oauthConfiguration: OAuthClientConfiguration
     /// When non-empty, this sheet is updating credentials for an existing account.
     private let isReauthentication: Bool
-    /// True when embedded inside `MailAccountSetupSheet`, which draws the shared header.
-    private let hidesHeader: Bool
+    private let root: Step
 
+    /// Creates the sheet at the address step, or at the password step for an
+    /// account that has to sign in again.
+    /// - Parameters:
+    ///   - session: Owns the lookup and the sign-in.
+    ///   - initialEmailAddress: The account to repair. Empty adds a new account.
+    ///   - oauthConfiguration: Tells whether Google and Microsoft can be used.
+    ///   - onClose: Runs when the setup is cancelled or done.
     public init(
         session: AppSession,
         initialEmailAddress: String = "",
         oauthConfiguration: OAuthClientConfiguration = .shared,
-        hidesHeader: Bool = false,
+        onClose: @escaping () -> Void
+    ) {
+        self.init(
+            session: session,
+            initialEmailAddress: initialEmailAddress,
+            oauthConfiguration: oauthConfiguration,
+            root: .address,
+            onClose: onClose
+        )
+    }
+
+    /// Creates the sheet at a given step.
+    init(
+        session: AppSession,
+        initialEmailAddress: String = "",
+        oauthConfiguration: OAuthClientConfiguration = .shared,
+        root: Step,
+        initialProtocol: MailAccountSetupSheet.ProtocolChoice = .imapSMTP,
         onClose: @escaping () -> Void
     ) {
         self.session = session
         _emailAddress = State(initialValue: initialEmailAddress)
+        _serverProtocol = State(initialValue: initialProtocol)
         self.oauthConfiguration = oauthConfiguration
-        self.hidesHeader = hidesHeader
         self.onClose = onClose
-        isReauthentication = !initialEmailAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let repairs = !initialEmailAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        isReauthentication = repairs
+        self.root = repairs ? .signIn : root
     }
 
     public var body: some View {
-        #if os(iOS)
-        NavigationStack {
-            setupContent
-                .navigationTitle(setupTitle)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(String(localized: "Cancel", bundle: .module)) {
-                            cancelOAuthSignIn()
-                            onClose()
-                        }
-                    }
-                    if showsAccountDetails, IMAPAccountSetupPresentation.showsToolbarAddAction(
-                        showsOAuthPrimary: showsOAuthPrimary
-                    ) {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button(
-                                session.isSigningIn
-                                    ? String(localized: "Adding...", bundle: .module)
-                                    : String(localized: "Add", bundle: .module)
-                            ) {
-                                addAccount()
-                            }
-                            .disabled(!canAddAccount || session.isSigningIn || isTestingConnection)
-                        }
-                    }
-                }
-        }
-        #else
-        setupContent
-        #endif
-    }
-
-    private var scrollableContent: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-            if showsOutlookRecovery, let action = oauthAction {
-                outlookRecovery(action)
-            } else {
-                if !hidesHeader { header }
-                accountFields
-                advancedSetupSection
-                if didStartDiscoveryProbe || setupPath != .undiscovered {
-                    statusAndGuidanceSection
-                }
-            }
-        }
-        .frame(maxWidth: setupContentMaxWidth, alignment: .leading)
-        .frame(maxWidth: .infinity)
-    }
-
-    private var showsOutlookRecovery: Bool {
-        !editingOutlook && showsOAuthPrimary && oauthAction?.needsOutlookRecovery == true
-    }
-
-    private func outlookRecovery(_ action: IMAPAccountSetupPresentation.OAuthAction) -> some View {
-        OutlookRecoveryView(
-            emailAddress: emailAddress,
-            edit: isReauthentication ? nil : {
-                editingOutlook = true
-                focusedField = .email
-            },
-            setUpManually: {
-                // Keep the discovered hosts and any edits. Authentication stays explicit.
-                editingOutlook = true
-                showServerFields = true
-                isAdvancedSetupExpanded = true
-            }
-        ) {
-            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                Text(verbatim: action.helpText)
-                Text(verbatim: IMAPAccountSetupPresentation.privacyDisclosure)
-                nativeExchangeGuidanceSection
-                statusView
-            }
-        }
-    }
-
-    /// The latest status, pinned outside the scroll content: the scrollable
-    /// status section is gated on discovery and sits below the fold on
-    /// iPhone, so a connect failure must render here to be seen.
-    @ViewBuilder
-    private var pinnedActionStatus: some View {
-        if let actionStatus {
-            BrevInlineStatus(
-                message: actionStatus.message,
-                tone: actionStatus.tone,
-                lineLimit: nil
-            )
-            .frame(maxWidth: setupContentMaxWidth, alignment: .leading)
-        }
-    }
-
-    private var setupContent: some View {
-        platformLayout
-            .background(theme.bgPrimary.color)
+        flow
             .task {
                 // Re-auth only: one-shot discover for the known failed address.
                 guard isReauthentication, !hasRunReauthDiscovery else { return }
@@ -179,117 +119,599 @@ public struct IMAPAccountSetupSheet: View {
             }
             .onChange(of: session.signInError) { _, signInError in
                 guard let signInError else { return }
-                localStatus = SetupStatus(
-                    message: IMAPAccountSetupPresentation.setupFailureMessage(
-                        forSessionSignInError: signInError
-                    ),
-                    tone: .danger
-                )
+                showFailure(signInError)
             }
             .onDisappear {
                 cancelOAuthSignIn()
             }
     }
 
+    // MARK: - Steps
+
     @ViewBuilder
-    private var platformLayout: some View {
+    private var flow: some View {
         #if os(iOS)
-        // Padding lives inside the scroll view so content scrolls under the
-        // navigation bar edge instead of being clipped below it. Add and
-        // Cancel are in the navigation bar; only the status stays pinned.
-        ScrollView {
-            scrollableContent
-                .padding(.horizontal, BrevSpacing.lg)
-                .padding(.vertical, BrevSpacing.xl)
+        NavigationStack(path: $path) {
+            page(root)
+                .navigationDestination(for: Step.self) { page($0) }
         }
-        .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if actionStatus != nil {
-                pinnedActionStatus
-                    .padding(.horizontal, BrevSpacing.lg)
-                    .padding(.vertical, BrevSpacing.sm)
-                    .frame(maxWidth: .infinity)
-                    .background(theme.bgPrimary.color)
-            }
+        .onChange(of: path) { old, new in
+            // The system's own back button and swipe.
+            if new.count < old.count { localStatus = nil }
         }
         #else
-        // The shortcut row fits at its intrinsic height. Only the detailed form needs scrolling.
-        let isExpanded = showsAccountDetails || showsAdvancedServerFields
-        VStack(spacing: 0) {
-            Group {
-                if isExpanded {
-                    ScrollView {
-                        scrollableContent
-                            .padding(.horizontal, BrevSpacing.xl)
-                            .padding(.top, hidesHeader ? BrevSpacing.xs : BrevSpacing.xl)
-                            .padding(.bottom, BrevSpacing.lg)
-                    }
-                } else {
-                    scrollableContent
-                        .padding(.horizontal, BrevSpacing.xl)
-                        .padding(.top, hidesHeader ? BrevSpacing.xs : BrevSpacing.xl)
-                        .padding(.bottom, BrevSpacing.lg)
-                }
-            }
-
-            if actionStatus != nil {
-                pinnedActionStatus
-                    .padding(.horizontal, BrevSpacing.xl)
-                    .padding(.bottom, BrevSpacing.md)
-            }
-
-            Rectangle()
-                .fill(theme.separator.color)
-                .frame(height: 0.5)
-
-            actions
-                .frame(maxWidth: setupContentMaxWidth)
-                .padding(.horizontal, BrevSpacing.xl)
-                .padding(.vertical, BrevSpacing.md)
-        }
-        .frame(minWidth: 520, idealWidth: 560, minHeight: isExpanded ? 420 : nil)
+        page(path.last ?? root)
         #endif
     }
 
-    private var setupTitle: String {
-        guard isReauthentication else {
-            return String(localized: "Add mail account", bundle: .module)
+    @ViewBuilder
+    private func page(_ step: Step) -> some View {
+        switch step {
+        case .providers:
+            LoginView(session: session, otherAccount: openOtherAccount, onClose: close)
+        case .address:
+            addressPage
+        case .signIn:
+            if showsOutlookRecovery, let oauthAction {
+                outlookRecovery(oauthAction)
+            } else {
+                signInPage
+            }
+        case .servers:
+            if serverProtocol == .jmap {
+                JMAPAccountSetupView(
+                    session: session,
+                    emailAddress: $emailAddress,
+                    protocolChoice: session.canUseIMAPAccountSetup || session.canDiscoverIMAPSettings
+                        ? $serverProtocol : nil,
+                    back: back(from: .servers),
+                    onClose: close
+                )
+            } else {
+                serversPage
+            }
         }
-        let oauthReauthentication = setupPath == .google || setupPath == .outlook
-            || incomingAuthentication == .xoauth2 || outgoingAuthentication == .xoauth2
-        return oauthReauthentication
-            ? String(localized: "Sign in again", bundle: .module)
-            : String(localized: "Update mail password", bundle: .module)
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            HStack(alignment: .top, spacing: BrevSpacing.md) {
-                BrevBrandIcon(size: 32, cornerRadius: BrevRadius.sm)
-                VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                    #if os(macOS)
-                    Text(verbatim: setupTitle)
-                        .brevFont(.title)
-                        .foregroundStyle(theme.textPrimary.color)
-                    #endif
-                    Text(verbatim: IMAPAccountSetupPresentation.emailFirstSubtitle)
+    private func back(from step: Step) -> (() -> Void)? {
+        guard step != root else { return nil }
+        return {
+            localStatus = nil
+            if !path.isEmpty { path.removeLast() }
+        }
+    }
+
+    /// Opens a step, or returns to it when it is already under the current one.
+    private func go(to step: Step) {
+        if step == root {
+            path = []
+        } else if let index = path.firstIndex(of: step) {
+            path = Array(path[...index])
+        } else {
+            path.append(step)
+        }
+    }
+
+    private func close() {
+        cancelOAuthSignIn()
+        onClose()
+    }
+
+    private func openOtherAccount() {
+        localStatus = nil
+        if session.canUseIMAPAccountSetup || session.canDiscoverIMAPSettings {
+            go(to: .address)
+        } else {
+            serverProtocol = .jmap
+            go(to: .servers)
+        }
+    }
+
+    // MARK: Address
+
+    private var addressPage: some View {
+        AccountSetupPage(
+            mark: .mail,
+            title: String(localized: "Add mail account", bundle: .module),
+            detail: IMAPAccountSetupPresentation.emailFirstSubtitle,
+            back: back(from: .address),
+            cancel: close
+        ) {
+            emailField(focus: .email)
+                .submitLabel(.go)
+                .onSubmit { discover(asPath: .discovered, focusPasswordOnSuccess: true) }
+        } actions: {
+            message
+            BrevButton(
+                verbatim: isDiscovering
+                    ? String(localized: "Finding...", bundle: .module)
+                    : String(localized: "Continue", bundle: .module),
+                expands: true
+            ) {
+                discover(asPath: .discovered, focusPasswordOnSuccess: true)
+            }
+            // Enabled even with a malformed address, so pressing it says what
+            // is wrong instead of doing nothing.
+            .keyboardShortcut(.defaultAction)
+            .disabled(isDiscovering)
+        } notes: {
+            VStack(spacing: BrevSpacing.lg) {
+                AccountSetupLink(String(localized: "Set up manually", bundle: .module)) {
+                    applySkip(.manual)
+                }
+                .disabled(isDiscovering)
+                AccountSetupNote(IMAPAccountSetupPresentation.privacyDisclosure)
+            }
+        }
+        .task { focusedField = .email }
+    }
+
+    // MARK: Password or provider sign-in
+
+    private var signInPage: some View {
+        AccountSetupPage(
+            mark: providerMark,
+            title: signInTitle,
+            detail: trimmed(emailAddress),
+            back: back(from: .signIn),
+            cancel: close
+        ) {
+            if showsPasswordField {
+                passwordFields(focus: .password)
+            } else if isDiscovering {
+                HStack(spacing: BrevSpacing.sm) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Finding...", bundle: .module)
                         .brevFont(.body)
+                        .foregroundStyle(theme.textSecondary.color)
+                }
+                .frame(maxWidth: .infinity)
+            }
+        } actions: {
+            message
+            if showsOAuthPrimary, let oauthAction {
+                oauthButton(oauthAction)
+            } else if showsPasswordField {
+                addAccountButton
+            }
+        } notes: {
+            signInNotes
+        }
+    }
+
+    private var signInNotes: some View {
+        VStack(spacing: BrevSpacing.lg) {
+            VStack(spacing: BrevSpacing.sm) {
+                if showsOAuthPrimary, let oauthAction {
+                    if session.canStartNativeMicrosoftSignIn, oauthAction.provider == .microsoft,
+                       session.canStartIMAPOAuthBrowserSetup, oauthAction.isEnabled {
+                        AccountSetupLink(String(localized: "Use Microsoft IMAP/SMTP instead", bundle: .module)) {
+                            startOAuthSignIn {
+                                await session.signInWithIMAPOAuthProvider(.microsoft, useIMAPFallback: true)
+                            }
+                        }
+                        .disabled(session.isSigningIn)
+                    }
+                    if showsGoogleAppPasswordSecondary {
+                        AccountSetupLink(String(localized: "Use app password instead", bundle: .module)) {
+                            useGoogleAppPassword()
+                        }
+                        .disabled(session.isSigningIn)
+                    }
+                } else if discovery != nil {
+                    AccountSetupLink(String(localized: "Show server settings", bundle: .module)) {
+                        go(to: .servers)
+                    }
+                    .disabled(session.isSigningIn)
+                }
+            }
+            if showsOAuthPrimary, let oauthAction {
+                AccountSetupNote(oauthAction.helpText)
+            } else {
+                AccountSetupNote(setupNote, systemImage: isSettingsPreview ? "info.circle" : "lock")
+            }
+        }
+    }
+
+    private func oauthButton(_ action: IMAPAccountSetupPresentation.OAuthAction) -> some View {
+        BrevButton(verbatim: action.title, expands: true) {
+            startOAuthSignIn {
+                await session.signInWithIMAPOAuthProvider(action.provider)
+            }
+        }
+        .keyboardShortcut(.defaultAction)
+        .disabled(!action.isEnabled || session.isSigningIn)
+    }
+
+    // MARK: Outlook without Microsoft sign-in
+
+    private var showsOutlookRecovery: Bool {
+        showsOAuthPrimary && oauthAction?.needsOutlookRecovery == true
+    }
+
+    private func outlookRecovery(_ action: IMAPAccountSetupPresentation.OAuthAction) -> some View {
+        OutlookRecoveryView(
+            emailAddress: trimmed(emailAddress),
+            technicalDetails: action.helpText,
+            back: back(from: .signIn),
+            cancel: close,
+            // Keep the discovered hosts and any edits. Authentication stays explicit.
+            setUpManually: { go(to: .servers) }
+        )
+    }
+
+    // MARK: Server details
+
+    private var serversPage: some View {
+        AccountSetupPage(
+            mark: nil,
+            title: String(localized: "Server settings", bundle: .module),
+            detail: IMAPAccountSetupPresentation.serverStepSubtitle,
+            length: .long,
+            back: back(from: .servers),
+            cancel: close
+        ) {
+            VStack(alignment: .leading, spacing: BrevSpacing.xl) {
+                if !isReauthentication {
+                    if session.canUseJMAPAccountSetup {
+                        AccountSetupProtocolPicker(selection: $serverProtocol)
+                    }
+                    providerShortcuts
+                }
+                VStack(alignment: .leading, spacing: BrevSpacing.lg) {
+                    emailField(focus: .serverEmail)
+                        .submitLabel(.next)
+                        .onSubmit { focusedField = .serverPassword }
+                    passwordFields(focus: .serverPassword)
+                }
+                serverSection(
+                    title: String(localized: "Incoming IMAP", bundle: .module),
+                    host: $incomingHost,
+                    port: $incomingPort,
+                    portPrompt: "993",
+                    tlsMode: $incomingTLSMode,
+                    authentication: $incomingAuthentication,
+                    server: discovery?.incoming,
+                    usernameTemplate: $incomingUsernameTemplate
+                )
+                serverSection(
+                    title: String(localized: "Outgoing SMTP", bundle: .module),
+                    host: $outgoingHost,
+                    port: $outgoingPort,
+                    portPrompt: "587",
+                    tlsMode: $outgoingTLSMode,
+                    authentication: $outgoingAuthentication,
+                    server: discovery?.outgoing,
+                    usernameTemplate: $outgoingUsernameTemplate
+                )
+                manageSieveSection
+                if session.canValidateIMAPAccountSetup {
+                    testConnectionButton
+                }
+            }
+        } actions: {
+            message
+            addAccountButton
+        } notes: {
+            AccountSetupNote(setupNote, systemImage: isSettingsPreview ? "info.circle" : "lock")
+        }
+    }
+
+    /// Google and Microsoft have their own sign-in, which needs no server details.
+    private var providerShortcuts: some View {
+        HStack(spacing: BrevSpacing.sm) {
+            providerShortcut(.google, mark: "GoogleMark")
+            providerShortcut(.outlook, mark: "MicrosoftMark")
+        }
+    }
+
+    private func providerShortcut(
+        _ shortcut: IMAPAccountSetupPresentation.SkipShortcut,
+        mark: String
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
+        return Button {
+            applySkip(shortcut)
+        } label: {
+            HStack(spacing: BrevSpacing.sm) {
+                Image(mark, bundle: .module)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 16, height: 16)
+                    .accessibilityHidden(true)
+                Text(verbatim: shortcut.title)
+                    .brevFont(.body)
+                    .fontWeight(.medium)
+                    .foregroundStyle(theme.textPrimary.color)
+            }
+            .frame(maxWidth: .infinity, minHeight: 36)
+            .accountSetupTouchTarget()
+            .background(shape.fill(theme.bgSecondary.color))
+            .overlay { shape.strokeBorder(theme.border.color, lineWidth: 1) }
+        }
+        .brevPlainButtonStyle(disabledOpacity: 0.5)
+        .disabled(isDiscovering || session.isSigningIn)
+    }
+
+    private func serverSection(
+        title: String,
+        host: Binding<String>,
+        port: Binding<String>,
+        portPrompt: String,
+        tlsMode: Binding<MailServerTLSMode>,
+        authentication: Binding<MailServerAuthentication>,
+        server: MailServerSettings?,
+        usernameTemplate: Binding<String>
+    ) -> some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.md) {
+            sectionTitle(title)
+            hostAndPort(host: host, port: port, hostPrompt: "mail.example.org", portPrompt: portPrompt)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: BrevSpacing.md) {
+                    securityPicker(selection: tlsMode)
+                    authenticationPicker(selection: authentication)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: BrevSpacing.md) {
+                    securityPicker(selection: tlsMode)
+                    authenticationPicker(selection: authentication)
+                }
+            }
+            AccountSetupField(
+                String(localized: "Username", bundle: .module),
+                text: IMAPAccountSetupPresentation.usernameBinding(
+                    usernameTemplate, server: server, emailAddress: emailAddress
+                ),
+                prompt: String(localized: "Same as the email address", bundle: .module)
+            )
+            .serverIdentifierTraits()
+        }
+    }
+
+    private func sectionTitle(_ title: String) -> some View {
+        Text(verbatim: title)
+            .brevFont(.headline)
+            .foregroundStyle(theme.textPrimary.color)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func hostAndPort(
+        host: Binding<String>,
+        port: Binding<String>,
+        hostPrompt: String,
+        portPrompt: String
+    ) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: BrevSpacing.md) {
+                hostField(host, prompt: hostPrompt)
+                    .frame(minWidth: 200)
+                portField(port, prompt: portPrompt)
+                    .frame(width: 84)
+            }
+            VStack(alignment: .leading, spacing: BrevSpacing.md) {
+                hostField(host, prompt: hostPrompt)
+                portField(port, prompt: portPrompt)
+            }
+        }
+    }
+
+    private func hostField(_ text: Binding<String>, prompt: String) -> some View {
+        AccountSetupField(String(localized: "Host", bundle: .module), text: text, prompt: prompt)
+            .serverHostTraits()
+    }
+
+    private func portField(_ text: Binding<String>, prompt: String) -> some View {
+        AccountSetupField(String(localized: "Port", bundle: .module), text: text, prompt: prompt)
+            .serverPortTraits()
+    }
+
+    private func securityPicker(selection: Binding<MailServerTLSMode>) -> some View {
+        AccountSetupMenuField(String(localized: "Security", bundle: .module), selection: selection) {
+            Text(verbatim: "TLS").tag(MailServerTLSMode.implicit)
+            Text(verbatim: "STARTTLS").tag(MailServerTLSMode.startTLS)
+        }
+    }
+
+    private func authenticationPicker(selection: Binding<MailServerAuthentication>) -> some View {
+        AccountSetupMenuField(String(localized: "Authentication", bundle: .module), selection: selection) {
+            ForEach(authenticationOptions, id: \.self) { option in
+                Text(verbatim: authenticationLabel(option)).tag(option)
+            }
+        }
+    }
+
+    private var manageSieveSection: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.md) {
+            Toggle(isOn: manageSieveEnabledBinding) {
+                VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                    Text("Server-side filters", bundle: .module)
+                        .brevFont(.headline)
+                        .foregroundStyle(theme.textPrimary.color)
+                    Text("Lets your rules run on the mail server, also when Brev is closed.", bundle: .module)
+                        .brevFont(.footnote)
                         .foregroundStyle(theme.textSecondary.color)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .toggleStyle(.switch)
+            .tint(theme.accent.color)
+            #if os(macOS)
+                .controlSize(.small)
+            #endif
 
-            Label {
-                Text(verbatim: setupNote)
-                    .brevFont(.callout)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .fixedSize(horizontal: false, vertical: true)
-            } icon: {
-                Image(systemName: isSettingsPreview ? "info.circle" : "lock")
-                    .foregroundStyle(theme.textSecondary.color)
+            if isManageSieveEnabled {
+                hostAndPort(
+                    host: $manageSieveHost,
+                    port: $manageSievePort,
+                    hostPrompt: "sieve.example.org",
+                    portPrompt: "4190"
+                )
+                securityPicker(selection: $manageSieveTLSMode)
+                Text(
+                    "Brev uses this server only when you sync rules from Settings. It then receives your sign-in details and the rules.",
+                    bundle: .module
+                )
+                .brevFont(.footnote)
+                .foregroundStyle(theme.textSecondary.color)
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
+
+    private var testConnectionButton: some View {
+        BrevButton(
+            verbatim: isTestingConnection
+                ? String(localized: "Testing...", bundle: .module)
+                : String(localized: "Test connection", bundle: .module),
+            style: .secondary,
+            expands: true
+        ) {
+            testConnection()
+        }
+        .disabled(!canTestConnection)
+    }
+
+    // MARK: - Fields
+
+    private func emailField(focus: Field) -> some View {
+        AccountSetupField(
+            String(localized: "Email address", bundle: .module),
+            text: $emailAddress,
+            prompt: "name@example.org"
+        )
+        .focused($focusedField, equals: focus)
+        #if os(iOS)
+            .textInputAutocapitalization(.never)
+            .keyboardType(.emailAddress)
+            .textContentType(.username)
+            .autocorrectionDisabled()
+        #endif
+            .disabled(isReauthentication)
+    }
+
+    /// The password with help for getting an app password, and the account's
+    /// name. A repaired account keeps the name it has.
+    @ViewBuilder
+    private func passwordFields(focus: Field) -> some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            AccountSetupField(
+                incomingAuthentication == .appPassword
+                    ? String(localized: "App password", bundle: .module)
+                    : String(localized: "Password", bundle: .module),
+                text: $password,
+                prompt: "",
+                isSecure: true
+            )
+            .disabled(isSettingsPreview)
+            .focused($focusedField, equals: focus)
+            .submitLabel(.go)
+            .onSubmit { if canAddAccount { addAccount() } }
+            #if os(iOS)
+                .textContentType(.password)
+            #endif
+            if incomingAuthentication == .appPassword {
+                appPasswordHelp
+            }
+        }
+        if !isReauthentication {
+            AccountSetupField(
+                String(localized: "Display name (optional)", bundle: .module),
+                text: $displayName,
+                prompt: String(localized: "Name shown on the account", bundle: .module)
+            )
+            .focused($focusedField, equals: .displayName)
+            .submitLabel(.done)
+        }
+    }
+
+    private var appPasswordHelp: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+            Text(verbatim: IMAPAccountSetupPresentation.appPasswordGuidance(providerName: discovery?.displayName))
+                .brevFont(.footnote)
+                .foregroundStyle(theme.textSecondary.color)
+                .fixedSize(horizontal: false, vertical: true)
+            if let title = IMAPAccountSetupPresentation.appPasswordHelpActionTitle(providerName: discovery?.displayName),
+               let url = IMAPAccountSetupPresentation.appPasswordHelpURL(providerName: discovery?.displayName) {
+                Link(title, destination: url)
+                    .brevFont(.footnote)
+                    .foregroundStyle(theme.accent.color)
+                    .accountSetupTouchTarget()
+            }
+        }
+    }
+
+    private var addAccountButton: some View {
+        BrevButton(verbatim: addAccountTitle, expands: true) {
+            addAccount()
+        }
+        .keyboardShortcut(.defaultAction)
+        .disabled(!canAddAccount || session.isSigningIn || isTestingConnection)
+    }
+
+    private var addAccountTitle: String {
+        switch (isReauthentication, session.isSigningIn) {
+        case (false, false): String(localized: "Add account", bundle: .module)
+        case (false, true): String(localized: "Adding...", bundle: .module)
+        case (true, false): String(localized: "Update password", bundle: .module)
+        case (true, true): String(localized: "Updating...", bundle: .module)
+        }
+    }
+
+    // MARK: - Message
+
+    /// The one message above the main button. A failure the user can act on
+    /// comes first, then the result of the last action, then what is wrong with
+    /// the details on screen.
+    @ViewBuilder
+    private var message: some View {
+        if session.canUseGoogleIMAPFallback {
+            BrevInlineStatus(
+                message: String(
+                    localized: "Gmail API access is unavailable for this account. You can continue with Google IMAP/SMTP using XOAUTH2.",
+                    bundle: .module
+                ),
+                tone: .info,
+                actionTitle: String(localized: "Use Google IMAP/SMTP instead", bundle: .module),
+                onAction: {
+                    startOAuthSignIn { await session.signInWithGoogleIMAPFallback() }
+                },
+                lineLimit: nil
+            )
+        } else if let status = localStatus ?? repairStatus ?? fieldStatus {
+            BrevInlineStatus(message: status.message, tone: status.tone, lineLimit: nil)
+        }
+    }
+
+    /// What made the account need a repair. A failure in another account says
+    /// nothing about a new one, so it never shows while adding.
+    private var repairStatus: SetupStatus? {
+        guard isReauthentication, let signInError = session.signInError else { return nil }
+        return SetupStatus(
+            message: IMAPAccountSetupPresentation.setupFailureMessage(forSessionSignInError: signInError),
+            tone: .danger
+        )
+    }
+
+    private var fieldStatus: SetupStatus? {
+        guard setupPath != .undiscovered, !showsOAuthPrimary else { return nil }
+        let warning = IMAPAccountSetupPresentation.authenticationWarning(
+            setupState, oauthAvailable: oauthAction?.isEnabled == true
+        )
+            ?? IMAPAccountSetupPresentation.credentialWarning(setupState)
+            ?? IMAPAccountSetupPresentation.usernameTemplateWarning(setupState)
+        return warning.map { SetupStatus(message: $0, tone: .warning) }
+    }
+
+    private func showFailure(_ signInError: String) {
+        localStatus = SetupStatus(
+            message: IMAPAccountSetupPresentation.setupFailureMessage(forSessionSignInError: signInError),
+            tone: .danger
+        )
+    }
+
+    // MARK: - Texts
 
     private var isSettingsPreview: Bool {
         session.canDiscoverIMAPSettings && !session.canUseIMAPAccountSetup && !session.canValidateIMAPAccountSetup
@@ -303,523 +725,24 @@ public struct IMAPAccountSetupSheet: View {
         return IMAPAccountSetupPresentation.keychainPrivacyNote
     }
 
-    private var accountFields: some View {
-        setupSection {
-            setupField(String(localized: "Email address", bundle: .module)) {
-                #if os(macOS)
-                HStack(alignment: .center, spacing: BrevSpacing.sm) {
-                    emailAddressField
-                    if showsAccountDetails { findSettingsButton() }
-                }
-                #else
-                emailAddressField
-                #endif
-            }
-
-            #if os(iOS)
-            findSettingsButton(style: showsAccountDetails ? .secondary : .primary, expands: true)
-            #endif
-
-            if showsAccountDetails {
-                setupField(String(localized: "Display name (optional)", bundle: .module)) {
-                    TextField(String(localized: "Name shown on the account", bundle: .module), text: $displayName)
-                        .focused($focusedField, equals: .displayName)
-                        .submitLabel(passwordFocus == nil ? .done : .next)
-                        .onSubmit { focusedField = passwordFocus }
-                }
-
-                if showsPasswordField {
-                    setupField(String(localized: "Password or app password", bundle: .module)) {
-                        SecureField(
-                            isSettingsPreview ? "" : String(localized: "Stored locally in Keychain", bundle: .module),
-                            text: $password
-                        )
-                        .disabled(isSettingsPreview)
-                        .focused($focusedField, equals: .password)
-                        .submitLabel(.done)
-                        #if os(iOS)
-                            .textContentType(.password)
-                        #endif
-                    }
-                    if incomingAuthentication == .appPassword {
-                        Text(verbatim: IMAPAccountSetupPresentation.appPasswordGuidance(providerName: discovery?.displayName))
-                            .brevFont(.caption)
-                            .foregroundStyle(theme.textSecondary.color)
-                            .fixedSize(horizontal: false, vertical: true)
-                        appPasswordHelpLink
-                    }
-                }
-
-                if showsOAuthPrimary, let oauthAction, !oauthAction.needsOutlookRecovery {
-                    oauthPrimaryButton(oauthAction)
-                }
-
-                if showsGoogleAppPasswordSecondary {
-                    Button(String(localized: "Use app password instead", bundle: .module)) {
-                        useGoogleAppPassword()
-                    }
-                    .buttonStyle(.borderless)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.accent.color)
-                    .imapSetupTouchTarget()
-                }
-            }
+    private var providerMark: AccountSetupMark {
+        switch oauthAction?.provider {
+        case .google: .google
+        case .microsoft: .microsoft
+        case nil: .mail
         }
     }
 
-    private var advancedSetupSection: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            Button {
-                isAdvancedSetupExpanded.toggle()
-            } label: {
-                HStack(spacing: BrevSpacing.sm) {
-                    Label(String(localized: "Advanced setup", bundle: .module), systemImage: "gearshape")
-                        .brevFont(.subheadline)
-                        .foregroundStyle(theme.textSecondary.color)
-                    Spacer(minLength: BrevSpacing.sm)
-                    Image(systemName: "chevron.right")
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .rotationEffect(.degrees(isAdvancedSetupExpanded ? 90 : 0))
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityValue(
-                String(
-                    localized: isAdvancedSetupExpanded ? "Expanded" : "Collapsed",
-                    bundle: .module
-                )
-            )
-            .imapSetupTouchTarget()
-
-            if isAdvancedSetupExpanded {
-                VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                    Text(verbatim: IMAPAccountSetupPresentation.advancedSetupCaption)
-                        .brevFont(.callout)
-                        .foregroundStyle(theme.textSecondary.color)
-
-                    // One row; wraps only when the buttons no longer fit.
-                    FlowLayout(spacing: BrevSpacing.sm) {
-                        advancedSetupShortcuts
-                    }
-
-                    if showsAdvancedServerFields {
-                        if serverFieldVisibility == .editable { statusView }
-                        serverFields
-                        #if os(iOS)
-                        if IMAPAccountSetupPresentation.showsInlineTestConnection(
-                            isAdvancedSetupExpanded: isAdvancedSetupExpanded,
-                            visibility: serverFieldVisibility
-                        ) {
-                            testConnectionButton
-                                .frame(maxWidth: .infinity)
-                        }
-                        #endif
-                        if serverFieldVisibility == .editable {
-                            manageSieveSection
-                        }
-                    }
-                }
-                .padding(.top, BrevSpacing.sm)
-            }
+    private var signInTitle: String {
+        if isReauthentication {
+            return showsOAuthPrimary
+                ? String(localized: "Sign in again", bundle: .module)
+                : String(localized: "Update mail password", bundle: .module)
         }
+        return IMAPAccountSetupPresentation.signInTitle(for: discovery)
     }
 
-    @ViewBuilder
-    private var advancedSetupShortcuts: some View {
-        ForEach(IMAPAccountSetupPresentation.SkipShortcut.allCases) { shortcut in
-            #if os(iOS)
-            // Compact variant of the secondary BrevButton so all three
-            // shortcuts fit one row on iPhone widths.
-            Button {
-                applySkip(shortcut)
-            } label: {
-                Text(verbatim: shortcut.title)
-                    .brevFont(.subheadline)
-                    .foregroundStyle(theme.textPrimary.color)
-                    .padding(.horizontal, BrevSpacing.md)
-                    .frame(minHeight: 44)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: BrevRadius.md)
-                            .stroke(theme.border.color, lineWidth: 1)
-                    }
-                    .contentShape(RoundedRectangle(cornerRadius: BrevRadius.md))
-            }
-            .brevPlainButtonStyle(disabledOpacity: 0.5)
-            .disabled(isDiscovering || session.isSigningIn)
-            #else
-            BrevButton(verbatim: shortcut.title, style: .secondary) {
-                applySkip(shortcut)
-            }
-            .disabled(isDiscovering || session.isSigningIn)
-            #endif
-        }
-    }
-
-    private var statusAndGuidanceSection: some View {
-        setupSection {
-            discoverySummaryText
-
-            Text(verbatim: IMAPAccountSetupPresentation.privacyDisclosure)
-                .brevFont(.callout)
-                .foregroundStyle(theme.textSecondary.color)
-                .fixedSize(horizontal: false, vertical: true)
-
-            nativeExchangeGuidanceSection
-            if !showsAdvancedServerFields || serverFieldVisibility != .editable { statusView }
-        }
-    }
-
-    @ViewBuilder
-    private func oauthPrimaryButton(_ action: IMAPAccountSetupPresentation.OAuthAction) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            BrevButton(verbatim: action.title, style: .primary) {
-                startOAuthSignIn {
-                    await session.signInWithIMAPOAuthProvider(action.provider)
-                    if session.signInError == nil, session.backend != nil {
-                        onClose()
-                    }
-                }
-            }
-            .disabled(!action.isEnabled || session.isSigningIn)
-            .imapSetupTouchTarget()
-
-            Text(verbatim: action.helpText)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if action.provider == .microsoft,
-               session.canStartNativeMicrosoftSignIn,
-               session.canStartIMAPOAuthBrowserSetup,
-               action.isEnabled {
-                Button(String(localized: "Use Microsoft IMAP/SMTP instead", bundle: .module)) {
-                    startOAuthSignIn {
-                        await session.signInWithIMAPOAuthProvider(.microsoft, useIMAPFallback: true)
-                        if session.signInError == nil, session.backend != nil {
-                            onClose()
-                        }
-                    }
-                }
-                .buttonStyle(.borderless)
-                .brevFont(.caption)
-                .foregroundStyle(theme.accent.color)
-                .disabled(session.isSigningIn)
-                .imapSetupTouchTarget()
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    @ViewBuilder
-    private var appPasswordHelpLink: some View {
-        if let title = IMAPAccountSetupPresentation.appPasswordHelpActionTitle(
-            providerName: discovery?.displayName
-        ),
-            let url = IMAPAccountSetupPresentation.appPasswordHelpURL(
-                providerName: discovery?.displayName
-            ) {
-            Link(title, destination: url)
-                .brevFont(.caption)
-                .foregroundStyle(theme.accent.color)
-        }
-    }
-
-    private func findSettingsButton(style: BrevButtonStyle = .secondary, expands: Bool = false) -> some View {
-        BrevButton(
-            verbatim: isDiscovering
-                ? String(localized: "Finding...", bundle: .module)
-                : String(localized: "Find settings", bundle: .module),
-            style: style,
-            expands: expands
-        ) {
-            discover(asPath: .discovered)
-        }
-        // Enabled even with a malformed email so tapping surfaces the
-        // validation warning from `discover` instead of being a silent
-        // disabled no-op.
-        .disabled(isDiscovering || !session.canDiscoverIMAPSettings)
-        .imapSetupTouchTarget()
-    }
-
-    @ViewBuilder
-    private var serverFields: some View {
-        switch serverFieldVisibility {
-        case .hidden:
-            EmptyView()
-        case .summaryOnly:
-            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                Button(String(localized: "Show server settings", bundle: .module)) {
-                    showServerFields = true
-                    isAdvancedSetupExpanded = true
-                }
-                .buttonStyle(.borderless)
-                .brevFont(.caption)
-                .foregroundStyle(theme.accent.color)
-                .imapSetupTouchTarget()
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        case .editable:
-            serverSection(
-                title: String(localized: "Incoming IMAP", bundle: .module),
-                host: $incomingHost,
-                port: $incomingPort,
-                tlsMode: $incomingTLSMode,
-                authentication: $incomingAuthentication,
-                server: discovery?.incoming,
-                usernameTemplate: $incomingUsernameTemplate
-            )
-
-            serverSection(
-                title: String(localized: "Outgoing SMTP", bundle: .module),
-                host: $outgoingHost,
-                port: $outgoingPort,
-                tlsMode: $outgoingTLSMode,
-                authentication: $outgoingAuthentication,
-                server: discovery?.outgoing,
-                usernameTemplate: $outgoingUsernameTemplate
-            )
-        }
-    }
-
-    @ViewBuilder
-    private var nativeExchangeGuidanceSection: some View {
-        if let nativeExchangeGuidance {
-            BrevInlineStatus(
-                message: [nativeExchangeGuidance.title, nativeExchangeGuidance.message]
-                    .joined(separator: ". "),
-                tone: .info,
-                lineLimit: nil
-            )
-        }
-    }
-
-    private var manageSieveSection: some View {
-        setupSection {
-            Toggle(isOn: manageSieveEnabledBinding) {
-                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                    Text("Server-side filters", bundle: .module)
-                        .brevFont(.headline)
-                        .foregroundStyle(theme.textPrimary.color)
-                    Text("Sync compatible local rules to a Brev-owned ManageSieve script.", bundle: .module)
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .toggleStyle(.switch)
-            .tint(theme.accent.color)
-
-            Text(
-                "Brev will use this endpoint only when you choose to sync rules from Settings. It sends your account credentials and generated Sieve script to the configured mail provider.",
-                bundle: .module
-            )
-            .brevFont(.caption)
-            .foregroundStyle(theme.textTertiary.color)
-            .fixedSize(horizontal: false, vertical: true)
-
-            if isManageSieveEnabled {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: BrevSpacing.md) {
-                        setupField(String(localized: "Host", bundle: .module)) {
-                            TextField(String("sieve.example.org"), text: $manageSieveHost)
-                                .serverHostTraits()
-                        }
-                        .frame(minWidth: 260)
-
-                        setupField(String(localized: "Port", bundle: .module)) {
-                            TextField(String("4190"), text: $manageSievePort)
-                                .serverPortTraits()
-                        }
-                        .frame(width: 96)
-                    }
-
-                    VStack(alignment: .leading, spacing: BrevSpacing.md) {
-                        setupField(String(localized: "Host", bundle: .module)) {
-                            TextField(String("sieve.example.org"), text: $manageSieveHost)
-                                .serverHostTraits()
-                        }
-
-                        setupField(String(localized: "Port", bundle: .module)) {
-                            TextField(String("4190"), text: $manageSievePort)
-                                .serverPortTraits()
-                        }
-                    }
-                }
-
-                securityPicker(selection: $manageSieveTLSMode)
-            }
-        }
-    }
-
-    private var discoverySummaryText: some View {
-        HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.xs) {
-            if isDiscovering {
-                ProgressView()
-                    .controlSize(.small)
-            } else if let discovery, !discovery.requiresManualReview {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(theme.accent.color)
-                    .accessibilityHidden(true)
-            }
-            Text(verbatim: discoverySummary)
-                .brevFont(.caption)
-                .foregroundStyle(isConfidentDiscovery ? theme.textPrimary.color : theme.textSecondary.color)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    /// `true` once discovery has resolved a provider that needs no manual review.
-    private var isConfidentDiscovery: Bool {
-        guard let discovery else { return false }
-        return !discovery.requiresManualReview
-    }
-
-    @ViewBuilder
-    private var statusView: some View {
-        if let authenticationWarning = IMAPAccountSetupPresentation.authenticationWarning(
-            setupState, oauthAvailable: oauthAction?.isEnabled == true
-        ) {
-            BrevInlineStatus(
-                message: authenticationWarning,
-                tone: .warning,
-                lineLimit: nil
-            )
-        } else if let credentialWarning = IMAPAccountSetupPresentation.credentialWarning(
-            setupState
-        ) {
-            BrevInlineStatus(
-                message: credentialWarning,
-                tone: .warning,
-                lineLimit: nil
-            )
-        } else if let usernameTemplateWarning = IMAPAccountSetupPresentation.usernameTemplateWarning(
-            setupState
-        ) {
-            BrevInlineStatus(
-                message: usernameTemplateWarning,
-                tone: .warning,
-                lineLimit: nil
-            )
-        } else if let discovery,
-                  let guidance = IMAPAccountSetupPresentation.discoveryGuidance(
-                      for: discovery
-                  ) {
-            BrevInlineStatus(
-                message: guidance,
-                tone: .info,
-                lineLimit: nil
-            )
-        }
-
-        if session.canUseGoogleIMAPFallback {
-            BrevInlineStatus(
-                message: String(
-                    localized: "Gmail API access is unavailable for this account. You can continue with Google IMAP/SMTP using XOAUTH2.",
-                    bundle: .module
-                ),
-                tone: .info,
-                actionTitle: String(localized: "Use Google IMAP/SMTP instead", bundle: .module),
-                onAction: {
-                    startOAuthSignIn {
-                        await session.signInWithGoogleIMAPFallback()
-                        if session.signInError == nil, session.backend != nil {
-                            onClose()
-                        }
-                    }
-                },
-                lineLimit: nil
-            )
-            .imapSetupTouchTarget()
-        }
-    }
-
-    /// The status shown directly above the action buttons. Prefers the
-    /// sheet's own `localStatus`; otherwise surfaces an existing
-    /// `session.signInError` (e.g. carried over from a previous attempt or
-    /// the restore banner) so the failure is never invisible in-sheet.
-    private var actionStatus: SetupStatus? {
-        if let localStatus { return localStatus }
-        guard let signInError = session.signInError else { return nil }
-        return SetupStatus(
-            message: IMAPAccountSetupPresentation.setupFailureMessage(
-                forSessionSignInError: signInError
-            ),
-            tone: .danger
-        )
-    }
-
-    private var testConnectionButton: some View {
-        BrevButton(
-            verbatim: isTestingConnection
-                ? String(localized: "Testing...", bundle: .module)
-                : String(localized: "Test connection", bundle: .module),
-            style: .secondary
-        ) {
-            testConnection()
-        }
-        .disabled(!canTestConnection)
-        .imapSetupTouchTarget()
-    }
-
-    private var emailAddressField: some View {
-        TextField(String("name@example.org"), text: $emailAddress)
-            .focused($focusedField, equals: .email)
-            // Return is Find settings until the details appear, so it
-            // never moves focus to a field that is not on screen.
-            .submitLabel(showsAccountDetails ? .next : .go)
-        #if os(iOS)
-            .textInputAutocapitalization(.never)
-            .keyboardType(.emailAddress)
-            .textContentType(.username)
-            .autocorrectionDisabled()
-        #endif
-            .disabled(isReauthentication)
-            .onSubmit(submitEmail)
-    }
-
-    #if os(macOS)
-    private var actions: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            cancelButton
-            Spacer()
-            if !showsAccountDetails {
-                findSettingsButton(style: .primary)
-                    .keyboardShortcut(.defaultAction)
-            } else if !showsOAuthPrimary {
-                if session.canValidateIMAPAccountSetup && isAdvancedSetupExpanded {
-                    testConnectionButton
-                }
-                addAccountButton
-            }
-        }
-    }
-
-    private var cancelButton: some View {
-        BrevButton("Cancel", style: .secondary, bundle: .module) {
-            cancelOAuthSignIn()
-            onClose()
-        }
-        .keyboardShortcut(.cancelAction)
-        .imapSetupTouchTarget()
-    }
-
-    private var addAccountButton: some View {
-        BrevButton(
-            verbatim: session.isSigningIn
-                ? String(localized: "Adding...", bundle: .module)
-                : String(localized: "Add account", bundle: .module)
-        ) {
-            addAccount()
-        }
-        .keyboardShortcut(.defaultAction)
-        .disabled(!canAddAccount || session.isSigningIn || isTestingConnection)
-        .imapSetupTouchTarget()
-    }
-    #endif
+    // MARK: - Sign-in task
 
     private func startOAuthSignIn(
         _ operation: @escaping @MainActor () async -> Void
@@ -828,6 +751,7 @@ public struct IMAPAccountSetupSheet: View {
         nextOAuthSignInTaskRequestID += 1
         let request = AuthenticationTaskRequest(id: nextOAuthSignInTaskRequestID)
         activeOAuthSignInTaskRequest = request
+        localStatus = nil
         oauthSignInTask = Task { @MainActor in
             await operation()
             guard AuthenticationTaskResponsePolicy.canClear(
@@ -836,6 +760,9 @@ public struct IMAPAccountSetupSheet: View {
             ) else { return }
             activeOAuthSignInTaskRequest = nil
             oauthSignInTask = nil
+            if session.signInError == nil, session.backend != nil {
+                onClose()
+            }
         }
     }
 
@@ -846,210 +773,17 @@ public struct IMAPAccountSetupSheet: View {
         session.cancelSignIn()
     }
 
-    private func setupSection<Content: View>(
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.md) {
-            content()
-        }
-        .setupSectionSurface(theme: theme)
-    }
-
-    private func serverSection(
-        title: String,
-        host: Binding<String>,
-        port: Binding<String>,
-        tlsMode: Binding<MailServerTLSMode>,
-        authentication: Binding<MailServerAuthentication>,
-        server: MailServerSettings?,
-        usernameTemplate: Binding<String>
-    ) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.md) {
-            Text(verbatim: title)
-                .brevFont(.headline)
-                .foregroundStyle(theme.textPrimary.color)
-
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: BrevSpacing.md) {
-                    setupField(String(localized: "Host", bundle: .module)) {
-                        TextField(String("mail.example.org"), text: host)
-                            .serverHostTraits()
-                    }
-                    .frame(minWidth: 260)
-
-                    setupField(String(localized: "Port", bundle: .module)) {
-                        TextField(String("993"), text: port)
-                            .serverPortTraits()
-                    }
-                    .frame(width: 96)
-                }
-
-                VStack(alignment: .leading, spacing: BrevSpacing.md) {
-                    setupField(String(localized: "Host", bundle: .module)) {
-                        TextField(String("mail.example.org"), text: host)
-                            .serverHostTraits()
-                    }
-
-                    setupField(String(localized: "Port", bundle: .module)) {
-                        TextField(String("993"), text: port)
-                            .serverPortTraits()
-                    }
-                }
-            }
-
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: BrevSpacing.md) {
-                    securityPicker(selection: tlsMode)
-                        .frame(minWidth: 180)
-                    authenticationPicker(selection: authentication)
-                        .frame(minWidth: 180)
-                }
-
-                VStack(alignment: .leading, spacing: BrevSpacing.md) {
-                    securityPicker(selection: tlsMode)
-                    authenticationPicker(selection: authentication)
-                }
-            }
-
-            DisclosureGroup {
-                setupField(String(localized: "Username template", bundle: .module)) {
-                    TextField(String("%EMAILADDRESS%"), text: usernameTemplate)
-                        .serverIdentifierTraits()
-                }
-            } label: {
-                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                    fieldLabel(String(localized: "Username", bundle: .module))
-                    if let username = IMAPAccountSetupPresentation.usernamePreview(
-                        usernameTemplate.wrappedValue, server: server, emailAddress: emailAddress
-                    ) {
-                        Text(verbatim: username)
-                            .brevFont(.body)
-                            .foregroundStyle(theme.textPrimary.color)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-        }
-        .setupSectionSurface(theme: theme)
-    }
-
-    private func securityPicker(
-        selection: Binding<MailServerTLSMode>
-    ) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            fieldLabel(String(localized: "Security", bundle: .module))
-            Picker(String(localized: "Security", bundle: .module), selection: selection) {
-                Text(verbatim: "TLS").tag(MailServerTLSMode.implicit)
-                Text(verbatim: "STARTTLS").tag(MailServerTLSMode.startTLS)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-        }
-    }
-
-    private func authenticationPicker(
-        selection: Binding<MailServerAuthentication>
-    ) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            fieldLabel(String(localized: "Authentication", bundle: .module))
-            Picker(String(localized: "Authentication", bundle: .module), selection: selection) {
-                ForEach(authenticationOptions, id: \.self) { option in
-                    Text(verbatim: authenticationLabel(option)).tag(option)
-                }
-            }
-            .pickerStyle(.menu)
-            .labelsHidden()
-        }
-    }
-
-    private func setupField<Content: View>(
-        _ title: String,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            // The field carries the label for VoiceOver; the visible caption
-            // above it would otherwise be read a second time.
-            fieldLabel(title)
-                .accessibilityHidden(true)
-            #if os(iOS)
-            // The system rounded-border style paints near-black boxes inside
-            // the themed card in dark mode; use theme surfaces instead.
-            content()
-                .textFieldStyle(.plain)
-                .accessibilityLabel(title)
-                .setupFieldSurface(theme: theme)
-            #else
-            content()
-                .brevTextField()
-                .accessibilityLabel(title)
-            #endif
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func fieldLabel(_ title: String) -> some View {
-        Text(verbatim: title)
-            .brevFont(.subheadline)
-            .foregroundStyle(theme.textSecondary.color)
-    }
-
-    private var discoverySummary: String {
-        guard let discovery else {
-            return String(localized: "Enter your email, then choose Find settings.", bundle: .module)
-        }
-
-        switch discovery.source {
-        case .builtInProfile:
-            return String(localized: "Found settings for \(discovery.displayName ?? discovery.domain).", bundle: .module)
-        case .providerAutoconfig:
-            return String(localized: "Found your provider's settings.", bundle: .module)
-        case .dnsSRV:
-            return String(localized: "Found settings from your domain's DNS records.", bundle: .module)
-        case .dnsMXProvider:
-            let providerName = discovery.displayName ?? String(localized: "your provider", bundle: .module)
-            return String(localized: "Found \(providerName) from your domain's mail records.", bundle: .module)
-        case .manualFallback:
-            if isAdvancedSetupExpanded {
-                return String(localized: "Review the IMAP and SMTP settings before adding the account.", bundle: .module)
-            }
-            return String(
-                localized: "Couldn't find settings automatically. Open Advanced setup to enter IMAP and SMTP details.",
-                bundle: .module
-            )
-        }
-    }
-
-    private var serverFieldVisibility: IMAPAccountSetupPresentation.ServerFieldVisibility {
-        IMAPAccountSetupPresentation.serverFieldVisibility(
-            discovery: discovery,
-            showServerFields: showServerFields,
-            path: setupPath
-        )
-    }
+    // MARK: - Rules
 
     private var showsPasswordField: Bool {
-        IMAPAccountSetupPresentation.showsPasswordField(
+        if discovery == nil, isReauthentication, setupPath == .undiscovered {
+            // A password repair has its field from the start. Only an account
+            // that signs in with its provider waits for the lookup.
+            return !IMAPAccountSetupPresentation.usesProviderSignIn(emailAddress: emailAddress)
+        }
+        return IMAPAccountSetupPresentation.showsPasswordField(
             path: setupPath,
             incomingAuthentication: incomingAuthentication
-        )
-    }
-
-    // The offline preview shows the credential row but never accepts input there.
-    private var passwordFocus: Field? {
-        showsPasswordField && !isSettingsPreview ? .password : nil
-    }
-
-    private var showsAccountDetails: Bool {
-        IMAPAccountSetupPresentation.showsAccountDetails(
-            path: setupPath,
-            isReauthentication: isReauthentication
-        )
-    }
-
-    private var showsAdvancedServerFields: Bool {
-        IMAPAccountSetupPresentation.showsAdvancedServerFields(
-            isAdvancedSetupExpanded: isAdvancedSetupExpanded,
-            visibility: serverFieldVisibility
         )
     }
 
@@ -1067,14 +801,6 @@ public struct IMAPAccountSetupSheet: View {
             discovery: discovery,
             incomingAuthentication: incomingAuthentication
         )
-    }
-
-    private var setupContentMaxWidth: CGFloat {
-        #if os(iOS)
-        560
-        #else
-        520
-        #endif
     }
 
     private var canAddAccount: Bool {
@@ -1150,23 +876,6 @@ public struct IMAPAccountSetupSheet: View {
         }
     }
 
-    private var nativeExchangeGuidance: IMAPAccountSetupPresentation.NativeExchangeGuidance? {
-        if setupPath == .outlook {
-            let seed = discovery
-                ?? IMAPAccountSetupPresentation.skipDiscovery(for: .outlook, emailAddress: emailAddress)
-            guard let seed else { return nil }
-            return IMAPAccountSetupPresentation.nativeExchangeGuidance(
-                for: seed,
-                isNativeMicrosoftGraphAvailable: session.canStartNativeMicrosoftSignIn
-            )
-        }
-        guard let discovery else { return nil }
-        return IMAPAccountSetupPresentation.nativeExchangeGuidance(
-            for: discovery,
-            isNativeMicrosoftGraphAvailable: session.canStartNativeMicrosoftSignIn
-        )
-    }
-
     private var authenticationOptions: [MailServerAuthentication] {
         [.password, .appPassword, .encryptedPassword, .xoauth2]
     }
@@ -1225,37 +934,28 @@ public struct IMAPAccountSetupSheet: View {
         }
     }
 
-    /// Return in the Email field: run Find settings while the details are
-    /// hidden, otherwise move on to the next field.
-    private func submitEmail() {
-        switch IMAPAccountSetupPresentation.emailSubmitAction(showsAccountDetails: showsAccountDetails) {
-        case .findSettings:
-            discover(asPath: .discovered, focusPasswordOnSuccess: true)
-        case .advance:
-            focusedField = .displayName
-        }
-    }
+    // MARK: - Actions
 
-    /// Runs discovery only from Find settings (or one-shot re-auth).
-    /// - Parameter focusPasswordOnSuccess: Moves focus to the password field
-    ///   once the details are on screen, so Return flows from Email to Password.
+    /// Looks the settings up. Runs only from Continue, or once when an account
+    /// has to sign in again.
+    /// - Parameter focusPasswordOnSuccess: Moves on to the password field, so
+    ///   Return leads from the address straight to the password.
     private func discover(
         asPath path: IMAPAccountSetupPresentation.SetupPath,
         focusPasswordOnSuccess: Bool = false
     ) {
-        // Mark the probe before validation so its status section mounts and
-        // the warning actually renders instead of being a silent no-op.
-        didStartDiscoveryProbe = true
         let email = trimmed(emailAddress)
-        if let validationMessage = IMAPAccountSetupPresentation.discoveryValidationMessage(
-            emailAddress: email,
-            isDiscoveryAvailable: session.canDiscoverIMAPSettings
-        ) {
-            localStatus = SetupStatus(
-                message: validationMessage,
-                tone: .warning
-            )
+        guard MailAccountAutodiscovery.isValidEmailAddress(email) else {
+            localStatus = SetupStatus(message: IMAPAccountSetupPresentation.invalidEmailMessage, tone: .warning)
             focusedField = .email
+            return
+        }
+        guard session.canDiscoverIMAPSettings else {
+            applySkip(.manual)
+            localStatus = SetupStatus(
+                message: IMAPAccountSetupPresentation.discoveryUnavailableMessage,
+                tone: .info
+            )
             return
         }
         localStatus = nil
@@ -1263,20 +963,23 @@ public struct IMAPAccountSetupSheet: View {
         Task {
             defer { isDiscovering = false }
             do {
-                let result = try await session.discoverIMAPSettings(
-                    forEmailAddress: email
-                )
-                applyDiscovery(result, path: path == .manual ? .manual : resolvedPath(for: result, preferred: path))
-                if focusPasswordOnSuccess, showsPasswordField {
+                let result = try await session.discoverIMAPSettings(forEmailAddress: email)
+                // The address may have been edited while the lookup ran.
+                guard trimmed(emailAddress) == email else { return }
+                applyDiscovery(result, path: result.requiresManualReview ? .manual : path)
+                if result.requiresManualReview {
+                    localStatus = SetupStatus(
+                        message: IMAPAccountSetupPresentation.manualFallbackMessage,
+                        tone: .info
+                    )
+                } else if focusPasswordOnSuccess, showsPasswordField {
                     // The password field mounts on the next render pass.
                     await Task.yield()
-                    focusedField = passwordFocus ?? .displayName
+                    focusedField = passwordFocus
                 }
             } catch {
-                applyDiscovery(
-                    MailAccountAutodiscovery.manualFallback(forEmailAddress: email),
-                    path: .manual
-                )
+                guard trimmed(emailAddress) == email else { return }
+                applyDiscovery(MailAccountAutodiscovery.manualFallback(forEmailAddress: email), path: .manual)
                 localStatus = SetupStatus(
                     message: AppSessionPresentation.signInErrorMessage(for: error),
                     tone: .warning
@@ -1286,32 +989,18 @@ public struct IMAPAccountSetupSheet: View {
     }
 
     private func applySkip(_ shortcut: IMAPAccountSetupPresentation.SkipShortcut) {
-        didStartDiscoveryProbe = true
         let email = trimmed(emailAddress)
-        if shortcut != .manual {
-            guard MailAccountAutodiscovery.isValidEmailAddress(email) else {
-                localStatus = SetupStatus(
-                    message: String(
-                        localized: "Enter a valid email address before skipping to \(shortcut.title).",
-                        bundle: .module
-                    ),
-                    tone: .warning
-                )
-                focusedField = .email
-                return
-            }
+        let isValid = MailAccountAutodiscovery.isValidEmailAddress(email)
+        if shortcut != .manual, !isValid {
+            localStatus = SetupStatus(message: IMAPAccountSetupPresentation.invalidEmailMessage, tone: .warning)
+            focusedField = .serverEmail
+            return
         }
 
         let result: MailAccountDiscoveryResult
-        if shortcut == .manual,
-           !MailAccountAutodiscovery.isValidEmailAddress(email) {
-            result = IMAPAccountSetupPresentation.manualBlankServers(
-                forEmailAddress: email
-            )
-        } else if let discovered = IMAPAccountSetupPresentation.skipDiscovery(
-            for: shortcut,
-            emailAddress: email
-        ) {
+        if shortcut == .manual, !isValid {
+            result = IMAPAccountSetupPresentation.manualBlankServers(forEmailAddress: email)
+        } else if let discovered = IMAPAccountSetupPresentation.skipDiscovery(for: shortcut, emailAddress: email) {
             result = discovered
         } else {
             localStatus = SetupStatus(
@@ -1326,12 +1015,8 @@ public struct IMAPAccountSetupSheet: View {
         case .outlook: .outlook
         case .manual: .manual
         }
-        applyDiscovery(result, path: path)
-        if shortcut == .manual {
-            showServerFields = true
-            isAdvancedSetupExpanded = true
-        }
         localStatus = nil
+        applyDiscovery(result, path: path)
     }
 
     private func useGoogleAppPassword() {
@@ -1340,26 +1025,15 @@ public struct IMAPAccountSetupSheet: View {
         focusedField = passwordFocus
     }
 
-    private func resolvedPath(
-        for result: MailAccountDiscoveryResult,
-        preferred: IMAPAccountSetupPresentation.SetupPath
-    ) -> IMAPAccountSetupPresentation.SetupPath {
-        if result.requiresManualReview {
-            return .manual
-        }
-        if preferred == .discovered {
-            return .discovered
-        }
-        return preferred
+    /// The offline preview shows the password field but never accepts input there.
+    private var passwordFocus: Field? {
+        showsPasswordField && !isSettingsPreview ? .password : nil
     }
 
     private func addAccount() {
         guard MailAccountAutodiscovery.isValidEmailAddress(emailAddress) else {
-            localStatus = SetupStatus(
-                message: String(localized: "Enter a valid email address before adding the account.", bundle: .module),
-                tone: .warning
-            )
-            focusedField = .email
+            localStatus = SetupStatus(message: IMAPAccountSetupPresentation.invalidEmailMessage, tone: .warning)
+            focusedField = .serverEmail
             return
         }
         guard let discovery = editedDiscovery else {
@@ -1382,12 +1056,7 @@ public struct IMAPAccountSetupSheet: View {
                session.backend != nil {
                 onClose()
             } else if let signInError = session.signInError {
-                localStatus = SetupStatus(
-                    message: IMAPAccountSetupPresentation.setupFailureMessage(
-                        forSessionSignInError: signInError
-                    ),
-                    tone: .danger
-                )
+                showFailure(signInError)
             }
         }
     }
@@ -1432,24 +1101,17 @@ public struct IMAPAccountSetupSheet: View {
         }
     }
 
+    /// Fills in what was found and opens the step that needs it.
     private func applyDiscovery(
         _ result: MailAccountDiscoveryResult,
         path: IMAPAccountSetupPresentation.SetupPath
     ) {
-        editingOutlook = false
         discovery = result
         setupPath = path
-        // Keep the common path clean: only auto-expand the server fields when
-        // the result needs manual review or the user chose Manual.
-        showServerFields = path == .manual || result.requiresManualReview
-        #if os(macOS)
-        if showServerFields { isAdvancedSetupExpanded = true }
-        #endif
-        if displayName.isEmpty,
-           let discoveredName = result.displayName,
-           path != .google, path != .outlook {
-            // Don't overwrite with "Gmail"/"Outlook" brand from skip profiles.
-            displayName = discoveredName
+        if displayName.isEmpty || displayName == suggestedName {
+            // Don't use "Gmail"/"Outlook" from a shortcut as the account's name.
+            suggestedName = path == .google || path == .outlook ? "" : result.displayName ?? ""
+            displayName = suggestedName
         }
         if let incoming = result.incoming {
             incomingHost = incoming.host
@@ -1471,6 +1133,16 @@ public struct IMAPAccountSetupSheet: View {
             manageSievePort = String(manageSieve.port)
             manageSieveTLSMode = manageSieve.tlsMode
         }
+        if let oauthAction, oauthAction.provider == .google, !oauthAction.isEnabled {
+            // Without Google's own sign-in an app password is the way in.
+            incomingAuthentication = .appPassword
+            outgoingAuthentication = .appPassword
+        }
+        go(to: IMAPAccountSetupPresentation.step(
+            after: path,
+            incomingAuthentication: incomingAuthentication,
+            offersProviderSignIn: showsOAuthPrimary && oauthAction != nil
+        ))
     }
 
     private func trimmed(_ value: String) -> String {
@@ -1481,6 +1153,23 @@ public struct IMAPAccountSetupSheet: View {
 private struct SetupStatus: Equatable {
     let message: String
     let tone: BrevInlineStatusTone
+}
+
+/// Chooses between the two kinds of mail server a user can enter by hand.
+struct AccountSetupProtocolPicker: View {
+    @Binding var selection: MailAccountSetupSheet.ProtocolChoice
+
+    var body: some View {
+        BrevSegmentedControl(
+            String(localized: "Mail protocol", bundle: .module),
+            selection: $selection,
+            segments: [
+                BrevSegment(String(localized: "IMAP / SMTP", bundle: .module), value: .imapSMTP),
+                BrevSegment(String(localized: "JMAP", bundle: .module), value: .jmap),
+            ],
+            expands: true
+        )
+    }
 }
 
 private extension View {
@@ -1517,71 +1206,25 @@ private extension View {
         self
         #endif
     }
-
-    @ViewBuilder
-    func imapSetupTouchTarget() -> some View {
-        #if os(iOS)
-        frame(minHeight: 44)
-            .contentShape(Rectangle())
-        #else
-        self
-        #endif
-    }
-
-    func setupFieldSurface(theme: BrevTheme) -> some View {
-        brevFont(.body)
-            .foregroundStyle(theme.textPrimary.color)
-            .padding(.horizontal, BrevSpacing.md)
-            .frame(minHeight: 44)
-            .background(theme.bgPrimary.color)
-            .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md))
-            .overlay {
-                RoundedRectangle(cornerRadius: BrevRadius.md)
-                    .stroke(theme.border.color, lineWidth: 1)
-            }
-    }
-
-    func setupSectionSurface(theme: BrevTheme) -> some View {
-        padding(BrevSpacing.md)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
-                    .fill(theme.bgSecondary.color)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
-                    .strokeBorder(theme.border.color, lineWidth: 1)
-            }
-    }
 }
 
-struct OutlookRecoveryView<Details: View>: View {
+/// Shown for an Outlook address in a build that cannot open Microsoft's sign-in.
+struct OutlookRecoveryView: View {
     @Environment(\.brevTheme) private var theme
     let emailAddress: String
-    let edit: (() -> Void)?
+    let technicalDetails: String
+    let back: (() -> Void)?
+    let cancel: () -> Void
     let setUpManually: () -> Void
-    @ViewBuilder let details: Details
 
     var body: some View {
-        VStack(spacing: BrevSpacing.lg) {
-            Image("MicrosoftMark", bundle: .module)
-                .resizable()
-                .frame(width: 40, height: 40)
-                .accessibilityHidden(true)
-            Text("Connect to Outlook", bundle: .module)
-                .brevFont(.largeTitle)
-                .foregroundStyle(theme.textPrimary.color)
-            HStack {
-                Text(verbatim: emailAddress)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .lineLimit(2)
-                    .truncationMode(.middle)
-                if let edit {
-                    Button(String(localized: "Edit", bundle: .module), action: edit)
-                        .buttonStyle(.borderless)
-                        .imapSetupTouchTarget()
-                }
-            }
+        AccountSetupPage(
+            mark: .microsoft,
+            title: String(localized: "Connect to Outlook", bundle: .module),
+            detail: emailAddress,
+            back: back,
+            cancel: cancel
+        ) {
             BrevInlineStatus(
                 message: String(
                     localized: "Microsoft sign-in isn’t available in this build. You can set up IMAP manually if your provider allows it.",
@@ -1590,17 +1233,22 @@ struct OutlookRecoveryView<Details: View>: View {
                 tone: .warning,
                 lineLimit: nil
             )
+        } actions: {
+            BrevButton("Set up manually", bundle: .module, expands: true) { setUpManually() }
+                .keyboardShortcut(.defaultAction)
+        } notes: {
             DisclosureGroup {
-                details
-                    .brevFont(.callout)
+                Text(verbatim: technicalDetails)
+                    .brevFont(.footnote)
                     .foregroundStyle(theme.textSecondary.color)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, BrevSpacing.sm)
             } label: {
                 Text("Technical details", bundle: .module)
+                    .brevFont(.body)
+                    .foregroundStyle(theme.textSecondary.color)
             }
-            BrevButton("Set up manually", bundle: .module, expands: true) { setUpManually() }
-                .imapSetupTouchTarget()
+            .tint(theme.textSecondary.color)
         }
-        .frame(maxWidth: .infinity)
     }
 }

@@ -10,8 +10,6 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
-import BrevDesign
-import BrevThemes
 import SwiftUI
 
 /// Entry sheet for adding a mail account via standards IMAP/SMTP or native JMAP.
@@ -23,13 +21,17 @@ public struct MailAccountSetupSheet: View {
         public var id: String { rawValue }
     }
 
-    @Environment(\.brevTheme) private var theme
     @Bindable private var session: AppSession
-    @State private var showsPicker: Bool
-    @State private var selectedProtocol: ProtocolChoice
     private let initialEmailAddress: String
+    private let initialProtocol: ProtocolChoice?
     private let onClose: () -> Void
 
+    /// Creates the sheet.
+    /// - Parameters:
+    ///   - session: Owns the lookup and the sign-in.
+    ///   - initialEmailAddress: The account to repair. Empty adds a new account.
+    ///   - initialProtocol: Skips the provider list and starts with this kind of server.
+    ///   - onClose: Runs when the setup is cancelled or done.
     public init(
         session: AppSession,
         initialEmailAddress: String = "",
@@ -38,129 +40,41 @@ public struct MailAccountSetupSheet: View {
     ) {
         self.session = session
         self.initialEmailAddress = initialEmailAddress
+        self.initialProtocol = initialProtocol
         self.onClose = onClose
-        let resolvedProtocol: ProtocolChoice = if let initialProtocol {
-            initialProtocol
-        } else if session.authFailureRequiresJMAPTokenUpdate {
-            .jmap
-        } else {
-            .imapSMTP
-        }
-        _showsPicker = State(initialValue: initialProtocol == nil && initialEmailAddress.isEmpty)
-        _selectedProtocol = State(initialValue: resolvedProtocol)
     }
 
     public var body: some View {
-        if showsPicker && !session.authFailureRequiresJMAPTokenUpdate {
-            LoginView(session: session, otherAccount: { showsPicker = false }, onClose: onClose)
-        } else {
-            accountForm
-        }
-    }
-
-    @ViewBuilder
-    private var accountForm: some View {
-        let isReauth = !initialEmailAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if session.authFailureRequiresJMAPTokenUpdate {
             JMAPAccountSetupView(
                 session: session,
                 initialEmailAddress: initialEmailAddress,
                 onClose: onClose
             )
-        } else if session.canUseJMAPAccountSetup, !isReauth {
-            VStack(spacing: 0) {
-                #if os(macOS)
-                unifiedHeader
-                #endif
-                protocolSwitcher
-                Group {
-                    #if os(macOS)
-                    let hidesEmbeddedHeader = true
-                    #else
-                    let hidesEmbeddedHeader = false
-                    #endif
-                    switch selectedProtocol {
-                    case .imapSMTP:
-                        IMAPAccountSetupSheet(
-                            session: session,
-                            initialEmailAddress: initialEmailAddress,
-                            hidesHeader: hidesEmbeddedHeader,
-                            onClose: onClose
-                        )
-                    case .jmap:
-                        JMAPAccountSetupView(
-                            session: session,
-                            initialEmailAddress: initialEmailAddress,
-                            hidesHeader: hidesEmbeddedHeader,
-                            onClose: onClose
-                        )
-                    }
-                }
-            }
-            .background(theme.bgPrimary.color)
         } else {
             IMAPAccountSetupSheet(
                 session: session,
                 initialEmailAddress: initialEmailAddress,
+                root: firstStep,
+                initialProtocol: initialProtocol ?? (offersEmailSetup ? .imapSMTP : .jmap),
                 onClose: onClose
             )
         }
     }
 
-    #if os(macOS)
-    private var unifiedHeader: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            HStack(alignment: .top, spacing: BrevSpacing.md) {
-                BrevBrandIcon(size: 32, cornerRadius: BrevRadius.sm)
-                VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                    Text("Add mail account", bundle: .module)
-                        .brevFont(.title)
-                        .foregroundStyle(theme.textPrimary.color)
-                    Text(verbatim: IMAPAccountSetupPresentation.emailFirstSubtitle)
-                        .brevFont(.body)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Label {
-                Text(verbatim: IMAPAccountSetupPresentation.keychainPrivacyNote)
-                    .brevFont(.callout)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .fixedSize(horizontal: false, vertical: true)
-            } icon: {
-                Image(systemName: "lock")
-                    .foregroundStyle(theme.textSecondary.color)
-            }
-        }
-        .frame(maxWidth: 520, alignment: .leading)
-        .padding(.horizontal, BrevSpacing.xl)
-        .padding(.top, BrevSpacing.xl)
-        .padding(.bottom, BrevSpacing.md)
-        .frame(maxWidth: .infinity)
+    private var offersEmailSetup: Bool {
+        session.canUseIMAPAccountSetup || session.canDiscoverIMAPSettings
     }
-    #endif
 
-    private var protocolSwitcher: some View {
-        HStack {
-            Picker(
-                String(localized: "Mail protocol", bundle: .module),
-                selection: $selectedProtocol
-            ) {
-                Text("IMAP / SMTP", bundle: .module).tag(ProtocolChoice.imapSMTP)
-                Text("JMAP", bundle: .module).tag(ProtocolChoice.jmap)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(maxWidth: 280)
+    private var firstStep: IMAPAccountSetupPresentation.Step {
+        switch initialProtocol {
+        case .imapSMTP: .address
+        case .jmap: .servers
+        case nil: IMAPAccountSetupPresentation.firstStep(
+                offersProviderSignIn: session.canStartGoogleSignIn || session.canStartMicrosoftSignIn,
+                offersEmailSetup: offersEmailSetup,
+                offersJMAP: session.canUseJMAPAccountSetup
+            )
         }
-        .padding(.horizontal, BrevSpacing.xl)
-        #if os(macOS)
-            .padding(.bottom, BrevSpacing.md)
-        #else
-            .padding(.top, BrevSpacing.md)
-            .padding(.bottom, BrevSpacing.xs)
-        #endif
-            .frame(maxWidth: .infinity)
-            .background(theme.bgPrimary.color)
     }
 }

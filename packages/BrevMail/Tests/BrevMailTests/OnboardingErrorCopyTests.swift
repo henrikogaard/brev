@@ -15,9 +15,9 @@ import BrevBackend
 import Foundation
 import Testing
 
-/// Platform-correct restore/re-auth copy, the Google-unavailable login state,
-/// the add-account Return policy and the sign-in banner's accessibility
-/// grouping (iOS UX audit findings O1-O3).
+/// Platform-correct restore/re-auth copy, the Google-unavailable login state
+/// and the sign-in banner's accessibility grouping (iOS UX audit findings
+/// O2 and O3).
 @Suite("Onboarding error copy and policy")
 struct OnboardingErrorCopyTests {
     private let sourceID = MailSourceID(accountID: "acct", mailboxID: "mbox")
@@ -96,14 +96,6 @@ struct OnboardingErrorCopyTests {
         #expect(LoginViewPresentation.showsGoogleUnavailableNotice(googleConfigIsInvalid: true, hasSignInError: false))
         #expect(!LoginViewPresentation.showsGoogleUnavailableNotice(googleConfigIsInvalid: true, hasSignInError: true))
         #expect(!LoginViewPresentation.showsGoogleUnavailableNotice(googleConfigIsInvalid: false, hasSignInError: false))
-    }
-
-    // MARK: O1 - Return in the email field
-
-    @Test("Return in Email runs Find settings until details are visible")
-    func emailReturnRunsFindSettings() {
-        #expect(IMAPAccountSetupPresentation.emailSubmitAction(showsAccountDetails: false) == .findSettings)
-        #expect(IMAPAccountSetupPresentation.emailSubmitAction(showsAccountDetails: true) == .advance)
     }
 
     // MARK: Catalog

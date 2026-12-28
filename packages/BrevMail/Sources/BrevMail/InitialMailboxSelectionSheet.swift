@@ -286,7 +286,7 @@ struct InitialMailboxSelectionSheet: View {
                 onConfirm: save
             )
         }
-        .frame(width: 480, height: min(560, 330 + CGFloat(sourceSections.count) * 56))
+        .brevDialogSize(width: 480, maxHeight: 560)
     }
 
     private var defaultSelection: Binding<MailSourceID?> {

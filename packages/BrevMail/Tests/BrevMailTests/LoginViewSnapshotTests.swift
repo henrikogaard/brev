@@ -10,6 +10,7 @@
 
 #if os(macOS)
 import BrevBackend
+import BrevBackend
 import BrevDesign
 @testable import BrevMail
 import BrevThemes
@@ -41,55 +42,48 @@ struct LoginViewSnapshotTests {
         )
     }
 
-    @Test("The single email route keeps setup and Cancel together", arguments: [false, true])
-    func emailOnlyPicker(dark: Bool) {
-        let session = AppSession(
-            accountStore: InMemoryAccountStore(), tokenStore: SnapshotTokenStore(),
-            imapAccountDiscoveryCoordinator: { _ in fatalError("snapshot") }
-        )
-        let view = MailAccountSetupSheet(session: session, onClose: {})
-            .brevTheme(dark ? BrevTheme.brevMonoDark : BrevTheme.brevMonoLight)
-        let host = NSHostingController(rootView: view)
-        host.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        #expect(host.view.fittingSize.height <= 200)
-        assertSnapshot(of: host, as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 440, height: 180)),
-                       named: dark ? "dark" : "light",
-                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+    /// The steps of adding or repairing an account. Every one uses the same page.
+    enum SetupStep: String, CaseIterable, Sendable {
+        case address, servers, jmap, outlook, repair, repairFailure
     }
 
-    @Test("Unavailable Outlook sign-in exposes manual setup", arguments: [false, true])
-    func outlookRecovery(dark: Bool) {
-        let view = OutlookRecoveryView(emailAddress: "person@outlook.com", edit: {}, setUpManually: {}) {
-            EmptyView()
-        }
-        .padding()
-        .brevTheme(dark ? BrevTheme.brevMonoDark : BrevTheme.brevMonoLight)
-        let host = NSHostingController(rootView: view)
-        host.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        assertSnapshot(
-            of: host,
-            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 460, height: 360)),
-            named: dark ? "dark" : "light",
-            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
-        )
-    }
-
-    @Test("A prefilled address goes straight to account repair")
-    func repairSkipsPicker() {
+    @Test("The setup steps share one page", arguments: SetupStep.allCases, [false, true])
+    func setupStep(step: SetupStep, dark: Bool) async throws {
         let session = AppSession(
+            initialSignInError: step == .repairFailure ? MailBackendError.authenticationRequired.localizedDescription : nil,
             accountStore: InMemoryAccountStore(),
             tokenStore: SnapshotTokenStore(),
             imapAccountSetupCoordinator: { _ in fatalError("snapshot") },
-            googleOAuthLoginCoordinator: { fatalError("snapshot") }
+            imapAccountValidationCoordinator: { _ in },
+            jmapAccountSetupCoordinator: { _ in fatalError("snapshot") },
+            imapAccountDiscoveryCoordinator: { MailAccountAutodiscovery.manualFallback(forEmailAddress: $0) }
         )
-        let view = MailAccountSetupSheet(session: session, initialEmailAddress: "hello@example.org", onClose: {})
-            .brevTheme(BrevTheme.brevMonoDark)
+        let view = Group {
+            switch step {
+            // With one way in, the provider list would hold one row.
+            case .address: MailAccountSetupSheet(session: session, onClose: {})
+            case .servers: IMAPAccountSetupSheet(session: session, root: .servers, onClose: {})
+            case .jmap: IMAPAccountSetupSheet(session: session, root: .servers, initialProtocol: .jmap, onClose: {})
+            case .outlook:
+                OutlookRecoveryView(
+                    emailAddress: "person@outlook.com", technicalDetails: "", back: {}, cancel: {}, setUpManually: {}
+                )
+            case .repair, .repairFailure:
+                MailAccountSetupSheet(session: session, initialEmailAddress: "hello@fastmail.com", onClose: {})
+            }
+        }
+        .brevTheme(dark ? BrevTheme.brevMonoDark : BrevTheme.brevMonoLight)
+        .environment(\.colorScheme, dark ? .dark : .light)
         let host = NSHostingController(rootView: view)
-        host.view.appearance = NSAppearance(named: .darkAqua)
+        host.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let size = host.view.fittingSize
+        #expect(size.width == AccountSetupLayout.width)
+        // A 13-inch MacBook shows about 760 points between the menu bar and the Dock.
+        #expect(size.height <= 700)
         assertSnapshot(
             of: host,
-            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 560, height: 480)),
-            named: "repair",
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: size),
+            named: "\(step.rawValue)-\(dark ? "dark" : "light")",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }
@@ -293,34 +287,6 @@ struct LoginViewSnapshotTests {
         )
     }
 
-    @Test("manual account setup pins a connect failure above the actions")
-    func manualAccountSetupPinsConnectFailure() {
-        let session = AppSession(
-            initialSignInError: "IMAP transport failed.",
-            accountStore: InMemoryAccountStore(),
-            tokenStore: SnapshotTokenStore(),
-            imapAccountSetupCoordinator: { _ in
-                fatalError("not called by the snapshot")
-            },
-            imapAccountDiscoveryCoordinator: { _ in
-                fatalError("not called by the snapshot")
-            }
-        )
-        let view = IMAPAccountSetupSheet(session: session, onClose: {})
-            .frame(width: 560, height: 680)
-            .brevTheme(BrevTheme.brevMonoLight)
-        let host = NSHostingController(rootView: view)
-        host.view.appearance = NSAppearance(named: .aqua)
-        host.view.frame = CGRect(x: 0, y: 0, width: 560, height: 680)
-
-        assertSnapshot(
-            of: host,
-            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 560, height: 680)),
-            named: "imap-connect-failure",
-            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
-        )
-    }
-
     @Test("a restore-failure banner suppresses the Google-config caption")
     func errorBannerSuppressesGoogleCaption() {
         let session = AppSession(
@@ -343,42 +309,6 @@ struct LoginViewSnapshotTests {
             of: host,
             as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 393, height: 700)),
             named: "compact-error-over-google-caption",
-            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
-        )
-    }
-
-    @Test("manual account setup starts with email discovery and collapsed advanced controls")
-    func manualAccountSetupStartsEmailFirst() {
-        let session = AppSession(
-            accountStore: InMemoryAccountStore(),
-            tokenStore: SnapshotTokenStore(),
-            imapAccountSetupCoordinator: { _ in
-                fatalError("not called by the snapshot")
-            },
-            imapAccountDiscoveryCoordinator: { _ in
-                fatalError("not called by the snapshot")
-            }
-        )
-        let view = MailAccountSetupSheet(session: session, initialProtocol: .imapSMTP, onClose: {})
-            .frame(width: 560, height: 680)
-            .brevTheme(BrevTheme.brevMonoLight)
-        let host = NSHostingController(rootView: view)
-        host.view.appearance = NSAppearance(named: .aqua)
-        host.view.frame = CGRect(x: 0, y: 0, width: 560, height: 680)
-        // Without a window the email field settled at two different heights on CI.
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 560, height: 680),
-                              styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentViewController = host
-        window.layoutIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-        defer { window.contentViewController = nil; window.close() }
-
-        assertSnapshot(
-            // In a window, the plain strategy takes the colour profile and scale of the screen.
-            of: organizerImage(of: host, size: CGSize(width: 560, height: 680)),
-            as: .image(precision: 0.99, perceptualPrecision: 0.98),
-            named: "imap-email-first",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }
