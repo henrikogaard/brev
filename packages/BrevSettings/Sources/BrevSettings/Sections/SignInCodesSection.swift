@@ -74,7 +74,7 @@ struct SignInCodesSection: View {
                 SettingsFootnote(String(
                     localized: "Brev reads a new message over the account's own connection, and only after the mail service has confirmed who sent it. Nothing is stored, logged or synced.",
                     bundle: .module
-                ))
+                ), endsPage: true)
             }
         }
     }
@@ -92,7 +92,10 @@ struct SignInCodesSection: View {
             isOn: consent(accountID, codes: false)
         )
         SettingsPickerRow(
-            title: String(localized: "After using a code or link", bundle: .module),
+            title: settingsText(
+                mac: String(localized: "After using a code or link", bundle: .module),
+                phone: String(localized: "After use", bundle: .module)
+            ),
             subtitle: String(
                 localized: "What happens to the message after you copy the code or open the link. Dismissing the panel never changes it.",
                 bundle: .module

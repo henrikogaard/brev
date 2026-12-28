@@ -314,6 +314,9 @@ struct PIMSourceGroup: View {
                     .frame(width: 8, height: 8)
                     .frame(width: SettingsLayout.symbolWidth)
                     .accessibilityHidden(true)
+                #if os(iOS)
+                SettingsRowLabel(title: collection.displayName, subtitle: note(on: collection) ?? "")
+                #else
                 Text(verbatim: collection.displayName)
                     .settingsListTitle()
                     .foregroundStyle(theme.textPrimary.color)
@@ -323,6 +326,7 @@ struct PIMSourceGroup: View {
                         .settingsListDetail()
                         .foregroundStyle(theme.textSecondary.color)
                 }
+                #endif
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

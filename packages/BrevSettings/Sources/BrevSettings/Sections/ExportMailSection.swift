@@ -81,7 +81,7 @@ struct ExportMailSection: View {
                 SettingsFootnote(String(
                     localized: "The files are written on this device. Brev may download messages from your mail service to get the originals.",
                     bundle: .module
-                ))
+                ), endsPage: true)
             }
         }
         .task(id: LoadKey(

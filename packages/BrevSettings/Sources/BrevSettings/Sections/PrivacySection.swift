@@ -39,6 +39,12 @@ struct PrivacySection: View {
         }
     }
 
+    /// The name search finds it by.
+    static let imagesTitle = settingsText(
+        mac: String(localized: "Load images in mail", bundle: .module),
+        phone: String(localized: "Load images", bundle: .module)
+    )
+
     init(
         settingsStore: SettingsPersistenceStore = .standard,
         onAIProviderConfigurationChanged: @escaping () async -> Void = {}
@@ -93,7 +99,7 @@ struct PrivacySection: View {
             bundle: .module
         ))) {
             SettingsPickerRow(
-                title: String(localized: "Load images in mail", bundle: .module),
+                title: Self.imagesTitle,
                 subtitle: imageNote,
                 selection: imageLoading
             ) {

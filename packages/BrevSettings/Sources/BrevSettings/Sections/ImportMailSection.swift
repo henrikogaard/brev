@@ -79,7 +79,7 @@ struct ImportMailSection: View {
                 SettingsFootnote(String(
                     localized: "Brev reads the files on this Mac. The messages are then added to the account, and most mail services copy them to their server.",
                     bundle: .module
-                ))
+                ), endsPage: true)
             }
         }
         .task(id: MailStorageReloadKey(accountID: accountID, backend: backend)) { await loadFolders() }

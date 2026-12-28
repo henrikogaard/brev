@@ -193,18 +193,17 @@ struct SettingsGroup<Content: View>: View {
 struct SettingsFootnote: View {
     @Environment(\.brevTheme) private var theme
     private let text: String
+    private let endsPage: Bool
 
-    init(_ text: String) {
+    /// - Parameter endsPage: Whether nothing follows it. iPhone then keeps it near the group above.
+    init(_ text: String, endsPage: Bool = false) {
         self.text = text
+        self.endsPage = endsPage
     }
 
     var body: some View {
         #if os(iOS)
-        Section {} footer: {
-            Text(verbatim: text)
-                .brevFont(.footnote)
-                .foregroundStyle(theme.textSecondary.color)
-        }
+        if endsPage { section.listSectionSpacing(0) } else { section }
         #else
         Text(verbatim: text)
             .brevFont(.callout)
@@ -213,6 +212,16 @@ struct SettingsFootnote: View {
             .padding(.horizontal, BrevSpacing.xxs)
         #endif
     }
+
+    #if os(iOS)
+    private var section: some View {
+        Section {} footer: {
+            Text(verbatim: text)
+                .brevFont(.footnote)
+                .foregroundStyle(theme.textSecondary.color)
+        }
+    }
+    #endif
 }
 
 #if os(macOS)
@@ -664,6 +673,8 @@ struct SettingsPickerRow<Selection: Hashable, Content: View>: View {
         }
         .pickerStyle(.menu)
         .tint(theme.textSecondary.color)
+        // The row is measured for a value on one line, so one that wraps fills it to its edges.
+        .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? BrevSpacing.sm : 0)
         .accessibilityHint(subtitle)
         #else
         ViewThatFits(in: .horizontal) {
@@ -1045,6 +1056,7 @@ struct SettingsAccountBadge: View {
             .frame(width: diameter, height: diameter)
             .background(Circle().fill(theme.categoryColor(category).color))
             .accessibilityHidden(true)
+            .settingsBadgeSeparator()
     }
 
     private var category: BrevCategoryColor {
@@ -1300,6 +1312,16 @@ extension View {
             Button(confirm, role: .destructive, action: action)
             Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
         }
+    }
+
+    /// Starts the line below an iPhone row at the row's text. The line would otherwise
+    /// start at the letter in this badge, the first text of the row.
+    func settingsBadgeSeparator() -> some View {
+        #if os(iOS)
+        alignmentGuide(.listRowSeparatorLeading) { $0[.trailing] + BrevSpacing.md }
+        #else
+        self
+        #endif
     }
 
     /// Puts a list row's symbol in the shared symbol column on macOS.

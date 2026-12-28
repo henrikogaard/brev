@@ -282,13 +282,14 @@ may load. Turning this setting off does not enable remote content.
 
 Brev blocks remote HTML assets by default. You can load remote content once
 for a single message, always allow a sender, always allow a domain, choose
-"Only from trusted senders" under "Load images in mail" in Settings → Privacy
-(which matches exact sender addresses locally against your already-authorized
-Contacts and people you have previously emailed, without prompting for
-Contacts access or making extra network calls; tracking pixels remain
-stripped), or choose "Always" there.
+"Only from trusted senders" under "Load images in mail" ("Load images" on iPhone
+and iPad) in Settings → Privacy (which matches exact sender addresses locally
+against your already-authorized Contacts and people you have previously emailed,
+without prompting for Contacts access or making extra network calls; tracking
+pixels remain stripped), or choose "Always" there.
 
-**How to disable:** Settings → Privacy → "Load images in mail" → "Never".
+**How to disable:** Settings → Privacy → "Load images in mail" ("Load images" on
+iPhone and iPad) → "Never".
 Senders and domains you have allowed are listed under Settings → Rules →
 Trusted senders, where you can remove them. Defaults to blocked.
 

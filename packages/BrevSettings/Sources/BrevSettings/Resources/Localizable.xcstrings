@@ -13331,17 +13331,6 @@
         }
       }
     },
-    "Number on the app icon": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tall på appikonet"
-          }
-        }
-      }
-    },
     "Counts in the number on the icon": {
       "extractionState": "manual",
       "localizations": {
@@ -15141,7 +15130,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Behold e-post på denne enheten"
+            "value": "Behold e-post på enheten"
           }
         }
       }
@@ -16618,6 +16607,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "Øyeblikkelig Gmail-push holder en skrivebeskyttet forbindelse til imap.gmail.com åpen med Google-påloggingen din, så e-post kommer på 1–2 sekunder i stedet for opptil 20."
+          }
+        }
+      }
+    },
+    "Load images": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last inn bilder"
+          }
+        }
+      }
+    },
+    "Number on app icon": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tall på appikonet"
+          }
+        }
+      }
+    },
+    "After use": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Etter bruk"
           }
         }
       }

@@ -278,6 +278,8 @@ struct AppearanceSection: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        // The line below spans both, not only from the name of the first.
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
     }
 
     private func themeChoice(_ mode: BrevThemeMode) -> some View {

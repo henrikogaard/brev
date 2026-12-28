@@ -48,7 +48,7 @@ struct AIMemorySection: View {
                 facts
                 SettingsFootnote(String(
                     localized: "Stored encrypted on this device only, never in iCloud or in backups.", bundle: .module
-                ))
+                ), endsPage: true)
             }
         }
         .settingsForm(item: $edited) { fact, isPushed in

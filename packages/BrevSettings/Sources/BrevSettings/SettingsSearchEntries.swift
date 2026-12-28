@@ -254,7 +254,7 @@ extension SettingsSearch {
         [
             page(.privacy, terms: String(localized: "search.terms.privacy", bundle: .module), rows: [
                 Row(
-                    String(localized: "Load images in mail", bundle: .module),
+                    PrivacySection.imagesTitle,
                     terms: String(localized: "search.terms.remoteImages", bundle: .module)
                 ),
                 Row(

@@ -41,7 +41,7 @@ enum NotificationPanePresentation {
     static func badgeTitle(platform: NotificationPanePlatform) -> String {
         switch platform {
         case .macOS: String(localized: "Number on the Dock icon", bundle: .module)
-        case .iOS: String(localized: "Number on the app icon", bundle: .module)
+        case .iOS: String(localized: "Number on app icon", bundle: .module)
         }
     }
 
