@@ -79,10 +79,8 @@ struct InlineReplyStarterRow: View {
         .padding(.leading, BrevSpacing.sm)
         .padding(.trailing, BrevSpacing.xs)
         .frame(minWidth: 200, idealWidth: 244, maxWidth: .infinity, minHeight: Self.controlHeight)
-        .background(Capsule().fill(theme.bgSecondary.color))
-        .overlay(
-            Capsule().strokeBorder(isDescribing ? theme.accent.color : theme.border.color, lineWidth: 1)
-        )
+        .background(theme.fieldFill.color, in: Capsule())
+        .modifier(BrevFieldEdge(cornerRadius: BrevRadius.pill, isFocused: isDescribing))
         .disabled(!isEnabled(.described(description)))
     }
 

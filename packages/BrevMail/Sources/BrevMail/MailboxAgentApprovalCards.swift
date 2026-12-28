@@ -42,6 +42,9 @@ struct MailboxAgentActionReviewCard: View {
                 if let message = review.message {
                     AssistantCardNote(text: message)
                 }
+                if review.isDestructive, let warning = review.warningMessage {
+                    AssistantCardNote(text: warning)
+                }
                 ForEach(review.detailRows, id: \.title) { row in
                     AssistantCardFact(title: row.title, value: row.value)
                 }
@@ -49,9 +52,8 @@ struct MailboxAgentActionReviewCard: View {
                     rows: review.sampleSubjects.map { .init(subject: $0) },
                     total: review.messageCount
                 )
-                if let warning = review.warningMessage {
-                    BrevInlineStatus(message: warning, tone: review.isDestructive ? .danger : .warning, lineLimit: nil)
-                        .brevInlineStatusPlacement(.form)
+                if !review.isDestructive, let warning = review.warningMessage {
+                    BrevInlineStatus(message: warning, tone: .warning, lineLimit: nil)
                 }
                 if let phrase = review.requiredPhrase {
                     AssistantPhraseField(phrase: phrase, text: $typedPhrase)
@@ -108,6 +110,9 @@ struct MailboxAgentCleanupReviewCard: View {
             onConfirm: { onConfirm(blocksSender, plan.requiresTypedConfirmation ? typedPhrase : nil) }
         ) {
             VStack(alignment: .leading, spacing: BrevSpacing.md) {
+                if plan.requiredConfirmationPhrase != nil {
+                    AssistantCardNote(text: String(localized: "This cannot be undone.", bundle: .module))
+                }
                 if let folders = Self.folderSummary(plan.folderCounts) {
                     AssistantCardFact(title: String(localized: "Folders", bundle: .module), value: folders)
                 }
@@ -126,10 +131,6 @@ struct MailboxAgentCleanupReviewCard: View {
                     #endif
                 }
                 if let phrase = plan.requiredConfirmationPhrase {
-                    BrevInlineStatus(
-                        message: String(localized: "This cannot be undone.", bundle: .module), tone: .danger
-                    )
-                    .brevInlineStatusPlacement(.form)
                     AssistantPhraseField(phrase: phrase, text: $typedPhrase)
                 }
             }

@@ -267,10 +267,7 @@ struct NotificationSection: View {
         } label: {
             Text(verbatim: title).foregroundStyle(theme.textPrimary.color)
         }
-        #if os(iOS)
-        .pickerStyle(.menu)
-        .tint(theme.textSecondary.color)
-        #endif
+        .brevMenuPicker()
     }
 
     // MARK: - The pages below

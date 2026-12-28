@@ -352,13 +352,9 @@ private struct SenderContextTabPane: View {
             .padding(.horizontal, BrevSpacing.sm)
             .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                    .fill(theme.bgPrimary.color.opacity(0.85))
+                theme.fieldFill.color, in: RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                    .stroke(BrevSeparator.color(for: theme, opacity: BrevSeparator.edgeOpacity), lineWidth: 1)
-            )
+            .modifier(BrevFieldEdge(isFocused: false))
             .contentShape(RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -536,7 +532,7 @@ struct MailContextTabBar: View {
             options: MailContextColumnTab.allCases,
             title: \.title,
             selection: $selection,
-            style: .inspector
+            size: .regular
         )
     }
 }

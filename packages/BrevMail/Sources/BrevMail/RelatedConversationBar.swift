@@ -129,45 +129,31 @@ struct RelatedConversationBar: View {
     }
 
     private func statusRow(_ status: RelatedConversationBarPresentation.Status) -> some View {
-        let appearance = appearance(for: status)
-        return HStack(spacing: BrevSpacing.sm) {
-            Image(systemName: appearance.symbol)
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(appearance.tint)
-            Text(appearance.message)
-                .brevFont(.footnote)
+        HStack(spacing: BrevSpacing.sm) {
+            if status == .loading {
+                ProgressView()
+                    .controlSize(.small)
+            } else {
+                BrevStatusSymbol(.warning)
+            }
+            Text(message(for: status))
                 .foregroundStyle(theme.textSecondary.color)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .brevFont(.footnote)
     }
 
-    /// One dispatch over the status keeps the symbol, tint and copy
-    /// consistent — a state can never show another state's icon.
-    private func appearance(
-        for status: RelatedConversationBarPresentation.Status
-    ) -> (symbol: String, tint: Color, message: String) {
+    private func message(for status: RelatedConversationBarPresentation.Status) -> String {
         switch status {
-        case .loading:
-            ("arrow.triangle.2.circlepath", theme.textSecondary.color,
-             String(localized: "Loading related mail across folders…", bundle: .module))
-        case .failed:
-            ("exclamationmark.triangle", theme.warning.color,
-             String(localized: "Couldn't load related mail.", bundle: .module))
-        case .partial:
-            ("exclamationmark.circle", theme.warning.color,
-             String(localized: "Some folders couldn't be searched.", bundle: .module))
+        case .loading: String(localized: "Loading related mail across folders…", bundle: .module)
+        case .failed: String(localized: "Couldn't load related mail.", bundle: .module)
+        case .partial: String(localized: "Some folders couldn't be searched.", bundle: .module)
         }
     }
 
-    @ViewBuilder
     private func actions(_ presentation: RelatedConversationBarPresentation) -> some View {
-        if presentation.status == .loading {
-            ProgressView()
-                .controlSize(.small)
-        } else {
-            ForEach(presentation.actions, id: \.self) { action in
-                button(for: action)
-            }
+        ForEach(presentation.actions, id: \.self) { action in
+            button(for: action)
         }
     }
 

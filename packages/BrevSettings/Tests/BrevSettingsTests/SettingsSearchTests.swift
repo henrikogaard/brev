@@ -57,6 +57,7 @@ struct SettingsSearchTests {
         ("gravatar", SettingsPlace(.senderImages), "Gravatar"),
         ("s/mime", SettingsPlace(.encryption), "Use S/MIME"),
         ("offline", SettingsPlace(.storage), "Storage"),
+        ("background", SettingsPlace(.storageDetails), RecentMailSearchGroup.switchTitle),
         ("24-hour", SettingsPlace(.general), "Time format"),
         ("open source", SettingsPlace(.about), "About Brev"),
     ])

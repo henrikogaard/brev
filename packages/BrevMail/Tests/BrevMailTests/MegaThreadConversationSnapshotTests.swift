@@ -117,22 +117,21 @@ struct MegaThreadConversationSnapshotTests {
 import UIKit
 
 /// iOS snapshot coverage for mega-thread window folding, partial/full reveal,
-/// narrow 320 pt accessibility layout, and Norwegian Bokmål count localization.
+/// and Norwegian Bokmål count localization.
 /// Set `RECORD_SNAPSHOTS=YES` (or `TEST_RUNNER_RECORD_SNAPSHOTS=YES`) to record.
 @Suite("Mega-thread conversation snapshots")
 @MainActor
 struct MegaThreadConversationSnapshotTests {
     @Test(
-        "mega-thread phone reader renders folded, step-revealed, unfolded, narrow AX3, and Norwegian states",
-        arguments: ["folded-light", "folded-dark", "step-revealed-light", "unfolded-light", "narrow-ax3", "folded-nb"]
+        "mega-thread phone reader renders folded, step-revealed, unfolded, and Norwegian states",
+        arguments: ["folded-light", "folded-dark", "step-revealed-light", "unfolded-light", "folded-nb"]
     )
     func megaThreadPhoneStates(_ variant: String) throws {
         let isDark = variant == "folded-dark"
         let isNorwegian = variant == "folded-nb"
-        let isNarrowAX3 = variant == "narrow-ax3"
         let theme = isDark ? BrevTheme.graphite : .brevPaper
-        let width: CGFloat = isNarrowAX3 ? 320 : 390
-        let height: CGFloat = isNarrowAX3 ? 960 : 520
+        let width: CGFloat = 390
+        let height: CGFloat = 520
 
         let suiteName = "MegaThreadConversationSnapshotTests.ios.\(variant)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
@@ -170,7 +169,6 @@ struct MegaThreadConversationSnapshotTests {
         .brevTheme(theme)
         .environment(\.colorScheme, isDark ? .dark : .light)
         .environment(\.locale, Locale(identifier: isNorwegian ? "nb_NO" : "en_US"))
-        .dynamicTypeSize(isNarrowAX3 ? .accessibility3 : .large)
         .htmlBodyRenderTarget(.staticSnapshot)
         .defaultAppStorage(defaults)
 

@@ -210,8 +210,7 @@ struct AIProviderEditor: View {
     #if os(macOS)
     var body: some View {
         BrevDialog(
-            title, subtitle: destination,
-            systemImage: model.draft.kind.isLocalServer ? "desktopcomputer" : "key", scrolls: false
+            title, subtitle: destination, scrolls: false
         ) {
             VStack(alignment: .leading, spacing: BrevSpacing.lg) {
                 if let problem = model.problem {
@@ -256,7 +255,7 @@ struct AIProviderEditor: View {
                 onConfirm: save
             ) {
                 if !model.isNew {
-                    SettingsButton(Self.removeTitle, style: .destructive) { isRemoving = true }
+                    BrevButton(verbatim: Self.removeTitle, style: .secondary) { isRemoving = true }
                         .disabled(model.isWorking)
                 }
                 if model.isWorking { ProgressView().controlSize(.small) }
@@ -423,13 +422,17 @@ struct AIProviderEditor: View {
     private var showsKey: Bool { model.draft.requiresAPIKey && !model.draft.kind.supportsOAuthSignIn }
 
     private var signInButton: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            SettingsButton(
-                model.draft.kind == .chatGPTOAuth
-                    ? String(localized: "Sign in with ChatGPT", bundle: .module)
-                    : String(localized: "Sign in with OpenRouter", bundle: .module)
-            ) {
-                Task { await model.signIn() }
+        let title = model.draft.kind == .chatGPTOAuth
+            ? String(localized: "Sign in with ChatGPT", bundle: .module)
+            : String(localized: "Sign in with OpenRouter", bundle: .module)
+        let signIn: () -> Void = { Task { await model.signIn() } }
+        return HStack(spacing: BrevSpacing.sm) {
+            Group {
+                #if os(iOS)
+                SettingsButton(title, action: signIn)
+                #else
+                BrevButton(verbatim: title, style: .secondary, action: signIn)
+                #endif
             }
             .disabled(!model.canSignIn)
             if model.hasCredential {
@@ -465,7 +468,7 @@ struct AIProviderEditor: View {
             }
             ForEach(model.models) { Text(verbatim: $0.displayName).tag($0.id) }
         }
-        .pickerStyle(.menu)
+        .brevMenuPicker()
     }
 
     // MARK: - Actions

@@ -36,60 +36,48 @@ struct ImportProgressBanner: View {
 
     #if os(macOS)
     /// A band across the window.
+    @ViewBuilder
     private var band: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: BrevSpacing.sm) {
-                if presentation.showsDeterminateProgress, presentation.progressFraction == nil {
-                    ProgressView()
-                        .controlSize(.small)
-                        .accessibilityHidden(true)
+        if let action = presentation.action, let onAction {
+            BrevInlineStatus(
+                message: [presentation.title, presentation.message].compactMap(\.self).joined(separator: ". "),
+                tone: tone,
+                actionTitle: actionTitle(for: action),
+                onAction: onAction
+            )
+        } else {
+            HStack(spacing: BrevSpacing.sm) {
+                Group {
+                    if let fraction = presentation.progressFraction {
+                        ProgressView(value: min(max(fraction, 0), 1)).progressViewStyle(.circular)
+                    } else {
+                        ProgressView()
+                    }
                 }
-
+                .controlSize(.small)
+                .tint(theme.accent.color)
                 Text(presentation.title)
-                    .brevFont(.caption)
-                    .fontWeight(.medium)
                     .foregroundStyle(theme.textPrimary.color)
-                    .lineLimit(1)
-
+                    .fixedSize()
                 if let message = presentation.message {
                     Text(message)
-                        .brevFont(.caption)
                         .foregroundStyle(theme.textSecondary.color)
-                        .lineLimit(1)
                         .truncationMode(.tail)
                 }
-
                 Spacer(minLength: 0)
-
-                if let action = presentation.action, let onAction {
-                    Button(actionTitle(for: action), action: onAction)
-                        .buttonStyle(.borderless)
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.accent.color)
-                } else if let completed = presentation.progressCompleted,
-                          let total = presentation.progressTotal,
-                          total > 0 {
+                if let completed = presentation.progressCompleted, let total = presentation.progressTotal, total > 0 {
                     Text(verbatim: "\(completed)/\(total)")
-                        .brevFont(.caption)
                         .monospacedDigit()
                         .foregroundStyle(theme.textSecondary.color)
                 }
             }
+            .lineLimit(1)
+            .brevFont(.callout)
             .padding(.horizontal, BrevSpacing.md)
-            .padding(.vertical, BrevSpacing.xs)
-
-            if presentation.showsDeterminateProgress, let fraction = presentation.progressFraction {
-                ProgressView(value: fraction)
-                    .progressViewStyle(.linear)
-                    .tint(theme.accent.color)
-                    .frame(height: 3)
-                    .padding(.horizontal, BrevSpacing.md)
-                    .padding(.bottom, BrevSpacing.xs)
-            }
-        }
-        .background(backgroundColor)
-        .overlay(alignment: .bottom) {
-            BrevDivider()
+            .padding(.vertical, 6)
+            .background(theme.groupFill)
+            .background(theme.bgPrimary.color)
+            .overlay(alignment: .bottom) { BrevDivider() }
         }
     }
 
@@ -113,6 +101,8 @@ struct ImportProgressBanner: View {
         }
     }
 
+    #endif
+
     private var tone: BrevInlineStatusTone {
         switch presentation.style {
         case .info: .info
@@ -120,7 +110,6 @@ struct ImportProgressBanner: View {
         case .error: .danger
         }
     }
-    #endif
 
     private func actionTitle(for action: ImportProgressBannerAction) -> String {
         switch action {
@@ -130,29 +119,15 @@ struct ImportProgressBanner: View {
             return String(localized: "Sign In Again", bundle: .module)
         }
     }
-
-    #if os(macOS)
-    private var backgroundColor: Color {
-        switch presentation.style {
-        case .info:
-            return theme.info.color.opacity(0.08)
-        case .warning:
-            return theme.warning.color.opacity(0.08)
-        case .error:
-            return theme.danger.color.opacity(0.08)
-        }
-    }
-    #endif
 }
 
 /// Groups the banner for VoiceOver. A banner with a repair button keeps the
 /// button a separate element (`.combine` would swallow it); informational
-/// banners read as a single labelled element. macOS keeps the combined form.
+/// banners read as a single labelled element.
 private struct BannerAccessibility: ViewModifier {
     let presentation: ImportProgressBannerPresentation
 
     func body(content: Content) -> some View {
-        #if os(iOS)
         switch presentation.accessibilityGrouping {
         case .combine:
             content
@@ -162,10 +137,5 @@ private struct BannerAccessibility: ViewModifier {
             content
                 .accessibilityElement(children: .contain)
         }
-        #else
-        content
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(presentation.accessibilityLabel)
-        #endif
     }
 }

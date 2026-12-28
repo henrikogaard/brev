@@ -144,7 +144,7 @@ struct TodayPageView: View {
             #endif
         }) { group in
             TodayConversationsSheet(
-                title: group.title, systemImage: group.systemImage, rows: rows(in: group), now: now,
+                title: group.title, rows: rows(in: group), now: now,
                 onSelect: { row in
                     guard expandedGroup == group else { return }
                     pendingOpenRow = row

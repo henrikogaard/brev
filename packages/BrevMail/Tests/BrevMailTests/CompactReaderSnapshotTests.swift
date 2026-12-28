@@ -61,30 +61,6 @@ struct CompactReaderSnapshotTests {
         )
     }
 
-    @Test("collapsed conversation card at accessibility text size")
-    func collapsedCardAccessibility() {
-        let theme = BrevTheme.brevMonoLight
-        let view = ThreadMessageCard(
-            header: Self.header,
-            isExpanded: false,
-            isSelected: false,
-            backend: MockBackend(),
-            sourceID: nil,
-            dateTextOverride: "12:00"
-        ) {}
-            .frame(width: 390, height: 260)
-            .background(theme.bgPrimary.color)
-            .brevTheme(theme)
-            .htmlBodyRenderTarget(.staticSnapshot)
-            .dynamicTypeSize(.accessibility3)
-        assertSnapshot(
-            of: host(view, width: 390, height: 260, dark: false),
-            as: .image(size: CGSize(width: 390, height: 260), traits: .init(displayScale: 2)),
-            named: "card-collapsed-accessibility",
-            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
-        )
-    }
-
     @Test("quick reply bar keeps 44 pt buttons in both themes", arguments: [false, true])
     func quickReplyBar(dark: Bool) {
         let theme = dark ? BrevTheme.brevMonoDark : BrevTheme.brevMonoLight

@@ -43,7 +43,7 @@ struct GoogleDriveOptInPrompt: View {
     }
 }
 
-/// One step of a Drive sheet, with why the last one failed on a bar above it.
+/// One step of a Drive sheet, with why the last one failed above it.
 struct GoogleDriveStep<Content: View>: View {
     let problem: String?
     @ViewBuilder let content: Content
@@ -52,7 +52,9 @@ struct GoogleDriveStep<Content: View>: View {
         VStack(spacing: 0) {
             if let problem {
                 BrevInlineStatus(message: problem, tone: .danger, lineLimit: nil)
-                    .brevInlineStatusPlacement(.bar)
+                    .brevInlineStatusPlacement(.form)
+                    .padding(.horizontal, BrevSpacing.xl)
+                    .padding(.top, BrevSpacing.lg)
             }
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -143,7 +145,7 @@ struct GoogleDriveSheetChrome<Content: View>: View {
                 }
         }
         #else
-        BrevDialog(title, systemImage: "externaldrive", scrolls: false, onClose: { dismiss() }) {
+        BrevDialog(title, scrolls: false, onClose: { dismiss() }) {
             VStack(spacing: 0) { content() }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

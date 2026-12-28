@@ -144,7 +144,7 @@ struct PIMSourceConnectSheet: View {
 
     #if os(macOS)
     var body: some View {
-        BrevDialog(title, subtitle: accountAddress, systemImage: kind?.serviceSymbolName ?? "server.rack") {
+        BrevDialog(title, subtitle: accountAddress) {
             VStack(alignment: .leading, spacing: BrevSpacing.lg) {
                 if let failure {
                     BrevInlineStatus(message: failure, tone: .danger, lineLimit: nil)
@@ -265,7 +265,7 @@ struct PIMSourceConnectSheet: View {
                 }
                 Section {
                     Toggle(String(localized: "Allow editing", bundle: .module), isOn: $form.allowEditing)
-                        .tint(theme.accent.color)
+                        .brevSwitchStyle()
                 } footer: {
                     footnote(PIMSourceSetupCopy.editingConsent + " " + savingNote)
                 }

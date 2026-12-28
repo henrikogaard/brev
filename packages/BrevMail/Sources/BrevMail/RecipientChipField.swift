@@ -217,7 +217,7 @@ struct RecipientChipField<Accessory: View>: View {
         HStack(spacing: BrevSpacing.xs) {
             Text(address)
                 .brevFont(.footnote)
-                .foregroundStyle(isValid ? theme.textPrimary.color : theme.danger.color)
+                .foregroundStyle((isValid ? theme.textOnNeutralFill : theme.danger).color)
                 .lineLimit(1)
                 .truncationMode(.middle)
             Button {
@@ -240,11 +240,7 @@ struct RecipientChipField<Accessory: View>: View {
         .padding(.vertical, BrevSpacing.xxs)
         .background(
             RoundedRectangle(cornerRadius: BrevRadius.pill)
-                .fill((isValid ? theme.bgSecondary.color : theme.danger.color).opacity(isValid ? 1 : 0.16))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: BrevRadius.pill)
-                .stroke(theme.danger.color.opacity(isValid ? 0 : 0.7), lineWidth: 1)
+                .fill(isValid ? theme.neutralFill() : theme.danger.color.opacity(0.12))
         )
         .modifier(RecipientChipAccessibility(address: address, isValid: isValid) {
             recipients.removeAll { $0 == address }
@@ -254,7 +250,7 @@ struct RecipientChipField<Accessory: View>: View {
         HStack(spacing: BrevSpacing.xxs) {
             Text(address)
                 .brevFont(.footnote, desktopSize: 13)
-                .foregroundStyle(isValid ? theme.textPrimary.color : theme.danger.color)
+                .foregroundStyle((isValid ? theme.textOnNeutralFill : theme.danger).color)
                 .lineLimit(1)
                 .truncationMode(.middle)
             BrevIconButton(
@@ -269,12 +265,8 @@ struct RecipientChipField<Accessory: View>: View {
         .padding(.horizontal, BrevSpacing.sm)
         .padding(.vertical, BrevSpacing.xxs)
         .background(
-            RoundedRectangle(cornerRadius: BrevRadius.sm)
-                .fill((isValid ? theme.bgSecondary.color : theme.danger.color).opacity(isValid ? 1 : 0.16))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: BrevRadius.sm)
-                .stroke(theme.danger.color.opacity(isValid ? 0 : 0.7), lineWidth: 1)
+            RoundedRectangle(cornerRadius: BrevRadius.pill)
+                .fill(isValid ? theme.neutralFill() : theme.danger.color.opacity(0.12))
         )
         .modifier(RecipientChipAccessibility(address: address, isValid: isValid) {
             recipients.removeAll { $0 == address }
@@ -448,15 +440,8 @@ struct RecipientSuggestionList: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .background(
-            RoundedRectangle(cornerRadius: BrevRadius.sm)
-                .fill(theme.bgSecondary.color)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
-        .overlay(
-            RoundedRectangle(cornerRadius: BrevRadius.sm)
-                .stroke(theme.border.color.opacity(0.7), lineWidth: 1)
-        )
+        .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
+        .brevFloatingSurface(cornerRadius: BrevRadius.md)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

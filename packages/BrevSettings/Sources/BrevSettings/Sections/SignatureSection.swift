@@ -198,7 +198,6 @@ struct SignatureEditor: View {
             title: draft.signatureID == nil
                 ? String(localized: "New Signature", bundle: .module)
                 : String(localized: "Edit Signature", bundle: .module),
-            systemImage: "signature",
             canSave: draft.canSave,
             isPushed: isPushed,
             onCancel: onCancel,

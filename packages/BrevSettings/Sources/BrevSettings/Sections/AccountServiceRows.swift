@@ -310,7 +310,6 @@ public struct AccountServicesList: View {
 
     public var body: some View {
         let services = model.services(for: account)
-        let shape = RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
         VStack(alignment: .leading, spacing: BrevSpacing.md) {
             if let error = model.lastError, connecting.request == nil {
                 BrevInlineStatus(message: error, tone: .warning, onDismiss: { model.dismissError() }, lineLimit: nil)
@@ -322,8 +321,7 @@ public struct AccountServicesList: View {
                 }
             }
             .padding(.horizontal, BrevSpacing.md)
-            .background(shape.fill(theme.bgSecondary.color))
-            .overlay { shape.strokeBorder(theme.border.color, lineWidth: 1) }
+            .brevQuietSurface(cornerRadius: BrevRadius.lg)
             Text(verbatim: PIMSourceSetupCopy.syncConsent)
                 .brevFont(.footnote)
                 .foregroundStyle(theme.textSecondary.color)
@@ -336,27 +334,21 @@ public struct AccountServicesList: View {
     @ViewBuilder
     private func row(_ item: AccountServiceItem) -> some View {
         if let source = item.source, source.status == .failed {
-            Button {
+            AccountServiceSetupRow(
+                kind: item.kind,
+                state: .failed(PIMServicePresentation(source: source), isBusy: model.pendingSourceID == source.id)
+            ) {
                 Task { await model.refreshAndSync(sourceID: source.id) }
-            } label: {
-                AccountServiceSetupLabel(
-                    kind: item.kind,
-                    state: .failed(PIMServicePresentation(source: source), isBusy: model.pendingSourceID == source.id)
-                )
             }
-            .buttonStyle(.plain)
             .disabled(model.pendingSourceID != nil || model.isBusyConnecting)
         } else if let source = item.source {
-            AccountServiceSetupLabel(kind: item.kind, state: .connected(PIMServicePresentation(source: source)))
+            AccountServiceSetupRow(kind: item.kind, state: .connected(PIMServicePresentation(source: source))) {}
         } else if let connection = item.connection {
-            Button {
+            AccountServiceSetupRow(
+                kind: item.kind, state: .connect(isBusy: connecting.isRunning(item.kind, in: model))
+            ) {
                 connecting.start(PIMServiceRequest(account: account, kind: item.kind, connection: connection))
-            } label: {
-                AccountServiceSetupLabel(
-                    kind: item.kind, state: .connect(isBusy: connecting.isRunning(item.kind, in: model))
-                )
             }
-            .buttonStyle(.plain)
             .disabled(model.isBusyConnecting)
         }
     }
@@ -372,8 +364,8 @@ public extension PIMSourceSettingsModel {
     var isBusyConnecting: Bool { isConnecting || pendingGoogleAccountID != nil }
 }
 
-/// Symbol and name leading, state trailing.
-private struct AccountServiceSetupLabel: View {
+/// Symbol and name leading, state trailing. On iPhone and iPad the whole row answers a tap.
+private struct AccountServiceSetupRow: View {
     enum State {
         case connected(PIMServicePresentation)
         case failed(PIMServicePresentation, isBusy: Bool)
@@ -386,12 +378,27 @@ private struct AccountServiceSetupLabel: View {
 
     let kind: PIMSourceKind
     let state: State
+    /// Connects the service, or tries again. A connected one has nothing to press.
+    let perform: () -> Void
 
     var body: some View {
+        #if os(iOS)
+        if case .connected = state {
+            label
+        } else {
+            Button(action: perform) { label }
+                .buttonStyle(.plain)
+        }
+        #else
+        label
+        #endif
+    }
+
+    private var label: some View {
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: BrevSpacing.xxs))
             : AnyLayout(HStackLayout(spacing: BrevSpacing.sm))
-        layout {
+        return layout {
             HStack(spacing: SettingsLayout.symbolSpacing) {
                 SettingsSymbol(symbolName: kind.serviceSymbolName)
                 Text(verbatim: kind.serviceTitle)
@@ -402,6 +409,10 @@ private struct AccountServiceSetupLabel: View {
             if !typeSize.isAccessibilitySize { Spacer(minLength: BrevSpacing.sm) }
             trailing
         }
+        #if os(macOS)
+        // As tall with a state as with a button.
+        .frame(minHeight: 24)
+        #endif
         .padding(.vertical, BrevSpacing.md)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
@@ -436,10 +447,14 @@ private struct AccountServiceSetupLabel: View {
     private func action(_ title: String, isBusy: Bool) -> some View {
         HStack(spacing: BrevSpacing.sm) {
             if isBusy { ProgressView().controlSize(.small) }
+            #if os(macOS)
+            BrevButton(verbatim: title, style: .secondary, size: .compact, action: perform)
+            #else
             Text(verbatim: title)
-                .brevFont(.body, desktopSize: 13)
+                .brevFont(.body)
                 .fontWeight(.medium)
                 .foregroundStyle((isEnabled ? theme.semanticAccent : theme.textSecondary).color)
+            #endif
         }
     }
 }

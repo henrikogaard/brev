@@ -154,7 +154,6 @@ struct TemplateEditor: View {
             title: isNew
                 ? String(localized: "New Template", bundle: .module)
                 : String(localized: "Edit Template", bundle: .module),
-            systemImage: "doc.text",
             canSave: !template.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
             isPushed: isPushed,
             onCancel: onCancel,
@@ -192,9 +191,10 @@ struct TemplateEditor: View {
                 Text("Another account", bundle: .module).tag(Optional(id))
             }
         }
+        .brevMenuPicker()
         #if os(macOS)
-        .labelsHidden()
-        .fixedSize()
+            .labelsHidden()
+            .fixedSize()
         #endif
     }
 }

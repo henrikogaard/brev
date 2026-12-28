@@ -26,16 +26,35 @@ public enum BrevStateOpacity {
         increasedContrast ? 0.75 : 0.6
     }
 
-    /// `textPrimary` under a neutral filled button. With Increase Contrast the
-    /// pointer strengthens the outline instead of the fill.
-    public static func neutralFill(isHovered: Bool, increasedContrast: Bool) -> Double {
-        isHovered && !increasedContrast ? 0.14 : 0.08
+    /// What a neutral filled control is doing.
+    public enum FillState: Sendable, Hashable, CaseIterable {
+        case normal
+        case hovered
+        case pressed
+        case disabled
     }
 
-    /// `danger` under an outlined destructive button. With Increase Contrast
-    /// the pointer strengthens the outline instead of the fill.
-    public static func destructiveFill(isHovered: Bool, increasedContrast: Bool) -> Double {
-        isHovered && !increasedContrast ? 0.12 : 0
+    /// `textPrimary` under a neutral filled button, as strong as the fill of the system's own buttons. With
+    /// Increase Contrast the pointer strengthens the outline instead of the fill.
+    public static func neutralFill(mode: BrevThemeMode, state: FillState, increasedContrast: Bool) -> Double {
+        let normal = mode == .dark ? 0.11 : 0.07
+        if increasedContrast { return normal }
+        return switch state {
+        case .normal: normal
+        case .hovered: normal + 0.03
+        case .pressed: normal + 0.08
+        case .disabled: normal / 2
+        }
+    }
+
+    /// `textPrimary` under the chosen segment, on top of the neutral fill that the segments share.
+    public static func chosenSegmentFill(mode: BrevThemeMode) -> Double {
+        mode == .dark ? 0.16 : 0.12
+    }
+
+    /// `textPrimary` under a group of rows, a card or a callout, which has no outline of its own.
+    public static func groupFill(mode: BrevThemeMode) -> Double {
+        mode == .dark ? 0.06 : 0.04
     }
 
     /// The accent under the selected tab of a joined control. With Increase

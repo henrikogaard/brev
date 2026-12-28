@@ -396,6 +396,7 @@ struct MailSyncRetryNotice: View {
     let notice: ImportProgressBannerPresentation
     let accountName: String?
     let onRetry: () -> Void
+    @Environment(\.brevTheme) private var theme
     @Environment(\.locale) private var locale
     @State private var showsDetails = false
 
@@ -404,9 +405,15 @@ struct MailSyncRetryNotice: View {
             Button {
                 showsDetails.toggle()
             } label: {
-                Label(notice.title, systemImage: "exclamationmark.triangle")
-                    .lineLimit(1)
+                HStack(spacing: BrevSpacing.xs) {
+                    BrevStatusSymbol(.warning)
+                    Text(notice.title)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .lineLimit(1)
+                }
+                .contentShape(Rectangle())
             }
+            .brevPlainButtonStyle()
             .popover(isPresented: $showsDetails) {
                 VStack(alignment: .leading, spacing: BrevSpacing.sm) {
                     Text(accountName ?? notice.title).brevFont(.headline)
@@ -421,10 +428,11 @@ struct MailSyncRetryNotice: View {
                 String(localized: LocalizedStringResource("Try Again", locale: locale, bundle: .atURL(Bundle.module.bundleURL))),
                 action: onRetry
             )
+            .buttonStyle(.borderless)
+            .foregroundStyle(theme.accent.color)
             .fixedSize()
             .layoutPriority(1)
         }
-        .buttonStyle(.borderless)
         .brevFont(.caption)
     }
 }

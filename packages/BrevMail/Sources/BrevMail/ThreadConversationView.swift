@@ -1675,12 +1675,12 @@ public struct ThreadConversationView: View {
     /// The message count as a small chip; VoiceOver reads the participant total too.
     private var messageCountChip: some View {
         participantSummary
+            .foregroundStyle(theme.secondaryTextOnNeutralFill.color)
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, BrevSpacing.xs)
             .padding(.vertical, BrevSpacing.xxs)
-            .background(Capsule().fill(theme.bgSecondary.color))
-            .overlay(Capsule().stroke(theme.border.color, lineWidth: 0.5))
+            .background(theme.neutralFill(), in: Capsule())
     }
 
     /// The menu's summary, one click away.

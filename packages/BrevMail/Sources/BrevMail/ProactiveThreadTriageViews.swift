@@ -38,7 +38,6 @@ struct ProactiveTriagePriorityBadge: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(Capsule().fill(backgroundColor))
-            .overlay(Capsule().stroke(borderColor, lineWidth: 0.5))
             .fixedSize(horizontal: true, vertical: false)
         }
     }
@@ -68,20 +67,6 @@ struct ProactiveTriagePriorityBadge: View {
             return theme.accentMuted.color
         case .normal:
             return theme.bgSecondary.color
-        }
-    }
-
-    private var borderColor: Color {
-        if isSelected, let selectionDetailColor {
-            return selectionDetailColor.opacity(0.35)
-        }
-        switch priority {
-        case .urgent:
-            return theme.warning.color.opacity(0.32)
-        case .needsReply:
-            return theme.accent.color.opacity(0.28)
-        case .normal:
-            return theme.border.color
         }
     }
 }

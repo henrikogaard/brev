@@ -231,10 +231,9 @@ struct ContactMonogram: View {
             .lineLimit(1)
             .minimumScaleFactor(0.4)
             .dynamicTypeSize(...DynamicTypeSize.xLarge)
-            .foregroundStyle(theme.textPrimary.color)
+            .foregroundStyle(theme.textOnNeutralFill.color)
             .frame(width: diameter, height: diameter)
-            .background(Circle().fill(theme.bgTertiary.color))
-            .overlay(Circle().strokeBorder(theme.border.color))
+            .background(theme.neutralFill(), in: Circle())
             .accessibilityHidden(true)
     }
 }

@@ -257,7 +257,7 @@ struct AIMemoryFactForm: View {
         Picker(Self.categoryTitle, selection: $fact.category) {
             ForEach(AgentMemorySettingsCategory.allCases) { Text(verbatim: $0.title).tag($0) }
         }
-        .pickerStyle(.menu)
+        .brevMenuPicker()
     }
 
     private func submit() {
@@ -275,7 +275,7 @@ struct AIMemoryFactForm: View {
 
     var body: some View {
         SettingsEditorFrame(
-            title: title, systemImage: "brain", width: 440, canSave: canSave, isSaving: isSaving, problem: problem,
+            title: title, width: 440, canSave: canSave, isSaving: isSaving, problem: problem,
             isPushed: isPushed, onCancel: close, onSave: submit
         ) {
             SettingsEditorField(Self.factTitle, note: example) {

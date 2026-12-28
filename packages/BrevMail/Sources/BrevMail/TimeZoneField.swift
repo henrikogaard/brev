@@ -132,6 +132,8 @@ struct TimeZoneField: View {
                     .accessibilityHidden(true)
             }
         }
+        // Grey like the menus around it, not tinted with the accent.
+        .tint(nil)
         .accessibilityLabel(Text("Time zone", bundle: .module))
         .accessibilityValue(title)
         .popover(isPresented: $isShowingList, arrowEdge: .bottom) {

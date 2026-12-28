@@ -412,8 +412,7 @@ public struct IMAPAccountSetupSheet: View {
         _ shortcut: IMAPAccountSetupPresentation.SkipShortcut,
         mark: String
     ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-        return Button {
+        Button {
             applySkip(shortcut)
         } label: {
             HStack(spacing: BrevSpacing.sm) {
@@ -423,16 +422,9 @@ public struct IMAPAccountSetupSheet: View {
                     .frame(width: 16, height: 16)
                     .accessibilityHidden(true)
                 Text(verbatim: shortcut.title)
-                    .brevFont(.body)
-                    .fontWeight(.medium)
-                    .foregroundStyle(theme.textPrimary.color)
             }
-            .frame(maxWidth: .infinity, minHeight: 36)
-            .accountSetupTouchTarget()
-            .background(shape.fill(theme.bgSecondary.color))
-            .overlay { shape.strokeBorder(theme.border.color, lineWidth: 1) }
         }
-        .brevPlainButtonStyle(disabledOpacity: 0.5)
+        .buttonStyle(BrevPushButtonStyle(.secondary, expands: true))
         .disabled(isDiscovering || session.isSigningIn)
     }
 
@@ -537,8 +529,7 @@ public struct IMAPAccountSetupSheet: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .toggleStyle(.switch)
-            .tint(theme.accent.color)
+            .brevSwitchStyle()
             #if os(macOS)
                 .controlSize(.small)
             #endif

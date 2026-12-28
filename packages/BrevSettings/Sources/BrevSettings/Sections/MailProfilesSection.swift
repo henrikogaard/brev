@@ -149,7 +149,6 @@ struct MailProfileEditorSheet: View {
             title: isNew
                 ? String(localized: "New Profile", bundle: .module)
                 : String(localized: "Edit Profile", bundle: .module),
-            systemImage: "person.crop.rectangle.stack",
             width: 440,
             canSave: draft.isValidForSaving,
             isPushed: isPushed,
@@ -166,9 +165,7 @@ struct MailProfileEditorSheet: View {
             SettingsEditorField(String(localized: "Mailboxes", bundle: .module), note: mailboxesNote, isGroup: true) {
                 ForEach(mailboxes) { mailbox in
                     Toggle(isOn: membership(of: mailbox.id)) { label(of: mailbox) }
-                    #if os(macOS)
-                        .toggleStyle(.checkbox)
-                    #endif
+                        .brevFormToggleStyle()
                 }
             }
             if !missingIDs.isEmpty { missingNotice }

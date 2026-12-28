@@ -295,6 +295,7 @@ struct FoldersSection: View {
             Picker(String(localized: "Mail from \(name) on this device", bundle: .module), selection: keep(row.folder)) {
                 choices
             }
+            .brevMenuPicker()
             .labelsHidden()
             .frame(width: Self.keepWidth, alignment: .leading)
             Toggle(String(localized: "Show \(name) in sidebar", bundle: .module), isOn: inSidebar(row.folder))
@@ -343,11 +344,11 @@ struct FoldersSection: View {
                 } label: {
                     Text(verbatim: Self.keepTitle).foregroundStyle(theme.textPrimary.color)
                 }
-                .tint(theme.textSecondary.color)
+                .brevMenuPicker()
                 Toggle(isOn: inSidebar(folder)) {
                     Text("Show in sidebar", bundle: .module).foregroundStyle(theme.textPrimary.color)
                 }
-                .tint(theme.accent.color)
+                .brevSwitchStyle()
             }
             .listRowBackground(theme.bgPrimary.color)
         }

@@ -61,7 +61,7 @@ struct TodayCleanUpSheet: View {
 
     #if os(macOS)
     var body: some View {
-        BrevDialog(title, systemImage: "archivebox") {
+        BrevDialog(title) {
             VStack(alignment: .leading, spacing: BrevSpacing.md) {
                 intro
                     .brevFont(.body)
@@ -96,6 +96,7 @@ struct TodayCleanUpSheet: View {
                 Section {
                     ForEach(Self.groups(summary)) { group in
                         Toggle(isOn: isIncluded(group.category)) { label(group) }
+                            .brevSwitchStyle()
                     }
                 } footer: {
                     intro.foregroundStyle(theme.textSecondary.color)
@@ -166,7 +167,6 @@ struct TodayConversationsSheet: View {
     @Environment(\.brevTheme) private var theme
 
     let title: String
-    let systemImage: String
     let rows: [TodayDigest.Row]
     let now: Date
     let onSelect: (TodayDigest.Row) -> Void
@@ -175,8 +175,7 @@ struct TodayConversationsSheet: View {
     var body: some View {
         #if os(macOS)
         BrevDialog(
-            title, subtitle: String(localized: "\(rows.count) conversations", bundle: .module),
-            systemImage: systemImage, scrolls: false, onClose: onClose
+            title, subtitle: String(localized: "\(rows.count) conversations", bundle: .module), scrolls: false, onClose: onClose
         ) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {

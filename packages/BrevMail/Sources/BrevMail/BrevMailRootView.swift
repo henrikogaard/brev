@@ -2910,7 +2910,6 @@ public struct BrevMailRootView: View {
                     presentNewMessage()
                 }
                 .disabled(!canPresentCompose())
-                .environment(\.brevTheme, theme.withAccent(theme.semanticAccent))
                 .padding(.horizontal, BrevSpacing.md)
                 .padding(.vertical, BrevSpacing.sm)
             }

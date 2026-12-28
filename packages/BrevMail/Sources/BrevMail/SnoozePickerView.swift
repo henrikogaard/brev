@@ -53,7 +53,6 @@ struct SnoozePickerView: View {
         TimeChoiceSheet(
             wording: .init(
                 title: title,
-                systemImage: "moon.zzz",
                 context: header.subject,
                 confirm: String(localized: "snooze.action", bundle: .module)
             ),

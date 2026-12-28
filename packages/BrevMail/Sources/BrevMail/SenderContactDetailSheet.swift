@@ -72,7 +72,6 @@ struct SenderContactDetailSheet: View {
     private var card: some View {
         BrevDialog(
             String(localized: "Contact", bundle: .module),
-            systemImage: "person.crop.circle",
             scrolls: false,
             onClose: onClose
         ) {

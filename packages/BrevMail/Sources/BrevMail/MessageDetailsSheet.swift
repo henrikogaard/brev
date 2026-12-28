@@ -83,7 +83,6 @@ struct MessageDetailsSheet: View {
         BrevDialog(
             String(localized: "Message Details", bundle: .module),
             subtitle: header.subject.isEmpty ? String(localized: "(No subject)", bundle: .module) : header.subject,
-            systemImage: "info.circle",
             scrolls: false,
             onClose: onClose
         ) {

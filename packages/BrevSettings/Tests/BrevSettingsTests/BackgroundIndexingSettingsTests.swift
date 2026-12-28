@@ -161,7 +161,7 @@ struct BackgroundIndexingSettingsTests {
 
     @Test("settings search finds background indexing")
     func settingsSearchFindsBackgroundIndexing() {
-        let results = SettingsSearch.results(for: "background", in: SettingsSearch.entries(availability: .v1Default))
+        let results = SettingsSearch.results(for: "recent mail", in: SettingsSearch.entries(availability: .v1Default))
         #expect(results.contains { $0.place == SettingsPlace(.storageDetails) })
     }
 }

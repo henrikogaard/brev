@@ -71,10 +71,9 @@ struct WindowAppearanceControls: View {
             SettingsSegmentedRow(
                 title: String(localized: "Transparency", bundle: .module),
                 subtitle: selection.detail,
-                selection: Binding(get: { selection }, set: { $0.apply(to: &preferences) })
-            ) {
-                ForEach(WindowTransparencySelection.allCases) { Text($0.title).tag($0) }
-            }
+                selection: Binding(get: { selection }, set: { $0.apply(to: &preferences) }),
+                segments: WindowTransparencySelection.allCases.map { BrevSegment($0.title, value: $0) }
+            )
 
             if selection != .off {
                 opacityRow(

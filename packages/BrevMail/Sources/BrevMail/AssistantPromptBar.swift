@@ -124,14 +124,8 @@ struct AssistantPromptBar: View {
         .padding(.trailing, BrevSpacing.sm)
         .padding(.top, BrevSpacing.md)
         .padding(.bottom, BrevSpacing.sm)
-        .background(theme.bgPrimary.color, in: shape)
-        .overlay {
-            shape.strokeBorder(
-                isFocused.wrappedValue ? theme.accent.color : theme.controlBorder.color,
-                lineWidth: isFocused.wrappedValue ? 2 : 1
-            )
-            .allowsHitTesting(false)
-        }
+        .background(theme.fieldFill.color, in: shape)
+        .modifier(BrevFieldEdge(cornerRadius: BrevRadius.lg, isFocused: isFocused.wrappedValue))
         .contentShape(shape)
         .onTapGesture { isFocused.wrappedValue = true }
     }
@@ -179,7 +173,7 @@ struct AssistantPromptBar: View {
                 .font(.system(size: isWorking ? 10 : 13, weight: .bold))
                 .foregroundStyle(canPress ? theme.onAccent.color : theme.textSecondary.color)
                 .frame(width: Self.sendSize, height: Self.sendSize)
-                .background(canPress ? theme.accent.color : theme.textPrimary.color.opacity(0.10), in: Circle())
+                .background(canPress ? theme.accent.color : theme.neutralFill(), in: Circle())
             #if os(iOS)
                 .frame(minWidth: BrevHitTarget.minimum, minHeight: BrevHitTarget.minimum)
             #endif

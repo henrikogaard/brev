@@ -108,7 +108,6 @@ struct AgentActivitySheet: View {
                 localized: "The last \(AgentAccessAuditLogStore.maxEntries) requests, without the text of your mail",
                 bundle: .module
             ),
-            systemImage: "list.bullet.clipboard",
             onClose: onClose
         ) {
             VStack(alignment: .leading, spacing: BrevSpacing.md) {

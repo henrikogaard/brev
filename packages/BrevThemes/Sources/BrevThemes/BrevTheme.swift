@@ -239,8 +239,10 @@ public extension BrevTheme {
         withReadableAccent().accent
     }
 
-    /// Border color for controls whose outline is the only cue to their
-    /// boundary (text fields, outlined buttons): WCAG 1.4.11 asks for 3:1.
+    /// The outline a control gets when Increase Contrast is on, or when the
+    /// outline is the only cue to its boundary: WCAG 1.4.11 asks for 3:1.
+    /// Fields and buttons normally use ``fieldEdge(increasedContrast:)`` and a
+    /// neutral fill, like the system's own.
     ///
     /// Returns `border` unchanged when it already reaches 3:1 on both
     /// `bgPrimary` and `bgSecondary`; otherwise mixes `border` toward

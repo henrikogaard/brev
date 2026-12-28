@@ -83,7 +83,7 @@ struct GoogleDriveSaveSteps: View {
             .modifier(GoogleDriveConflictAlert(model: model))
     }
 
-    /// The bar above a step. Where nothing else can be done, the page says it.
+    /// The message above a step. Where nothing else can be done, the page says it.
     private var problem: String? {
         switch model.phase {
         case .retry, .payloadUnavailable: nil

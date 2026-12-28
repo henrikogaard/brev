@@ -1569,7 +1569,9 @@ public struct MessageDetailView: View {
                 .padding(.horizontal, BrevSpacing.md)
                 .frame(minHeight: ReaderQuickReplyLayoutPolicy.sendButtonSize(isTouchPlatform: false))
                 .contentShape(Rectangle())
-                .brevGlassSurface(cornerRadius: BrevRadius.lg, interactive: true)
+                .brevGlassSurface(
+                    cornerRadius: ReaderQuickReplyLayoutPolicy.inputCornerRadius(isTouchPlatform: false), interactive: true
+                )
             }
             .buttonStyle(.plain)
             .disabled(areActionsBlocked || readerCommandAction == nil)
@@ -1848,11 +1850,10 @@ public struct MessageDetailView: View {
                     ForEach(labels, id: \.self) { label in
                         Text(label)
                             .brevFont(.caption)
-                            .foregroundStyle(theme.textSecondary.color)
+                            .foregroundStyle(theme.secondaryTextOnNeutralFill.color)
                             .padding(.horizontal, BrevSpacing.sm)
                             .padding(.vertical, 2)
-                            .background(Capsule().fill(theme.bgSecondary.color))
-                            .overlay(Capsule().stroke(theme.border.color, lineWidth: 0.5))
+                            .background(theme.neutralFill(), in: Capsule())
                     }
                 }
             }
@@ -1866,19 +1867,16 @@ public struct MessageDetailView: View {
         let chip = HStack(spacing: 4) {
             Text(recipient.displayName)
                 .brevFont(.caption)
-                .foregroundStyle(theme.textPrimary.color)
+                .foregroundStyle(theme.textOnNeutralFill.color)
             if !(recipient.name?.isEmpty ?? true) {
                 Text(recipient.email)
                     .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
+                    .foregroundStyle(theme.secondaryTextOnNeutralFill.color)
             }
         }
         .padding(.horizontal, BrevSpacing.xs)
         .padding(.vertical, 2)
-        .background(
-            RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous)
-                .fill(theme.bgSecondary.color)
-        )
+        .background(theme.neutralFill(), in: RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous))
         // Chips become buttons only when the shared contacts
         // infrastructure exists; without it they stay static (#10).
         if let contactActions, contactActions.isAvailable {

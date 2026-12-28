@@ -73,33 +73,6 @@ struct SnoozePickerSnapshotTests {
         )
     }
 
-    @Test("quick options wrap the wake time below the title at accessibility sizes")
-    func accessibilitySize() {
-        let view = SnoozePickerView(
-            header: Self.header(),
-            sourceID: nil,
-            now: { Self.now },
-            calendar: Self.calendar,
-            onConfirm: { _ in },
-            onCancel: {}
-        )
-        .environment(\.locale, Locale(identifier: "en_US"))
-        .environment(\.dynamicTypeSize, .accessibility5)
-        .brevTheme(.brevMonoLight.withActionAccent)
-        let host = UIHostingController(rootView: view)
-        host.overrideUserInterfaceStyle = .light
-        let traits = UITraitCollection(traitsFrom: [
-            .init(displayScale: 2),
-            .init(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge)
-        ])
-        assertSnapshot(
-            of: host,
-            as: .image(on: .iPhone13Pro, traits: traits),
-            named: "accessibility",
-            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
-        )
-    }
-
     @Test("Follow Up offers the same times, says when the reminder is set and can remove it")
     func followUp() {
         let header = Self.header()

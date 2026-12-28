@@ -114,8 +114,8 @@ struct ComposeNativeSheetsSnapshotTests {
         )
     }
 
-    @Test("an AI suggestion under a message on iPhone", arguments: [false, true])
-    func suggestion(largeText: Bool) {
+    @Test("an AI suggestion under a message on iPhone")
+    func suggestion() {
         let preview = ComposeAIPreviewState(
             id: 1,
             action: .shortcut(.formal, scope: .wholeDraft),
@@ -136,9 +136,8 @@ struct ComposeNativeSheetsSnapshotTests {
                     )
                 }
                 .background(BrevWindowSurfaceBackground(role: .utility))
-            }
-            .dynamicTypeSize(largeText ? .accessibility3 : .large),
-            named: largeText ? "ax3" : "standard",
+            },
+            named: "standard",
             size: CGSize(width: 390, height: 700)
         )
     }

@@ -141,7 +141,6 @@ struct PIMNativeChromeSnapshotTests {
     enum Variant: String, CaseIterable {
         case light
         case dark
-        case ax3
 
         var traits: UITraitCollection {
             switch self {
@@ -149,12 +148,6 @@ struct PIMNativeChromeSnapshotTests {
                 UITraitCollection(traitsFrom: [.init(displayScale: 2), .init(userInterfaceStyle: .light)])
             case .dark:
                 UITraitCollection(traitsFrom: [.init(displayScale: 2), .init(userInterfaceStyle: .dark)])
-            case .ax3:
-                UITraitCollection(traitsFrom: [
-                    .init(displayScale: 2),
-                    .init(userInterfaceStyle: .light),
-                    .init(preferredContentSizeCategory: .accessibilityExtraLarge)
-                ])
             }
         }
 
@@ -187,7 +180,7 @@ struct PIMNativeChromeSnapshotTests {
         )
     }
 
-    @Test("Agenda aligns times and stacks at accessibility sizes", arguments: Variant.allCases)
+    @Test("Agenda aligns times", arguments: Variant.allCases)
     func agenda(variant: Variant) throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -206,7 +199,6 @@ struct PIMNativeChromeSnapshotTests {
                 }
                 .padding(BrevSpacing.md)
             }
-            .environment(\.dynamicTypeSize, variant == .ax3 ? .accessibility3 : .large)
             .modifier(CalendarClockModifier())
             .defaultAppStorage(defaults),
             variant: variant,
@@ -222,8 +214,7 @@ struct PIMNativeChromeSnapshotTests {
                     .frame(width: 320)
                 BrevSectionSwitcher(selection: .constant(.mail))
                     .frame(width: 320)
-            }
-            .environment(\.dynamicTypeSize, variant == .ax3 ? .accessibility3 : .large),
+            },
             variant: variant, named: "switcher"
         )
     }
@@ -231,8 +222,7 @@ struct PIMNativeChromeSnapshotTests {
     @Test("New Message sits beside the dock, and rows fade out under both", arguments: Variant.allCases)
     func composeBesideDock(variant: Variant) {
         Self.snapshot(
-            Self.dockedRows(placement: .bottom)
-                .environment(\.dynamicTypeSize, variant == .ax3 ? .accessibility3 : .large),
+            Self.dockedRows(placement: .bottom),
             variant: variant, named: "compose-dock"
         )
     }

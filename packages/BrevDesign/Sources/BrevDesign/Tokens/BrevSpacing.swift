@@ -25,11 +25,13 @@ public enum BrevSpacing {
     public static let xxl: CGFloat = 32
 }
 
-/// Corner-radius tokens. Brev's surfaces favor `md` for cards and
-/// `sm` for compact controls.
+/// Corner-radius tokens. Brev's surfaces favor `group` for cards and
+/// callouts, `md` for fields and `sm` for compact marks.
 public enum BrevRadius {
     public static let sm: CGFloat = 4
     public static let md: CGFloat = 8
+    /// A group of rows, a card or a callout inside a page.
+    public static let group: CGFloat = 10
     public static let lg: CGFloat = 12
     public static let pill: CGFloat = 999
 }

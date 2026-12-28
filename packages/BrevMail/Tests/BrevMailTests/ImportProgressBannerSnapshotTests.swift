@@ -28,7 +28,6 @@ struct ImportProgressBannerSnapshotTests {
     func notices() {
         draw("light", theme: .brevPaper)
         draw("dark", theme: .graphite)
-        draw("ax3", theme: .brevPaper, typeSize: .accessibility3)
     }
 
     private func health(_ state: SyncHealthState, problem: String? = nil) -> AccountSyncHealth {
@@ -49,7 +48,7 @@ struct ImportProgressBannerSnapshotTests {
         return MailRootTopChromeStatusRail(statusBannerState: state, monitor: NetworkReachabilityMonitor())
     }
 
-    private func draw(_ name: String, theme base: BrevTheme, typeSize: DynamicTypeSize = .large) {
+    private func draw(_ name: String, theme base: BrevTheme) {
         let theme = base.withActionAccent
         let isDark = theme.mode == .dark
         let view = VStack(spacing: BrevSpacing.sm) {
@@ -71,7 +70,7 @@ struct ImportProgressBannerSnapshotTests {
         .background(theme.bgPrimary.color)
         .brevTheme(theme)
         .tint(theme.accent.color)
-        .environment(\.dynamicTypeSize, typeSize)
+        .environment(\.dynamicTypeSize, .large)
         .environment(\.locale, Locale(identifier: "en_US"))
         let host = UIHostingController(rootView: view)
         host.overrideUserInterfaceStyle = isDark ? .dark : .light

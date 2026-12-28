@@ -113,17 +113,15 @@ struct AppearanceSection: View {
     ) -> some View {
         #if os(macOS)
         // The rows get one width, so their controls line up.
-        SettingsEqualWidthSegmentedRow(
-            title: title,
-            selection: selection,
-            segments: options.map { SettingsSegment(title: $0[keyPath: name], value: $0) },
-            controlWidth: SettingsLayout.segmentedControlWidth
-        )
+        let width: CGFloat? = SettingsLayout.segmentedControlWidth
         #else
-        SettingsSegmentedRow(title: title, selection: selection) {
-            ForEach(options, id: \.self) { Text($0[keyPath: name]).tag($0) }
-        }
+        let width: CGFloat? = nil
         #endif
+        return SettingsSegmentedRow(
+            title: title, selection: selection,
+            segments: options.map { BrevSegment($0[keyPath: name], value: $0) },
+            controlWidth: width
+        )
     }
 
     // MARK: - Message list
@@ -138,12 +136,9 @@ struct AppearanceSection: View {
             #endif
             SettingsSegmentedRow(
                 title: String(localized: "Preview lines", bundle: .module),
-                selection: $mailbox.previewLineCount
-            ) {
-                ForEach(MailboxPreviewLineCount.allCases) { count in
-                    Text(count.shortTitle).tag(count)
-                }
-            }
+                selection: $mailbox.previewLineCount,
+                segments: MailboxPreviewLineCount.allCases.map { BrevSegment($0.shortTitle, value: $0) }
+            )
             SettingsToggleRow(
                 title: String(localized: "Sender images", bundle: .module),
                 isOn: $mailbox.showSenderAvatars
@@ -191,8 +186,7 @@ struct AppearanceSection: View {
                     .foregroundStyle(theme.textPrimary.color)
             }
         }
-        .pickerStyle(.menu)
-        .tint(theme.textSecondary.color)
+        .brevMenuPicker()
         .id(String(localized: "Accent color", bundle: .module))
         if AppearanceAccentChoice(themeSettings) == .source(.custom) {
             ColorPicker(
@@ -521,7 +515,7 @@ struct ThemePickerSheet: View {
 
     var body: some View {
         #if os(macOS)
-        BrevDialog(String(localized: "All Themes", bundle: .module), systemImage: "paintpalette", scrolls: false) {
+        BrevDialog(String(localized: "All Themes", bundle: .module), scrolls: false) {
             VStack(spacing: BrevSpacing.md) {
                 HStack(spacing: BrevSpacing.md) {
                     modeFilter(expands: false)

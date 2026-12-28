@@ -22,7 +22,6 @@ struct SettingsEditorFrame<Content: View>: View {
     let title: String
     /// What the item belongs to, shown under the title on macOS.
     var subtitle: String?
-    let systemImage: String
     var width: CGFloat = 480
     /// Names what happens when it is not saving.
     var confirmTitle: String?
@@ -48,7 +47,7 @@ struct SettingsEditorFrame<Content: View>: View {
 
     #if os(macOS)
     var body: some View {
-        BrevDialog(title, subtitle: subtitle, systemImage: systemImage) {
+        BrevDialog(title, subtitle: subtitle) {
             VStack(alignment: .leading, spacing: BrevSpacing.lg) {
                 if let problem { BrevInlineStatus(message: problem, tone: .danger, lineLimit: nil) }
                 content
@@ -222,7 +221,7 @@ struct SettingsEditorEntry<Choice: View, Value: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             choice
                 .labelsHidden()
-                .settingsEditorMenuInset()
+                .settingsEditorMenu()
             value
                 .labelsHidden()
                 .padding(.bottom, BrevSpacing.sm)
@@ -231,6 +230,7 @@ struct SettingsEditorEntry<Choice: View, Value: View>: View {
         HStack(spacing: BrevSpacing.sm) {
             choice
                 .labelsHidden()
+                .settingsEditorMenu()
                 .frame(width: 170, alignment: .leading)
             value
         }
@@ -257,23 +257,25 @@ struct SettingsEditorValueField: View {
 }
 
 extension View {
-    /// Lines a menu up with the text above and below it on iPhone and iPad,
-    /// where a menu pads its own label.
-    func settingsEditorMenuInset() -> some View {
-        modifier(SettingsEditorMenuInset())
+    /// A menu that is a row of its own, without a title in front of it.
+    ///
+    /// On iPhone and iPad it keeps the accent, the only sign that it can be tapped, and lines up with the text
+    /// above and below it, because a menu pads its own label there.
+    func settingsEditorMenu() -> some View {
+        modifier(SettingsEditorMenu())
     }
 }
 
-private struct SettingsEditorMenuInset: ViewModifier {
+private struct SettingsEditorMenu: ViewModifier {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     func body(content: Content) -> some View {
         #if os(iOS)
-        content.padding(
+        content.pickerStyle(.menu).padding(
             .leading, dynamicTypeSize.isAccessibilitySize ? -SettingsLayout.stackedMenuButtonInset : -BrevSpacing.md
         )
         #else
-        content
+        content.brevMenuPicker()
         #endif
     }
 }

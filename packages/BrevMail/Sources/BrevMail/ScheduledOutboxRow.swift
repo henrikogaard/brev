@@ -39,7 +39,7 @@ struct ScheduledOutboxRow: View {
             if canEdit, entry.state != .delivering {
                 HStack(spacing: BrevSpacing.sm) {
                     BrevButton(verbatim: changeTitle, style: .secondary, size: .compact, action: onChange)
-                    BrevButton(verbatim: draftsTitle, style: .tertiary, size: .compact, action: onMoveToDrafts)
+                    BrevButton(verbatim: draftsTitle, style: .secondary, size: .compact, action: onMoveToDrafts)
                 }
                 .disabled(!canAct)
             }
@@ -115,9 +115,7 @@ struct ScheduledOutboxRow: View {
             }
         case .needsReview:
             HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
-                Image(systemName: "exclamationmark.triangle")
-                    .foregroundStyle(theme.danger.color)
-                    .accessibilityHidden(true)
+                BrevStatusSymbol(.danger)
                 Text(verbatim: entry.lastError ?? Self.uncertain)
                     .outboxDetail()
                     .fixedSize(horizontal: false, vertical: true)

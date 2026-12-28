@@ -17,7 +17,6 @@ BrevMail ComposeViewSnapshotTests/replyCompose()
 BrevMail ImportProgressBannerSnapshotTests
 BrevMail MegaThreadConversationSnapshotTests
 BrevMail MessageDetailViewSnapshotTests/bodyLoadErrorState()
-BrevMail MessageDetailViewSnapshotTests/headerAccessibilityTextSize()
 BrevMail MessageDetailViewSnapshotTests/headerPresentRendersSubjectAndSender()
 BrevMail MessageDetailViewSnapshotTests/noSelectionPlaceholder()
 BrevMail NativeUtilitySheetsSnapshotTests

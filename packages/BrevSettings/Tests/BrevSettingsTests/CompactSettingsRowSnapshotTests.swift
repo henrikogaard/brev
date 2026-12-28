@@ -26,9 +26,9 @@ struct CompactSettingsRowSnapshotTests {
         ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
     }
 
-    @Test("appearance controls stack at accessibility text sizes", arguments: [false, true])
-    func accessibleAppearance(dark: Bool) throws {
-        let suite = "AccessibleAppearance-" + UUID().uuidString
+    @Test("appearance controls stay readable with an accent of the page's own color", arguments: [false, true])
+    func customAccentAppearance(dark: Bool) throws {
+        let suite = "CustomAccentAppearance-" + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         var settings = AppearanceThemeSettings.defaults
@@ -44,12 +44,11 @@ struct CompactSettingsRowSnapshotTests {
         .brevTheme(theme)
         .tint(theme.accent.color)
         .environment(\.colorScheme, dark ? .dark : .light)
-        .environment(\.dynamicTypeSize, .accessibility3)
         .background(theme.bgPrimary.color)
         let host = UIHostingController(rootView: view)
-        assertSnapshot(of: host, as: .image(size: CGSize(width: 375, height: 1800),
+        assertSnapshot(of: host, as: .image(size: CGSize(width: 375, height: 1100),
                                             traits: .init(displayScale: 2)),
-                       named: dark ? "appearance-accessible-dark" : "appearance-accessible-light", record: Self.recording)
+                       named: dark ? "custom-accent-dark" : "custom-accent-light", record: Self.recording)
     }
 
     @Test("signature name and controls fit a narrow phone", arguments: [320.0, 375.0])

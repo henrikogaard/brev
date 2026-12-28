@@ -137,27 +137,8 @@ struct ComposeAttachmentRows: View {
                 set: { if !$0 { previewURL = nil } }
             )) {
                 if let url = previewURL {
-                    VStack(spacing: 0) {
-                        HStack(spacing: BrevSpacing.md) {
-                            Text(verbatim: url.lastPathComponent)
-                                .brevFont(.headline)
-                                .foregroundStyle(theme.textPrimary.color)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Spacer()
-                            ShareLink(item: url) {
-                                Image(systemName: "square.and.arrow.up")
-                            }
-                            .accessibilityLabel(String(localized: "Share", bundle: .module))
-                            Button(String(localized: "Done", bundle: .module)) { previewURL = nil }
-                                .keyboardShortcut(.cancelAction)
-                        }
-                        .padding(BrevSpacing.md)
-                        BrevDivider()
-                        DraftFilePreview(url: url)
-                    }
-                    .frame(width: 560, height: 438)
-                    .brevSheetAppearance(theme)
+                    DraftFilePreviewSheet(url: url) { previewURL = nil }
+                        .brevSheetAppearance(theme)
                 }
             }
         #else
@@ -226,10 +207,7 @@ struct ComposeAttachmentRows: View {
                         .accessibilityLabel(String(localized: "Preview \(att.filename)", bundle: .module))
                         .accessibilityValue(presentation.formattedSize)
                         if let retryButtonTitle = presentation.retryButtonTitle {
-                            Button(retryButtonTitle) {
-                                retry(att)
-                            }
-                            .buttonStyle(.borderless)
+                            BrevButton(verbatim: retryButtonTitle, style: .secondary, size: .compact) { retry(att) }
                         }
                         removeButton(presentation.removeAccessibilityLabel) { remove(att) }
                     }
@@ -278,10 +256,8 @@ struct ComposeAttachmentRows: View {
                         .frame(width: Self.tileSide)
                         .accessibilityLabel(String(localized: "Loading attachments…", bundle: .module))
                 } else {
-                    Image(systemName: "exclamationmark.triangle")
-                        .foregroundStyle(theme.danger.color)
+                    BrevStatusSymbol(.danger)
                         .frame(width: Self.tileSide)
-                        .accessibilityHidden(true)
                 }
                 Text(file.filename)
                     .brevFont(.body)
@@ -296,8 +272,7 @@ struct ComposeAttachmentRows: View {
                 }
                 Spacer(minLength: 0)
                 if file.errorMessage != nil {
-                    Button(String(localized: "Try Again", bundle: .module)) { retryForwarded(file) }
-                        .buttonStyle(.borderless)
+                    BrevButton("Try Again", style: .secondary, size: .compact, bundle: .module) { retryForwarded(file) }
                 }
                 removeButton(String(localized: "Remove \(file.filename)", bundle: .module)) { removeForwarded(file) }
             }
@@ -326,6 +301,31 @@ struct ComposeAttachmentRows: View {
 }
 
 #if os(macOS)
+/// A file as it will be sent, with a way to share it.
+struct DraftFilePreviewSheet: View {
+    let url: URL
+    let onClose: () -> Void
+
+    var body: some View {
+        BrevDialog(url.lastPathComponent, scrolls: false) {
+            DraftFilePreview(url: url)
+        } footer: {
+            BrevDialogActions(
+                cancelTitle: nil,
+                confirmTitle: String(localized: "Done", bundle: .module),
+                onCancel: onClose,
+                onConfirm: onClose
+            ) {
+                ShareLink(item: url) {
+                    Text("Share", bundle: .module)
+                }
+                .buttonStyle(BrevPushButtonStyle(.secondary))
+            }
+        }
+        .frame(width: 560, height: 480)
+    }
+}
+
 private struct DraftFilePreview: NSViewRepresentable {
     let url: URL
 
@@ -334,6 +334,9 @@ private struct DraftFilePreview: NSViewRepresentable {
     }
 
     func updateNSView(_ view: QLPreviewView, context: Context) {
+        // It is closed once, when the sheet goes away. By default it also closes with its window, and closing it
+        // a second time crashes.
+        view.shouldCloseWithWindow = false
         if (view.previewItem as? URL) != url { view.previewItem = url as NSURL }
     }
 

@@ -13,7 +13,7 @@
 import BrevThemes
 import SwiftUI
 
-/// Semantic treatment for compact inline status surfaces.
+/// What a message is about. It decides the symbol and its colour, never the colour of the surface.
 public enum BrevInlineStatusTone: Sendable, Hashable, CaseIterable {
     case info
     case success
@@ -23,37 +23,28 @@ public enum BrevInlineStatusTone: Sendable, Hashable, CaseIterable {
     var symbolName: String {
         switch self {
         case .info:
-            return "info.circle"
+            return "info.circle.fill"
         case .success:
-            return "checkmark.circle"
+            return "checkmark.circle.fill"
         case .warning:
-            return "exclamationmark.triangle"
+            return "exclamationmark.triangle.fill"
         case .danger:
-            return "xmark.octagon"
+            return "exclamationmark.circle.fill"
         }
     }
 
-    func color(in theme: BrevTheme) -> Color {
+    /// The clear red, yellow and green people know from the system. A theme's own status colours are made for
+    /// text, and in several themes they are close to it.
+    func symbolColor(in theme: BrevTheme) -> Color {
         switch self {
         case .info:
-            return theme.info.color
+            return theme.textSecondary.color
         case .success:
-            return theme.success.color
+            return theme.categoryColor(.green).color
         case .warning:
-            return theme.warning.color
+            return theme.categoryColor(theme.mode == .dark ? .yellow : .orange).color
         case .danger:
-            return theme.danger.color
-        }
-    }
-
-    /// The tint behind a message in a form. Information stays neutral, so only
-    /// something that went right or wrong gets a colour.
-    func formFill(in theme: BrevTheme) -> Color {
-        switch self {
-        case .info:
-            return theme.textPrimary.color.opacity(0.06)
-        case .success, .warning, .danger:
-            return color(in: theme).opacity(theme.mode == .dark ? 0.18 : 0.10)
+            return theme.categoryColor(.red).color
         }
     }
 }
@@ -63,9 +54,9 @@ public enum BrevInlineStatusTone: Sendable, Hashable, CaseIterable {
 public enum BrevInlineStatusPlacement: Sendable, Hashable {
     /// Under a toolbar or above a list, from edge to edge, with a hairline.
     case bar
-    /// Between fields: a rounded tinted shape that lines up with them.
+    /// Between fields or on a page: a quiet group that lines up with them.
     case form
-    /// Inside a list row that already has a surface: only the symbol and the text.
+    /// Inside a card or a list row that already has a surface: only the symbol and the text.
     case row
 }
 
@@ -83,27 +74,43 @@ public extension EnvironmentValues {
 
 public extension View {
     /// Tells every ``BrevInlineStatus`` inside where it sits. `BrevDialog` sets
-    /// ``BrevInlineStatusPlacement/form`` for its content by itself.
+    /// ``BrevInlineStatusPlacement/form`` for its content by itself, and `brevQuietSurface()` sets
+    /// ``BrevInlineStatusPlacement/row``.
     func brevInlineStatusPlacement(_ placement: BrevInlineStatusPlacement) -> some View {
         environment(\.brevInlineStatusPlacement, placement)
     }
 }
 
-/// The symbol before a message. Symbols differ in width, so in a form they share one and the texts line up.
-struct BrevStatusSymbol: View {
+/// The symbol before a message. A row that tells about a problem without a whole ``BrevInlineStatus`` uses it too, so
+/// a warning has one shape and one colour in the whole app.
+public struct BrevStatusSymbol: View {
+    @Environment(\.brevTheme) private var theme
     #if os(iOS)
     @ScaledMetric(relativeTo: .body) private var width: CGFloat = 26
     #else
     private let width: CGFloat = 20
     #endif
 
-    let name: String
-    let color: Color
-    var isAligned = true
+    private let tone: BrevInlineStatusTone
+    private let name: String
+    private let isAligned: Bool
 
-    var body: some View {
+    /// Creates the symbol of a tone, as wide as it is.
+    public init(_ tone: BrevInlineStatusTone) {
+        self.init(tone, name: nil, isAligned: false)
+    }
+
+    /// Symbols differ in width, so in a form they share one and the texts line up.
+    init(_ tone: BrevInlineStatusTone, name: String? = nil, isAligned: Bool) {
+        self.tone = tone
+        self.name = name ?? tone.symbolName
+        self.isAligned = isAligned
+    }
+
+    /// Draws the symbol in the colour of its tone. The words beside it say the same to VoiceOver.
+    public var body: some View {
         Image(systemName: name)
-            .foregroundStyle(color)
+            .foregroundStyle(tone.symbolColor(in: theme))
             .frame(width: isAligned ? width : nil)
             .accessibilityHidden(true)
     }
@@ -114,7 +121,6 @@ struct BrevStatusSymbol: View {
 public struct BrevInlineStatus: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.brevInlineStatusPlacement) private var placement
-    @Environment(\.colorSchemeContrast) private var contrast
 
     private let message: String
     private let tone: BrevInlineStatusTone
@@ -158,39 +164,46 @@ public struct BrevInlineStatus: View {
             symbol
 
             Text(message)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
+                .brevFont(.callout)
+                .foregroundStyle(theme.textPrimary.color)
                 .lineLimit(lineLimit)
                 .fixedSize(horizontal: false, vertical: true)
 
             Spacer(minLength: BrevSpacing.sm)
 
+            #if os(macOS)
+            if let actionTitle, let onAction {
+                BrevButton(verbatim: actionTitle, style: .secondary, size: .compact, action: onAction)
+            }
+            #else
             actionButton
+            #endif
             dismissButton
         }
         .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.xs)
-        .background(theme.bgSecondary.color)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(BrevSeparator.color(for: theme))
-                .frame(height: 0.5)
-        }
+        #if os(macOS)
+            // As tall with a button as without one.
+            .padding(.vertical, BrevSpacing.xs)
+            .frame(minHeight: 32)
+        #else
+            .padding(.vertical, 6)
+        #endif
+            .background(theme.groupFill)
+            .background(theme.bgPrimary.color)
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(BrevSeparator.color(for: theme))
+                    .frame(height: 0.5)
+            }
     }
 
     // MARK: - Form
 
     private var form: some View {
-        let shape = RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-        return stacked
+        stacked
             .padding(.horizontal, BrevSpacing.md)
             .padding(.vertical, 10)
-            .background(shape.fill(tone.formFill(in: theme)))
-            .overlay {
-                if contrast == .increased {
-                    shape.strokeBorder(tone.color(in: theme), lineWidth: 1)
-                }
-            }
+            .brevQuietSurface()
     }
 
     /// The whole message, with its button after it, or under it when the message
@@ -243,32 +256,21 @@ public struct BrevInlineStatus: View {
     // MARK: - Parts
 
     private var symbol: some View {
-        BrevStatusSymbol(name: tone.symbolName, color: tone.color(in: theme), isAligned: placement == .form)
+        BrevStatusSymbol(tone, isAligned: placement == .form)
     }
 
+    #if os(iOS)
     @ViewBuilder
     private var actionButton: some View {
-        if let actionTitle,
-           let onAction {
-            #if os(iOS)
+        if let actionTitle, let onAction {
             Button(actionTitle, action: onAction)
                 .buttonStyle(.borderless)
                 .foregroundStyle(theme.accent.color)
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
-            #else
-            // The borderless style of macOS draws its title in the colour of plain text.
-            Button(action: onAction) {
-                Text(actionTitle)
-                    .brevFont(.caption)
-                    .fontWeight(.medium)
-                    .foregroundStyle(theme.accent.color)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            #endif
         }
     }
+    #endif
 
     @ViewBuilder
     private var dismissButton: some View {

@@ -26,12 +26,10 @@ struct PIMPendingSyncBadge: View {
             systemImage: "icloud.and.arrow.up"
         )
         .brevFont(.caption)
-        .foregroundStyle(theme.warning.color)
-        .padding(.horizontal, BrevSpacing.xs)
+        .foregroundStyle(theme.secondaryTextOnNeutralFill.color)
+        .padding(.horizontal, BrevSpacing.sm)
         .padding(.vertical, BrevSpacing.xxs)
-        .background(
-            Capsule().fill(theme.bgSecondary.color)
-        )
+        .background(theme.neutralFill(), in: Capsule())
         .accessibilityElement(children: .combine)
     }
 }
@@ -155,20 +153,19 @@ struct PIMOfflineQueueBanner: View {
     /// Both answers change what is saved, so they are buttons under the whole explanation.
     private func conflictStrip(_ conflict: PIMOfflineWriteConflict) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
-            Image(systemName: "exclamationmark.triangle")
-                .foregroundStyle(theme.warning.color)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                if !conflict.operation.itemTitle.isEmpty {
-                    Text(verbatim: conflict.operation.itemTitle)
-                        .brevFont(.subheadline)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(theme.textPrimary.color)
+            BrevStatusSymbol(.warning)
+            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                    if !conflict.operation.itemTitle.isEmpty {
+                        Text(verbatim: conflict.operation.itemTitle)
+                            .fontWeight(.medium)
+                            .foregroundStyle(theme.textPrimary.color)
+                    }
+                    Text(verbatim: conflict.message)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Text(verbatim: conflict.message)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .fixedSize(horizontal: false, vertical: true)
+                .brevFont(.callout)
                 HStack(spacing: BrevSpacing.sm) {
                     BrevButton("Try Again", style: .secondary, size: .compact, bundle: .module) {
                         onRetryConflict(conflict)
@@ -182,7 +179,7 @@ struct PIMOfflineQueueBanner: View {
         }
         .padding(.horizontal, BrevSpacing.md)
         .padding(.vertical, BrevSpacing.sm)
-        .background(theme.bgSecondary.color)
+        .background(theme.groupFill)
         .overlay(alignment: .bottom) { BrevDivider() }
         .accessibilityElement(children: .contain)
     }

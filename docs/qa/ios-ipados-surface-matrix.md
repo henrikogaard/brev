@@ -11,7 +11,7 @@ size, and any skipped rows in a dated result file under `docs/qa/results/`.
 | iPhone | Current primary iPhone simulator or physical device |
 | iPad | Current primary iPad simulator or physical device |
 | Appearance | Light and dark, or record which appearance was skipped |
-| Dynamic Type | Default plus one accessibility size, or record why skipped |
+| Text size | Default. The pictures are for judging the design, so no accessibility sizes |
 | Orientation | Portrait on iPhone; portrait or landscape/split layout on iPad |
 | Data mode | Demo/mock mailbox; live mailbox only when credentials are available |
 
@@ -28,7 +28,6 @@ size, and any skipped rows in a dated result file under `docs/qa/results/`.
 | Profiles/accounts | Pass/Fail/Skipped | Pass/Fail/Skipped | Account/profile rows, mailbox switches, default/add controls |
 | Search and filters | Pass/Fail/Skipped | Pass/Fail/Skipped | Search field, sort/filter chips, result count behavior |
 | Dark mode | Pass/Fail/Skipped | Pass/Fail/Skipped | No unreadable chrome, clipped text, or black system bands |
-| Dynamic Type | Pass/Fail/Skipped | Pass/Fail/Skipped | Largest tested size keeps primary controls reachable |
 | iPad split view/sidebar | Not applicable | Pass/Fail/Skipped | Sidebar toggle, list/detail columns, selected-message detail |
 | External keyboard basics | Pass/Fail/Skipped | Pass/Fail/Skipped | Tabbable/focusable primary controls or documented manual pass |
 | Offline/empty/error states | Pass/Fail/Skipped | Pass/Fail/Skipped | Offline banner, empty list/detail, login/setup error copy |

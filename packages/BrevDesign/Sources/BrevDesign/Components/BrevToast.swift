@@ -50,7 +50,7 @@ public struct BrevToast: View {
     public var body: some View {
         HStack(spacing: BrevSpacing.sm) {
             Image(systemName: tone.symbolName)
-                .foregroundStyle(tone.color(in: theme))
+                .foregroundStyle(tone.symbolColor(in: theme))
                 .accessibilityHidden(true)
 
             HuggingWidth(maxWidth: Self.maxMessageWidth) {
@@ -104,12 +104,7 @@ public struct BrevToast: View {
         #else
             .padding(.vertical, BrevSpacing.sm)
         #endif
-            .background(theme.bgTertiary.color)
-            .overlay {
-                RoundedRectangle(cornerRadius: BrevRadius.lg)
-                    .stroke(theme.border.color, lineWidth: 1)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: BrevRadius.lg))
+            .brevFloatingSurface()
             .accessibilityElement(children: .contain)
         #if os(iOS)
             // Nothing else tells a VoiceOver user that the action they just took

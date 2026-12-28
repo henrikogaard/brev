@@ -156,14 +156,7 @@ struct ThreadFoldedMessagesBanner: View {
         #endif
         .padding(.horizontal, BrevSpacing.md)
         .padding(.vertical, BrevSpacing.sm)
-        .background(
-            RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous)
-                .fill(theme.bgSecondary.color)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous)
-                .stroke(theme.border.color, lineWidth: 0.5)
-        )
+        .brevQuietSurface()
         .padding(.horizontal, BrevSpacing.md)
         .padding(.vertical, BrevSpacing.xs)
     }

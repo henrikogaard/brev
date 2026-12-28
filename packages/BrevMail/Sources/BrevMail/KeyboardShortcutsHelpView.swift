@@ -359,13 +359,10 @@ public struct KeyboardShortcutsHelpView: View {
                     }
                     Text(entry.shortcut)
                         .brevFont(.footnote)
-                        .foregroundStyle(theme.textSecondary.color)
+                        .foregroundStyle(theme.secondaryTextOnNeutralFill.color)
                         .padding(.horizontal, BrevSpacing.xs)
                         .padding(.vertical, BrevSpacing.xxs)
-                        .background(
-                            RoundedRectangle(cornerRadius: BrevRadius.sm)
-                                .fill(theme.bgSecondary.color)
-                        )
+                        .background(theme.neutralFill(), in: RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous))
                 }
                 .padding(.vertical, BrevSpacing.xxs)
             }

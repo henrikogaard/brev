@@ -118,14 +118,7 @@ struct ComposePreservedQuoteSection: View {
                     .padding(BrevSpacing.md)
                 }
                 .frame(maxHeight: 220)
-                .background(
-                    RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                        .fill(theme.bgSecondary.color)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                        .strokeBorder(theme.border.color, lineWidth: 0.5)
-                )
+                .brevQuietSurface()
                 .padding(.horizontal, BrevSpacing.xl)
                 .padding(.bottom, BrevSpacing.md)
             }

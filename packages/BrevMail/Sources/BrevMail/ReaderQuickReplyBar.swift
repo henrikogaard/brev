@@ -16,12 +16,15 @@ import BrevThemes
 import SwiftUI
 
 enum ReaderQuickReplyLayoutPolicy {
-    /// Continuous corner radius for the expanding quick-reply glass capsule.
-    static let inputCornerRadius: CGFloat = 20
+    /// Continuous corner radius for the expanding quick-reply glass capsule. On macOS one line of text has round
+    /// ends, like the button beside it.
+    static func inputCornerRadius(isTouchPlatform: Bool) -> CGFloat {
+        isTouchPlatform ? 20 : 18
+    }
 
-    /// Diameter of the circular send button: 44 pt on iOS, 34 pt on macOS.
+    /// Diameter of the circular send button on iOS, and the height of a large push button on macOS.
     static func sendButtonSize(isTouchPlatform: Bool) -> CGFloat {
-        isTouchPlatform ? 44 : 34
+        isTouchPlatform ? 44 : 36
     }
 
     /// Touch/click target size for inline composer-expand buttons.
@@ -459,8 +462,12 @@ struct ReaderQuickReplyBar: View {
         #endif
     }
 
-    /// Circular Send button diameter: 44 pt minimum target on iOS, 34 pt on macOS.
+    /// The height of the field and of Send beside it.
     private static let sendButtonSize: CGFloat = ReaderQuickReplyLayoutPolicy.sendButtonSize(
+        isTouchPlatform: isTouchPlatform
+    )
+
+    private static let inputCornerRadius = ReaderQuickReplyLayoutPolicy.inputCornerRadius(
         isTouchPlatform: isTouchPlatform
     )
 
@@ -486,7 +493,7 @@ struct ReaderQuickReplyBar: View {
         #if os(iOS)
         11
         #else
-        8
+        9
         #endif
     }()
 
@@ -494,7 +501,7 @@ struct ReaderQuickReplyBar: View {
         #if os(iOS)
         0
         #else
-        3
+        4
         #endif
     }()
 
@@ -642,7 +649,7 @@ struct ReaderQuickReplyBar: View {
             .padding(.horizontal, BrevSpacing.md)
             .padding(.vertical, BrevSpacing.xs)
             // The account's explanation can take several lines.
-            .brevGlassSurface(cornerRadius: ReaderQuickReplyLayoutPolicy.inputCornerRadius)
+            .brevGlassSurface(cornerRadius: Self.inputCornerRadius)
             .padding(.horizontal, BrevSpacing.md)
         } else if status == .stoppedInBackground {
             Text(ComposeDraftRecoveryNotice.sendStoppedInBackground.message)
@@ -748,10 +755,7 @@ struct ReaderQuickReplyBar: View {
                     .padding(.bottom, Self.expandInsetPadding)
                 }
                 .frame(minHeight: Self.sendButtonSize)
-                .brevGlassSurface(
-                    cornerRadius: Self.isTouchPlatform ? ReaderQuickReplyLayoutPolicy.inputCornerRadius : BrevRadius.lg,
-                    interactive: true
-                )
+                .brevGlassSurface(cornerRadius: Self.inputCornerRadius, interactive: true)
 
                 #if os(macOS)
                 BrevButton("Send", systemImage: "paperplane.fill", bundle: .module, action: beginSend)
@@ -759,7 +763,8 @@ struct ReaderQuickReplyBar: View {
                     .help(String(localized: "Send reply", bundle: .module))
                     .disabled(!canSend)
                     .keyboardShortcut(.return, modifiers: .command)
-                    .frame(minHeight: Self.sendButtonSize)
+                    // As tall as the field.
+                    .controlSize(.large)
                 #else
                 Button(action: beginSend) {
                     Image(systemName: "paperplane.fill")

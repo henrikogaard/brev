@@ -162,6 +162,7 @@ struct InitialMailboxSelectionSheet: View {
                 Text(verbatim: menuTitle(section)).tag(Optional(section.id))
             }
         }
+        .brevMenuPicker()
     }
 
     private var defaultSelection: Binding<MailSourceID?> {
@@ -202,7 +203,7 @@ struct InitialMailboxSelectionSheet: View {
             // Pushes the switch to the trailing edge.
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .tint(theme.accent.color)
+        .brevSwitchStyle()
         // One mailbox always stays on.
         .disabled(isEnabled && selectionState.selectedSourceIDs.count == 1)
     }
@@ -256,7 +257,7 @@ struct InitialMailboxSelectionSheet: View {
     }
     #else
     private var desktopBody: some View {
-        BrevDialog(String(localized: "Choose Mailboxes", bundle: .module), systemImage: "tray.2") {
+        BrevDialog(String(localized: "Choose Mailboxes", bundle: .module)) {
             VStack(alignment: .leading, spacing: BrevSpacing.lg) {
                 Text(verbatim: InitialMailboxSelectionPresentation.guidanceText)
                     .brevFont(.body)
@@ -265,7 +266,6 @@ struct InitialMailboxSelectionSheet: View {
                 VStack(spacing: 0) {
                     ForEach(sourceSections) { section in
                         mailboxToggle(section)
-                            .toggleStyle(.switch)
                             .controlSize(.small)
                             .padding(.horizontal, BrevSpacing.md)
                             .padding(.vertical, BrevSpacing.sm)

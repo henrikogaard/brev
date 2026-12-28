@@ -31,7 +31,7 @@ struct ConnectorSheet: View {
 
     var body: some View {
         BrevDialog(
-            String(localized: "Set Up \(name)", bundle: .module), systemImage: "arrow.down.circle", scrolls: false
+            String(localized: "Set Up \(name)", bundle: .module), scrolls: false
         ) {
             VStack(alignment: .leading, spacing: BrevSpacing.md) {
                 Text(verbatim: explanation)

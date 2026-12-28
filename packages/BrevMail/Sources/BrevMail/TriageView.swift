@@ -164,7 +164,8 @@ struct TriageView<ReaderContent: View>: View {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: BrevSpacing.sm) { actionButtons(showsKeys: true) }
                     HStack(spacing: BrevSpacing.sm) { actionButtons(showsKeys: false) }
-                    VStack(spacing: BrevSpacing.xs) { actionButtons(showsKeys: true) }
+                    VStack(spacing: BrevSpacing.sm) { actionButtons(showsKeys: true, expands: true) }
+                        .frame(maxWidth: 320)
                 }
                 .padding(.horizontal, BrevSpacing.lg)
                 .padding(.vertical, BrevSpacing.md)
@@ -242,13 +243,14 @@ struct TriageView<ReaderContent: View>: View {
     }
 
     #if os(macOS)
-    private func actionButtons(showsKeys: Bool) -> some View {
+    private func actionButtons(showsKeys: Bool, expands: Bool = false) -> some View {
         ForEach(decisions) { decision in
             BrevButton(
                 verbatim: decision.title,
                 systemImage: decision.systemImage,
                 keyHint: showsKeys ? decision.key : nil,
                 style: decision.id == "archive" ? .primary : .secondary,
+                expands: expands,
                 action: decision.action
             )
             .disabled(!decision.isEnabled || session.isPerformingAction)

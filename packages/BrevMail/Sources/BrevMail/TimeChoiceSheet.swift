@@ -33,7 +33,6 @@ struct TimeChoiceSheet: View {
     /// The words that differ between the tasks, already localized.
     struct Wording {
         let title: String
-        let systemImage: String
         /// What the time is for, for example the message's subject.
         var context: String?
         /// Names what happens with a date of your own.
@@ -355,7 +354,6 @@ extension TimeChoiceSheet {
         BrevDialog(
             wording.title,
             subtitle: wording.context,
-            systemImage: wording.systemImage,
             scrolls: false,
             onClose: onCancel
         ) {

@@ -80,7 +80,6 @@ private struct RuleEditor: View {
                 ? String(localized: "New Rule", bundle: .module)
                 : String(localized: "Edit Rule", bundle: .module),
             subtitle: scope.title,
-            systemImage: "line.3.horizontal.decrease.circle",
             width: 560,
             canSave: draft.canSave,
             isSaving: isSaving,
@@ -194,7 +193,7 @@ private struct RuleEditor: View {
                 }
             }
             .labelsHidden()
-            .settingsEditorMenuInset()
+            .settingsEditorMenu()
         }
     }
 }

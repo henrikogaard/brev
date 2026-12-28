@@ -229,7 +229,7 @@ public struct MoveToSheet: View {
 
     #if os(macOS)
     private var desktopBody: some View {
-        BrevDialog(title, systemImage: "folder", scrolls: false, onClose: { onClose?() }) {
+        BrevDialog(title, scrolls: false, onClose: { onClose?() }) {
             VStack(spacing: 0) {
                 BrevSearchField(
                     text: $searchText,
@@ -250,7 +250,7 @@ public struct MoveToSheet: View {
                             BrevInlineStatus(message: moveError, tone: .danger, lineLimit: nil)
                         }
                         if onCreateFolder != nil { newFolderRow }
-                        if offersSenderRule { senderRuleToggle.toggleStyle(.checkbox) }
+                        if offersSenderRule { senderRuleToggle }
                     }
                     .padding(.horizontal, BrevSpacing.lg)
                     .padding(.vertical, BrevSpacing.md)
@@ -369,6 +369,7 @@ public struct MoveToSheet: View {
             }
             .fixedSize(horizontal: false, vertical: true)
         }
+        .brevFormToggleStyle()
         .frame(maxWidth: .infinity, alignment: .leading)
         .disabled(isMoving)
     }

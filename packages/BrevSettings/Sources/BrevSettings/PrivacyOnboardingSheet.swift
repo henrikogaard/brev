@@ -111,8 +111,7 @@ public struct PrivacyOnboardingSheet: View {
     private var sheet: some View {
         BrevDialog(
             Self.title,
-            subtitle: mode == .firstRun ? Self.explanation : nil,
-            systemImage: "lock.shield"
+            subtitle: mode == .firstRun ? Self.explanation : nil
         ) {
             VStack(alignment: .leading, spacing: BrevSpacing.md) { groups }
         } footer: {

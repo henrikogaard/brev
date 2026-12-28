@@ -122,7 +122,6 @@ private struct SettingsPhoneSearchField: View {
         BrevSearchField(
             text: $text,
             prompt: String(localized: "Search Settings", bundle: .module),
-            surface: .groupedPage,
             isFocused: $isFocused
         )
     }

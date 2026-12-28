@@ -36,7 +36,7 @@ struct ComposeUndoSendToastView: View {
     var body: some View {
         HStack(spacing: BrevSpacing.sm) {
             ZStack {
-                Circle().stroke(theme.border.color, lineWidth: 2)
+                Circle().stroke(theme.neutralFill(), lineWidth: 2)
                 Circle()
                     .trim(from: 0, to: progress)
                     .stroke(theme.accent.color, style: StrokeStyle(lineWidth: 2, lineCap: .round))
@@ -50,21 +50,26 @@ struct ComposeUndoSendToastView: View {
             )
 
             Text(String(localized: "Sending in \(remainingSeconds)s…", bundle: .module))
-                .brevFont(.footnote)
+                .brevFont(.callout)
+                .monospacedDigit()
                 .foregroundStyle(theme.textPrimary.color)
                 .lineLimit(2)
                 .frame(maxWidth: 320, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
 
+            #if os(macOS)
+            BrevButton("Undo", style: .secondary, size: .compact, bundle: .module, action: onUndo)
+            #else
             Button(action: onUndo) {
-                Text(String(localized: "Undo", bundle: .module))
-                #if os(iOS)
+                Text("Undo", bundle: .module)
+                    .brevFont(.subheadline)
+                    .fontWeight(.semibold)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
-                #endif
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             .foregroundStyle(theme.accent.color)
+            #endif
         }
         .padding(.horizontal, BrevSpacing.md)
         #if os(iOS)
@@ -72,12 +77,7 @@ struct ComposeUndoSendToastView: View {
         #else
             .padding(.vertical, BrevSpacing.sm)
         #endif
-            .background(theme.bgTertiary.color)
-            .overlay {
-                RoundedRectangle(cornerRadius: BrevRadius.lg)
-                    .stroke(theme.border.color, lineWidth: 1)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: BrevRadius.lg))
+            .brevFloatingSurface()
             .accessibilityElement(children: .contain)
     }
 }

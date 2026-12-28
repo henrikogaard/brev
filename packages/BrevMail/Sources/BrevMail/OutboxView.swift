@@ -104,7 +104,6 @@ public struct OutboxView: View {
         BrevDialog(
             String(localized: "Outbox", bundle: .module),
             subtitle: backend.account.emailAddress,
-            systemImage: "tray.and.arrow.up",
             scrolls: false,
             onClose: { onClose?() },
             content: { content.frame(maxWidth: .infinity, maxHeight: .infinity) }

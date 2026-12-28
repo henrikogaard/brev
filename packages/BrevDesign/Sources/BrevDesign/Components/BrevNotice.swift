@@ -17,7 +17,6 @@ import SwiftUI
 /// line and any buttons. Both have the same shape, so they can stand in one column.
 public struct BrevNotice<Actions: View>: View {
     @Environment(\.brevTheme) private var theme
-    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private let title: String
@@ -33,7 +32,7 @@ public struct BrevNotice<Actions: View>: View {
     ///   - title: Already-localized text that says what there is to know.
     ///   - detail: Already-localized second line that says what it means.
     ///   - systemImage: A symbol that says what the notice is about. The tone brings one otherwise.
-    ///   - tone: Information stays neutral. Only something that went right or wrong gets a colour.
+    ///   - tone: Decides the symbol's colour. Information stays grey.
     ///   - isBusy: Shows a spinner instead of the symbol while something is still going on.
     ///   - progress: How much is done, from 0 to 1, drawn as a line under the text.
     ///   - actions: Compact buttons. They stand after the text when there is room, and under it otherwise.
@@ -56,17 +55,15 @@ public struct BrevNotice<Actions: View>: View {
     }
 
     public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-        HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
-            symbol
+        Group {
             if Actions.self == EmptyView.self {
                 texts
             } else if typeSize.isAccessibilitySize {
                 stacked
             } else {
                 ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.md) {
-                        texts.frame(minWidth: 160, idealWidth: 220)
+                    HStack(spacing: BrevSpacing.md) {
+                        texts.frame(minWidth: 190, idealWidth: 250)
                         HStack(spacing: BrevSpacing.sm) { actions }.fixedSize()
                     }
                     stacked
@@ -75,12 +72,7 @@ public struct BrevNotice<Actions: View>: View {
         }
         .padding(.horizontal, BrevSpacing.md)
         .padding(.vertical, 10)
-        .background(shape.fill(tone.formFill(in: theme)))
-        .overlay {
-            if contrast == .increased {
-                shape.strokeBorder(tone.color(in: theme), lineWidth: 1)
-            }
-        }
+        .brevQuietSurface()
         .accessibilityElement(children: .contain)
     }
 
@@ -88,42 +80,48 @@ public struct BrevNotice<Actions: View>: View {
     private var symbol: some View {
         if isBusy {
             // As wide as a symbol, and in the middle of the first line of text.
-            BrevStatusSymbol(name: tone.symbolName, color: .clear)
+            BrevStatusSymbol(tone, isAligned: true)
+                .hidden()
                 .overlay { ProgressView().controlSize(.small) }
         } else {
-            BrevStatusSymbol(
-                name: systemImage ?? tone.symbolName,
-                color: tone == .info ? theme.textSecondary.color : tone.color(in: theme)
-            )
+            BrevStatusSymbol(tone, name: systemImage, isAligned: true)
         }
     }
 
+    /// The symbol stands beside the first line.
     private var texts: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-            Text(verbatim: title)
-                .foregroundStyle(theme.textPrimary.color)
-            if let detail, !detail.isEmpty {
-                Text(verbatim: detail)
-                    .foregroundStyle(theme.textSecondary.color)
+        HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
+            symbol
+            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                Text(verbatim: title)
+                    .foregroundStyle(theme.textPrimary.color)
+                if let detail, !detail.isEmpty {
+                    Text(verbatim: detail)
+                        .foregroundStyle(theme.textSecondary.color)
+                }
+                if let progress {
+                    ProgressView(value: min(max(progress, 0), 1))
+                        .labelsHidden()
+                        .tint(theme.accent.color)
+                        .padding(.vertical, BrevSpacing.xs)
+                }
             }
-            if let progress {
-                ProgressView(value: min(max(progress, 0), 1))
-                    .tint(theme.accent.color)
-                    .padding(.vertical, BrevSpacing.xs)
-            }
+            .brevFont(.callout)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .brevFont(.callout)
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// The buttons under the text start where the text starts.
     private var stacked: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: BrevSpacing.sm))
+            : AnyLayout(HStackLayout(spacing: BrevSpacing.sm))
+        return VStack(alignment: .leading, spacing: BrevSpacing.sm) {
             texts
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: BrevSpacing.sm) { actions }
-            } else {
-                HStack(spacing: BrevSpacing.sm) { actions }
+            HStack(alignment: .top, spacing: BrevSpacing.sm) {
+                BrevStatusSymbol(tone, isAligned: true).hidden().frame(height: 0)
+                layout { actions }
             }
         }
     }

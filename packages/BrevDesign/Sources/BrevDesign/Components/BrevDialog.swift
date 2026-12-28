@@ -14,8 +14,11 @@ import BrevThemes
 import SwiftUI
 
 #if os(macOS)
-/// The one frame every Mac dialog and utility window uses: a symbol and a title
-/// on top, scrolling content, and the buttons at the bottom trailing edge.
+/// The one frame every Mac dialog and utility window uses: a title on top,
+/// scrolling content, and the buttons at the bottom trailing edge.
+///
+/// Like the system's own sheets it has no lines between the three. One shows
+/// only where content continues under the title or the buttons.
 ///
 /// A dialog with buttons is left through Cancel. A dialog that is only read has
 /// no buttons and shows a round close button in the header instead, so there is
@@ -28,7 +31,6 @@ public struct BrevDialog<Content: View, Footer: View>: View {
 
     private let title: String
     private let subtitle: String?
-    private let systemImage: String
     private let scrolls: Bool
     private let onClose: (() -> Void)?
     private let content: Content
@@ -38,7 +40,6 @@ public struct BrevDialog<Content: View, Footer: View>: View {
     /// - Parameters:
     ///   - title: Already-localized title.
     ///   - subtitle: What the dialog is about, for example the message subject.
-    ///   - systemImage: SF Symbol shown before the title.
     ///   - scrolls: Pass `false` for content that scrolls itself or sets its own
     ///     margins, such as a list.
     ///   - content: The dialog's body. Scrolling content gets the standard margins.
@@ -46,14 +47,12 @@ public struct BrevDialog<Content: View, Footer: View>: View {
     public init(
         _ title: String,
         subtitle: String? = nil,
-        systemImage: String,
         scrolls: Bool = true,
         @ViewBuilder content: () -> Content,
         @ViewBuilder footer: () -> Footer
     ) {
         self.title = title
         self.subtitle = subtitle
-        self.systemImage = systemImage
         self.scrolls = scrolls
         onClose = nil
         self.content = content()
@@ -63,26 +62,28 @@ public struct BrevDialog<Content: View, Footer: View>: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            BrevDivider()
             Group {
                 if scrolls {
                     ScrollView {
                         content
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(BrevSpacing.lg)
+                            .padding(.horizontal, BrevSpacing.lg)
+                            .padding(.top, BrevSpacing.xs)
+                            .padding(.bottom, footer == nil ? BrevSpacing.lg : BrevSpacing.xs)
                     }
                 } else {
                     content
                         .frame(maxWidth: .infinity, alignment: .top)
                 }
             }
+            .modifier(BrevScrollEdgeLines())
             .brevInlineStatusPlacement(.form)
             .datePickerStyle(.compact)
             if let footer {
-                BrevDivider()
                 footer
                     .padding(.horizontal, BrevSpacing.lg)
-                    .padding(.vertical, BrevSpacing.md)
+                    .padding(.top, BrevSpacing.md)
+                    .padding(.bottom, BrevSpacing.lg)
             }
         }
         .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
@@ -90,19 +91,15 @@ public struct BrevDialog<Content: View, Footer: View>: View {
 
     private var header: some View {
         HStack(spacing: BrevSpacing.sm) {
-            Image(systemName: systemImage)
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(theme.accent.color)
-                .frame(minWidth: 20)
-                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 Text(verbatim: title)
-                    .brevFont(.headline)
+                    .brevFont(.headline, desktopSize: 15)
+                    .fontWeight(.semibold)
                     .foregroundStyle(theme.textPrimary.color)
                     .accessibilityAddTraits(.isHeader)
                 if let subtitle, !subtitle.isEmpty {
                     Text(verbatim: subtitle)
-                        .brevFont(.footnote)
+                        .brevFont(.callout)
                         .foregroundStyle(theme.textSecondary.color)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -124,10 +121,36 @@ public struct BrevDialog<Content: View, Footer: View>: View {
                 .padding(.trailing, -6)
             }
         }
-        // The same height with a tall symbol, a subtitle or neither.
-        .frame(minHeight: 32)
+        // The same height with and without a close button.
+        .frame(minHeight: 26)
         .padding(.horizontal, BrevSpacing.lg)
-        .padding(.vertical, BrevSpacing.sm)
+        .padding(.top, BrevSpacing.lg)
+        .padding(.bottom, BrevSpacing.md)
+    }
+}
+
+/// A hairline at the top or bottom of a scrolling view, only while content continues past that edge.
+private struct BrevScrollEdgeLines: ViewModifier {
+    @State private var edges: Edge.Set = []
+
+    func body(content: Content) -> some View {
+        if #available(macOS 15, *) {
+            lines(edges, over: content.onScrollGeometryChange(for: Edge.Set.self) { geometry in
+                let visible = geometry.visibleRect
+                var edges: Edge.Set = []
+                if visible.minY > 1 { edges.insert(.top) }
+                if visible.maxY < geometry.contentSize.height - 1 { edges.insert(.bottom) }
+                return edges
+            } action: { edges = $1 })
+        } else {
+            lines([.top, .bottom], over: content)
+        }
+    }
+
+    private func lines(_ edges: Edge.Set, over content: some View) -> some View {
+        content
+            .overlay(alignment: .top) { BrevDivider().opacity(edges.contains(.top) ? 1 : 0) }
+            .overlay(alignment: .bottom) { BrevDivider().opacity(edges.contains(.bottom) ? 1 : 0) }
     }
 }
 
@@ -137,7 +160,6 @@ public extension BrevDialog where Footer == EmptyView {
     /// - Parameters:
     ///   - title: Already-localized title.
     ///   - subtitle: What the dialog is about, for example the message subject.
-    ///   - systemImage: SF Symbol shown before the title.
     ///   - scrolls: Pass `false` for content that scrolls itself or sets its own
     ///     margins, such as a list.
     ///   - onClose: Runs for the close button and Escape.
@@ -145,14 +167,12 @@ public extension BrevDialog where Footer == EmptyView {
     init(
         _ title: String,
         subtitle: String? = nil,
-        systemImage: String,
         scrolls: Bool = true,
         onClose: @escaping () -> Void,
         @ViewBuilder content: () -> Content
     ) {
         self.title = title
         self.subtitle = subtitle
-        self.systemImage = systemImage
         self.scrolls = scrolls
         self.onClose = onClose
         self.content = content()
@@ -306,7 +326,7 @@ public struct BrevFormField<Content: View>: View {
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
             Text(verbatim: title)
                 .brevFont(.caption)
-                .fontWeight(.semibold)
+                .fontWeight(.medium)
                 .foregroundStyle(theme.textSecondary.color)
                 .accessibilityHidden(!isGroup)
                 .accessibilityAddTraits(isGroup ? .isHeader : [])
@@ -443,16 +463,46 @@ private struct BrevFieldSurfaceModifier: ViewModifier {
             .frame(minHeight: minHeight)
             .padding(.horizontal, isRoomy ? 10 : minHeight == nil ? BrevSpacing.sm : BrevSpacing.xs)
             .padding(.vertical, isRoomy ? 10 : minHeight == nil ? 6 : BrevSpacing.xs)
-            .background(shape.fill(theme.bgSecondary.color))
-            .overlay {
-                shape.strokeBorder(
-                    isFocused ? theme.accent.color : theme.controlBorder.color,
-                    lineWidth: isFocused ? 2 : 1
-                )
-                .allowsHitTesting(false)
-            }
+            .background(theme.fieldFill.color, in: shape)
+            .modifier(BrevFieldEdge(cornerRadius: BrevRadius.md, isFocused: isFocused))
             .contentShape(shape)
             .onTapGesture { isFocused = true }
     }
 }
 #endif
+
+/// The edge of everything one can type in, on a rounded shape: a hairline at rest and the accent with a soft ring
+/// around it while the field has the keyboard.
+public struct BrevFieldEdge: ViewModifier {
+    @Environment(\.brevTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private let cornerRadius: CGFloat
+    private let isFocused: Bool
+
+    /// Creates the edge.
+    /// - Parameters:
+    ///   - cornerRadius: The corner of the field it goes around.
+    ///   - isFocused: Whether the field has the keyboard.
+    public init(cornerRadius: CGFloat = BrevRadius.md, isFocused: Bool) {
+        self.cornerRadius = cornerRadius
+        self.isFocused = isFocused
+    }
+
+    /// Draws the edge over the content and the ring around it.
+    public func body(content: Content) -> some View {
+        let increased = contrast == .increased
+        content.overlay {
+            ZStack {
+                if isFocused {
+                    RoundedRectangle(cornerRadius: cornerRadius + 3, style: .continuous)
+                        .strokeBorder(theme.accent.color.opacity(increased ? 1 : 0.35), lineWidth: 3)
+                        .padding(-3)
+                }
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder((isFocused ? theme.accent : theme.fieldEdge(increasedContrast: increased)).color)
+            }
+            .allowsHitTesting(false)
+        }
+    }
+}

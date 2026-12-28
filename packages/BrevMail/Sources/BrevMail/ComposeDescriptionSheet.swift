@@ -92,7 +92,7 @@ struct ComposeDescriptionSheet: View {
     }
     #else
     private var platformBody: some View {
-        BrevDialog(ComposeAIAction.draftFromPrompt.title, subtitle: serviceLabel, systemImage: "sparkles") {
+        BrevDialog(ComposeAIAction.draftFromPrompt.title, subtitle: serviceLabel) {
             BrevFormField(question, note: example) {
                 TextEditor(text: $description)
                     .focused($isWriting)

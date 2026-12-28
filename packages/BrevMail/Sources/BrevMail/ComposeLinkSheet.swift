@@ -162,10 +162,7 @@ struct ComposeLinkSheet: View {
 
     #if os(macOS)
     private var desktopBody: some View {
-        BrevDialog(
-            title,
-            systemImage: "link"
-        ) {
+        BrevDialog(title) {
             VStack(alignment: .leading, spacing: BrevSpacing.lg) {
                 BrevFormField(String(localized: "Address", bundle: .module), problem: validationError) {
                     BrevTextField(
@@ -191,7 +188,7 @@ struct ComposeLinkSheet: View {
                 onConfirm: attemptConfirm
             ) {
                 if input.hasExistingLink {
-                    BrevButton("Remove Link", style: .secondary, size: .compact, bundle: .module) {
+                    BrevButton("Remove Link", style: .secondary, bundle: .module) {
                         onRemove()
                         dismiss()
                     }

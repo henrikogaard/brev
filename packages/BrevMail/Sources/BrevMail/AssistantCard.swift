@@ -107,19 +107,8 @@ struct AssistantCard<Content: View>: View {
 extension View {
     /// The one surface for grouped things in the conversation: sources and proposals.
     func assistantSurface() -> some View {
-        modifier(AssistantSurface())
-    }
-}
-
-private struct AssistantSurface: ViewModifier {
-    @Environment(\.brevTheme) private var theme
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
-        content
-            .background(theme.bgSecondary.color, in: shape)
-            .overlay(shape.strokeBorder(theme.border.color, lineWidth: 0.5))
-            .contentShape(shape)
+        brevQuietSurface(cornerRadius: BrevRadius.lg)
+            .contentShape(RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous))
     }
 }
 
@@ -230,18 +219,20 @@ struct AssistantPhraseField: View {
         }
     }
 
+    /// Without a placeholder. The words stand above, and in the field they would look typed already.
     private var field: some View {
         let name = String(localized: "Confirmation", bundle: .module)
         #if os(macOS)
-        return BrevTextField(name, text: $text, prompt: phrase)
+        return BrevTextField(name, text: $text, prompt: "")
         #else
-        return BrevFormTextField(phrase, text: $text, name: name)
+        return BrevFormTextField("", text: $text, name: name)
             .textFieldStyle(.plain)
             .textInputAutocapitalization(.characters)
             .brevFont(.body)
             .padding(.horizontal, BrevSpacing.md)
             .frame(minHeight: BrevHitTarget.minimum)
-            .accountSetupFieldSurface(theme: theme)
+            .background(theme.fieldFill.color, in: RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous))
+            .modifier(BrevFieldEdge(cornerRadius: BrevRadius.lg, isFocused: false))
         #endif
     }
 }

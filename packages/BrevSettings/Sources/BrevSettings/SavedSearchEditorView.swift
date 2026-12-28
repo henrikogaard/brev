@@ -60,7 +60,6 @@ public struct SavedSearchEditorView: View {
     public var body: some View {
         SettingsEditorFrame(
             title: title,
-            systemImage: Self.symbolName,
             canSave: presentation.isValid,
             isPushed: isPushed,
             onCancel: onFinished,
@@ -74,7 +73,7 @@ public struct SavedSearchEditorView: View {
     }
     #else
     public var body: some View {
-        BrevDialog(title, systemImage: Self.symbolName) {
+        BrevDialog(title) {
             VStack(alignment: .leading, spacing: BrevSpacing.lg) { fields }
                 .tint(theme.accent.color)
         } footer: {
@@ -92,8 +91,6 @@ public struct SavedSearchEditorView: View {
     }
     #endif
 
-    private static let symbolName = "line.3.horizontal.decrease.circle"
-
     private var deleteButton: some View {
         Group {
             #if os(iOS)
@@ -102,11 +99,9 @@ public struct SavedSearchEditorView: View {
                     .foregroundStyle(theme.danger.color)
             }
             #else
-            BrevButton(
-                verbatim: String(localized: "Delete", bundle: .module).askingFirst,
-                style: .destructive,
-                size: .compact
-            ) { confirmsDelete = true }
+            BrevButton(verbatim: String(localized: "Delete", bundle: .module).askingFirst, style: .secondary) {
+                confirmsDelete = true
+            }
             #endif
         }
         .settingsConfirmation(
@@ -156,10 +151,12 @@ public struct SavedSearchEditorView: View {
             Text("Messages", bundle: .module).tag(SmartMailboxKind.messageSearch)
             Text("Attachments", bundle: .module).tag(SmartMailboxKind.attachmentSearch)
         }
+        .brevMenuPicker()
     }
 
     private var sidebarToggle: some View {
         Toggle(String(localized: "Show in sidebar", bundle: .module), isOn: $presentation.isEnabled)
+            .brevFormToggleStyle()
     }
 
     @ViewBuilder
@@ -180,7 +177,9 @@ public struct SavedSearchEditorView: View {
             isGroup: true
         ) {
             Toggle(String(localized: "Trash", bundle: .module), isOn: $presentation.includeTrash)
+                .brevFormToggleStyle()
             Toggle(String(localized: "Sent", bundle: .module), isOn: $presentation.includeSent)
+                .brevFormToggleStyle()
         }
     }
 
@@ -190,12 +189,11 @@ public struct SavedSearchEditorView: View {
             Text("All of these conditions", bundle: .module).tag(SmartViewMatchMode.all)
             Text("Any of these conditions", bundle: .module).tag(SmartViewMatchMode.any)
         }
-        .pickerStyle(.menu)
         .labelsHidden()
+        .settingsEditorMenu()
         #if os(macOS)
             .fixedSize()
         #else
-            .settingsEditorMenuInset()
             .frame(maxWidth: .infinity, alignment: .leading)
         #endif
     }
@@ -279,14 +277,13 @@ private struct SmartViewConditionRow: View {
                     HStack(spacing: -BrevSpacing.sm) { fieldPicker; comparisonPicker }.fixedSize()
                     VStack(alignment: .leading, spacing: 0) { fieldPicker; comparisonPicker }
                 }
-                .pickerStyle(.menu)
             } value: {
                 valueControl
             }
             #else
             HStack(spacing: BrevSpacing.sm) {
-                fieldPicker.frame(width: 160, alignment: .leading)
-                comparisonPicker.frame(width: 150, alignment: .leading)
+                fieldPicker.settingsEditorMenu().frame(width: 160, alignment: .leading)
+                comparisonPicker.settingsEditorMenu().frame(width: 150, alignment: .leading)
                 valueControl.frame(minWidth: 130, maxWidth: .infinity, alignment: .leading)
             }
             #endif
@@ -337,7 +334,7 @@ private struct SmartViewConditionRow: View {
                 }
             }
             .labelsHidden()
-            .settingsEditorMenuInset()
+            .settingsEditorMenu()
         case .folder:
             Picker(String(localized: "Folder", bundle: .module), selection: folderSelection) {
                 Text("Choose folder", bundle: .module).tag("")
@@ -358,7 +355,7 @@ private struct SmartViewConditionRow: View {
                 }
             }
             .labelsHidden()
-            .settingsEditorMenuInset()
+            .settingsEditorMenu()
         default:
             SettingsEditorValueField(prompt: condition.field.prompt, text: $condition.value)
         }

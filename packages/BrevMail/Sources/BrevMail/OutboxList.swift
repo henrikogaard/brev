@@ -110,7 +110,7 @@ struct OutboxList: View {
     }
 
     private var discardAllButton: some View {
-        BrevButton(verbatim: discardAllTitle, style: .tertiary, size: .compact) { confirmsDiscardAll = true }
+        BrevButton(verbatim: discardAllTitle, style: .secondary, size: .compact) { confirmsDiscardAll = true }
             .modifier(DiscardAllQuestion(isPresented: $confirmsDiscardAll, onDiscard: onDiscardAll))
     }
     #else

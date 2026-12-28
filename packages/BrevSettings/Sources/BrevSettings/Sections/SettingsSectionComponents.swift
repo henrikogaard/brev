@@ -368,8 +368,8 @@ private struct SettingsReorderableRow: ViewModifier {
 /// action beside one of those, and `SettingsIconButton` for deleting or
 /// moving a row in a list.
 struct SettingsButton: View {
-    @Environment(\.brevTheme) private var theme
     #if os(iOS)
+    @Environment(\.brevTheme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     #endif
 
@@ -456,7 +456,6 @@ struct SettingsButton: View {
                 BrevButton(key, systemImage: systemImage, style: style, size: size, bundle: bundle, action: start)
             }
         }
-        .brevTheme(style == .primary ? theme.withAccent(theme.semanticAccent) : theme)
         #endif
     }
 
@@ -517,7 +516,7 @@ struct SettingsToggleRow: View {
                 .foregroundStyle((isEnabled ? theme.textPrimary : theme.textSecondary).color)
         }
         .accessibilityHint(subtitle)
-        .tint(theme.accent.color)
+        .brevSwitchStyle()
         .disabled(!isEnabled)
         #else
         // A macOS switch hugs its label, so without the greedy frame each
@@ -529,26 +528,12 @@ struct SettingsToggleRow: View {
             )
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .settingsSwitchStyle()
+        .brevSwitchStyle()
         .accessibilityLabel(title)
         .accessibilityHint(subtitle)
         .help(subtitle)
         .disabled(!isEnabled)
         #endif
-    }
-
-    #if os(macOS)
-    static func usesHighContrastMonochromeSwitch(for theme: BrevTheme) -> Bool {
-        theme.mode == .dark && theme.accent.relativeLuminance >= 0.65
-    }
-    #endif
-}
-
-extension View {
-    /// The switch every Settings toggle draws, so a switch inside a list row
-    /// looks like the ones in plain rows.
-    func settingsSwitchStyle() -> some View {
-        modifier(SettingsSwitchStyle())
     }
 }
 
@@ -561,91 +546,10 @@ struct SettingsSwitch: View {
     var body: some View {
         Toggle(isOn: $isOn) { EmptyView() }
             .labelsHidden()
-            .settingsSwitchStyle()
+            .brevSwitchStyle()
             .accessibilityLabel(label)
     }
 }
-
-/// Dark monochrome themes use a near-white accent that AppKit's native
-/// NSSwitch clamps to a low-contrast mid-gray (~#9c9c9e) to keep its white
-/// knob legible; those themes get a crisp high-contrast switch drawn from
-/// theme tokens. Every other theme keeps the tinted native switch.
-private struct SettingsSwitchStyle: ViewModifier {
-    @Environment(\.brevTheme) private var theme
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        #if os(macOS)
-        if SettingsToggleRow.usesHighContrastMonochromeSwitch(for: theme) {
-            content.toggleStyle(SettingsHighContrastSwitchToggleStyle(theme: theme))
-        } else {
-            content.toggleStyle(.switch).tint(theme.accent.color)
-        }
-        #else
-        content.toggleStyle(.switch).tint(theme.accent.color)
-        #endif
-    }
-}
-
-#if os(macOS)
-/// High-contrast capsule switch for dark monochrome themes (`Brev Mono Dark`,
-/// `Brev Mono Grey`) where native `NSSwitch` clamps near-white tints to muted
-/// gray behind its white knob.
-private struct SettingsHighContrastSwitchToggleStyle: ToggleStyle {
-    let theme: BrevTheme
-    @Environment(\.isEnabled) private var isEnabled
-
-    private static let trackWidth: CGFloat = 38
-    private static let trackHeight: CGFloat = 22
-    private static let thumbSize: CGFloat = 18
-
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(alignment: .center, spacing: BrevSpacing.md) {
-            configuration.label
-            Button {
-                withAnimation(.easeInOut(duration: 0.15)) {
-                    configuration.isOn.toggle()
-                }
-            } label: {
-                ZStack(alignment: configuration.isOn ? .trailing : .leading) {
-                    Capsule()
-                        .fill(configuration.isOn ? theme.accent.color : theme.bgTertiary.color)
-                        .overlay {
-                            if !configuration.isOn {
-                                Capsule().strokeBorder(theme.controlBorder.color, lineWidth: 1)
-                            }
-                        }
-                        .frame(width: Self.trackWidth, height: Self.trackHeight)
-
-                    Circle()
-                        .fill(configuration.isOn ? theme.bgPrimary.color : theme.textPrimary.color)
-                        .frame(width: Self.thumbSize, height: Self.thumbSize)
-                        .padding(2)
-                }
-                .contentShape(Capsule())
-            }
-            // The row's text stays readable when disabled; only the
-            // control fades, as a native switch does.
-            .brevPlainButtonStyle()
-            .focusable(isEnabled)
-            .onKeyPress(.space, phases: .down) { _ in
-                guard isEnabled else { return .ignored }
-                withAnimation(.easeInOut(duration: 0.15)) {
-                    configuration.isOn.toggle()
-                }
-                return .handled
-            }
-            .disabled(!isEnabled)
-        }
-        .accessibilityRepresentation {
-            Toggle(isOn: configuration.$isOn) {
-                configuration.label
-            }
-            .disabled(!isEnabled)
-        }
-    }
-}
-#endif
 
 struct SettingsPickerRow<Selection: Hashable, Content: View>: View {
     @Environment(\.brevTheme) private var theme
@@ -690,8 +594,7 @@ struct SettingsPickerRow<Selection: Hashable, Content: View>: View {
                 .brevFont(.body)
                 .foregroundStyle(theme.textPrimary.color)
         }
-        .pickerStyle(.menu)
-        .tint(theme.textSecondary.color)
+        .brevMenuPicker()
         // The row is measured for a value on one line, so one that wraps fills it to its edges.
         .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? BrevSpacing.sm : 0)
         .accessibilityHint(subtitle)
@@ -740,6 +643,7 @@ struct SettingsPickerRow<Selection: Hashable, Content: View>: View {
                 content
             }
             .labelsHidden()
+            .brevMenuPicker()
             #if os(macOS)
                 .fixedSize()
             #endif
@@ -763,161 +667,58 @@ struct SettingsPickerRow<Selection: Hashable, Content: View>: View {
     }
 }
 
-struct SettingsSegmentedRow<Selection: Hashable, Content: View>: View {
+/// A row with two to five short choices that are all visible.
+struct SettingsSegmentedRow<Selection: Hashable>: View {
     @Environment(\.brevTheme) private var theme
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let title: String
     var subtitle = ""
     @Binding var selection: Selection
-    var isEnabled = true
+    let segments: [BrevSegment<Selection>]
+    /// One width for the controls of rows that stand together on the Mac, so they line up.
     var controlWidth: CGFloat?
-    @ViewBuilder let content: Content
 
     var body: some View {
         #if os(iOS)
-        // Title above a full-width segmented control; accessibility sizes use
-        // a menu so segment labels never clip.
+        // Title above a control as wide as the row.
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
             Text(title)
                 .id(title)
                 .brevFont(.body)
                 .foregroundStyle(theme.textPrimary.color)
-            if dynamicTypeSize.isAccessibilitySize {
-                picker.pickerStyle(.menu).tint(theme.textSecondary.color)
-            } else {
-                picker.pickerStyle(.segmented)
-            }
+            control
         }
         .accessibilityHint(subtitle)
         .padding(.vertical, BrevSpacing.xxs)
         #else
-        if let controlWidth {
+        // Same trailing column as switches and menus when it fits; otherwise the control drops under the title.
+        ViewThatFits(in: .horizontal) {
             HStack(alignment: .center, spacing: BrevSpacing.md) {
                 label
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                picker.pickerStyle(.segmented)
-                    .frame(maxWidth: .infinity)
-                    .frame(width: controlWidth, alignment: .trailing)
+                    .frame(idealWidth: SettingsLayout.wrappingLabelWidth, maxWidth: .infinity, alignment: .leading)
+                control
             }
-            .disabled(!isEnabled)
-        } else {
-            // Same trailing column as switches and popups when it fits; otherwise
-            // the control drops under the title text, never under the symbol.
-            ViewThatFits(in: .horizontal) {
-                if !dynamicTypeSize.isAccessibilitySize {
-                    HStack(alignment: .center, spacing: BrevSpacing.md) {
-                        label
-                        Spacer(minLength: BrevSpacing.md)
-                        picker.pickerStyle(.segmented).fixedSize(horizontal: true, vertical: false)
-                    }
-                    VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                        label
-                        picker.pickerStyle(.segmented).fixedSize(horizontal: true, vertical: false)
-                            .settingsStackedControl()
-                    }
-                }
-                VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                    label
-                    picker.pickerStyle(.menu)
-                        .settingsStackedControl(isMenu: true)
-                }
+            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                label
+                control
+                    .settingsStackedControl()
             }
-            .disabled(!isEnabled)
         }
         #endif
     }
 
+    #if os(macOS)
     private var label: some View {
         SettingsRowLabel(title: title, subtitle: subtitle)
     }
+    #endif
 
-    private var picker: some View {
-        Picker(title, selection: $selection) { content }
-            .labelsHidden()
-            .disabled(!isEnabled)
-    }
-}
-
-#if os(macOS)
-struct SettingsSegment<Value: Hashable> {
-    let title: String
-    let value: Value
-}
-
-struct SettingsEqualWidthSegmentedRow<Selection: Hashable>: View {
-    let title: String
-    var subtitle = ""
-    @Binding var selection: Selection
-    let segments: [SettingsSegment<Selection>]
-    let controlWidth: CGFloat
-
-    var body: some View {
-        HStack(alignment: .center, spacing: BrevSpacing.md) {
-            SettingsRowLabel(title: title, subtitle: subtitle)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            SettingsEqualWidthSegmentedControl(
-                selection: $selection,
-                segments: segments,
-                segmentWidth: controlWidth / CGFloat(max(segments.count, 1))
-            )
-            .frame(width: controlWidth)
-            .accessibilityLabel(title)
-        }
-    }
-}
-
-struct SettingsEqualWidthSegmentedControl<Selection: Hashable>: NSViewRepresentable {
-    @Environment(\.brevTheme) private var theme
-
-    @Binding var selection: Selection
-    let segments: [SettingsSegment<Selection>]
-    let segmentWidth: CGFloat
-
-    func makeNSView(context: Context) -> NSSegmentedControl {
-        let control = NSSegmentedControl(
-            labels: segments.map(\.title),
-            trackingMode: .selectOne,
-            target: context.coordinator,
-            action: #selector(Coordinator.selectionDidChange(_:))
+    private var control: some View {
+        BrevSegmentedControl(
+            title, selection: $selection, segments: segments, size: .compact, expands: controlWidth != nil
         )
-        control.segmentDistribution = .fillEqually
-        return control
-    }
-
-    func updateNSView(_ control: NSSegmentedControl, context: Context) {
-        context.coordinator.parent = self
-        if control.segmentCount != segments.count {
-            control.segmentCount = segments.count
-        }
-        for (index, segment) in segments.enumerated() {
-            control.setLabel(segment.title, forSegment: index)
-            control.setWidth(segmentWidth, forSegment: index)
-        }
-        control.segmentDistribution = .fillEqually
-        control.selectedSegment = segments.firstIndex { $0.value == selection } ?? -1
-        control.selectedSegmentBezelColor = NSColor(theme.accent.color)
-    }
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(parent: self)
-    }
-
-    final class Coordinator: NSObject {
-        var parent: SettingsEqualWidthSegmentedControl
-
-        init(parent: SettingsEqualWidthSegmentedControl) {
-            self.parent = parent
-        }
-
-        @objc
-        func selectionDidChange(_ sender: NSSegmentedControl) {
-            let index = sender.selectedSegment
-            guard parent.segments.indices.contains(index) else { return }
-            parent.selection = parent.segments[index].value
-        }
+        .frame(width: controlWidth)
     }
 }
-#endif
 
 /// The text of a row, after the badge of the account, mailbox or folder it
 /// stands for. iPhone and iPad also draw the row's symbol.
@@ -1189,9 +990,7 @@ struct SettingsChoiceRow<Accessory: View>: View {
         HStack(alignment: .center, spacing: BrevSpacing.sm) {
             Button(action: select) {
                 HStack(alignment: .firstTextBaseline, spacing: SettingsLayout.symbolSpacing) {
-                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle((isSelected ? theme.semanticAccent : theme.textTertiary).color)
-                        .frame(width: markWidth)
+                    mark.frame(width: markWidth)
                     VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                         Text(verbatim: title)
                             .brevFont(.body, desktopSize: SettingsLayout.rowTitleSize)
@@ -1214,7 +1013,49 @@ struct SettingsChoiceRow<Accessory: View>: View {
             accessory
         }
     }
+
+    /// The system's own mark for the one that is chosen: a radio button on the Mac, a check mark on iPhone and iPad.
+    @ViewBuilder
+    private var mark: some View {
+        #if os(macOS)
+        SettingsRadioMark(isOn: isSelected)
+        #else
+        if isSelected {
+            Image(systemName: "checkmark.circle.fill")
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(theme.onAccent.color, theme.semanticAccent.color)
+        } else {
+            Image(systemName: "circle")
+                .foregroundStyle(theme.textTertiary.color)
+        }
+        #endif
+    }
 }
+
+#if os(macOS)
+/// A radio button that shows which one of several rows is in use. The whole row is what is pressed.
+struct SettingsRadioMark: View {
+    @Environment(\.brevTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
+    let isOn: Bool
+
+    var body: some View {
+        Circle()
+            .fill((isOn ? theme.accent : theme.fieldFill).color)
+            .overlay {
+                if isOn {
+                    Circle().fill(theme.onAccent.color).frame(width: 6, height: 6)
+                } else {
+                    Circle().strokeBorder(theme.controlBorder.color.opacity(contrast == .increased ? 1 : 0.6))
+                }
+            }
+            .frame(width: 16, height: 16)
+            // Beside text it stands where a symbol would, a little below the line of the letters.
+            .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
+            .accessibilityHidden(true)
+    }
+}
+#endif
 
 /// Says what a page is waiting for.
 struct SettingsProgressRow: View {

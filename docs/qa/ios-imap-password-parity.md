@@ -17,7 +17,7 @@ the result file or screenshots.
 | iPad | Current primary iPad simulator or physical device |
 | Account mode | Demo/mock mailbox plus one disposable password/app-password IMAP account when credentials are available |
 | Appearance | Light and dark, or record the skipped appearance |
-| Dynamic Type | Default plus one accessibility size, or record why skipped |
+| Text size | Default. The pictures are for judging the design, so no accessibility sizes |
 | Network state | Online plus one offline/restore/error-state pass |
 
 ## Password IMAP/SMTP Parity Matrix

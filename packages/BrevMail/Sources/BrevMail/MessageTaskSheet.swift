@@ -88,6 +88,7 @@ struct MessageTaskSheet: View {
                 Text(verbatim: target.title).tag(target)
             }
         }
+        .brevMenuPicker()
     }
 
     @ViewBuilder
@@ -176,7 +177,7 @@ struct MessageTaskSheet: View {
 
     #if os(macOS)
     private var platformBody: some View {
-        BrevDialog(String(localized: "Create Task", bundle: .module), systemImage: "checklist") {
+        BrevDialog(String(localized: "Create Task", bundle: .module)) {
             VStack(alignment: .leading, spacing: BrevSpacing.lg) {
                 VStack(alignment: .leading, spacing: BrevSpacing.lg) {
                     BrevFormField(String(localized: "Title", bundle: .module)) {
@@ -253,7 +254,7 @@ struct MessageHandoffActions: View {
                 ShareLink(item: sharedText) {
                     Text("Share", bundle: .module)
                 }
-                .buttonStyle(BrevPrimaryLinkStyle())
+                .buttonStyle(BrevPushButtonStyle())
                 .keyboardShortcut(.defaultAction)
                 .disabled(!canCreate)
             }
@@ -297,7 +298,7 @@ struct MessageHandoffUnavailableSheet: View {
         .presentationDetents([.medium])
         .presentationDragIndicator(.visible)
         #else
-        BrevDialog(title, systemImage: systemImage, onClose: onClose) {
+        BrevDialog(title, onClose: onClose) {
             BrevInlineStatus(message: message, tone: .info, lineLimit: nil)
         }
         .brevDialogSize(width: 400)

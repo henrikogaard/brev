@@ -56,7 +56,6 @@ struct ThreadAISummaryPanel: View {
                     onAction: onRetry,
                     lineLimit: nil
                 )
-                .brevInlineStatusPlacement(.form)
             }
         }
     }

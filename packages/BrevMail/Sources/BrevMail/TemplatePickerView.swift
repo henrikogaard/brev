@@ -159,7 +159,6 @@ struct TemplatePickerView: View {
     private var platformBody: some View {
         BrevDialog(
             String(localized: "Templates", bundle: .module),
-            systemImage: "doc.text",
             scrolls: false,
             onClose: { dismiss() }
         ) {

@@ -31,6 +31,11 @@ stop when the pull request closes.
 | Compile with the newest SDKs | `xcode-27` and `macos-26` | `BrevIOS` and `BrevMacOS` including `#if compiler(>=6.2)` branches, which Build skips |
 | iPhone UI walkthrough | `xcode-27` | `BrevIOSUITests` on synthetic mail, with screenshots, accessibility trees and audit findings |
 
+Snapshots, the walkthrough and pictures in reports use the default text size, so
+the design can be judged from them. Draw new pictures in Paper and Graphite, the
+themes people start with. Larger text is covered by tests that measure the layout
+without a picture, such as `IOSNativeAcceptanceHostedTests`.
+
 The pixel jobs never record. They upload expected, actual and difference images
 and fail when a listed suite runs no tests. `macos.txt` is also the list of
 suites that Build skips on hosts older than macOS 26, so a suite cannot be

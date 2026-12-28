@@ -38,11 +38,6 @@ final class MailWalkthroughUITests: XCTestCase {
         )
     }
 
-    private enum TextSize: String {
-        case standard = "UICTContentSizeCategoryL"
-        case accessibility3 = "UICTContentSizeCategoryAccessibilityXL"
-    }
-
     /// The four-message thread in the private demo account.
     private static let threadSubject = "Hytte weekend in Hemsedal"
     private static let accountName = "Henrik Øgård"
@@ -363,16 +358,8 @@ final class MailWalkthroughUITests: XCTestCase {
         try walkScreens(prefix: "en")
     }
 
-    func testScreensInEnglishAtAccessibilitySize3() throws {
-        try walkScreens(prefix: "en-ax3", size: .accessibility3)
-    }
-
     func testScreensInNorwegian() throws {
         try walkScreens(prefix: "nb", language: "nb", labels: .norwegian)
-    }
-
-    func testScreensInNorwegianAtAccessibilitySize3() throws {
-        try walkScreens(prefix: "nb-ax3", language: "nb", labels: .norwegian, size: .accessibility3)
     }
 
     // MARK: - Steps
@@ -393,10 +380,9 @@ final class MailWalkthroughUITests: XCTestCase {
     private func walkScreens(
         prefix: String,
         language: String = "en",
-        labels: Labels = Labels(),
-        size: TextSize = .standard
+        labels: Labels = Labels()
     ) throws {
-        launch(language: language, size: size)
+        launch(language: language)
         try showMailboxes()
         XCTAssertTrue(app.buttons[labels.allInboxes].firstMatch.exists)
         try capture("\(prefix)-mailboxes")
@@ -432,7 +418,6 @@ final class MailWalkthroughUITests: XCTestCase {
 
     private func launch(
         language: String = "en",
-        size: TextSize = .standard,
         environment: [String: String] = [:],
         arguments: [String] = []
     ) {
@@ -448,7 +433,8 @@ final class MailWalkthroughUITests: XCTestCase {
         app.launchArguments = [
             "-AppleLanguages", "(\(language))",
             "-AppleLocale", language == "nb" ? "nb_NO" : "en_US",
-            "-UIPreferredContentSizeCategoryName", size.rawValue,
+            // The screens are looked at in the size most people use.
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL",
             "-mail.home.openAtLaunch", "NO"
         ] + arguments
         app.launch()

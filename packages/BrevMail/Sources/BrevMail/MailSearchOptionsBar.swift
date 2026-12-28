@@ -183,22 +183,14 @@ struct MailSearchOptionsBar: View {
             }
         } label: {
             #if os(macOS)
-            HStack(spacing: BrevSpacing.xs) {
-                Image(systemName: "line.3.horizontal.decrease")
-                    .accessibilityHidden(true)
-                Text(filterTitle)
-            }
-            .brevFont(.caption)
-            .brevChip(selected: execution != .cacheThenServer || (fieldScope?.wrappedValue ?? .all) != .all)
+            MailFilterMenuLabel(title: filterTitle)
             #else
             Label(filterTitle, systemImage: "line.3.horizontal.decrease.circle")
                 .searchOptionsTouchTarget()
             #endif
         }
         #if os(macOS)
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
+        .mailFilterMenu(isActive: execution != .cacheThenServer || (fieldScope?.wrappedValue ?? .all) != .all)
         #else
         .menuStyle(.borderlessButton)
         #endif
@@ -213,6 +205,32 @@ struct MailSearchOptionsBar: View {
         return parts.isEmpty ? String(localized: "Filters", bundle: .module) : parts.joined(separator: " · ")
     }
 }
+
+#if os(macOS)
+/// What a filter menu beside a search field says: the filters that are on.
+struct MailFilterMenuLabel: View {
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "line.3.horizontal.decrease")
+                .imageScale(.small)
+                .accessibilityHidden(true)
+            Text(title)
+        }
+    }
+}
+
+extension View {
+    /// A filter menu beside a search field: a push button as tall as the field, filled while a filter is on.
+    func mailFilterMenu(isActive: Bool) -> some View {
+        menuStyle(.button)
+            .buttonStyle(BrevPushButtonStyle(isActive ? .primary : .secondary))
+            .menuIndicator(.hidden)
+            .fixedSize()
+    }
+}
+#endif
 
 extension ServerSearchSyntaxExample {
     /// The search text with this word at the end, ready for more typing.

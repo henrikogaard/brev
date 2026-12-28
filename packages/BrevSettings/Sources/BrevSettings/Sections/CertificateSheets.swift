@@ -112,7 +112,6 @@ struct CertificateAddSheet: View {
             SettingsEditorFrame(
                 title: String(localized: "Add Certificate", bundle: .module),
                 subtitle: candidate.fileName,
-                systemImage: "person.text.rectangle",
                 confirmTitle: String(localized: "Add", bundle: .module),
                 canSave: canAdd(candidate),
                 isSaving: model.isBusy,
@@ -272,7 +271,7 @@ struct CertificateDetails: View {
 
     #if os(macOS)
     private var page: some View {
-        BrevDialog(record.label, systemImage: CertificateText.symbol(for: record), onClose: onClose) {
+        BrevDialog(record.label, onClose: onClose) {
             VStack(alignment: .leading, spacing: BrevSpacing.lg) {
                 status
                 if let certificate {

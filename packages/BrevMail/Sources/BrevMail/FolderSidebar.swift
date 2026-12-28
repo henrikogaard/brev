@@ -1694,11 +1694,7 @@ public struct FolderSidebar: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
-                    .fill(isShowing ? theme.selection.color : theme.textPrimary.color.opacity(0.04))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
-                    .strokeBorder(theme.border.color.opacity(isShowing ? 0 : 0.6), lineWidth: 0.5)
+                    .fill(isShowing ? theme.selection.color : theme.groupFill)
             )
             .contentShape(RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous))
         }
@@ -1755,9 +1751,8 @@ public struct FolderSidebar: View {
                             .accessibilityHidden(true)
                         Spacer(minLength: BrevSpacing.xs)
                         if section.loadError != nil {
-                            Image(systemName: "exclamationmark.triangle")
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(theme.warning.color)
+                            BrevStatusSymbol(.warning)
+                                .font(.system(size: 10))
                         } else if !isExpanded {
                             unreadBadge(inboxUnread)
                         }
@@ -3085,12 +3080,8 @@ public struct FolderSidebar: View {
                 .fixedSize(horizontal: false, vertical: true)
             if let actionTitle = status.actionTitle,
                let onRetryLoad {
-                Button(action: onRetryLoad) {
-                    Text(verbatim: actionTitle)
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(theme.accent.color)
-                .folderSidebarTouchTarget(minHeight: 44)
+                BrevButton(verbatim: actionTitle, style: .secondary, size: .compact, action: onRetryLoad)
+                    .padding(.top, BrevSpacing.xs)
             }
         }
         .padding(.horizontal, BrevSpacing.xs)
@@ -3729,8 +3720,7 @@ private struct MailboxDisclosureRow<Accessory: View>: View {
                     }
                     Spacer(minLength: BrevSpacing.xs)
                     if showsWarning {
-                        Image(systemName: "exclamationmark.triangle")
-                            .foregroundStyle(theme.warning.color)
+                        BrevStatusSymbol(.warning)
                     } else if !isExpanded, collapsedCount > 0, !dynamicTypeSize.isAccessibilitySize {
                         MailboxUnreadCount(count: collapsedCount, isSelected: false)
                     }

@@ -186,7 +186,6 @@ struct AutoReplyEditor: View {
         SettingsEditorFrame(
             title: String(localized: "Automatic Reply", bundle: .module),
             subtitle: model.account.emailAddress,
-            systemImage: "airplane.departure",
             confirmTitle: isOn || model.isBusy ? nil : String(localized: "Turn On", bundle: .module),
             canSave: draft.canSave(at: now()),
             isSaving: model.isBusy,
@@ -256,7 +255,7 @@ struct AutoReplyEditor: View {
         #else
         return Group {
             Toggle(isOn: isSet) { Text(verbatim: title) }
-                .tint(theme.accent.color)
+                .brevSwitchStyle()
             if isSet.wrappedValue { picker.labelsHidden() }
         }
         #endif

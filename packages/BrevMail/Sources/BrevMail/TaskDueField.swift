@@ -59,6 +59,7 @@ struct TaskDueField: View {
     var body: some View {
         #if os(iOS)
         Toggle(String(localized: "Due date", bundle: .module), isOn: $due.isOn.animation())
+            .brevSwitchStyle()
         if due.isOn {
             datePicker
             if keepsTime { timeToggle }
@@ -88,5 +89,6 @@ struct TaskDueField: View {
             String(localized: "Include a time", bundle: .module),
             isOn: Binding(get: { due.hasTime }, set: { due.setHasTime($0, calendar: calendar) })
         )
+        .brevFormToggleStyle()
     }
 }

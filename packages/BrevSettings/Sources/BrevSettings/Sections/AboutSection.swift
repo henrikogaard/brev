@@ -238,7 +238,6 @@ struct ThirdPartyLicensesSheet: View {
         BrevDialog(
             Self.title,
             subtitle: String(localized: "Brev uses Sparkle to install updates.", bundle: .module),
-            systemImage: "doc.text",
             onClose: onClose
         ) {
             Text(verbatim: AboutSectionPresentation.sparkleLicense ?? "")

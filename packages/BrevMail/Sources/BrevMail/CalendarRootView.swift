@@ -817,7 +817,9 @@ public struct CalendarRootView: View {
             HStack(spacing: BrevSpacing.md) {
                 BrevSegmentedControl(
                     String(localized: "Calendar layout", bundle: .module), selection: Bindable(model).viewMode,
-                    segments: CalendarBrowsingModel.ViewMode.allCases.map { BrevSegment($0.title, value: $0) }
+                    segments: CalendarBrowsingModel.ViewMode.allCases.map { BrevSegment($0.title, value: $0) },
+                    // As tall as Today beside it.
+                    size: .compact
                 )
                 .fixedSize()
                 if model.showsDateNavigation {
@@ -827,7 +829,7 @@ public struct CalendarRootView: View {
                 Spacer(minLength: 0)
             }
             HStack(spacing: BrevSpacing.sm) {
-                layoutPicker.pickerStyle(.menu).fixedSize()
+                layoutPicker.fixedSize()
                 if model.showsDateNavigation {
                     dateControls
                     rangeTitle.fixedSize()
@@ -835,7 +837,7 @@ public struct CalendarRootView: View {
                 Spacer(minLength: 0)
             }
             VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                layoutPicker.pickerStyle(.menu).fixedSize()
+                layoutPicker.fixedSize()
                 if model.showsDateNavigation {
                     HStack(spacing: BrevSpacing.sm) {
                         dateControls
@@ -860,7 +862,7 @@ public struct CalendarRootView: View {
     private var dateControls: some View {
         HStack(spacing: BrevSpacing.xs) {
             Button(String(localized: "Today", bundle: .module)) { model.goToToday() }
-                .buttonStyle(BrevCompactButtonStyle())
+                .buttonStyle(BrevPushButtonStyle(.secondary, size: .compact))
             HStack(spacing: 0) {
                 BrevIconButton(
                     systemName: "chevron.left",
@@ -911,6 +913,7 @@ public struct CalendarRootView: View {
                 Text(mode.title).tag(mode)
             }
         }
+        .brevMenuPicker()
         .labelsHidden()
         .accessibilityLabel(String(localized: "Calendar layout", bundle: .module))
     }

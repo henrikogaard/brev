@@ -157,11 +157,6 @@ private struct MailCommandPaletteView: View {
             choose(row)
         } label: {
             HStack(spacing: BrevSpacing.sm) {
-                RoundedRectangle(cornerRadius: 1.5)
-                    .fill(isSelected ? theme.semanticAccent.color : Color.clear)
-                    .frame(width: 2.5, height: 14)
-                    .accessibilityHidden(true)
-
                 Text(verbatim: row.title)
                     .brevFont(.callout, desktopSize: 14)
                     .fontWeight(isSelected ? .medium : .regular)
@@ -184,17 +179,13 @@ private struct MailCommandPaletteView: View {
                                 .brevFont(.caption, desktopSize: 12)
                                 .fontWeight(.medium)
                                 .monospacedDigit()
-                                .foregroundStyle(isSelected ? theme.textPrimary.color : theme.textSecondary.color)
+                                .foregroundStyle((isSelected ? theme.textPrimary : theme.secondaryTextOnNeutralFill).color)
                                 .frame(minWidth: 18)
                                 .padding(.horizontal, 4)
                                 .padding(.vertical, 2)
                                 .background(
-                                    RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous)
-                                        .fill(isSelected ? theme.bgPrimary.color : theme.bgSecondary.color)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous)
-                                        .strokeBorder(theme.border.color, lineWidth: 0.5)
+                                    theme.neutralFill(),
+                                    in: RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous)
                                 )
                         }
                     }
@@ -204,12 +195,8 @@ private struct MailCommandPaletteView: View {
             .padding(.horizontal, BrevSpacing.sm)
             .padding(.vertical, 6)
             .background(
-                RoundedRectangle(cornerRadius: BrevRadius.md)
+                RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
                     .fill(isSelected ? theme.selection.color : Color.clear)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: BrevRadius.md)
-                    .strokeBorder(isSelected ? theme.border.color : Color.clear, lineWidth: 0.5)
             )
             .contentShape(RoundedRectangle(cornerRadius: BrevRadius.md))
         }

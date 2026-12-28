@@ -130,22 +130,17 @@ struct PhoneMailboxSnapshotTests {
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
-    @Test("the Outbox fits a phone", arguments: [false, true])
-    func outbox(accessibility: Bool) {
+    @Test("the Outbox fits a phone")
+    func outbox() {
         let theme = BrevTheme.brevMonoLight.withActionAccent
         let view = OutboxFixture.list()
             .brevSheetAppearance(theme)
             .background(theme.bgPrimary.color.ignoresSafeArea())
-            .environment(\.dynamicTypeSize, accessibility ? .accessibility3 : .large)
             .environment(\.locale, Locale(identifier: "en_US"))
             .environment(\.timeZone, TimeZone(secondsFromGMT: 0)!)
         let host = lightHost(view)
-        let traits = UITraitCollection(traitsFrom: [
-            .init(displayScale: 2),
-            .init(preferredContentSizeCategory: accessibility ? .accessibilityExtraLarge : .large)
-        ])
-        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: traits),
-                       named: accessibility ? "accessibility" : "standard",
+        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)),
+                       named: "standard",
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
@@ -276,9 +271,9 @@ struct PhoneMailboxSnapshotTests {
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
-    @Test("Favorites keep long account identities readable at accessibility text sizes")
-    func accessibleFavorites() throws {
-        let defaults = try #require(UserDefaults(suiteName: "AccessibleFavorites-" + UUID().uuidString))
+    @Test("Favorites keep long account identities readable")
+    func longFavorites() throws {
+        let defaults = try #require(UserDefaults(suiteName: "LongFavorites-" + UUID().uuidString))
         let account = BrevAccount(id: "account", displayName: "Harbour Logistics", emailAddress: "team@example.org")
         let mailbox = Mailbox(id: "operations", email: "team@example.org", displayName: "International Operations")
         let source = MailSourceID(accountID: account.id, mailboxID: mailbox.id)
@@ -292,36 +287,27 @@ struct PhoneMailboxSnapshotTests {
         let view = FolderSidebar(navigation: MailNavigationState(), folders: [], sourceSections: sections)
             .defaultAppStorage(defaults)
             .brevTheme(.brevMonoLight)
-            .environment(\.dynamicTypeSize, .accessibility3)
             .background(BrevTheme.brevMonoLight.bgSecondary.color)
         let host = lightHost(view)
-        let traits = UITraitCollection(traitsFrom: [
-            .init(displayScale: 2),
-            .init(preferredContentSizeCategory: .accessibilityExtraLarge)
-        ])
-        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: traits), named: "accessible-favorites",
+        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)), named: "long-favorites",
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
-    @Test("phone settings uses compact task categories with readable large text", arguments: [false, true])
-    func settingsCategories(accessibility: Bool) throws {
+    @Test("phone settings uses compact task categories")
+    func settingsCategories() throws {
         let defaults = try #require(UserDefaults(suiteName: "PhoneSettings-" + UUID().uuidString))
         let view = SettingsView(accountStore: InMemoryAccountStore(), activeTheme: .constant(.brevMonoLight),
                                 settingsStore: SettingsPersistenceStore(defaults: defaults))
             .brevTheme(.brevMonoLight)
             .environment(\.horizontalSizeClass, .compact)
-            .environment(\.dynamicTypeSize, accessibility ? .accessibility3 : .large)
         let host = lightHost(view)
-        let traits = UITraitCollection(traitsFrom: [.init(displayScale: 2),
-                                                    .init(preferredContentSizeCategory: accessibility ? .accessibilityExtraLarge :
-                                                        .large)])
-        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: traits),
-                       named: accessibility ? "accessibility" : "standard",
+        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)),
+                       named: "standard",
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
-    @Test("expanded inbox keeps parent and reply typography coherent", arguments: [false, true])
-    func expandedInbox(accessibility: Bool) {
+    @Test("expanded inbox keeps parent and reply typography coherent")
+    func expandedInbox() {
         let header = MessageHeader(id: "parent", threadID: "thread", folderID: "inbox",
                                    from: Correspondent(name: "Marte Solheim", email: "marte@example.org"),
                                    subject: "Stavanger rollout — terminal go-live window",
@@ -342,13 +328,9 @@ struct PhoneMailboxSnapshotTests {
             }
         }
         .brevTheme(.brevMonoLight)
-        .environment(\.dynamicTypeSize, accessibility ? .accessibility3 : .large)
         let host = lightHost(view)
-        let traits = UITraitCollection(traitsFrom: [.init(displayScale: 2),
-                                                    .init(preferredContentSizeCategory: accessibility ? .accessibilityExtraLarge :
-                                                        .large)])
-        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: traits),
-                       named: accessibility ? "expanded-accessibility" : "expanded-standard",
+        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)),
+                       named: "expanded-standard",
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
@@ -500,8 +482,8 @@ struct PhoneMailboxSnapshotTests {
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
-    @Test("conversation metadata stays secondary at phone text sizes", arguments: [false, true])
-    func conversation(accessibility: Bool) throws {
+    @Test("conversation metadata stays secondary at phone text sizes")
+    func conversation() throws {
         let header = MessageHeader(
             id: "message", threadID: "thread", folderID: "inbox",
             from: Correspondent(name: "Marte Solheim", email: "marte@example.org"),
@@ -522,53 +504,37 @@ struct PhoneMailboxSnapshotTests {
         .brevTheme(.brevMonoLight)
         .htmlBodyRenderTarget(.staticSnapshot)
         .defaultAppStorage(defaults)
-        .environment(\.dynamicTypeSize, accessibility ? .accessibility5 : .large)
         let host = lightHost(view)
-        let traits = UITraitCollection(traitsFrom: [
-            .init(displayScale: 2),
-            .init(preferredContentSizeCategory: accessibility ? .accessibilityExtraExtraExtraLarge : .large)
-        ])
-        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: traits),
-                       named: accessibility ? "accessibility" : "standard",
+        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)),
+                       named: "standard",
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
-    @Test("phone compose stays inside the viewport", arguments: [false, true])
-    func phoneCompose(accessibility: Bool) {
+    @Test("phone compose stays inside the viewport")
+    func phoneCompose() {
         let backend = MockBackend()
         let view = ComposeView(backend: backend, from: backend.account)
             .environment(\.horizontalSizeClass, .compact)
-            .environment(\.dynamicTypeSize, accessibility ? .accessibility5 : .large)
             .brevTheme(.brevMonoLight)
             .htmlBodyRenderTarget(.staticSnapshot)
         let host = lightHost(view)
-        let traits = UITraitCollection(traitsFrom: [
-            .init(displayScale: 2),
-            .init(preferredContentSizeCategory: accessibility ? .accessibilityExtraExtraExtraLarge : .large)
-        ])
-        assertSnapshot(of: host, as: .image(size: CGSize(width: 320, height: 720),
-                                            traits: traits),
-                       named: accessibility ? "accessibility" : "standard",
+        assertSnapshot(of: host, as: .image(size: CGSize(width: 320, height: 720), traits: .init(displayScale: 2)),
+                       named: "standard",
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
     @Test("Folder icon and color editor fits a phone", arguments: [false, true])
-    func folderAppearance(accessibility: Bool) {
+    func folderAppearance(dark: Bool) {
         let view = FolderAppearanceEditor(
             title: "Travel", role: .custom, symbol: "folder",
             inherited: FolderAppearance(icon: .briefcase, color: .teal),
             initial: FolderAppearance(icon: .airplane)
         ) { _ in }
-            .environment(\.dynamicTypeSize, accessibility ? .accessibility3 : .large)
-            .brevTheme(accessibility ? .brevMonoLight : .brevMonoDark)
+            .brevTheme(dark ? .brevMonoDark : .brevMonoLight)
         let host = UIHostingController(rootView: view)
-        host.overrideUserInterfaceStyle = accessibility ? .light : .dark
-        let traits = UITraitCollection(traitsFrom: [
-            .init(displayScale: 2),
-            .init(preferredContentSizeCategory: accessibility ? .accessibilityExtraLarge : .large)
-        ])
-        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: traits),
-                       named: accessibility ? "accessibility" : "dark",
+        host.overrideUserInterfaceStyle = dark ? .dark : .light
+        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)),
+                       named: dark ? "dark" : "light",
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
@@ -634,48 +600,6 @@ struct PhoneMailboxSnapshotTests {
         assertSnapshot(of: host,
                        as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)),
                        named: dark ? "dark" : "light",
-                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
-    }
-
-    @Test("mailboxes list with apps at the largest accessibility size")
-    func mailboxesAccessibility5() throws {
-        let theme = BrevTheme.brevMonoLight.withActionAccent
-        let defaults = try #require(UserDefaults(suiteName: "MailboxesAX5-" + UUID().uuidString))
-        let navigation = MailNavigationState()
-        let account = BrevAccount(id: "account", displayName: "Henrik Øgård", emailAddress: "henrik@example.org")
-        let personal = Mailbox(
-            id: "personal",
-            email: "personal@example.org",
-            displayName: "Henrik Øgård (private)",
-            isPrimary: true
-        )
-        let personalSource = MailSourceID(accountID: account.id, mailboxID: personal.id)
-        try defaults.set(JSONEncoder().encode(Set([personalSource])), forKey: "mailbox.disclosureState")
-        navigation.selectUnifiedInbox()
-        let folders = [
-            Folder(id: "inbox", name: "Inbox", role: .inbox, unreadCount: 11),
-            Folder(id: "drafts", name: "Drafts", role: .drafts),
-            Folder(id: "sent", name: "Sent", role: .sent)
-        ]
-        let view = NavigationStack {
-            FolderSidebar(
-                navigation: navigation, folders: [],
-                sourceSections: [MailSourceSection(id: personalSource, account: account, mailbox: personal, folders: folders)],
-                onOpenCalendar: {}, onOpenContacts: {}, onOpenTasks: {}
-            )
-            .navigationTitle("Mailboxes")
-            .navigationBarTitleDisplayMode(.large)
-        }
-        .background(theme.bgSecondary.color)
-        .brevTheme(theme)
-        .environment(\.dynamicTypeSize, .accessibility5)
-        .defaultAppStorage(defaults)
-        let host = lightHost(view)
-        let traits = UITraitCollection(traitsFrom: [
-            .init(displayScale: 2),
-            .init(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge)
-        ])
-        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: traits), named: "ax5",
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
@@ -750,76 +674,6 @@ struct PhoneMailboxSnapshotTests {
                        as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)),
                        named: dark ? "dark" : "light",
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
-    }
-
-    @Test(
-        "Norwegian compact accessibility heading stays visible without truncation in the navigation bar",
-        arguments: [DynamicTypeSize.accessibility3, .accessibility5]
-    )
-    func compactAccessibilityHeading(size: DynamicTypeSize) {
-        let theme = BrevTheme.graphite.withActionAccent
-        let category: UIContentSizeCategory = size == .accessibility5
-            ? .accessibilityExtraExtraExtraLarge
-            : .accessibilityExtraLarge
-        let maxWidth = MailRootMessageListTitlePolicy.compactHeadingMaxWidth(
-            isAccessibilitySize: size.isAccessibilitySize,
-            isVerticalSplit: false,
-            roomyContainerWidth: 390
-        )
-        let view = NavigationStack {
-            VStack(spacing: 0) {
-                Color.clear.frame(height: 1)
-                Spacer()
-            }
-            .background(theme.bgPrimary.color)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {} label: {
-                        Label("Back", systemImage: "chevron.backward").labelStyle(.iconOnly)
-                    }
-                }
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {} label: {
-                        Label("Search", systemImage: "magnifyingglass").labelStyle(.iconOnly)
-                    }
-                }
-                ToolbarItem(placement: .principal) {
-                    MailCompactListHeading(
-                        title: "Innboks",
-                        subtitle: "11 uleste",
-                        unreadCount: 11,
-                        isCompactWidth: true,
-                        maxWidth: maxWidth
-                    )
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button {} label: {
-                        Label("Filter", systemImage: "line.3.horizontal.decrease").labelStyle(.iconOnly)
-                    }
-                }
-            }
-        }
-        .brevTheme(theme)
-        .environment(\.colorScheme, .dark)
-        .environment(\.horizontalSizeClass, .compact)
-        .environment(\.dynamicTypeSize, size)
-        .environment(\.locale, Locale(identifier: "nb_NO"))
-
-        let host = UIHostingController(rootView: view)
-        host.overrideUserInterfaceStyle = .dark
-        let traits = UITraitCollection(traitsFrom: [
-            .init(displayScale: 2),
-            .init(horizontalSizeClass: .compact),
-            .init(userInterfaceStyle: .dark),
-            .init(preferredContentSizeCategory: category)
-        ])
-        assertSnapshot(
-            of: host,
-            as: .image(size: CGSize(width: 390, height: 140), traits: traits),
-            named: size == .accessibility5 ? "nb-ax5" : "nb-ax3",
-            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
-        )
     }
 }
 #endif

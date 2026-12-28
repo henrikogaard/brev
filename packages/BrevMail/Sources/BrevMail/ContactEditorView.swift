@@ -259,7 +259,7 @@ public struct ContactEditorView: View {
                     )
                 }
                 #if os(macOS)
-                .buttonStyle(BrevCompactButtonStyle())
+                .buttonStyle(BrevPushButtonStyle(.secondary, size: .compact))
                 #else
                 .brevFont(.body)
                 // With the usual style the whole row would open the photos, also beside Remove Photo.
@@ -366,6 +366,7 @@ public struct ContactEditorView: View {
                             .labelsHidden()
                         }
                         Toggle(String(localized: "Include the year", bundle: .module), isOn: yearBinding(at: index))
+                            .brevSwitchStyle()
                     }
                 }
             }
@@ -443,6 +444,7 @@ public struct ContactEditorView: View {
                         .tag(Optional(target.id))
                 }
             }
+            .brevMenuPicker()
         }
     }
 
@@ -543,6 +545,7 @@ public struct ContactEditorView: View {
                 Section {
                     ForEach(groups) { group in
                         Toggle(group.displayName, isOn: groupBinding(group.providerKey))
+                            .brevSwitchStyle()
                     }
                 } header: {
                     sectionHeader(String(localized: "Groups", bundle: .module))
@@ -637,7 +640,7 @@ public struct ContactEditorView: View {
 
 private extension ContactEditorView {
     var platformBody: some View {
-        BrevDialog(editorTitle, systemImage: "person.crop.circle") {
+        BrevDialog(editorTitle) {
             VStack(alignment: .leading, spacing: BrevSpacing.lg) {
                 // Save failures surface at the top of the form so a conflict on
                 // a long contact is visible without scrolling to the notes.

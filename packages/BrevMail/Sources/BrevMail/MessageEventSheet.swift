@@ -162,7 +162,7 @@ struct MessageEventSheet: View {
 
     #if os(macOS)
     private var platformBody: some View {
-        BrevDialog(String(localized: "Create Meeting", bundle: .module), systemImage: "calendar.badge.plus") {
+        BrevDialog(String(localized: "Create Meeting", bundle: .module)) {
             VStack(alignment: .leading, spacing: BrevSpacing.lg) {
                 VStack(alignment: .leading, spacing: BrevSpacing.lg) {
                     BrevFormField(String(localized: "Title", bundle: .module)) {

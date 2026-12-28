@@ -160,7 +160,7 @@ public struct TaskEditorView: View {
 
     #if os(macOS)
     private var platformBody: some View {
-        BrevDialog(title, systemImage: "checklist") {
+        BrevDialog(title) {
             VStack(alignment: .leading, spacing: BrevSpacing.lg) {
                 // Save failures surface at the top of the form so a
                 // conflict is visible without scrolling past Notes.
@@ -212,6 +212,7 @@ public struct TaskEditorView: View {
                 Text(verbatim: target.title).tag(target.id as String?)
             }
         }
+        .brevMenuPicker()
     }
 
     /// The states the list can store, and the one the task has now.
@@ -222,6 +223,7 @@ public struct TaskEditorView: View {
                 Text(verbatim: statusTitle(status)).tag(status)
             }
         }
+        .brevMenuPicker()
     }
 
     private func statusTitle(_ status: PIMTaskStatus) -> String {

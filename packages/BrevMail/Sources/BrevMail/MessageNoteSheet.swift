@@ -144,8 +144,7 @@ struct MessageNoteSheet: View {
     private var platformBody: some View {
         BrevDialog(
             title,
-            subtitle: subjectText,
-            systemImage: note == nil ? "note.text.badge.plus" : "note.text"
+            subtitle: subjectText
         ) {
             VStack(alignment: .leading, spacing: BrevSpacing.sm) {
                 TextEditor(text: $bodyText)
@@ -165,9 +164,7 @@ struct MessageNoteSheet: View {
                 leading: {
                     if note != nil {
                         BrevButton(
-                            verbatim: String(localized: "Delete Note", bundle: .module).askingFirst,
-                            style: .destructive,
-                            size: .compact
+                            verbatim: String(localized: "Delete Note", bundle: .module).askingFirst, style: .secondary
                         ) {
                             isConfirmingDelete = true
                         }

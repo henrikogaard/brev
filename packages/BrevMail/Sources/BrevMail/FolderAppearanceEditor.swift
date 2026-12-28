@@ -58,7 +58,7 @@ struct FolderAppearanceEditor: View {
 
     var body: some View {
         #if os(macOS)
-        BrevDialog(sheetTitle, systemImage: "paintbrush") {
+        BrevDialog(sheetTitle) {
             controls
         } footer: {
             BrevDialogActions(
@@ -114,7 +114,7 @@ struct FolderAppearanceEditor: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(BrevSpacing.md)
-            .background(theme.bgSecondary.color, in: RoundedRectangle(cornerRadius: BrevRadius.lg))
+            .brevQuietSurface()
 
             VStack(spacing: BrevSpacing.xs) {
                 settingHeader(

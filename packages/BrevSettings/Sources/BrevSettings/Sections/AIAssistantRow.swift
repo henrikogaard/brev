@@ -94,7 +94,7 @@ struct AIAssistantRow: View {
         #else
         HStack(spacing: BrevSpacing.sm) {
             HStack(spacing: BrevSpacing.md) {
-                AIRadioDot(isOn: isInUse)
+                SettingsRadioMark(isOn: isInUse)
                 label
                 Spacer(minLength: 0)
             }
@@ -203,21 +203,6 @@ struct AIAssistantRow: View {
 private struct AIAssistantRowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
-    }
-}
-#endif
-
-#if os(macOS)
-/// Shows which one of several rows is chosen.
-private struct AIRadioDot: View {
-    @Environment(\.brevTheme) private var theme
-    let isOn: Bool
-
-    var body: some View {
-        Circle()
-            .strokeBorder((isOn ? theme.semanticAccent : theme.controlBorder).color, lineWidth: isOn ? 5 : 1.5)
-            .frame(width: 16, height: 16)
-            .accessibilityHidden(true)
     }
 }
 #endif

@@ -204,15 +204,7 @@ public struct LoginView: View {
                     }
                 }
                 .disabled(isAuthenticationActionBlocked)
-                .background(theme.bgSecondary.color)
-                #if os(iOS)
-                    .clipShape(RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous))
-                #else
-                    .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: BrevRadius.md).strokeBorder(theme.border.color)
-                    }
-                #endif
+                .brevQuietSurface(cornerRadius: BrevRadius.lg)
             } else {
                 Text(
                     "This version of Brev can't add mail accounts. Try the demo mailbox instead.",
@@ -242,7 +234,7 @@ public struct LoginView: View {
                 // iOS has Cancel in the navigation bar.
                 #if os(macOS)
                 if let closePicker {
-                    AccountSetupLink(String(localized: "Cancel", bundle: .module), action: closePicker)
+                    BrevButton("Cancel", style: .secondary, bundle: .module, action: closePicker)
                         .keyboardShortcut(.cancelAction)
                 }
                 #endif
@@ -316,7 +308,7 @@ public struct LoginView: View {
     @ViewBuilder
     private var cancelSignInButton: some View {
         if session.isSigningIn {
-            BrevButton("Cancel Sign-In", style: .tertiary, bundle: .module) {
+            BrevButton("Cancel Sign-In", style: .secondary, bundle: .module) {
                 cancelAuthentication()
             }
             .loginTouchTarget()

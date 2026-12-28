@@ -26,7 +26,8 @@ struct EventDateTile: View {
         VStack(spacing: 0) {
             Text(verbatim: date.formatted(CalendarGridLayout.displayStyle(.dateTime.month(.abbreviated), calendar: calendar)))
                 .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
+                .fontWeight(.semibold)
+                .foregroundStyle(theme.danger.color)
             Text(verbatim: "\(calendar.component(.day, from: date))")
                 .brevFont(.title)
                 .foregroundStyle(theme.textPrimary.color)
@@ -35,11 +36,7 @@ struct EventDateTile: View {
         .padding(.horizontal, BrevSpacing.sm)
         .padding(.vertical, BrevSpacing.xs)
         .frame(minWidth: 48)
-        .background(theme.bgPrimary.color, in: RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                .strokeBorder(theme.border.color, lineWidth: 1)
-        }
+        .background(theme.fieldFill.color, in: RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
     }
 }
 
@@ -110,7 +107,6 @@ struct CalendarInviteCard: View {
             }
             footer
         }
-        .brevInlineStatusPlacement(.form)
         .padding(BrevSpacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)
         .brevQuietSurface(cornerRadius: BrevRadius.lg)
@@ -123,9 +119,9 @@ struct CalendarInviteCard: View {
         if showsAnswerButtons || answer != nil || eventLink != nil {
             FlowLayout(spacing: BrevSpacing.sm) {
                 if showsAnswerButtons {
-                    answerButton(.accepted, String(localized: "Accept", bundle: .module), style: .primary)
-                    answerButton(.tentative, String(localized: "Maybe", bundle: .module), style: .secondary)
-                    answerButton(.declined, String(localized: "Decline", bundle: .module), style: .secondary)
+                    answerButton(.accepted, String(localized: "Accept", bundle: .module))
+                    answerButton(.tentative, String(localized: "Maybe", bundle: .module))
+                    answerButton(.declined, String(localized: "Decline", bundle: .module))
                 } else if let answer {
                     Text(verbatim: answer)
                         .brevFont(.callout)
@@ -152,8 +148,9 @@ struct CalendarInviteCard: View {
         }
     }
 
-    private func answerButton(_ state: AttendeeState, _ title: String, style: BrevButtonStyle) -> some View {
-        BrevButton(verbatim: title, style: style, size: .compact) { onAnswer(state) }
+    /// The three answers weigh the same: Brev has no opinion on which one it should be.
+    private func answerButton(_ state: AttendeeState, _ title: String) -> some View {
+        BrevButton(verbatim: title, style: .secondary, size: .compact) { onAnswer(state) }
             .disabled(isSending || isBlocked)
     }
 

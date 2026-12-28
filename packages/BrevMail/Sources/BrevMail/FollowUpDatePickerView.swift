@@ -63,7 +63,6 @@ struct FollowUpDatePickerView: View {
         TimeChoiceSheet(
             wording: .init(
                 title: FollowUpReminderPresentation.menuTitle,
-                systemImage: FollowUpReminderPresentation.symbolName,
                 context: header.subject,
                 confirm: String(localized: "Set Reminder", bundle: .module),
                 note: FollowUpReminderPresentation.note(

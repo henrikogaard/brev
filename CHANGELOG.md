@@ -192,6 +192,7 @@ All notable changes to Brev are documented here.
 - When you add Anthropic, OpenAI or Google Gemini with your own key, Brev suggests a model that the service still has. If a service has shut down the model you chose, Brev says so and asks you to choose another.
 - Google Gemini no longer stops with an error when an answer needs your mail.
 - Messages that you chose to keep offline stay on your device when you change how much mail Brev keeps or download all mail.
+- Buttons, menus, switches, view selectors and text fields look like the ones in Apple's own apps, in the colors of your theme. Notices and warnings stand on a quiet gray surface, and only the symbol has a color. Before, buttons and fields had heavy outlines, and a warning colored its whole box.
 - On Mac, all dialogs share one layout, with Cancel and the main button in the same place. Smart Views and Profiles have their own pages under Settings → Mailboxes on every device.
 - Settings shows the same folder names as the sidebar.
 - On iPhone and iPad, the form for a Smart View has the same layout as the one for a rule, and the examples in empty fields are easier to read.

@@ -164,39 +164,14 @@ struct PIMDetailPage<Header: View, Facts: View, MenuItems: View>: View {
     }
 
     private var menu: some View {
-        Menu {
-            menuItems
-            if let link {
-                Button { PIMDeepLinkCopy.copy(link) } label: {
-                    Label(String(localized: "Copy Link", bundle: .module), systemImage: "link")
-                }
-                .accessibilityHint(linkHint)
-            }
-            if deletion != nil {
-                Divider()
-                Button(role: .destructive) {
-                    asksToDelete = true
-                } label: {
-                    Label(String(localized: "delete.ellipsis", bundle: .module), systemImage: "trash")
-                }
-            }
-        } label: {
-            #if os(iOS)
-            Label(String(localized: "More actions", bundle: .module), systemImage: BrevSymbol.more)
-            #else
-            Image(systemName: "ellipsis")
-                .brevFont(.body, desktopSize: 16)
-                .foregroundStyle(theme.textSecondary.color)
-            #endif
-        }
         #if os(macOS)
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help(String(localized: "More actions", bundle: .module))
+        let menu = BrevOverflowMenu(label: String(localized: "More actions", bundle: .module)) { items }
+        #else
+        let menu = Menu { items } label: {
+            Label(String(localized: "More actions", bundle: .module), systemImage: BrevSymbol.more)
+        }
         #endif
-        .accessibilityLabel(String(localized: "More actions", bundle: .module))
-        .confirmationDialog(
+        return menu.confirmationDialog(
             deletion?.question ?? "", isPresented: $asksToDelete, titleVisibility: .visible, presenting: deletion
         ) { deletion in
             ForEach(deletion.choices) { choice in
@@ -205,6 +180,25 @@ struct PIMDetailPage<Header: View, Facts: View, MenuItems: View>: View {
             Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
         } message: { deletion in
             if let message = deletion.message { Text(verbatim: message) }
+        }
+    }
+
+    @ViewBuilder
+    private var items: some View {
+        menuItems
+        if let link {
+            Button { PIMDeepLinkCopy.copy(link) } label: {
+                Label(String(localized: "Copy Link", bundle: .module), systemImage: "link")
+            }
+            .accessibilityHint(linkHint)
+        }
+        if deletion != nil {
+            Divider()
+            Button(role: .destructive) {
+                asksToDelete = true
+            } label: {
+                Label(String(localized: "delete.ellipsis", bundle: .module), systemImage: "trash")
+            }
         }
     }
 }
@@ -476,11 +470,17 @@ struct PIMQuickAction: View {
                 .menuStyle(.button)
                 .menuIndicator(.hidden)
                 .fixedSize()
-            #endif
+                .buttonStyle(BrevPushButtonStyle(.secondary, size: .compact))
+            #else
                 .buttonStyle(.plain)
+            #endif
         } else if let target = targets.first {
             Button { openURL(target.url) } label: { face }
+            #if os(macOS)
+                .buttonStyle(BrevPushButtonStyle(.secondary, size: .compact))
+            #else
                 .buttonStyle(.plain)
+            #endif
         }
     }
 
@@ -495,17 +495,10 @@ struct PIMQuickAction: View {
         .background(theme.bgSecondary.color, in: RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous))
         .contentShape(Rectangle())
         #else
-        Label(title, systemImage: symbol)
-            .brevFont(.body)
-            .fontWeight(.medium)
-            .foregroundStyle(theme.textPrimary.color)
-            .padding(.horizontal, BrevSpacing.md)
-            .frame(minHeight: 28)
-            .background(
-                theme.textPrimary.color.opacity(0.06),
-                in: RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-            )
-            .contentShape(Rectangle())
+        HStack(spacing: 5) {
+            Image(systemName: symbol).imageScale(.small)
+            Text(verbatim: title)
+        }
         #endif
     }
 }

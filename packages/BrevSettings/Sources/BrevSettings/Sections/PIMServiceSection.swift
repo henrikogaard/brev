@@ -262,7 +262,7 @@ private struct PIMServicePage: View {
                         collectionLabel(collection)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .settingsSwitchStyle()
+                    .brevSwitchStyle()
                     .disabled(isBusy)
                 }
             }

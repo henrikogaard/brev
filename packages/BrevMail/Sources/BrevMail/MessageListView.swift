@@ -5160,15 +5160,10 @@ struct NaturalLanguageSearchChipStrip: View {
                 // Tinted like every other filter that is on.
                 .brevChip(selected: true)
                 #else
-                .foregroundStyle(theme.textPrimary.color)
+                .foregroundStyle(theme.textOnNeutralFill.color)
                 .padding(.horizontal, BrevSpacing.sm)
                 .padding(.vertical, BrevSpacing.xxs)
-                .background(
-                    Capsule().fill(theme.bgSecondary.color)
-                )
-                .overlay {
-                    Capsule().stroke(theme.border.color, lineWidth: 0.5)
-                }
+                .background(theme.neutralFill(), in: Capsule())
                 #endif
                 .fixedSize(horizontal: true, vertical: false)
             }
@@ -6314,24 +6309,21 @@ struct MessageListRow: View {
         // macOS chip (#405), leaving the #398 phone row otherwise as it was.
         #if os(macOS)
         let weight: Font.Weight = isOverflow ? .regular : .medium
-        let outlineOpacity: Double = isOverflow ? 1 : 0
         #else
         let weight: Font.Weight = .regular
-        let outlineOpacity: Double = 1
         #endif
         return Text(text)
             .font(fontFamily.font(size: max(11, textSize.captionPointSize - 1)))
             .fontWeight(weight)
-            .foregroundStyle(isOverflow
-                ? theme.textSecondary.color
-                : theme.readableCategoryColor(category).color)
+            .foregroundStyle((isOverflow
+                    ? theme.secondaryTextOnNeutralFill
+                    : theme.readableCategoryColor(category)).color)
             .lineLimit(1)
             .padding(.horizontal, 6)
             .padding(.vertical, 1)
-            .background(Capsule().fill(isOverflow
-                    ? theme.bgSecondary.color
-                    : theme.categoryChipFill(category).color))
-            .overlay(Capsule().strokeBorder(theme.border.color.opacity(outlineOpacity), lineWidth: 0.5))
+            .background(
+                isOverflow ? theme.neutralFill() : theme.categoryChipFill(category).color, in: Capsule()
+            )
     }
 
     /// Whether the avatar's account dot stands in for the account-name line.
@@ -6503,17 +6495,12 @@ struct MessageListRow: View {
                 if isThreadExpanded {
                     Text(verbatim: "\(threadCount)")
                         .font(fontFamily.font(size: max(11, metadataPointSize - 1), weight: .semibold))
-                        .foregroundStyle(isSelected ? selectionPalette.text.color : theme.textSecondary.color)
+                        .foregroundStyle((isSelected ? selectionPalette.text : theme.secondaryTextOnNeutralFill).color)
                         .monospacedDigit()
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
                         .background(
-                            Capsule()
-                                .fill(isSelected ? theme.bgPrimary.color.opacity(0.25) : theme.bgTertiary.color)
-                        )
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(theme.border.color.opacity(0.75), lineWidth: 0.5)
+                            isSelected ? theme.bgPrimary.color.opacity(0.25) : theme.neutralFill(), in: Capsule()
                         )
                         .fixedSize(horizontal: true, vertical: false)
                         .accessibilityLabel(String(localized: "\(threadCount) messages", bundle: .module))
@@ -6816,15 +6803,13 @@ struct MessageListFooterStatusView: View {
     let onAction: () -> Void
 
     var body: some View {
-        VStack(spacing: BrevSpacing.xs) {
+        VStack(spacing: BrevSpacing.sm) {
             Text(status.message)
                 .brevFont(.caption)
-                .foregroundStyle(theme.textTertiary.color)
+                .foregroundStyle(theme.textSecondary.color)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            Button(status.actionTitle, action: onAction)
-                .buttonStyle(.borderless)
-                .foregroundStyle(theme.accent.color)
+            BrevButton(verbatim: status.actionTitle, style: .secondary, size: .compact, action: onAction)
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, BrevSpacing.md)

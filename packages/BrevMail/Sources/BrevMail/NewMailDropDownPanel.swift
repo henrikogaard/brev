@@ -226,7 +226,7 @@ struct NewMailDropDownPanelView: View {
     let onHoverChanged: (Bool) -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(spacing: BrevSpacing.md) {
             HStack(alignment: .top, spacing: BrevSpacing.md) {
                 avatar
                 VStack(alignment: .leading, spacing: BrevSpacing.xs) {
@@ -236,15 +236,10 @@ struct NewMailDropDownPanelView: View {
                             .foregroundStyle(theme.textPrimary.color)
                             .lineLimit(1)
                         Spacer(minLength: 0)
-                        Button(action: onDismiss) {
-                            Image(systemName: "xmark")
-                                .brevFont(.subheadline, desktopSize: 11)
-                                .frame(width: 24, height: 24)
-                                .foregroundStyle(theme.textSecondary.color)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel(String(localized: "Dismiss", bundle: .module))
+                        BrevIconButton(
+                            systemName: "xmark", accessibilityLabel: "Dismiss", bundle: .module,
+                            iconSize: 12, macHitSize: 24, action: onDismiss
+                        )
                     }
                     if !payload.previewLine.isEmpty {
                         Text(verbatim: payload.previewLine)
@@ -256,34 +251,23 @@ struct NewMailDropDownPanelView: View {
                 }
                 .frame(minHeight: avatarSize, alignment: .leading)
             }
-            .padding(BrevSpacing.md)
 
-            Rectangle().fill(theme.separator.color).frame(height: 0.5)
-            HStack(spacing: BrevSpacing.xs) {
+            // Equally wide, like the buttons under one of the system's own alerts.
+            HStack(spacing: BrevSpacing.sm) {
                 if canArchive {
-                    actionButton(
-                        title: String(localized: "Archive", bundle: .module),
-                        systemImage: "archivebox",
-                        action: onArchive
+                    BrevButton(
+                        "Archive", style: .secondary, size: .compact, bundle: .module, expands: true, action: onArchive
                     )
                 }
-                actionButton(
-                    title: String(localized: "Mark as Read", bundle: .module),
-                    systemImage: "envelope.open",
-                    action: onMarkRead
+                BrevButton(
+                    "Mark as Read", style: .secondary, size: .compact, bundle: .module, expands: true, action: onMarkRead
                 )
-                actionButton(
-                    title: String(localized: "Reply", bundle: .module),
-                    systemImage: "arrowshape.turn.up.left",
-                    action: onReply
-                )
-                .foregroundStyle(theme.semanticAccent.color)
+                BrevButton("Reply", style: .secondary, size: .compact, bundle: .module, expands: true, action: onReply)
             }
-            .foregroundStyle(theme.textPrimary.color)
-            .padding(BrevSpacing.xs)
         }
+        .padding(BrevSpacing.md)
         .frame(width: 380)
-        .brevFloatingPanelSurface()
+        .brevFloatingSurface(castsShadow: false)
         .onHover(perform: onHoverChanged)
     }
 
@@ -304,30 +288,6 @@ struct NewMailDropDownPanelView: View {
             }
             .foregroundStyle(theme.semanticAccent.color)
             .accessibilityHidden(true)
-    }
-
-    private func actionButton(
-        title: String,
-        systemImage: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: BrevSpacing.xs) {
-                    Image(systemName: systemImage)
-                    Text(verbatim: title)
-                }
-                .fixedSize()
-                Text(verbatim: title).fixedSize()
-                Image(systemName: systemImage)
-            }
-            .brevFont(.subheadline, desktopSize: 12)
-            .frame(maxWidth: .infinity, minHeight: 30)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.borderless)
-        .accessibilityLabel(Text(verbatim: title))
-        .help(title)
     }
 }
 

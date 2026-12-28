@@ -136,18 +136,18 @@ public struct MailboxSmartMailboxProposal: Identifiable, Equatable, Sendable {
         if let from = query.from { labels.append(MailboxRuleProposal.conditionLabel(for: .senderContains(from))) }
         if let to = query.to { labels.append(MailboxRuleProposal.conditionLabel(for: .recipientContains(to))) }
         switch query.hasAttachment {
-        case true: labels.append(MailboxRuleProposal.conditionLabel(for: .hasAttachment))
-        case false: labels.append(String(localized: "Has no attachment", bundle: .module))
+        case true?: labels.append(MailboxRuleProposal.conditionLabel(for: .hasAttachment))
+        case false?: labels.append(String(localized: "Has no attachment", bundle: .module))
         case nil: break
         }
         switch query.isUnread {
-        case true: labels.append(MailboxRuleProposal.conditionLabel(for: .isUnread))
-        case false: labels.append(String(localized: "Is read", bundle: .module))
+        case true?: labels.append(MailboxRuleProposal.conditionLabel(for: .isUnread))
+        case false?: labels.append(String(localized: "Is read", bundle: .module))
         case nil: break
         }
         switch query.isStarred {
-        case true: labels.append(String(localized: "Is flagged", bundle: .module))
-        case false: labels.append(String(localized: "Is not flagged", bundle: .module))
+        case true?: labels.append(String(localized: "Is flagged", bundle: .module))
+        case false?: labels.append(String(localized: "Is not flagged", bundle: .module))
         case nil: break
         }
         return labels

@@ -96,6 +96,7 @@ struct SignInCodesSection: View {
         } label: {
             Text(verbatim: Self.afterUseTitle)
         }
+        .brevMenuPicker()
         .labelsHidden()
         .disabled(!current.codesEnabled && !current.linksEnabled)
         .accessibilityLabel(Text("After use, \(account.emailAddress)", bundle: .module))

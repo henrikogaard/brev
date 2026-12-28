@@ -236,21 +236,21 @@ struct AttachmentSearchFilterBar: View {
                     Text("Other", bundle: .module).tag(AttachmentSearchFileType?.some(.other))
                 }
             } label: {
+                #if os(macOS)
+                MailFilterMenuLabel(title: Self.label(for: filter.fileType))
+                #else
                 HStack(spacing: BrevSpacing.xs) {
                     Image(systemName: "line.3.horizontal.decrease")
                     Text(Self.label(for: filter.fileType))
                         .brevFont(.subheadline)
                 }
                 .brevChip(selected: filter.fileType != nil)
-                #if os(iOS)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
                 #endif
             }
             #if os(macOS)
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
+            .mailFilterMenu(isActive: filter.fileType != nil)
             #endif
             .accessibilityLabel(String(localized: "Filter by file type", bundle: .module))
             .accessibilityValue(Self.label(for: filter.fileType))

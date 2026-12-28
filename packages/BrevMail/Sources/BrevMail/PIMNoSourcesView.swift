@@ -65,7 +65,6 @@ struct PIMNoSourcesView: View {
                     onOpenSettings(PIMNoSourcesPresentation.settingsSection)
                 }
                 .frame(maxWidth: 220)
-                .environment(\.brevTheme, theme.withAccent(theme.semanticAccent))
             }
         }
         .multilineTextAlignment(.center)
@@ -94,7 +93,6 @@ struct PIMNoSourcesView: View {
                     onOpenSettings(PIMNoSourcesPresentation.settingsSection)
                 }
                 .frame(maxWidth: 260)
-                .environment(\.brevTheme, theme.withAccent(theme.semanticAccent))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

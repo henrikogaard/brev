@@ -105,23 +105,18 @@ struct BrevDesignSnapshotTests {
     @MainActor
     func brevSurfacePrimitivesRenderInTheme(_ theme: BrevTheme) throws {
         let view = VStack(alignment: .leading, spacing: 12) {
-            BrevCard {
+            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
                 Text("Privacy")
                     .brevFont(.headline)
                     .foregroundStyle(theme.textPrimary.color)
                 Text("External avatar lookups stay off until you choose them.")
                     .brevFont(.footnote)
                     .foregroundStyle(theme.textSecondary.color)
+                BrevInlineStatus(message: "Couldn't save the change.", tone: .danger)
             }
-
-            BrevCard(style: .selected) {
-                Text("Selected mailbox")
-                    .brevFont(.headline)
-                    .foregroundStyle(theme.textPrimary.color)
-                Text("alex@example.test")
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textSecondary.color)
-            }
+            .padding(BrevSpacing.md)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .brevQuietSurface()
 
             BrevToast(
                 message: "Message archived.",
@@ -171,17 +166,11 @@ struct BrevDesignSnapshotTests {
 
             BrevProgressSurface(label: "Loading messages")
 
-            BrevStatusBanner(
-                style: .info,
-                title: "Sync paused",
-                message: "Check your connection."
-            )
+            BrevNotice("Sync paused", detail: "Check your connection.")
 
-            BrevStatusBanner(
-                style: .warning,
-                title: "Storage almost full",
-                action: (label: "Manage", handler: {})
-            )
+            BrevNotice("Storage almost full", tone: .warning) {
+                BrevButton("Manage", style: .secondary, size: .compact) {}
+            }
         }
         .padding(16)
         .background(theme.bgPrimary.color)

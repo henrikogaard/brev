@@ -213,13 +213,7 @@ struct MessageAttachmentCard: View {
         }
         .padding(BrevSpacing.sm)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                .fill(isHovered ? theme.bgTertiary.color : theme.bgSecondary.color)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                .stroke(theme.border.color, lineWidth: 0.5)
-        )
+        .background(isHovered ? theme.groupFill : Color.clear)
+        .brevQuietSurface()
     }
 }

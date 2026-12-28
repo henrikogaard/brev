@@ -26,6 +26,7 @@ import SwiftUI
 /// notifies them.
 public struct CalendarEventEditorView: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.dismiss) private var dismiss
     @Environment(\.timeZone) private var timeZone
     /// The weekday toggle's circle, scaled with Dynamic Type.
@@ -219,6 +220,7 @@ public struct CalendarEventEditorView: View {
             String(localized: "All day", bundle: .module),
             isOn: Binding(get: { draft.isAllDay }, set: { draft.setAllDay($0, timeZone: timeZone) })
         )
+        .brevSwitchStyle()
         if !draft.isEditing, !draft.isAllDay {
             SchedulePhraseField(phrase: $phrase) { date in
                 draft.applySuggestedStart(date)
@@ -269,9 +271,10 @@ public struct CalendarEventEditorView: View {
                 Text(frequency.title).tag(frequency)
             }
         }
+        .brevMenuPicker()
         #if os(macOS)
-        .labelsHidden()
-        .fixedSize()
+            .labelsHidden()
+            .fixedSize()
         #endif
         if draft.repeats {
             Stepper(draft.repeatFrequency.phrase(interval: draft.repeatInterval), value: $draft.repeatInterval, in: 1 ... 99)
@@ -289,8 +292,9 @@ public struct CalendarEventEditorView: View {
                     Text(end.title).tag(end)
                 }
             }
+            .brevMenuPicker()
             #if os(macOS)
-            .fixedSize()
+                .fixedSize()
             #endif
             switch draft.repeatEnd {
             case .never:
@@ -351,9 +355,9 @@ public struct CalendarEventEditorView: View {
             .lineLimit(1)
             .frame(width: weekdayCircleSize, height: weekdayCircleSize)
             .background(
-                Circle().fill(selected ? theme.accent.color : theme.bgSecondary.color)
+                Circle().fill(selected ? theme.accent.color : theme.neutralFill())
             )
-            .foregroundStyle(selected ? theme.onAccent.color : theme.textPrimary.color)
+            .foregroundStyle((selected ? theme.onAccent : theme.textOnNeutralFill).color)
             .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
         #else
@@ -363,10 +367,10 @@ public struct CalendarEventEditorView: View {
             .frame(width: 44, height: 28)
             .background {
                 let shape = RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                shape.fill(selected ? theme.accent.color : theme.bgSecondary.color)
-                    .overlay { shape.strokeBorder(selected ? Color.clear : theme.controlBorder.color) }
+                shape.fill(selected ? theme.accent.color : theme.neutralFill())
+                if !selected, contrast == .increased { shape.strokeBorder(theme.controlBorder.color) }
             }
-            .foregroundStyle(selected ? theme.onAccent.color : theme.textPrimary.color)
+            .foregroundStyle((selected ? theme.onAccent : theme.textOnNeutralFill).color)
             .contentShape(Rectangle())
         #endif
     }
@@ -400,6 +404,7 @@ public struct CalendarEventEditorView: View {
                     .tag(Optional(target.collection.id))
             }
         }
+        .brevMenuPicker()
         .disabled(draft.isEditing && editing.targets.count < 2)
     }
 
@@ -453,7 +458,7 @@ public struct CalendarEventEditorView: View {
                 ),
                 isOn: conferenceToggle
             )
-            .toggleStyle(.switch)
+            .brevFormToggleStyle()
         }
     }
 
@@ -726,7 +731,7 @@ public struct CalendarEventEditorView: View {
 
 private extension CalendarEventEditorView {
     var platformBody: some View {
-        BrevDialog(editorTitle, systemImage: "calendar") {
+        BrevDialog(editorTitle) {
             VStack(alignment: .leading, spacing: BrevSpacing.lg) {
                 // Save failures surface at the top of the form so a conflict on
                 // a long event is visible without scrolling to the notes.

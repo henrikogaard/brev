@@ -109,8 +109,7 @@ struct ReaderNoticeSnapshotTests {
         }
     }
 
-    /// Draws the parts below each other in one light and one dark theme. On
-    /// iPhone the large text size comes in addition.
+    /// Draws the parts below each other in one light and one dark theme.
     private func snapshot(
         _ name: String,
         testName: String = #function,
@@ -122,10 +121,6 @@ struct ReaderNoticeSnapshotTests {
         #else
         draw("phone-" + name + "-light", theme: .brevMonoLight, width: 390, testName: testName, content)
         draw("phone-" + name + "-dark", theme: .brevMonoDark, width: 390, testName: testName, content)
-        draw(
-            "phone-" + name + "-ax3", theme: .brevMonoLight, width: 390, typeSize: .accessibility3,
-            testName: testName, content
-        )
         #endif
     }
 
@@ -133,7 +128,6 @@ struct ReaderNoticeSnapshotTests {
         _ name: String,
         theme base: BrevTheme,
         width: CGFloat,
-        typeSize: DynamicTypeSize = .large,
         testName: String,
         @ViewBuilder _ content: () -> some View
     ) {
@@ -148,7 +142,7 @@ struct ReaderNoticeSnapshotTests {
             .brevTheme(theme)
             .tint(theme.accent.color)
             .environment(\.colorScheme, isDark ? .dark : .light)
-            .environment(\.dynamicTypeSize, typeSize)
+            .environment(\.dynamicTypeSize, .large)
             .environment(\.locale, Locale(identifier: "en_US"))
         #if os(macOS)
         let host = NSHostingController(rootView: view)

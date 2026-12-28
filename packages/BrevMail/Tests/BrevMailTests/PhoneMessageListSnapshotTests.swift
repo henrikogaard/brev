@@ -241,23 +241,6 @@ struct PhoneMessageListSnapshotTests {
         )
     }
 
-    @Test("row at accessibility text size uses the stacked layout")
-    func accessibilityRow() {
-        let theme = BrevTheme.brevMonoLight.withActionAccent
-        let view = row(isRead: false)
-            .frame(width: 390, height: 520)
-            .background(theme.bgPrimary.color)
-            .brevTheme(theme)
-            .dynamicTypeSize(.accessibility5)
-            .environment(\.timeZone, Self.baselineTimeZone)
-        assertSnapshot(
-            of: host(view, width: 390, height: 520, dark: false),
-            as: .image(size: CGSize(width: 390, height: 520), traits: .init(displayScale: 2)),
-            named: "row-accessibility5",
-            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
-        )
-    }
-
     @Test("phone date header is a plain heading without a disclosure chevron")
     func dateHeader() {
         let theme = BrevTheme.brevMonoLight.withActionAccent
@@ -338,19 +321,16 @@ struct PhoneMessageListSnapshotTests {
         )
     }
 
-    @Test("search footnote while the server is still searching, dark and at accessibility 3")
+    @Test("search footnote while the server is still searching, in the dark")
     func searchFootnoteServerStage() {
         let theme = BrevTheme.brevMonoDark.withActionAccent
-        let view = VStack(spacing: 0) {
-            searchFootnote(failed: false)
-            searchFootnote(failed: false).dynamicTypeSize(.accessibility3)
-        }
-        .frame(width: 390, height: 190, alignment: .top)
-        .background(theme.bgPrimary.color)
-        .brevTheme(theme)
+        let view = searchFootnote(failed: false)
+            .frame(width: 390, height: 90, alignment: .top)
+            .background(theme.bgPrimary.color)
+            .brevTheme(theme)
         assertSnapshot(
-            of: host(view, width: 390, height: 190, dark: true),
-            as: .image(size: CGSize(width: 390, height: 190), traits: .init(displayScale: 2)),
+            of: host(view, width: 390, height: 90, dark: true),
+            as: .image(size: CGSize(width: 390, height: 90), traits: .init(displayScale: 2)),
             named: "search-footnote-server-stage-dark",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

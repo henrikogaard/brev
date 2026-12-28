@@ -60,7 +60,6 @@ struct BackupPreviewSheet: View {
         SettingsEditorFrame(
             title: String(localized: "Restore Backup", bundle: .module),
             subtitle: preview.url.lastPathComponent,
-            systemImage: "archivebox",
             confirmTitle: isRestoring
                 ? String(localized: "Restoring…", bundle: .module) : String(localized: "Restore", bundle: .module),
             isDestructive: mode == .replace,
@@ -78,9 +77,9 @@ struct BackupPreviewSheet: View {
             }
             if preview.mailFolderCount > 0 {
                 #if os(macOS)
-                mailToggle.toggleStyle(.checkbox)
+                mailToggle
                 #else
-                Section { mailToggle.tint(theme.accent.color) }
+                Section { mailToggle }
                 #endif
             }
             SettingsEditorField(String(localized: "Settings you already have", bundle: .module), isGroup: true) {
@@ -104,6 +103,7 @@ struct BackupPreviewSheet: View {
             Text("Restore local folders too (\(MailStorageInfo.formattedSize(preview.mailBytes)))", bundle: .module)
                 .foregroundStyle(theme.textPrimary.color)
         }
+        .brevFormToggleStyle()
     }
 
     private func choice(_ choice: BackupRestoreMode, title: String, detail: String) -> some View {

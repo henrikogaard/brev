@@ -209,7 +209,7 @@ public struct MCPApprovalSheetView: View {
 
     public var body: some View {
         #if os(macOS)
-        BrevDialog(MCPApprovalText.question(for: request), subtitle: request.clientName, systemImage: symbolName) {
+        BrevDialog(MCPApprovalText.question(for: request), subtitle: request.clientName) {
             details
         } footer: {
             BrevDialogActions(
@@ -225,14 +225,6 @@ public struct MCPApprovalSheetView: View {
         // Only the Mac has local agents.
         EmptyView()
         #endif
-    }
-
-    private var symbolName: String {
-        switch request.toolName {
-        case "create_draft": "square.and.pencil"
-        case "archive_messages": "archivebox"
-        default: "folder"
-        }
     }
 
     private var details: some View {
@@ -327,13 +319,11 @@ public struct MCPApprovalSheetView: View {
 
 /// The surface behind what an agent wants to change or save.
 private struct MCPPreviewSurface: ViewModifier {
-    @Environment(\.brevTheme) private var theme
-
     func body(content: Content) -> some View {
         content
             .padding(.horizontal, BrevSpacing.md)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(theme.bgSecondary.color, in: RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
+            .brevQuietSurface()
     }
 }
 

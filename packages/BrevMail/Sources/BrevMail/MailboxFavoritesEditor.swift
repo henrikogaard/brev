@@ -105,7 +105,7 @@ struct MailboxFavoritesEditor: View {
 
     #if os(macOS)
     private var desktopEditor: some View {
-        BrevDialog(String(localized: "Favorites", bundle: .module), systemImage: "star") {
+        BrevDialog(String(localized: "Favorites", bundle: .module)) {
             VStack(alignment: .leading, spacing: BrevSpacing.md) {
                 Text(verbatim: Self.note)
                     .brevFont(.body)
@@ -201,9 +201,8 @@ private struct FavoriteRow: View {
                 // Pushes the switch to the trailing edge.
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .toggleStyle(.switch)
+            .brevSwitchStyle()
             .controlSize(.small)
-            .tint(theme.accent.color)
             BrevOverflowMenu(label: String(localized: "Actions for \(favorite.title)", bundle: .module)) {
                 Button(String(localized: "Move Up", bundle: .module), systemImage: "arrow.up") { onMoveUp?() }
                     .disabled(onMoveUp == nil)

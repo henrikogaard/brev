@@ -27,11 +27,12 @@ public extension BrevTheme {
     /// Resolve the action color once at the app boundary so native and themed controls agree.
     var withActionAccent: BrevTheme {
         guard !hasExplicitAccent else { return self }
-        // Give the two dark Mono palettes a clearer blue than their muted status tint.
-        if id == Self.brevMonoGrey.id || id == Self.brevMonoDark.id {
-            return withAccent(BrevColor("#89BEFF"))
+        // The Mono palettes get a clearer blue than their muted status tint.
+        return switch id {
+        case Self.brevMonoLight.id: withAccent(BrevColor("#0060D6"))
+        case Self.brevMonoGrey.id, Self.brevMonoDark.id: withAccent(BrevColor("#89BEFF"))
+        default: self
         }
-        return semanticAccent == accent ? self : withAccent(semanticAccent)
     }
 
     /// Only the original Mono themes use their blue info token for actions.

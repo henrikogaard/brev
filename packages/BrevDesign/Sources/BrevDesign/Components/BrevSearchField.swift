@@ -59,11 +59,11 @@ public struct BrevSearchField: View {
             .frame(height: size.height)
             .controlSize(size == .full ? .large : .regular)
             .background {
-                let shape = RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                shape.fill(theme.textPrimary.color.opacity(theme.mode == .dark ? 0.065 : 0.045))
-                    .overlay {
-                        shape.strokeBorder(theme.textPrimary.color.opacity(contrast == .increased ? 0.42 : 0.14))
-                    }
+                let shape = RoundedRectangle(cornerRadius: BrevSearchCell.cornerRadius, style: .continuous)
+                shape.fill(theme.neutralFill())
+                if contrast == .increased {
+                    shape.strokeBorder(theme.controlBorder.color)
+                }
             }
     }
 }
@@ -71,6 +71,11 @@ public struct BrevSearchField: View {
 /// AppKit's standard bezel stays pill-sized even in a taller frame. Draw only
 /// its contents so the editor, buttons and hit testing share the full bounds.
 private final class BrevSearchCell: NSSearchFieldCell {
+    /// Round ends like the system's own search field. Earlier systems use a rounded rectangle.
+    static var cornerRadius: CGFloat {
+        if #available(macOS 26, *) { BrevRadius.pill } else { BrevRadius.md }
+    }
+
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
         drawInterior(withFrame: cellFrame, in: controlView)
     }
@@ -91,7 +96,8 @@ private final class NativeField: NSSearchField {
     }
 
     override func drawFocusRingMask() {
-        NSBezierPath(roundedRect: bounds, xRadius: BrevRadius.md, yRadius: BrevRadius.md).fill()
+        let radius = min(BrevSearchCell.cornerRadius, bounds.height / 2)
+        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
     }
 }
 
@@ -142,7 +148,7 @@ private struct NativeSearchField: NSViewRepresentable {
         searchField.textColor = NSColor(theme.textPrimary.color)
         searchField.placeholderAttributedString = NSAttributedString(
             string: prompt,
-            attributes: [.font: font, .foregroundColor: NSColor(theme.textSecondary.color)]
+            attributes: [.font: font, .foregroundColor: NSColor(theme.secondaryTextOnNeutralFill.color)]
         )
         searchField.setAccessibilityLabel(prompt)
         context.coordinator.onBeginEditing = onBeginEditing
@@ -276,15 +282,14 @@ private struct NativeSearchField: NSViewRepresentable {
 public struct BrevSearchField: View {
     /// What the field lies on.
     public enum Surface: Sendable {
-        /// A page of its own.
+        /// A page, also one with groups of rows.
         case page
-        /// A page with groups of rows, such as Settings.
-        case groupedPage
         /// A row in a group, which already is a frame.
         case row
     }
 
     @Environment(\.brevTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Binding private var text: String
     private let prompt: String
@@ -310,17 +315,19 @@ public struct BrevSearchField: View {
         switch surface {
         case .row:
             field
-        case .page, .groupedPage:
+        case .page:
             field
                 .padding(.leading, BrevSpacing.lg)
                 .padding(.trailing, text.isEmpty ? BrevSpacing.lg : BrevSpacing.xs)
-                .background(surface == .page ? theme.bgSecondary.color : theme.bgPrimary.color, in: Capsule())
+                .background(theme.neutralFill(), in: Capsule())
                 .contentShape(Capsule())
                 .onTapGesture { isFocused.wrappedValue = true }
                 .overlay {
-                    Capsule()
-                        .strokeBorder(isFocused.wrappedValue ? theme.semanticAccent.color : theme.border.color)
-                        .allowsHitTesting(false)
+                    if contrast == .increased {
+                        Capsule()
+                            .strokeBorder((isFocused.wrappedValue ? theme.accent : theme.controlBorder).color)
+                            .allowsHitTesting(false)
+                    }
                 }
         }
     }

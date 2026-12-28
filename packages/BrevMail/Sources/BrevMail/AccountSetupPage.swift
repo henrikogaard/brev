@@ -206,16 +206,18 @@ struct AccountSetupPage<Content: View, Actions: View, Notes: View>: View {
         if let cancel {
             HStack {
                 if let back {
-                    AccountSetupLink(String(localized: "Back", bundle: .module), action: back)
+                    BrevButton("Back", style: .secondary, bundle: .module, action: back)
                 }
                 Spacer(minLength: BrevSpacing.lg)
-                AccountSetupLink(String(localized: "Cancel", bundle: .module), action: cancel)
+                BrevButton("Cancel", style: .secondary, bundle: .module, action: cancel)
                     .keyboardShortcut(.cancelAction)
                 if back == nil {
                     // Alone in its row, Cancel sits in the middle as in the provider list.
                     Spacer(minLength: BrevSpacing.lg)
                 }
             }
+            // Smaller than the main button above them.
+            .controlSize(.regular)
         }
     }
     #endif
@@ -235,7 +237,6 @@ struct AccountSetupMarkTile: View {
     let mark: AccountSetupMark
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
         Group {
             switch mark {
             case .mail:
@@ -251,8 +252,7 @@ struct AccountSetupMarkTile: View {
         }
         .frame(width: 32, height: 32)
         .frame(width: 64, height: 64)
-        .background(shape.fill(theme.bgSecondary.color))
-        .overlay { shape.strokeBorder(theme.border.color, lineWidth: 1) }
+        .brevQuietSurface(cornerRadius: 15)
         .accessibilityHidden(true)
     }
 }
@@ -338,7 +338,6 @@ struct AccountSetupMenuField<Value: Hashable, Options: View>: View {
             AccountSetupFieldLabel(title: title)
             HStack(spacing: 0) {
                 picker
-                    .tint(theme.textPrimary.color)
                 Spacer(minLength: 0)
             }
             .frame(minHeight: 48)
@@ -349,8 +348,13 @@ struct AccountSetupMenuField<Value: Hashable, Options: View>: View {
 
     private var picker: some View {
         Picker(title, selection: $selection) { options }
-            .pickerStyle(.menu)
             .labelsHidden()
+        #if os(macOS)
+            .brevMenuPicker()
+        #else
+            .pickerStyle(.menu)
+            .tint(theme.textPrimary.color)
+        #endif
     }
 }
 
@@ -418,9 +422,7 @@ extension View {
 
     #if os(iOS)
     func accountSetupFieldSurface(theme: BrevTheme) -> some View {
-        let shape = RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
-        return background(shape.fill(theme.bgSecondary.color))
-            .overlay { shape.strokeBorder(theme.border.color, lineWidth: 1) }
+        background(theme.neutralFill(), in: RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous))
     }
     #endif
 }

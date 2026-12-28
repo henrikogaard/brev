@@ -325,7 +325,7 @@ struct SignInCodePanelView: View {
         .padding(.leading, BrevSpacing.md)
         .padding(.trailing, BrevSpacing.sm)
         .padding(.vertical, BrevSpacing.md)
-        .brevFloatingPanelSurface()
+        .brevFloatingSurface(castsShadow: false)
     }
 
     @ViewBuilder
@@ -389,24 +389,6 @@ struct SignInCodePanelView: View {
             .frame(width: 36, height: 36)
             .background(theme.semanticAccent.color.opacity(0.16), in: Circle())
             .accessibilityHidden(true)
-    }
-}
-
-extension View {
-    /// The card of a small panel that floats over other windows.
-    func brevFloatingPanelSurface() -> some View {
-        modifier(FloatingPanelSurface())
-    }
-}
-
-private struct FloatingPanelSurface: ViewModifier {
-    @Environment(\.brevTheme) private var theme
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
-        content
-            .background(theme.bgSecondary.color, in: shape)
-            .overlay { shape.strokeBorder(theme.border.color.opacity(0.65), lineWidth: 0.75) }
     }
 }
 

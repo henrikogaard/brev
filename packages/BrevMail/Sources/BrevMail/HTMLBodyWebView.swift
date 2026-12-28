@@ -501,14 +501,11 @@ struct HTMLBodyWebView: View {
 
     @ViewBuilder
     private func fallback(_ document: Document) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            HStack {
-                Text("Showing plain text because the formatted message couldn't load.", bundle: .module)
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textSecondary.color)
-                Button(String(localized: "Try Again", bundle: .module)) {
-                    retryFormatting()
-                }
+        VStack(alignment: .leading, spacing: BrevSpacing.md) {
+            BrevNotice(
+                String(localized: "Showing plain text because the formatted message couldn't load.", bundle: .module)
+            ) {
+                BrevButton("Try Again", style: .secondary, size: .compact, bundle: .module) { retryFormatting() }
             }
             let cached = fallbackText.flatMap { $0.isEmpty ? nil : $0 }
             let immediateRecovered: String? = if cached == nil, recovered?.0 != document,

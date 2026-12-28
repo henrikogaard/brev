@@ -147,7 +147,7 @@ struct AddAssistantSheet: View {
         if let kind {
             AIProviderEditor(kind: kind, assistants: model, isPushed: false, back: { self.kind = nil }, close: close)
         } else {
-            BrevDialog(Self.title, systemImage: "sparkles", scrolls: false, onClose: close) {
+            BrevDialog(Self.title, scrolls: false, onClose: close) {
                 VStack(alignment: .leading, spacing: 0) {
                     BrevSearchField(text: $query, prompt: Self.searchTitle)
                         .padding(BrevSpacing.lg)

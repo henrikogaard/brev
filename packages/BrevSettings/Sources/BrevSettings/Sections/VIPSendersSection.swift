@@ -73,7 +73,6 @@ struct VIPSenderEditor: View {
     var body: some View {
         SettingsEditorFrame(
             title: String(localized: "Add VIP Sender", bundle: .module),
-            systemImage: "star",
             width: 420,
             canSave: isAddress,
             isPushed: isPushed,

@@ -33,15 +33,16 @@ public struct BrevSegment<Value: Hashable>: Identifiable {
 /// The one control for choosing between two to five short options that are all
 /// visible at once.
 ///
-/// macOS draws it in the theme's own tones, because the system control fills
-/// the chosen segment with the accent and looks like a main button in a theme
-/// with a dark accent. iOS uses the system control, and a menu at accessibility
+/// macOS draws the system's shape in the theme's own tones, because the system
+/// control can fill the chosen segment with the accent, which looks like a main
+/// button in a theme with a dark accent. iOS uses the system control, and a menu at accessibility
 /// sizes, where the labels no longer fit side by side.
 public struct BrevSegmentedControl<Value: Hashable>: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private let label: String
     private let segments: [BrevSegment<Value>]
+    private let size: BrevButtonSize
     private let expands: Bool
     @Binding private var selection: Value
 
@@ -50,30 +51,28 @@ public struct BrevSegmentedControl<Value: Hashable>: View {
     ///   - label: Already-localized name of what is chosen, for VoiceOver.
     ///   - selection: The chosen value.
     ///   - segments: The options in the order they are shown.
+    ///   - size: As tall as a button of the same size on the Mac. iOS has one size.
     ///   - expands: Shares the full width between the segments. iOS always does.
     public init(
         _ label: String,
         selection: Binding<Value>,
         segments: [BrevSegment<Value>],
+        size: BrevButtonSize = .regular,
         expands: Bool = false
     ) {
         self.label = label
         self.segments = segments
+        self.size = size
         self.expands = expands
         _selection = selection
     }
 
     public var body: some View {
         #if os(macOS)
-        BrevJoinedSegments(
-            label: label,
-            segments: segments,
-            selection: $selection,
-            metrics: .init(expands: expands)
-        )
+        BrevJoinedSegments(label: label, segments: segments, selection: $selection, size: size, expands: expands)
         #else
         if dynamicTypeSize.isAccessibilitySize {
-            picker.pickerStyle(.menu)
+            picker.brevMenuPicker()
         } else {
             picker.pickerStyle(.segmented)
         }
@@ -95,31 +94,27 @@ public struct BrevSegmentedControl<Value: Hashable>: View {
 #if os(macOS)
 /// Joined tabs for changing the visible pane without changing a preference.
 public struct BrevSegmentedTabs<Option: Identifiable & Equatable>: View {
-    /// Settings has more horizontal room than the mail inspector's toolbar.
-    public enum Style {
-        case settings
-        case inspector
-    }
-
     private let label: String
     private let options: [Option]
     private let title: KeyPath<Option, String>
+    private let size: BrevButtonSize
     @Binding private var selection: Option
-    private let style: Style
 
     /// Creates tabs using the localized group name and each option's localized title.
+    ///
+    /// They are compact by default, as tall as the buttons beside them.
     public init(
         label: String,
         options: [Option],
         title: KeyPath<Option, String>,
         selection: Binding<Option>,
-        style: Style = .settings
+        size: BrevButtonSize = .compact
     ) {
         self.label = label
         self.options = options
         self.title = title
+        self.size = size
         _selection = selection
-        self.style = style
     }
 
     public var body: some View {
@@ -133,68 +128,53 @@ public struct BrevSegmentedTabs<Option: Identifiable & Equatable>: View {
                     selection = option
                 }
             ),
-            metrics: style == .inspector
-                ? .inspector
-                : .init(minWidth: options.count == 2 ? 132 : 82, fontSize: 14, height: 30)
+            size: size,
+            expands: false
         )
     }
 }
 
 /// The joined shape behind both the control and the tabs.
 private struct BrevJoinedSegments<Value: Hashable>: View {
-    struct Metrics {
-        var minWidth: CGFloat?
-        var expands = false
-        var fontSize: CGFloat = 13
-        var padding: CGFloat = BrevSpacing.lg
-        var height: CGFloat = 28
-        var cornerRadius: CGFloat = BrevRadius.md
-        var trackOpacity = 0.08
-
-        /// The mail inspector's narrow toolbar.
-        static var inspector: Metrics {
-            Metrics(padding: BrevSpacing.md, height: 27, cornerRadius: 14, trackOpacity: 0.035)
-        }
-    }
-
     @Environment(\.brevTheme) private var theme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.isEnabled) private var isEnabled
     let label: String
     let segments: [BrevSegment<Value>]
     @Binding var selection: Value
-    let metrics: Metrics
+    let size: BrevButtonSize
+    let expands: Bool
 
     var body: some View {
+        // As tall as a push button, and as round as one.
+        let metrics = BrevPushButtonMetrics(size: size, controlSize: .regular, expands: expands)
         let shape = RoundedRectangle(cornerRadius: metrics.cornerRadius, style: .continuous)
         HStack(spacing: 0) {
-            ForEach(segments) { segment in
+            ForEach(Array(segments.enumerated()), id: \.element.id) { index, segment in
                 let isSelected = selection == segment.value
                 Button {
                     selection = segment.value
                 } label: {
                     Text(verbatim: segment.title)
-                        .brevFont(.body, desktopSize: metrics.fontSize)
+                        .brevFont(.body)
                         .fontWeight(.medium)
-                        .foregroundStyle(isSelected ? theme.textPrimary.color : theme.textSecondary.color)
+                        .foregroundStyle((isSelected ? theme.textOnChosenSegment : theme.secondaryTextOnNeutralFill).color)
                         .lineLimit(1)
-                        .padding(.horizontal, metrics.expands ? BrevSpacing.xs : metrics.padding)
-                        .frame(
-                            minWidth: metrics.minWidth,
-                            maxWidth: metrics.expands ? .infinity : nil,
-                            minHeight: metrics.height
-                        )
+                        .padding(.horizontal, expands ? BrevSpacing.xs : BrevSpacing.lg)
+                        .frame(maxWidth: expands ? .infinity : nil, minHeight: metrics.height)
                         .background {
                             if isSelected {
-                                shape.fill(theme.semanticAccent.color.opacity(
-                                    BrevStateOpacity.selectedTabFill(
-                                        mode: theme.mode,
-                                        increasedContrast: contrast == .increased
-                                    )
-                                ))
+                                shape.fill(theme.textPrimary.color.opacity(BrevStateOpacity.chosenSegmentFill(mode: theme.mode)))
                                 if contrast == .increased {
                                     shape.strokeBorder(theme.textPrimary.color, lineWidth: 2)
                                 }
+                            }
+                        }
+                        .overlay(alignment: .leading) {
+                            if hasSeparator(before: index) {
+                                Rectangle()
+                                    .fill(theme.textPrimary.color.opacity(0.2))
+                                    .frame(width: 1, height: metrics.height / 2)
                             }
                         }
                         .contentShape(Rectangle())
@@ -203,14 +183,20 @@ private struct BrevJoinedSegments<Value: Hashable>: View {
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
-        .background(shape.fill(theme.textPrimary.color.opacity(metrics.trackOpacity)))
+        .background(shape.fill(theme.neutralFill()))
         .overlay {
-            shape.strokeBorder(contrast == .increased ? theme.controlBorder.color : BrevSeparator.color(for: theme))
-                .allowsHitTesting(false)
+            if contrast == .increased {
+                shape.strokeBorder(theme.controlBorder.color).allowsHitTesting(false)
+            }
         }
         .brevDisabledFade(!isEnabled)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
+    }
+
+    /// A line stands between two segments when neither of them is the chosen one, which has an edge of its own.
+    private func hasSeparator(before index: Int) -> Bool {
+        index > 0 && segments[index].value != selection && segments[index - 1].value != selection
     }
 }
 #endif

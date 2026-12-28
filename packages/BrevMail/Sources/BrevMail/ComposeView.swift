@@ -252,6 +252,9 @@ public struct ComposeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dismiss) private var dismiss
+    #if os(macOS)
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    #endif
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -1190,7 +1193,7 @@ public struct ComposeView: View {
                 .clipShape(cardShape)
                 .overlay {
                     cardShape
-                        .strokeBorder(theme.border.color, lineWidth: 1)
+                        .strokeBorder(theme.fieldEdge(increasedContrast: colorSchemeContrast == .increased).color)
                 }
                 .shadow(color: floatingShadow, radius: 10, x: 0, y: 3)
                 .padding(.horizontal, BrevSpacing.md)
@@ -1465,135 +1468,69 @@ public struct ComposeView: View {
             canScheduleSend: selectedComposeBackend.extensionService(ScheduledSendManaging.self) != nil,
             offersAIWriter: aiAvailability.isReady
         )
-        let usesGlass = ComposeLiquidGlass.isEnabled(reduceTransparency: reduceTransparency)
-        let leadingItems = items.filter { $0 == .send || $0 == .later || $0 == .write }
-        let trailingItems = items.filter { $0 == .attach || $0 == .format }
-
         let tools = HStack(spacing: BrevSpacing.sm) {
-            ForEach(leadingItems, id: \.self) { item in
+            ForEach(items.filter { $0 == .send || $0 == .later || $0 == .write }, id: \.self) { item in
                 switch item {
                 case .send:
                     inlineSendButton
                 case .later:
-                    inlineLaterButton(usesGlass: usesGlass)
+                    inlineLaterButton
                 case .write:
-                    inlineWriteMenu(usesGlass: usesGlass)
+                    inlineWriteMenu
                 case .attach, .format:
                     EmptyView()
                 }
             }
             Spacer(minLength: BrevSpacing.sm)
-            if !trailingItems.isEmpty {
-                inlineTrailingToolsGroup(items: trailingItems, usesGlass: usesGlass)
+            HStack(spacing: BrevSpacing.xxs) {
+                ForEach(items.filter { $0 == .attach || $0 == .format }, id: \.self) { item in
+                    switch item {
+                    case .attach:
+                        macAttachmentTools
+                    case .format:
+                        formatMenu
+                    case .send, .later, .write:
+                        EmptyView()
+                    }
+                }
             }
         }
-        return ComposeLiquidGlass.Container(spacing: BrevSpacing.sm) {
-            ViewThatFits(in: .horizontal) {
-                tools
-                tools.labelStyle(.iconOnly)
-            }
+        return ViewThatFits(in: .horizontal) {
+            tools
+            tools.labelStyle(.iconOnly)
         }
         .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, usesGlass ? BrevSpacing.sm : BrevSpacing.xs)
-        .overlay(alignment: .top) {
-            if !usesGlass {
-                Rectangle().fill(theme.border.color).frame(height: 0.5)
-            }
-        }
+        .padding(.vertical, BrevSpacing.sm)
     }
 
-    @ViewBuilder
-    private func inlineLaterButton(usesGlass: Bool) -> some View {
+    private var inlineLaterButton: some View {
         let isScheduled = scheduledSendDate != nil
-        let isEnabled = !isInteractionBlocked
-        let helpText = scheduledSendDate == nil
-            ? ComposeToolbarAction.scheduleSend.accessibilityLabel
-            : String(localized: "Change send time", bundle: .module)
-        if usesGlass {
-            let selectedTintOpacity = 0.18
-            let pillFill = isScheduled
-                ? theme.accent.color.opacity(selectedTintOpacity)
-                : theme.bgSecondary.color.opacity(isEnabled ? 0.32 : 0.20)
-            let pillStroke = isScheduled
-                ? theme.accent.color.opacity(0.60)
-                : theme.border.color.opacity(isEnabled ? 0.40 : 0.25)
-            let foregroundColor: Color = if !isEnabled {
-                theme.textTertiary.color
-            } else if isScheduled {
-                theme.accentTextOnTint(opacity: selectedTintOpacity).color
-            } else {
-                theme.textPrimary.color
-            }
-            Button {
-                isScheduleSheetPresented = true
-            } label: {
-                Label(String(localized: "Later", bundle: .module), systemImage: "clock")
-                    .brevFont(.footnote)
-                    .foregroundStyle(foregroundColor)
-                    .padding(.horizontal, BrevSpacing.sm)
-                    .padding(.vertical, BrevSpacing.xs)
-                    .background(Capsule().fill(pillFill))
-                    .clipShape(Capsule())
-                    .overlay(Capsule().strokeBorder(pillStroke, lineWidth: isScheduled ? 1 : 0.75))
-                    .composeGlassCapsule(interactive: isEnabled, clear: isScheduled)
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .disabled(isInteractionBlocked)
-            .help(helpText)
-        } else {
-            Button {
-                isScheduleSheetPresented = true
-            } label: {
-                Label(String(localized: "Later", bundle: .module), systemImage: "clock")
-                    .brevFont(.footnote)
-                    .brevChip(selected: isScheduled)
-            }
-            .buttonStyle(.plain)
-            .disabled(isInteractionBlocked)
-            .help(helpText)
+        return Button {
+            isScheduleSheetPresented = true
+        } label: {
+            Label(String(localized: "Later", bundle: .module), systemImage: isScheduled ? "clock.fill" : "clock")
         }
+        .buttonStyle(BrevPushButtonStyle(.secondary))
+        .disabled(isInteractionBlocked)
+        .help(
+            isScheduled
+                ? String(localized: "Change send time", bundle: .module)
+                : ComposeToolbarAction.scheduleSend.accessibilityLabel
+        )
     }
 
-    @ViewBuilder
-    private func inlineWriteMenu(usesGlass: Bool) -> some View {
-        if usesGlass {
-            let isEnabled = !aiWriterMenuDisabled
-            Menu {
-                aiWriterMenuContent
-            } label: {
-                Label(String(localized: "Write", bundle: .module), systemImage: "sparkles")
-                    .brevFont(.footnote)
-                    .foregroundStyle(isEnabled ? theme.textPrimary.color : theme.textTertiary.color)
-                    .padding(.horizontal, BrevSpacing.sm)
-                    .padding(.vertical, BrevSpacing.xs)
-                    .background(Capsule().fill(theme.bgSecondary.color.opacity(isEnabled ? 0.32 : 0.20)))
-                    .clipShape(Capsule())
-                    .overlay(Capsule().strokeBorder(theme.border.color.opacity(isEnabled ? 0.40 : 0.25), lineWidth: 0.75))
-                    .composeGlassCapsule(interactive: isEnabled)
-                    .contentShape(Capsule())
-            }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .disabled(aiWriterMenuDisabled)
-            .help(ComposeToolbarAction.aiWriter.accessibilityLabel)
-        } else {
-            Menu {
-                aiWriterMenuContent
-            } label: {
-                Label(String(localized: "Write", bundle: .module), systemImage: "sparkles")
-                    .brevFont(.footnote)
-                    .brevChip(selected: false)
-            }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .disabled(aiWriterMenuDisabled)
-            .help(ComposeToolbarAction.aiWriter.accessibilityLabel)
+    private var inlineWriteMenu: some View {
+        Menu {
+            aiWriterMenuContent
+        } label: {
+            Label(String(localized: "Write", bundle: .module), systemImage: "sparkles")
         }
+        .menuStyle(.button)
+        .buttonStyle(BrevPushButtonStyle(.secondary))
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(aiWriterMenuDisabled)
+        .help(ComposeToolbarAction.aiWriter.accessibilityLabel)
     }
 
     private var macAttachmentTools: some View {
@@ -1615,31 +1552,6 @@ public struct ComposeView: View {
                 isPickingFile = true
             }
             .help(String(localized: "Attach files", bundle: .module))
-        }
-    }
-
-    @ViewBuilder
-    private func inlineTrailingToolsGroup(items: [InlineReplyBottomBar.Item], usesGlass: Bool) -> some View {
-        let cluster = HStack(spacing: BrevSpacing.xxs) {
-            ForEach(items, id: \.self) { item in
-                switch item {
-                case .attach:
-                    macAttachmentTools
-                case .format:
-                    formatMenu
-                case .send, .later, .write:
-                    EmptyView()
-                }
-            }
-        }
-        if usesGlass {
-            cluster
-                .padding(.horizontal, BrevSpacing.xxs)
-                .background(Capsule().fill(theme.bgSecondary.color.opacity(0.32)))
-                .overlay(Capsule().strokeBorder(theme.border.color.opacity(0.4), lineWidth: 0.75))
-                .composeGlassCapsule(interactive: true)
-        } else {
-            cluster
         }
     }
 
@@ -3529,8 +3441,7 @@ public struct ComposeView: View {
     /// Bottom-floating Liquid Glass rich-text formatting pill bar hovering above
     /// the detached macOS compose canvas alongside an AI `Write` cluster.
     private var macFloatingFormattingBar: some View {
-        let usesGlass = ComposeLiquidGlass.isEnabled(reduceTransparency: reduceTransparency)
-        return ComposeLiquidGlass.Container(spacing: BrevSpacing.sm) {
+        BrevGlassContainer(spacing: BrevSpacing.sm) {
             HStack(spacing: BrevSpacing.sm) {
                 HStack(spacing: BrevSpacing.xxs) {
                     ForEach(
@@ -3588,21 +3499,19 @@ public struct ComposeView: View {
                     .help(ComposeToolbarAction.format.accessibilityLabel)
                 }
                 .padding(.horizontal, BrevSpacing.sm)
-                .padding(.vertical, BrevSpacing.xxs)
-                .background(Capsule().fill(theme.bgSecondary.color.opacity(usesGlass ? 0.36 : 1)))
-                .overlay(Capsule().strokeBorder(theme.border.color.opacity(usesGlass ? 0.45 : 1), lineWidth: 0.75))
-                .composeGlassCapsule(interactive: true)
-                .shadow(color: floatingShadow, radius: 8, x: 0, y: 3)
+                .frame(height: ComposeLayout.macFloatingFormattingBarHeight)
+                .brevGlassCapsule(interactive: true)
 
                 if aiAvailability.isReady {
                     Menu {
                         aiWriterMenuContent
                     } label: {
                         Label(String(localized: "Write", bundle: .module), systemImage: "sparkles")
-                            .brevFont(.footnote)
+                            .brevFont(.body)
+                            .fontWeight(.medium)
                             .foregroundStyle(aiWriterMenuDisabled ? theme.textTertiary.color : theme.textPrimary.color)
-                            .padding(.horizontal, BrevSpacing.sm)
-                            .frame(height: 36)
+                            .padding(.horizontal, BrevSpacing.md)
+                            .frame(height: ComposeLayout.macFloatingFormattingBarHeight)
                             .contentShape(Capsule())
                     }
                     .menuStyle(.button)
@@ -3611,10 +3520,7 @@ public struct ComposeView: View {
                     .fixedSize()
                     .disabled(aiWriterMenuDisabled)
                     .help(ComposeToolbarAction.aiWriter.accessibilityLabel)
-                    .background(Capsule().fill(theme.bgSecondary.color.opacity(usesGlass ? 0.36 : 1)))
-                    .overlay(Capsule().strokeBorder(theme.border.color.opacity(usesGlass ? 0.45 : 1), lineWidth: 0.75))
-                    .composeGlassCapsule(interactive: !aiWriterMenuDisabled)
-                    .shadow(color: floatingShadow, radius: 8, x: 0, y: 3)
+                    .brevGlassCapsule(interactive: !aiWriterMenuDisabled)
                 }
 
                 Button {
@@ -3629,13 +3535,14 @@ public struct ComposeView: View {
                     Image(systemName: "xmark")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(theme.textSecondary.color)
-                        .frame(width: 32, height: 32)
+                        .frame(
+                            width: ComposeLayout.macFloatingFormattingBarHeight,
+                            height: ComposeLayout.macFloatingFormattingBarHeight
+                        )
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .background(Circle().fill(theme.bgSecondary.color.opacity(usesGlass ? 0.36 : 1)))
-                .overlay(Circle().strokeBorder(theme.border.color.opacity(usesGlass ? 0.45 : 1), lineWidth: 0.75))
-                .composeGlassCircle(interactive: true)
+                .brevGlassCapsule(interactive: true)
                 .accessibilityLabel(ComposeToolbarAction.close.accessibilityLabel)
                 .help(ComposeToolbarAction.close.accessibilityLabel)
             }
@@ -6879,6 +6786,8 @@ private enum ComposeLayout {
     /// Scrollable bottom clearance reserved beneath the detached macOS
     /// bottom-floating formatting pill bar (36 pt pill + 16 pt margin + 12 pt breathing room).
     static let macFloatingFormattingBarReservedInset: CGFloat = 64
+    /// All pills of that bar are equally tall.
+    static let macFloatingFormattingBarHeight: CGFloat = 36
     /// Ideal width reported for sheet sizing on compact iOS. Matches the
     /// narrowest supported phone viewport so large-type content can never
     /// widen the sheet past the screen (#49).
