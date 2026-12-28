@@ -171,7 +171,7 @@ struct ImportProgressBanner: View {
         case .retry:
             return String(localized: "Retry", bundle: .module)
         case .reauthenticate:
-            return String(localized: "Sign in again", bundle: .module)
+            return String(localized: "Sign In Again", bundle: .module)
         }
     }
 

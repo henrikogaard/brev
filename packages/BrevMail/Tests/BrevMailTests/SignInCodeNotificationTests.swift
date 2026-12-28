@@ -743,8 +743,8 @@ struct SignInCodeNotificationTests {
     func norwegianCatalogEntriesExist() throws {
         let strings = try LocalizationCatalogTestSupport.loadCatalogStrings()
         for key in [
-            "Copy code",
-            "Open link",
+            "Copy Code",
+            "Open Link",
             "Sign-in code",
             "Sign-in link",
             "Sign-in code arrived",

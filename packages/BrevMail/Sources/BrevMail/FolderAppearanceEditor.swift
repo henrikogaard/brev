@@ -54,22 +54,17 @@ struct FolderAppearanceEditor: View {
 
     var body: some View {
         #if os(macOS)
-        VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-            Text("Customize Folder", bundle: .module).brevFont(.title)
+        BrevDialog(String(localized: "Customize Folder", bundle: .module), systemImage: "paintbrush") {
             controls
-            HStack {
-                Spacer()
-                Button(String(localized: "Cancel", bundle: .module)) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button(String(localized: "Save", bundle: .module), action: commit)
-                    .keyboardShortcut(.defaultAction)
-            }
+        } footer: {
+            BrevDialogActions(
+                cancelTitle: String(localized: "Cancel", bundle: .module),
+                confirmTitle: String(localized: "Save", bundle: .module),
+                onCancel: { dismiss() },
+                onConfirm: commit
+            )
         }
-        .padding(BrevSpacing.xl)
-        .frame(width: 414)
-        .foregroundStyle(theme.textPrimary.color)
-        .background(theme.bgPrimary.color)
-        .tint(theme.semanticAccent.color)
+        .brevDialogSize(width: 420)
         #else
         NavigationStack {
             ScrollView {
@@ -172,8 +167,8 @@ struct FolderAppearanceEditor: View {
             Text(label).brevFont(.headline)
             Spacer()
             let action = inherited
-                ? String(localized: "Use parent", bundle: .module)
-                : String(localized: "Use default", bundle: .module)
+                ? String(localized: "Use Parent", bundle: .module)
+                : String(localized: "Use Default", bundle: .module)
             Button(action: reset) {
                 HStack(spacing: BrevSpacing.xs) {
                     if automatic { Image(systemName: "checkmark") }

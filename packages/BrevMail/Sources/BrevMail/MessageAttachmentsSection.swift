@@ -543,8 +543,8 @@ struct MessageAttachmentsSection: View {
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
             HStack(spacing: BrevSpacing.sm) {
                 Text(MessageAttachmentCountLabel.title(count: attachments.count))
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
+                    .brevFont(.footnote, desktopSize: 12)
+                    .foregroundStyle(theme.textSecondary.color)
                 #if os(macOS)
                 if MessageAttachmentExportPolicy.showsSaveAll(for: attachments) {
                     Spacer(minLength: BrevSpacing.sm)
@@ -552,9 +552,10 @@ struct MessageAttachmentsSection: View {
                         Task { await controller.saveAll(attachments, context: context) }
                     } label: {
                         Text("Save All…", bundle: .module)
-                            .brevFont(.caption)
+                            .brevFont(.callout)
+                            .foregroundStyle(theme.accent.color)
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.plain)
                     .disabled(MessageAttachmentExportPolicy.isSaveAllDisabled(
                         isDownloading: controller.isBusy,
                         isWorkBlocked: context.isWorkBlocked
@@ -576,7 +577,6 @@ struct MessageAttachmentsSection: View {
                     rowInteractions(
                         MessageAttachmentCard(
                             name: displayName,
-                            systemImage: Self.fileTypeSymbol(for: attachment.name),
                             subtitle: MessageAttachmentCardPresentation.subtitle(
                                 filename: displayName,
                                 sizeText: Self.formatSize(attachment.sizeBytes)
@@ -595,61 +595,18 @@ struct MessageAttachmentsSection: View {
             #else
             ForEach(attachments) { attachment in
                 let actions = actions(for: attachment)
-                HStack(spacing: BrevSpacing.sm) {
-                    Image(systemName: Self.fileTypeSymbol(for: attachment.name))
-                        .foregroundStyle(theme.textSecondary.color)
-                    Text(MessageDetailPresentation.attachmentDisplayName(attachment.name))
-                        .brevFont(.footnote)
-                        .foregroundStyle(theme.textPrimary.color)
-                        .lineLimit(1)
-                    Text(Self.formatSize(attachment.sizeBytes))
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.textTertiary.color)
-                    Spacer(minLength: BrevSpacing.sm)
-                    if controller.downloadingAttachmentID == attachment.id {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        if let primaryAction = MessageAttachmentActionPresentation.primaryAction(in: actions) {
-                            Button {
-                                run(primaryAction.kind, attachment)
-                            } label: {
-                                Image(systemName: primaryAction.systemImage)
-                            }
-                            .buttonStyle(.borderless)
-                            .disabled(primaryAction.isDisabled)
-                            .accessibilityLabel(primaryAction.title)
-                        }
-                        if let shareAction = MessageAttachmentActionPresentation.shareAction(in: actions) {
-                            Button {
-                                run(shareAction.kind, attachment)
-                            } label: {
-                                Image(systemName: shareAction.systemImage)
-                            }
-                            .buttonStyle(.borderless)
-                            .disabled(shareAction.isDisabled)
-                            .accessibilityLabel(shareAction.title)
-                        }
-                    }
-                    Menu {
-                        ForEach(MessageAttachmentActionPresentation.overflowActions(in: actions)) { action in
-                            Button {
-                                run(action.kind, attachment)
-                            } label: {
-                                Label(action.title, systemImage: action.systemImage)
-                            }
-                            .disabled(action.isDisabled)
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                    }
-                    .menuStyle(.borderlessButton)
-                    .accessibilityLabel(String(localized: "More attachment actions", bundle: .module))
-                }
-                .padding(.vertical, BrevSpacing.xxs)
-                if attachment.id != attachments.last?.id {
-                    BrevDivider()
-                }
+                let displayName = MessageDetailPresentation.attachmentDisplayName(attachment.name)
+                MessageAttachmentRow(
+                    name: displayName,
+                    subtitle: MessageAttachmentCardPresentation.subtitle(
+                        filename: displayName,
+                        sizeText: Self.formatSize(attachment.sizeBytes)
+                    ),
+                    isDownloading: controller.downloadingAttachmentID == attachment.id,
+                    primaryAction: MessageAttachmentActionPresentation.primaryAction(in: actions),
+                    overflowActions: MessageAttachmentActionPresentation.overflowActions(in: actions),
+                    onAction: { kind in run(kind, attachment) }
+                )
             }
             #endif
             if let error = controller.error {
@@ -750,11 +707,9 @@ struct MessageAttachmentsSection: View {
             if utType.conforms(to: .sourceCode) { return "chevron.left.forwardslash.chevron.right" }
             if utType.conforms(to: .plainText) { return "doc.plaintext" }
         }
-        #if os(macOS)
         if ["doc", "docx", "odt", "pages", "rtf"].contains(ext) { return "doc.text" }
         if ext == "ics" { return "calendar" }
         if ext == "vcf" { return "person.crop.square" }
-        #endif
         return "paperclip"
     }
 }

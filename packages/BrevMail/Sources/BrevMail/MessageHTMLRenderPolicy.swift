@@ -55,7 +55,7 @@ enum MessageRemoteContentRenderPolicy {
         // Settings disables both automatic remote-image preferences while rich HTML
         // rendering is off; enforce the same gate here so disabled toggles cannot
         // auto-fetch remote assets in the native importer. Explicit per-message
-        // "Download images" (loadOnce) and sender/domain allowlists still apply.
+        // "Download Images" (loadOnce) and sender/domain allowlists still apply.
         let effectiveAllowRemoteDefault = useRichRenderer && allowRemoteContentDefault
         let effectiveAllowTrustedSenders = useRichRenderer && allowRemoteContentForTrustedSenders
         let allowedByPolicy = policy.allows(senderEmail: senderEmail, resourceHost: nil)
@@ -90,7 +90,7 @@ struct MessageRemoteContentPrivacyCopy: Equatable, Sendable {
 }
 
 enum MessageRemoteContentPrivacyPresentation {
-    static var downloadImagesActionTitle: String { String(localized: "Download images", bundle: .module) }
+    static var downloadImagesActionTitle: String { String(localized: "Download Images", bundle: .module) }
 
     static func resolve(_ state: MessageRemoteContentRenderState) -> MessageRemoteContentPrivacyCopy {
         let report = state.report

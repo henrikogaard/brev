@@ -137,7 +137,7 @@ struct GoogleDriveAttachSheet: View {
         case .attachFile(_, let export?):
             Label(export.label, systemImage: "arrow.down.doc")
         case .attachFile(_, nil):
-            Label(String(localized: "Download and attach", bundle: .module), systemImage: "arrow.down.doc")
+            Label(String(localized: "Download and Attach", bundle: .module), systemImage: "arrow.down.doc")
         case .attachLink:
             Label(String(localized: "Insert Link", bundle: .module), systemImage: "link")
         }

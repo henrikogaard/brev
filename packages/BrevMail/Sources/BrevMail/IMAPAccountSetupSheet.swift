@@ -236,7 +236,7 @@ public struct IMAPAccountSetupSheet: View {
             .disabled(isDiscovering)
         } notes: {
             VStack(spacing: BrevSpacing.lg) {
-                AccountSetupLink(String(localized: "Set up manually", bundle: .module)) {
+                AccountSetupLink(String(localized: "Set Up Manually", bundle: .module)) {
                     applySkip(.manual)
                 }
                 .disabled(isDiscovering)
@@ -286,7 +286,7 @@ public struct IMAPAccountSetupSheet: View {
                 if showsOAuthPrimary, let oauthAction {
                     if session.canStartNativeMicrosoftSignIn, oauthAction.provider == .microsoft,
                        session.canStartIMAPOAuthBrowserSetup, oauthAction.isEnabled {
-                        AccountSetupLink(String(localized: "Use Microsoft IMAP/SMTP instead", bundle: .module)) {
+                        AccountSetupLink(String(localized: "Use Microsoft IMAP/SMTP Instead", bundle: .module)) {
                             startOAuthSignIn {
                                 await session.signInWithIMAPOAuthProvider(.microsoft, useIMAPFallback: true)
                             }
@@ -294,13 +294,13 @@ public struct IMAPAccountSetupSheet: View {
                         .disabled(session.isSigningIn)
                     }
                     if showsGoogleAppPasswordSecondary {
-                        AccountSetupLink(String(localized: "Use app password instead", bundle: .module)) {
+                        AccountSetupLink(String(localized: "Use App Password Instead", bundle: .module)) {
                             useGoogleAppPassword()
                         }
                         .disabled(session.isSigningIn)
                     }
                 } else if discovery != nil {
-                    AccountSetupLink(String(localized: "Show server settings", bundle: .module)) {
+                    AccountSetupLink(String(localized: "Show Server Settings", bundle: .module)) {
                         go(to: .servers)
                     }
                     .disabled(session.isSigningIn)
@@ -564,7 +564,7 @@ public struct IMAPAccountSetupSheet: View {
         BrevButton(
             verbatim: isTestingConnection
                 ? String(localized: "Testing...", bundle: .module)
-                : String(localized: "Test connection", bundle: .module),
+                : String(localized: "Test Connection", bundle: .module),
             style: .secondary,
             expands: true
         ) {
@@ -652,10 +652,10 @@ public struct IMAPAccountSetupSheet: View {
 
     private var addAccountTitle: String {
         switch (isReauthentication, session.isSigningIn) {
-        case (false, false): String(localized: "Add account", bundle: .module)
-        case (false, true): String(localized: "Adding...", bundle: .module)
-        case (true, false): String(localized: "Update password", bundle: .module)
-        case (true, true): String(localized: "Updating...", bundle: .module)
+        case (false, false): String(localized: "Add Account", bundle: .module)
+        case (false, true): String(localized: "Adding…", bundle: .module)
+        case (true, false): String(localized: "Update Password", bundle: .module)
+        case (true, true): String(localized: "Updating…", bundle: .module)
         }
     }
 
@@ -673,7 +673,7 @@ public struct IMAPAccountSetupSheet: View {
                     bundle: .module
                 ),
                 tone: .info,
-                actionTitle: String(localized: "Use Google IMAP/SMTP instead", bundle: .module),
+                actionTitle: String(localized: "Use Google IMAP/SMTP Instead", bundle: .module),
                 onAction: {
                     startOAuthSignIn { await session.signInWithGoogleIMAPFallback() }
                 },
@@ -736,7 +736,7 @@ public struct IMAPAccountSetupSheet: View {
     private var signInTitle: String {
         if isReauthentication {
             return showsOAuthPrimary
-                ? String(localized: "Sign in again", bundle: .module)
+                ? String(localized: "Sign In Again", bundle: .module)
                 : String(localized: "Update mail password", bundle: .module)
         }
         return IMAPAccountSetupPresentation.signInTitle(for: discovery)
@@ -1234,7 +1234,7 @@ struct OutlookRecoveryView: View {
                 lineLimit: nil
             )
         } actions: {
-            BrevButton("Set up manually", bundle: .module, expands: true) { setUpManually() }
+            BrevButton("Set Up Manually", bundle: .module, expands: true) { setUpManually() }
                 .keyboardShortcut(.defaultAction)
         } notes: {
             DisclosureGroup {

@@ -314,7 +314,7 @@ public struct LoginView: View {
     @ViewBuilder
     private var cancelSignInButton: some View {
         if session.isSigningIn {
-            BrevButton("Cancel sign-in", style: .tertiary, bundle: .module) {
+            BrevButton("Cancel Sign-In", style: .tertiary, bundle: .module) {
                 cancelAuthentication()
             }
             .loginTouchTarget()
@@ -393,15 +393,15 @@ public struct LoginView: View {
             microsoftReauthentication: session.canStartMicrosoftReauthentication
         ) {
         case .googleIMAPFallback:
-            return String(localized: "Use Google IMAP/SMTP instead", bundle: .module)
+            return String(localized: "Use Google IMAP/SMTP Instead", bundle: .module)
         case .googleReauthentication:
             return String(localized: "Sign in with Google again", bundle: .module)
         case .microsoftIMAPFallback:
-            return String(localized: "Use Microsoft IMAP/SMTP instead", bundle: .module)
+            return String(localized: "Use Microsoft IMAP/SMTP Instead", bundle: .module)
         case .microsoftReauthentication:
             return String(localized: "Sign in with Microsoft again", bundle: .module)
         case .updatePassword:
-            return String(localized: "Update password", bundle: .module)
+            return String(localized: "Update Password", bundle: .module)
         case .retry:
             return String(localized: "Retry", bundle: .module)
         case nil:
@@ -454,7 +454,7 @@ public struct LoginView: View {
     @ViewBuilder
     private var secondaryActions: some View {
         if session.canUseDemoAccount {
-            BrevButton("Preview Brev with sample mail", style: .tertiary, bundle: .module, expands: true) {
+            BrevButton("Preview Brev with Sample Mail", style: .tertiary, bundle: .module, expands: true) {
                 Task { await session.signInWithDemo() }
             }
             .disabled(isAuthenticationActionBlocked)

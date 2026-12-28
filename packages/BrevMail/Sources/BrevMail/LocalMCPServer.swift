@@ -188,6 +188,9 @@ public final class MCPApprovalCoordinator {
 
 /// In-app approval sheet shown when a local MCP client requests `archive_messages`,
 /// `label_messages`, or `create_draft`.
+///
+/// The title asks the question, the line under it says who is asking and for
+/// which account, and the buttons name what happens.
 public struct MCPApprovalSheetView: View {
     @Environment(\.brevTheme) private var theme
     let request: MCPApprovalRequest
@@ -205,196 +208,168 @@ public struct MCPApprovalSheetView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.md) {
-            HStack(spacing: BrevSpacing.sm) {
-                Image(systemName: request.toolName == "create_draft" ? "square.and.pencil" : "hand.raised.fill")
-                    .foregroundStyle(theme.accent.color)
-                Text(actionTitle)
-                    .brevFont(.headline)
-                    .foregroundStyle(theme.textPrimary.color)
-            }
-
-            Text(requestSummary)
-                .brevFont(.body)
-                .foregroundStyle(theme.textSecondary.color)
-
-            if let draft = request.draftPreview {
-                ViewThatFits(in: .vertical) {
-                    draftPreviewCard(draft)
-                    ScrollView {
-                        draftPreviewCard(draft)
-                    }
-                }
-                .frame(maxHeight: 260)
-            } else {
-                ViewThatFits(in: .vertical) {
-                    messagePreviews.fixedSize(horizontal: false, vertical: true)
-                    ScrollView { messagePreviews }
-                }
-                .frame(maxHeight: 246)
-            }
-
-            if request.toolName == "create_draft" {
-                Text(
-                    "This only saves a draft for your manual review. External agents can never send or delete mail.",
-                    bundle: .module
-                )
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
-            } else {
-                Text(
-                    "Every change requires your explicit approval. Brev never exposes send or delete tools to external agents.",
-                    bundle: .module
-                )
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
-            }
-
-            HStack {
-                Spacer()
-                Button(String(localized: "Deny", bundle: .module), role: .cancel, action: onDeny)
-                    .keyboardShortcut(.cancelAction)
-                Button(approvalLabel, action: onApprove)
-                    .buttonStyle(.borderedProminent)
-                    .tint(theme.accent.color)
-                    .keyboardShortcut(.defaultAction)
-            }
+        #if os(macOS)
+        BrevDialog(MCPApprovalText.question(for: request), subtitle: requester, systemImage: symbolName) {
+            details
+        } footer: {
+            BrevDialogActions(
+                cancelTitle: String(localized: "Don’t Allow", bundle: .module),
+                confirmTitle: MCPApprovalText.approval(for: request),
+                onCancel: onDeny,
+                onConfirm: onApprove
+            )
         }
-        .padding(BrevSpacing.lg)
-        .frame(width: 440)
-        .background(theme.bgPrimary.color)
+        .brevDialogSize(width: 440, maxHeight: 460)
         .brevSheetAppearance(theme)
+        #else
+        // Only the Mac has local agents.
+        EmptyView()
+        #endif
+    }
+
+    private var requester: String {
+        [request.clientName, request.accountLabel].joined(separator: " · ")
+    }
+
+    private var symbolName: String {
+        switch request.toolName {
+        case "create_draft": "square.and.pencil"
+        case "archive_messages": "archivebox"
+        default: "folder"
+        }
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.md) {
+            if let folder = request.targetFolderName {
+                fieldRow(label: String(localized: "To folder", bundle: .module), value: folder)
+            }
+            if let draft = request.draftPreview {
+                draftPreview(draft)
+            } else {
+                messagePreviews
+            }
+            Text(verbatim: MCPApprovalText.limits(for: request))
+                .brevFont(.footnote)
+                .foregroundStyle(theme.textSecondary.color)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private var messagePreviews: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+        VStack(alignment: .leading, spacing: 0) {
             ForEach(request.previews) { preview in
-                VStack(alignment: .leading, spacing: 2) {
+                if preview.id != request.previews.first?.id { BrevDivider() }
+                VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                     Text(preview.subject.isEmpty ? String(localized: "(No subject)", bundle: .module) : preview.subject)
-                        .brevFont(.subheadline)
+                        .brevFont(.body)
                         .foregroundStyle(theme.textPrimary.color)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(preview.sender)
-                        .brevFont(.caption)
+                        .brevFont(.callout)
                         .foregroundStyle(theme.textSecondary.color)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(BrevSpacing.xs)
-                .background(theme.bgSecondary.color)
-                .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
+                .padding(.vertical, BrevSpacing.sm)
             }
         }
+        .modifier(MCPPreviewSurface())
     }
 
-    private var approvalLabel: String {
-        switch request.toolName {
-        case "archive_messages":
-            return MessageCommandPresentation.archiveTitle(count: request.messageCount)
-        case "label_messages":
-            return request.messageCount == 1
-                ? String(localized: "Move 1 message", bundle: .module)
-                : String(localized: "Move \(request.messageCount) messages", bundle: .module)
-        default:
-            return String(localized: "Approve", bundle: .module)
-        }
-    }
-
-    private func draftPreviewCard(_ draft: MCPApprovalRequest.DraftPreview) -> some View {
+    private func draftPreview(_ draft: MCPApprovalRequest.DraftPreview) -> some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            draftFieldRow(
-                label: String(localized: "Account", bundle: .module),
-                value: request.accountLabel
-            )
-            draftFieldRow(
-                label: String(localized: "To", bundle: .module),
-                value: draft.to.joined(separator: ", ")
-            )
+            fieldRow(label: String(localized: "To", bundle: .module), value: draft.to.joined(separator: ", "))
             if !draft.cc.isEmpty {
-                draftFieldRow(
-                    label: String(localized: "Cc", bundle: .module),
-                    value: draft.cc.joined(separator: ", ")
-                )
+                fieldRow(label: String(localized: "Cc", bundle: .module), value: draft.cc.joined(separator: ", "))
             }
             if !draft.bcc.isEmpty {
-                draftFieldRow(
-                    label: String(localized: "Bcc", bundle: .module),
-                    value: draft.bcc.joined(separator: ", ")
-                )
+                fieldRow(label: String(localized: "Bcc", bundle: .module), value: draft.bcc.joined(separator: ", "))
             }
-            draftFieldRow(
-                label: String(localized: "Subject", bundle: .module),
-                value: draft.subject.isEmpty ? String(localized: "(No subject)", bundle: .module) : draft.subject
-            )
+            fieldRow(label: String(localized: "Subject", bundle: .module), value: subjectText(draft.subject))
             if let inReplyToSubject = draft.inReplyToSubject {
-                draftFieldRow(
-                    label: String(localized: "In reply to", bundle: .module),
-                    value: inReplyToSubject.isEmpty ? String(localized: "(No subject)", bundle: .module) : inReplyToSubject
-                )
+                fieldRow(label: String(localized: "In reply to", bundle: .module), value: subjectText(inReplyToSubject))
             }
-            Divider()
+            BrevDivider()
+                .padding(.vertical, BrevSpacing.xs)
             Text(draft.bodyPreview)
-                .brevFont(.footnote)
+                .brevFont(.body)
                 .foregroundStyle(theme.textPrimary.color)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if draft.isBodyTruncated {
-                Text("Draft preview truncated", bundle: .module)
-                    .brevFont(.caption)
+                Text("Only the start of the draft is shown.", bundle: .module)
+                    .brevFont(.footnote)
                     .foregroundStyle(theme.textSecondary.color)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(BrevSpacing.sm)
-        .background(theme.bgSecondary.color)
-        .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
+        .padding(.vertical, BrevSpacing.sm)
+        .modifier(MCPPreviewSurface())
     }
 
-    private func draftFieldRow(label: String, value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.xs) {
+    private func subjectText(_ subject: String) -> String {
+        subject.isEmpty ? String(localized: "(No subject)", bundle: .module) : subject
+    }
+
+    private func fieldRow(label: String, value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
             Text(label)
-                .brevFont(.caption)
                 .foregroundStyle(theme.textSecondary.color)
-                .frame(minWidth: 62, alignment: .leading)
+                .frame(minWidth: 72, alignment: .leading)
             Text(value)
-                .brevFont(.caption)
                 .foregroundStyle(theme.textPrimary.color)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .brevFont(.callout)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The surface behind what an agent wants to change or save.
+private struct MCPPreviewSurface: ViewModifier {
+    @Environment(\.brevTheme) private var theme
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, BrevSpacing.md)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme.bgSecondary.color, in: RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
+    }
+}
+
+/// The words of the approval sheet.
+enum MCPApprovalText {
+    /// What the agent asks for, as a question.
+    static func question(for request: MCPApprovalRequest) -> String {
+        let count = request.messageCount
+        return switch request.toolName {
+        case "archive_messages": String(
+                localized: "agentRequest.archive", defaultValue: "Archive \(count) messages?", bundle: .module
+            )
+        case "label_messages": String(
+                localized: "agentRequest.move", defaultValue: "Move \(count) messages?", bundle: .module
+            )
+        default: String(localized: "Save a draft?", bundle: .module)
+        }
     }
 
-    private var actionTitle: String {
+    /// The button that says yes.
+    static func approval(for request: MCPApprovalRequest) -> String {
         switch request.toolName {
-        case "archive_messages":
-            return String(localized: "Approve agent archive request?", bundle: .module)
-        case "create_draft":
-            return String(localized: "Create draft", bundle: .module)
-        default:
-            return String(localized: "Approve agent folder move?", bundle: .module)
+        case "archive_messages": String(localized: "Archive", bundle: .module)
+        case "label_messages": String(localized: "Move", bundle: .module)
+        default: String(localized: "Save Draft", bundle: .module)
         }
     }
 
-    private var requestSummary: String {
-        if request.toolName == "create_draft" {
-            return String(
-                format: String(localized: "%@ wants to save a draft in %@.", bundle: .module),
-                request.clientName,
-                request.accountLabel
+    /// What an agent can never do, whatever is answered here.
+    static func limits(for request: MCPApprovalRequest) -> String {
+        request.toolName == "create_draft"
+            ? String(
+                localized: "The draft is saved for you to read and send. Agents can never send or delete mail.",
+                bundle: .module
             )
-        }
-        if let folder = request.targetFolderName {
-            return String(
-                format: String(localized: "%@ wants to move messages in %@ to %@.", bundle: .module),
-                request.clientName,
-                request.accountLabel,
-                folder
-            )
-        }
-        return String(
-            format: String(localized: "%@ wants to archive messages in %@.", bundle: .module),
-            request.clientName,
-            request.accountLabel
-        )
+            : String(localized: "Agents can never send or delete mail.", bundle: .module)
     }
 }
 

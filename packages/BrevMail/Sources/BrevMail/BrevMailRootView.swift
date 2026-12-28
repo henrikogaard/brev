@@ -578,7 +578,7 @@ public struct BrevMailRootView: View {
     private let onAddAccount: (() -> Void)?
     /// Asks the host app to run the reconnect flow for an account whose
     /// credential was rejected — presented from the sync-health banner's
-    /// "Sign in again" action.
+    /// "Sign In Again" action.
     private let onRequestReauthentication: ((BrevAccount) -> Void)?
     /// Opens the Calendar browsing surface (ADR-0072). Nil hides the
     /// iOS sidebar entry and the corresponding Mac sender action.
@@ -2987,7 +2987,7 @@ public struct BrevMailRootView: View {
         guard hasValidSelectedSourceBackend,
               navigation.selectedHeader ?? fallbackHeader != nil else { return false }
         // Only show the inline bar on macOS when a lookup is actively running,
-        // failed, or partial; idle "Load related mail" lives in the reader More menu.
+        // failed, or partial; idle "Load Related Mail" lives in the reader More menu.
         return RelatedConversationBarPresentation(controller: relatedConversation).status != nil
     }
     #endif
@@ -5489,7 +5489,7 @@ public struct BrevMailRootView: View {
                         relatedConversation.loadRelatedMail()
                     } label: {
                         Label(
-                            String(localized: "Load related mail", bundle: .module),
+                            String(localized: "Load Related Mail", bundle: .module),
                             systemImage: "arrow.triangle.2.circlepath"
                         )
                     }
@@ -12001,7 +12001,7 @@ private struct MacListSearchBarLeaf: View {
                 platform: .macOS,
                 searchesInbox: navigation.isUnifiedInboxSelected || (isInbox && !navigation.searchAllMailboxes)
             ),
-            // Programmatic queries (e.g. "Show all from sender") reveal the bar
+            // Programmatic queries (e.g. "Show All from Sender") reveal the bar
             // without stealing keyboard focus from the result list unless the
             // user explicitly opened or focused search.
             focusRequestID: isSearchFieldToggledOpen ? navigation.searchFocusRequestID : 0,

@@ -615,7 +615,7 @@ struct UnifiedInboxListView: View {
                                 } else if hasMorePages, loadMoreErrorStatus == nil, trimmedSearchText.isEmpty {
                                     // Keep a manual path when the next page entirely overlaps
                                     // the loaded window and no new row can fire onAppear.
-                                    Button(String(localized: "Load older messages", bundle: .module)) {
+                                    Button(String(localized: "Load Older Messages", bundle: .module)) {
                                         Task { await loadMore() }
                                     }
                                     .buttonStyle(.borderless)
@@ -2132,7 +2132,7 @@ struct UnifiedInboxListView: View {
                         inboxCategoryOverrideRevision += 1
                     } label: {
                         Label(
-                            String(localized: "Use automatic category", bundle: .module),
+                            String(localized: "Use Automatic Category", bundle: .module),
                             systemImage: "wand.and.stars"
                         )
                     }

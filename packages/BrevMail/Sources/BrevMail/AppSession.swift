@@ -78,7 +78,7 @@ public final class AppSession {
     private var authFailedAccount: BrevAccount?
     /// The email address of an account of any kind that failed to restore
     /// due to an authentication error. Used by `LoginView` to surface an
-    /// "Update password" affordance pre-filled with the account's email.
+    /// "Update Password" affordance pre-filled with the account's email.
     public var authFailedIMAPAccountEmail: String? { authFailedAccount?.emailAddress }
     /// Backend identifier of the account recorded in
     /// `authFailedIMAPAccountEmail`. Lets the recovery UI offer Google sign-in

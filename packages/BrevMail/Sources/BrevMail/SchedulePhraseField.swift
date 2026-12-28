@@ -104,7 +104,7 @@ struct SchedulePhraseField: View {
     }
 
     private var applyButton: some View {
-        BrevButton("Use time", style: .secondary, size: .compact, bundle: .module, action: apply)
+        BrevButton("Use Time", style: .secondary, size: .compact, bundle: .module, action: apply)
     }
 
     private func apply() {

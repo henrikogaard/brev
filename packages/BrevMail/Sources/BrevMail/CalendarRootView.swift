@@ -639,7 +639,7 @@ public struct CalendarRootView: View {
 
     private var syncButton: some View {
         PIMSyncButton(
-            label: String(localized: "Sync calendars now", bundle: .module),
+            label: String(localized: "Sync Calendars Now", bundle: .module),
             canSync: model.canSyncAny, syncing: !model.syncingSourceIDs.isEmpty,
             action: syncNowWithReplay
         )

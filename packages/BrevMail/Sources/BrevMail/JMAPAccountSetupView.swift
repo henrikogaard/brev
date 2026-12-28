@@ -278,10 +278,10 @@ public struct JMAPAccountSetupView: View {
 
     private var confirmTitle: String {
         switch (isReauthentication, session.isSigningIn) {
-        case (false, false): String(localized: "Add account", bundle: .module)
-        case (false, true): String(localized: "Adding...", bundle: .module)
-        case (true, false): String(localized: "Update token", bundle: .module)
-        case (true, true): String(localized: "Updating...", bundle: .module)
+        case (false, false): String(localized: "Add Account", bundle: .module)
+        case (false, true): String(localized: "Adding…", bundle: .module)
+        case (true, false): String(localized: "Update Token", bundle: .module)
+        case (true, true): String(localized: "Updating…", bundle: .module)
         }
     }
 

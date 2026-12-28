@@ -921,6 +921,7 @@ struct AssistantDestinationView: View {
 
     private func calloutTurn(text: String, tone: BrevInlineStatusTone) -> some View {
         BrevInlineStatus(message: text, tone: tone)
+            .brevInlineStatusPlacement(.form)
     }
 
     private var promptAxis: Axis {

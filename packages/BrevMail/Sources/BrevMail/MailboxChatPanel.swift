@@ -950,6 +950,7 @@ struct MailboxChatPanel: View {
                         tone: .danger,
                         lineLimit: nil
                     )
+                    .brevInlineStatusPlacement(.form)
                 }
 
                 if let requiredPhrase = presentation.requiredPhrase {
@@ -1006,7 +1007,7 @@ struct MailboxChatPanel: View {
         rows: [MailboxActionAgentReviewDetailRow]
     ) -> some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            Text("Review details", bundle: .module)
+            Text("Review Details", bundle: .module)
                 .brevFont(.caption)
                 .foregroundStyle(theme.textSecondary.color)
             VStack(alignment: .leading, spacing: BrevSpacing.xs) {

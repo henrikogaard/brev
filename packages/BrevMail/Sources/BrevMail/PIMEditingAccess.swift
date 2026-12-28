@@ -69,7 +69,7 @@ struct PIMDetailEditor<Content: View>: View {
     var body: some View {
         content(editAction)
             .alert(title, isPresented: $confirming, presenting: source) { source in
-                Button(String(localized: "Allow editing", bundle: .module)) { requestedSource = source }
+                Button(String(localized: "Allow Editing", bundle: .module)) { requestedSource = source }
                 Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
             } message: { source in
                 Text(String(

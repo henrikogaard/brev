@@ -164,7 +164,7 @@ struct TemplatePickerView: View {
             Button {
                 showSaveAsField = true
             } label: {
-                Label(String(localized: "Save current message as template…", bundle: .module), systemImage: "plus")
+                Label(String(localized: "Save Current Message as Template…", bundle: .module), systemImage: "plus")
                     .foregroundStyle(theme.accent.color)
             }
         }
@@ -283,7 +283,7 @@ struct TemplatePickerView: View {
                 BrevButton("Save", style: .primary, bundle: .module) { saveCurrentAsTemplate() }
                     .disabled(saveAsName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } else {
-                BrevAddRowButton(String(localized: "Save current message as template…", bundle: .module)) {
+                BrevAddRowButton(String(localized: "Save Current Message as Template…", bundle: .module)) {
                     showSaveAsField = true
                 }
                 Spacer(minLength: 0)

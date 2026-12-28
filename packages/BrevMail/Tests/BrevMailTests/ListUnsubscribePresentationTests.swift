@@ -27,7 +27,7 @@ struct ListUnsubscribePresentationTests {
         )
 
         #expect(presentation?.title == "Unsubscribe available")
-        #expect(presentation?.actions.map(\.title) == ["Open unsubscribe page", "Draft unsubscribe email"])
+        #expect(presentation?.actions.map(\.title) == ["Open Unsubscribe Page", "Draft Unsubscribe Email"])
         #expect(presentation?.requiresExplicitConfirmation == true)
         #expect(presentation?.warning?.contains("No unsubscribe request is sent") == true)
         #expect(presentation?.actions.first?.confirmationTitle == "Open the unsubscribe page?")

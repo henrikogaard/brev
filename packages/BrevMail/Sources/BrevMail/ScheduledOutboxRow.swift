@@ -57,24 +57,24 @@ struct ScheduledOutboxRow: View {
                 #if os(macOS)
                 HStack(spacing: BrevSpacing.sm) {
                     BrevButton(
-                        entry.state == .needsReview ? "Review and retry…" : "Change time…",
+                        entry.state == .needsReview ? "Review and Retry…" : "Change Time…",
                         style: .secondary,
                         size: .compact,
                         bundle: .module,
                         action: onChange
                     )
-                    BrevButton("Cancel schedule", style: .tertiary, size: .compact, bundle: .module, action: onCancel)
+                    BrevButton("Cancel Schedule", style: .tertiary, size: .compact, bundle: .module, action: onCancel)
                 }
                 .disabled(isBusy || entry.state == .delivering)
                 #else
                 HStack(spacing: BrevSpacing.md) {
                     Button(action: onChange) {
-                        Text(entry.state == .needsReview ? String(localized: "Review and retry…", bundle: .module)
-                            : String(localized: "Change time…", bundle: .module))
+                        Text(entry.state == .needsReview ? String(localized: "Review and Retry…", bundle: .module)
+                            : String(localized: "Change Time…", bundle: .module))
                             .modifier(ScheduledActionTarget())
                     }
                     Button(action: onCancel) {
-                        Text("Cancel schedule", bundle: .module).modifier(ScheduledActionTarget())
+                        Text("Cancel Schedule", bundle: .module).modifier(ScheduledActionTarget())
                     }
                 }
                 .controlSize(.small)

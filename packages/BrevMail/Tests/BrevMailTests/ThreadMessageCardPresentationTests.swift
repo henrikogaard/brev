@@ -426,7 +426,7 @@ struct ThreadMessageBodyPresentationTests {
         ))
 
         // When rich renderer is OFF, disabled trusted-sender / always-load toggles stay blocked
-        // with a manual consent banner, and tapping "Download images" (showRemoteContent: true)
+        // with a manual consent banner, and tapping "Download Images" (showRemoteContent: true)
         // transitions to attributed HTML import.
         let nativeBlocked = ThreadMessageBodyPresentation.resolve(
             ThreadMessageBodyPresentation.Context(

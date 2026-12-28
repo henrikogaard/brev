@@ -140,43 +140,59 @@ struct UpdatesBundleRowView<ChildContent: View>: View {
                         .accessibilityHidden(true)
 
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: bundle.summaryLine(locale: locale))
-                                .brevFont(.callout)
-                                .fontWeight(bundle.unreadCount > 0 ? .semibold : .regular)
-                                .foregroundStyle(theme.textPrimary.color)
-                                .lineLimit(1)
+                            HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.xs) {
+                                Text(verbatim: bundle.senderName)
+                                    .brevFont(.callout)
+                                    .fontWeight(bundle.unreadCount > 0 ? .semibold : .regular)
+                                    .foregroundStyle(theme.textPrimary.color)
+                                    .lineLimit(1)
+                                Text(verbatim: "\(bundle.headers.count)")
+                                    .brevFont(.footnote)
+                                    .monospacedDigit()
+                                    .foregroundStyle(theme.textSecondary.color)
+                            }
                             Text(verbatim: bundle.latestHeader.subject)
-                                .brevFont(.caption)
+                                .brevFont(.footnote)
                                 .foregroundStyle(theme.textSecondary.color)
                                 .lineLimit(1)
                         }
                         Spacer(minLength: BrevSpacing.xs)
+                        if let newText = bundle.newText(locale: locale) {
+                            Text(verbatim: newText)
+                                .brevFont(.footnote)
+                                .foregroundStyle(theme.accent.color)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(Text(verbatim: bundle.spokenSummary(locale: locale)))
+                .accessibilityValue(
+                    isExpanded
+                        ? String(localized: "Expanded", bundle: .module)
+                        : String(localized: "Collapsed", bundle: .module)
+                )
 
                 if canArchive {
-                    Button(action: onArchiveBundle) {
-                        Image(systemName: "archivebox")
-                            .brevFont(.callout)
-                            .foregroundStyle(theme.textSecondary.color)
-                            .padding(BrevSpacing.xs)
-                    }
-                    .buttonStyle(.plain)
-                    .help(String(localized: "Archive bundle", bundle: .module))
-                    .accessibilityLabel(String(localized: "Archive bundle", bundle: .module))
+                    BrevIconButton(
+                        systemName: "archivebox",
+                        verbatimLabel: String(localized: "Archive all from \(bundle.senderName)", bundle: .module),
+                        macHitSize: 26,
+                        action: onArchiveBundle
+                    )
                 }
             }
             .padding(.vertical, BrevSpacing.xs)
             .contextMenu {
                 if canArchive {
                     Button(action: onArchiveBundle) {
-                        Label(String(localized: "Archive bundle", bundle: .module), systemImage: "archivebox")
+                        Label(String(localized: "Archive All", bundle: .module), systemImage: "archivebox")
                     }
                 }
                 Button(action: onMoveSenderToPeople) {
-                    Label(String(localized: "Move sender to People", bundle: .module), systemImage: "person.2")
+                    Label(String(localized: "Move Sender to People", bundle: .module), systemImage: "person.2")
                 }
             }
 

@@ -411,7 +411,7 @@ struct HTMLBodyStallRecoveryTests {
             window.layoutIfNeeded()
             return completions > completionsBeforeRetry
         })
-        _ = try await MailHostedControl.element(in: window, containing: "Show quoted text", role: .button)
+        _ = try await MailHostedControl.element(in: window, containing: "Show Quoted Text", role: .button)
         #expect(!measuredHeights.isEmpty)
         #expect(store.installedBlockerMode == .blockAllRemote)
         #expect(!store.webView.configuration.websiteDataStore.isPersistent)
@@ -486,7 +486,7 @@ struct HTMLBodyStallRecoveryTests {
         // Trigger a clean finish on the active navigation by unblocking before reload finishes.
         _ = try await MailHostedControl.element(
             in: window,
-            containing: "Show quoted text",
+            containing: "Show Quoted Text",
             role: .button,
             within: .seconds(5)
         )
@@ -628,7 +628,7 @@ struct HTMLBodyStallRecoveryTests {
         stallGate.releaseDeferredCommits()
         _ = try await MailHostedControl.element(
             in: window,
-            containing: "Show quoted text",
+            containing: "Show Quoted Text",
             role: .button,
             within: .seconds(5)
         )

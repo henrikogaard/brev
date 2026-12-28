@@ -118,7 +118,7 @@ struct RelatedConversationReaderMenuSection: View {
                         controller.loadRelatedMail()
                     } label: {
                         Label(
-                            String(localized: "Load related mail", bundle: .module),
+                            String(localized: "Load Related Mail", bundle: .module),
                             systemImage: "arrow.triangle.branch"
                         )
                     }

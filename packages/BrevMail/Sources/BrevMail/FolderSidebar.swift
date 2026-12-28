@@ -1788,8 +1788,8 @@ public struct FolderSidebar: View {
                         )
                     )
                     .animation(.easeOut(duration: 0.14), value: isHovered || isAddFocused)
-                    .accessibilityLabel(String(localized: "Add account", bundle: .module))
-                    .help(String(localized: "Add account", bundle: .module))
+                    .accessibilityLabel(String(localized: "Add Account", bundle: .module))
+                    .help(String(localized: "Add Account", bundle: .module))
                 }
             }
             .padding(.leading, sidebarMetrics.macOSSectionHeaderLeadingInset)
@@ -1813,7 +1813,7 @@ public struct FolderSidebar: View {
             accountNewFolderButton(accountID: section.account.id, sourceID: section.id)
             if let onAddAccount {
                 Button(action: onAddAccount) {
-                    Label(String(localized: "Add account", bundle: .module), systemImage: "plus")
+                    Label(String(localized: "Add Account", bundle: .module), systemImage: "plus")
                 }
             }
             if let onManageProfiles {

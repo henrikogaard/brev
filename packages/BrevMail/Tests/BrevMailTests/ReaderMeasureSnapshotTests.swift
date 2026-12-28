@@ -102,9 +102,9 @@ struct ReaderMeasureSnapshotTests {
         window.orderFront(nil)
         window.display()
         defer { window.close() }
-        let reveal = try await MailHostedControl.element(in: window, containing: "Show quoted text", role: .button)
+        let reveal = try await MailHostedControl.element(in: window, containing: "Show Quoted Text", role: .button)
         #expect(reveal.press())
-        let hide = try await MailHostedControl.element(in: window, containing: "Hide quoted text", role: .button)
+        let hide = try await MailHostedControl.element(in: window, containing: "Hide Quoted Text", role: .button)
         #expect(hide.press())
         let find = try await MailHostedControl.element(in: window, containing: "Find in Message", role: .button)
         #expect(find.press())

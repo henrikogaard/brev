@@ -92,7 +92,7 @@ public enum PIMDeepLinkPolicy {
 /// action on the event and contact detail panes.
 enum PIMDeepLinkCopy {
     static func copy(_ url: URL) {
-        PIMClipboard.copy(url.absoluteString)
+        TextClipboard.copy(url.absoluteString)
     }
 }
 

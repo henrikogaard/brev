@@ -458,7 +458,7 @@ public struct ContactsRootView: View {
         }
         PIMSyncItem {
             PIMSyncButton(
-                label: String(localized: "Sync contacts now", bundle: .module),
+                label: String(localized: "Sync Contacts Now", bundle: .module),
                 canSync: model.canSyncAny, syncing: !model.syncingSourceIDs.isEmpty,
                 action: syncNowWithReplay
             )

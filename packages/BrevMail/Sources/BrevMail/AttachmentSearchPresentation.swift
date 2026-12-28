@@ -59,12 +59,6 @@ enum AttachmentSearchBodyCacheState: Equatable, Sendable {
     case headerOnly
 }
 
-enum AttachmentSearchContentIndexState: Equatable, Sendable {
-    case indexed
-    case notIndexed
-    case unsupported
-}
-
 struct AttachmentSearchRecord: Equatable, Sendable {
     var sourceMessageID: SourceMessageID { SourceMessageID(sourceID: sourceID, messageID: header.id) }
     var sourceID: MailSourceID
@@ -73,7 +67,6 @@ struct AttachmentSearchRecord: Equatable, Sendable {
     var folderName: String
     var attachment: Attachment
     var bodyCacheState: AttachmentSearchBodyCacheState
-    var contentIndexState: AttachmentSearchContentIndexState
 }
 
 struct AttachmentSearchRoute: Equatable, Hashable, Sendable {
@@ -100,14 +93,49 @@ struct AttachmentSearchRow: Equatable, Sendable, Identifiable {
     var attachmentID: Attachment.ID
     var route: AttachmentSearchRoute
     var availability: AttachmentSearchAvailability
-    var degradedStateMessages: [String]
+}
+
+/// The attachments that came in one month, newest first.
+struct AttachmentMonth: Equatable, Sendable, Identifiable {
+    /// The first moment of the month.
+    let id: Date
+    var rows: [AttachmentSearchRow]
+
+    /// "December 2026", with a capital letter as in any other heading.
+    func title(locale: Locale, calendar: Calendar, timeZone: TimeZone) -> String {
+        var style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: timeZone)
+        style = style.month(.wide).year()
+        let text = id.formatted(style)
+        return text.prefix(1).uppercased(with: locale) + text.dropFirst()
+    }
 }
 
 enum AttachmentSearchPresentation {
     /// Run the potentially large filter and sort outside the UI actor for live queries.
-    static func filteredRows(records: [AttachmentSearchRecord], filter: AttachmentSearchFilter) async -> [AttachmentSearchRow] {
+    static func filteredMonths(
+        records: [AttachmentSearchRecord],
+        filter: AttachmentSearchFilter,
+        calendar: Calendar
+    ) async -> [AttachmentMonth] {
         guard !Task.isCancelled else { return [] }
-        return rows(records: records, filter: filter)
+        return months(rows(records: records, filter: filter), calendar: calendar)
+    }
+
+    /// Splits rows, newest first, into the months they came in.
+    static func months(_ rows: [AttachmentSearchRow], calendar: Calendar) -> [AttachmentMonth] {
+        var months: [AttachmentMonth] = []
+        var current: DateInterval?
+        for row in rows {
+            // The interval includes its end, which already is the next month.
+            if let current, current.contains(row.date), row.date < current.end {
+                months[months.count - 1].rows.append(row)
+            } else {
+                let month = calendar.dateInterval(of: .month, for: row.date)
+                current = month
+                months.append(AttachmentMonth(id: month?.start ?? row.date, rows: [row]))
+            }
+        }
+        return months
     }
 
     static func rows(
@@ -163,6 +191,7 @@ enum AttachmentSearchPresentation {
             record.attachment.mimeType,
             record.header.subject,
             record.header.from.email,
+            record.header.from.name ?? "",
             record.sourceName,
             record.folderName
         ]
@@ -183,16 +212,20 @@ enum AttachmentSearchPresentation {
         return AttachmentSearchRow(
             filename: record.attachment.name,
             subject: record.header.subject,
-            sender: record.header.from.email,
+            sender: senderName(record.header.from),
             date: record.header.date,
             sourceName: record.sourceName,
             folderName: record.folderName,
             sizeBytes: record.attachment.sizeBytes,
             attachmentID: record.attachment.id,
             route: route,
-            availability: availability(for: record),
-            degradedStateMessages: degradedStateMessages(for: record)
+            availability: availability(for: record)
         )
+    }
+
+    private static func senderName(_ sender: Correspondent) -> String {
+        let name = sender.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? sender.email : name
     }
 
     private static func availability(for record: AttachmentSearchRecord) -> AttachmentSearchAvailability {
@@ -203,25 +236,6 @@ enum AttachmentSearchPresentation {
         }
 
         return .cached
-    }
-
-    private static func degradedStateMessages(for record: AttachmentSearchRecord) -> [String] {
-        var messages: [String] = []
-
-        if record.bodyCacheState == .headerOnly || record.attachment.resource == nil {
-            messages.append(String(localized: "Download required before preview or content indexing.", bundle: .module))
-        }
-
-        switch record.contentIndexState {
-        case .indexed:
-            break
-        case .notIndexed:
-            messages.append(String(localized: "Attachment contents are not indexed.", bundle: .module))
-        case .unsupported:
-            messages.append(String(localized: "Attachment type is not supported for content indexing.", bundle: .module))
-        }
-
-        return messages
     }
 }
 

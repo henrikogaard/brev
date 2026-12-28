@@ -822,7 +822,7 @@ public struct MessageDetailView: View {
                         if let openReaderSender {
                             Button(header.from.displayName, action: openReaderSender.perform)
                                 .buttonStyle(.plain)
-                                .help(Text("Show sender details", bundle: .module))
+                                .help(Text("Show Sender Details", bundle: .module))
                         } else {
                             Text(header.from.displayName)
                         }

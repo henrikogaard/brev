@@ -96,13 +96,13 @@ struct ScheduleSendSheet: View {
         switch unscheduled {
         case .removesSchedule:
             return .init(
-                title: String(localized: "Remove schedule", bundle: .module),
+                title: String(localized: "Remove Schedule", bundle: .module),
                 systemImage: "calendar.badge.minus",
                 perform: { finish(nil) }
             )
         case .sendsNow:
             return .init(
-                title: String(localized: "Send now", bundle: .module),
+                title: String(localized: "Send Now", bundle: .module),
                 systemImage: "paperplane",
                 perform: { finish(nil) }
             )

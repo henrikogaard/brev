@@ -221,6 +221,7 @@ private struct BrevSheetRowModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .brevInlineStatusPlacement(.row)
             .listRowBackground(theme.bgSecondary.color)
             .listRowSeparatorTint(theme.separator.color)
     }

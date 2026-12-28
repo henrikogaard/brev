@@ -207,7 +207,7 @@ public struct CalendarEventDetailView: View {
 
     private func joinButton(_ url: URL) -> some View {
         BrevButton(
-            verbatim: String(localized: "Join meeting", bundle: .module), systemImage: "video", expands: expandsJoin
+            verbatim: String(localized: "Join Meeting", bundle: .module), systemImage: "video", expands: expandsJoin
         ) { openURL(url) }
             .accessibilityHint(String(localized: "Opens the conference link", bundle: .module))
     }
@@ -308,7 +308,7 @@ public struct CalendarEventDetailView: View {
         }
         if short {
             Button { showsEveryone = true } label: {
-                Text("Show all \(people.count)", bundle: .module)
+                Text("Show All \(people.count)", bundle: .module)
                     .brevFont(.body)
                     .foregroundStyle(theme.semanticAccent.color)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -344,7 +344,7 @@ public struct CalendarEventDetailView: View {
                     Label(String(localized: "New Message", bundle: .module), systemImage: "envelope")
                 }
             }
-            Button { PIMClipboard.copy(person.email) } label: {
+            Button { TextClipboard.copy(person.email) } label: {
                 Label(String(localized: "Copy Address", bundle: .module), systemImage: "doc.on.doc")
             }
         }

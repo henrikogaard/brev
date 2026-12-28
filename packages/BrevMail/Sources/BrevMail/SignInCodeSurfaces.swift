@@ -162,7 +162,7 @@ struct SignInCodeListChip: View {
             .overlay(Capsule().strokeBorder(theme.border.color, lineWidth: 0.5))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(String(localized: "Copy code", bundle: .module))
+        .accessibilityLabel(String(localized: "Copy Code", bundle: .module))
     }
 }
 
@@ -226,7 +226,7 @@ struct SignInCodeReaderCard: View {
                         Text(
                             copied
                                 ? String(localized: "Copied", bundle: .module)
-                                : String(localized: "Copy code", bundle: .module)
+                                : String(localized: "Copy Code", bundle: .module)
                         )
                         .brevFont(.caption)
                         .fontWeight(.semibold)
@@ -315,7 +315,7 @@ struct TodaySignInCodeCard: View {
                 Text(
                     copied
                         ? String(localized: "Copied", bundle: .module)
-                        : String(localized: "Copy code", bundle: .module)
+                        : String(localized: "Copy Code", bundle: .module)
                 )
                 .brevFont(.caption)
                 .fontWeight(.semibold)

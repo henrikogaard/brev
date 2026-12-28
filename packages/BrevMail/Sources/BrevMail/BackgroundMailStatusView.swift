@@ -160,7 +160,7 @@ public struct BackgroundMailStatusView: View {
                 }
             }
         }
-        Button(String(localized: "Check now", bundle: .module), action: onCheckNow)
+        Button(String(localized: "Check Now", bundle: .module), action: onCheckNow)
         Button(String(localized: "Open Brev", bundle: .module), action: onOpenBrev)
         Divider()
         Button(String(localized: "Quit Brev", bundle: .module), action: onQuitBrev)

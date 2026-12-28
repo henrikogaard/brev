@@ -173,7 +173,7 @@ struct RelatedConversationBar: View {
                     }
                 case .loadRelatedMail:
                     BrevButton(
-                        String(localized: "Load related mail", bundle: .module),
+                        String(localized: "Load Related Mail", bundle: .module),
                         style: .secondary
                     ) {
                         controller.loadRelatedMail()

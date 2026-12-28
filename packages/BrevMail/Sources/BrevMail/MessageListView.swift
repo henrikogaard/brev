@@ -1008,7 +1008,7 @@ public struct MessageListView: View {
     private var loadOlderMessagesRow: some View {
         HStack {
             Spacer()
-            Button(String(localized: "Load older messages", bundle: .module)) {
+            Button(String(localized: "Load Older Messages", bundle: .module)) {
                 Task { await loadMore() }
             }
             .buttonStyle(.borderless)
@@ -1284,7 +1284,7 @@ public struct MessageListView: View {
                         ProgressView()
                             .padding(.bottom, BrevSpacing.md)
                     } else {
-                        Button(String(localized: "Load older messages", bundle: .module)) {
+                        Button(String(localized: "Load Older Messages", bundle: .module)) {
                             Task { await loadMore() }
                         }
                         .buttonStyle(.bordered)
@@ -1918,8 +1918,8 @@ public struct MessageListView: View {
                 } label: {
                     Label(
                         currentBucket == .people
-                            ? String(localized: "Move sender to Updates", bundle: .module)
-                            : String(localized: "Move sender to People", bundle: .module),
+                            ? String(localized: "Move Sender to Updates", bundle: .module)
+                            : String(localized: "Move Sender to People", bundle: .module),
                         systemImage: currentBucket == .people ? "tray.2" : "person.2"
                     )
                 }
@@ -2035,7 +2035,7 @@ public struct MessageListView: View {
                 inboxCategoryOverrideRevision += 1
                 reconcileNavigationHeaders()
             } label: {
-                Label(String(localized: "Use automatic category", bundle: .module), systemImage: "wand.and.stars")
+                Label(String(localized: "Use Automatic Category", bundle: .module), systemImage: "wand.and.stars")
             }
         } label: {
             Label(String(localized: "Category", bundle: .module), systemImage: "tray.2")

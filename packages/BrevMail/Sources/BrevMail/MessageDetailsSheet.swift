@@ -58,6 +58,8 @@ struct MessageDetailsSheet: View {
 
     @State private var tab: MessageDetailsTab
     @State private var source: SourceState = .notLoaded
+    /// The page whose text was copied last.
+    @State private var copiedTab: MessageDetailsTab?
 
     private enum SourceState: Equatable {
         case notLoaded
@@ -86,12 +88,27 @@ struct MessageDetailsSheet: View {
             onClose: onClose
         ) {
             VStack(spacing: 0) {
-                BrevSegmentedTabs(
-                    label: String(localized: "Message Details", bundle: .module),
-                    options: MessageDetailsTab.allCases,
-                    title: \.title,
-                    selection: $tab
-                )
+                HStack(spacing: BrevSpacing.md) {
+                    BrevSegmentedTabs(
+                        label: String(localized: "Message Details", bundle: .module),
+                        options: MessageDetailsTab.allCases,
+                        title: \.title,
+                        selection: $tab
+                    )
+                    Spacer(minLength: 0)
+                    if let text = visibleSource {
+                        BrevButton(
+                            copiedTab == tab ? "Copied" : "Copy",
+                            systemImage: copiedTab == tab ? "checkmark" : "doc.on.doc",
+                            style: .secondary,
+                            size: .compact,
+                            bundle: .module
+                        ) {
+                            TextClipboard.copy(text)
+                            copiedTab = tab
+                        }
+                    }
+                }
                 .padding(.horizontal, BrevSpacing.lg)
                 .padding(.vertical, BrevSpacing.md)
                 page
@@ -122,23 +139,23 @@ struct MessageDetailsSheet: View {
     private func sourcePage(_ mode: MessageRawSourceMode) -> some View {
         switch source {
         case .notLoaded:
-            MessageRawSourceStatus(
-                symbol: "hourglass",
-                message: String(localized: "Loading message source…", bundle: .module)
-            )
+            MessageRawSourceStatus(problem: nil)
         case .failed(let message):
-            VStack(spacing: BrevSpacing.md) {
-                MessageRawSourceStatus(symbol: "exclamationmark.triangle", message: message)
-                    .fixedSize(horizontal: false, vertical: true)
-                BrevButton("Try Again", style: .secondary, bundle: .module) {
-                    source = .notLoaded
-                    Task { await load() }
-                }
+            MessageRawSourceStatus(problem: message) {
+                source = .notLoaded
+                Task { await load() }
             }
         case .loaded(let raw):
             MessageRawSourceText(text: MessageRawSourcePresentation.body(from: raw, mode: mode))
                 .background(theme.bgSecondary.color)
         }
+    }
+
+    /// The text of the page on screen, once it is loaded.
+    private var visibleSource: String? {
+        guard let mode = tab.rawSourceMode, case .loaded(let raw) = source else { return nil }
+        let text = MessageRawSourcePresentation.body(from: raw, mode: mode)
+        return text.isEmpty ? nil : text
     }
 
     private func load() async {

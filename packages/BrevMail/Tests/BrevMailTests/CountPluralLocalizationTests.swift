@@ -87,7 +87,7 @@ struct CountPluralLocalizationTests {
         "Draft an unsubscribe email?",
         "Open Page",
         "Draft Email",
-        "Download images",
+        "Download Images",
         "Tracking pixels blocked",
         "Remote content blocked",
         "Brev blocked %@ and %@.",

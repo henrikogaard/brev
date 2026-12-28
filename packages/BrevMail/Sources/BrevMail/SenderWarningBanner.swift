@@ -79,7 +79,7 @@ private struct SenderWarningBannerCard: View {
                 .foregroundStyle(theme.textSecondary.color)
                 .textSelection(.enabled)
             } label: {
-                Text("Show sender details", bundle: .module)
+                Text("Show Sender Details", bundle: .module)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

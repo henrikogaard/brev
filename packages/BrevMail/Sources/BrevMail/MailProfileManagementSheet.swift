@@ -154,7 +154,7 @@ struct MailProfileManagementSheet: View {
                         .submitLabel(.done)
                 }
                 mailboxChoices
-                BrevButton("Add profile", systemImage: "plus", style: .secondary, bundle: .module, expands: true) {
+                BrevButton("Add Profile", systemImage: "plus", style: .secondary, bundle: .module, expands: true) {
                     addProfile()
                 }
                 .disabled(newProfileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || newSourceIDs.isEmpty)
@@ -165,7 +165,7 @@ struct MailProfileManagementSheet: View {
             } else {
                 profileEditor
             }
-            BrevButton("Add profile", systemImage: "plus", style: .secondary, bundle: .module, expands: true) {
+            BrevButton("Add Profile", systemImage: "plus", style: .secondary, bundle: .module, expands: true) {
                 addProfile()
             }
             .disabled(availableSources.isEmpty || !canSave)
@@ -286,7 +286,7 @@ struct MailProfileManagementSheet: View {
                     )
                     .brevFont(.caption)
                     .foregroundStyle(theme.textSecondary.color)
-                    Button(String(localized: "Remove unavailable mailboxes", bundle: .module)) {
+                    Button(String(localized: "Remove Unavailable Mailboxes", bundle: .module)) {
                         for sourceID in unavailableSourceIDs {
                             membershipBinding(for: sourceID).wrappedValue = false
                         }

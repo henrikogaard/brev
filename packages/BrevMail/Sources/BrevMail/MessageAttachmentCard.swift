@@ -32,12 +32,117 @@ enum MessageAttachmentCardPresentation {
     }
 }
 
+/// What kind of file an attachment is, as a symbol on a small tile. The reader
+/// and All Attachments share it.
+struct AttachmentTypeTile: View {
+    @Environment(\.brevTheme) private var theme
+    #if os(macOS)
+    @ScaledMetric(relativeTo: .callout) private var side: CGFloat = 32
+    #else
+    @ScaledMetric(relativeTo: .callout) private var side: CGFloat = 40
+    #endif
+    let filename: String
+    /// Swaps shades, so the tile stays visible on a card that is lit up.
+    var isOnHighlight = false
+
+    var body: some View {
+        Image(systemName: MessageAttachmentsSection.fileTypeSymbol(for: filename))
+            .foregroundStyle(theme.textSecondary.color)
+            .frame(width: side, height: side)
+            .background(
+                RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous)
+                    .fill(isOnHighlight ? theme.bgSecondary.color : theme.bgTertiary.color)
+            )
+            .accessibilityHidden(true)
+    }
+}
+
+#if os(iOS)
+/// One attachment in a message on iPhone and iPad. Tapping it opens a preview;
+/// holding it, or the ••• button, offers the rest.
+struct MessageAttachmentRow: View {
+    @Environment(\.brevTheme) private var theme
+    let name: String
+    let subtitle: String
+    let isDownloading: Bool
+    let primaryAction: MessageAttachmentActionPresentation?
+    let overflowActions: [MessageAttachmentActionPresentation]
+    let onAction: (MessageAttachmentActionKind) -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button {
+                if let primaryAction { onAction(primaryAction.kind) }
+            } label: {
+                HStack(spacing: BrevSpacing.md) {
+                    AttachmentTypeTile(filename: name)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: name)
+                            .brevFont(.callout)
+                            .foregroundStyle(theme.textPrimary.color)
+                            .lineLimit(2)
+                            .truncationMode(.middle)
+                            .multilineTextAlignment(.leading)
+                        Text(verbatim: subtitle)
+                            .brevFont(.footnote)
+                            .foregroundStyle(theme.textSecondary.color)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, BrevSpacing.sm)
+                .padding(.leading, BrevSpacing.sm)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(primaryAction?.isDisabled ?? true)
+            .accessibilityHint(primaryAction?.title ?? "")
+            if isDownloading {
+                ProgressView()
+                    .frame(width: BrevHitTarget.minimum, height: BrevHitTarget.minimum)
+            } else {
+                Menu {
+                    menuItems
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .foregroundStyle(theme.textSecondary.color)
+                        .frame(width: BrevHitTarget.minimum, height: BrevHitTarget.minimum)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(String(localized: "More attachment actions", bundle: .module))
+            }
+        }
+        .background(
+            RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
+                .fill(theme.bgSecondary.color)
+        )
+        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
+        .contextMenu {
+            if let primaryAction { item(primaryAction) }
+            menuItems
+        }
+    }
+
+    private var menuItems: some View {
+        ForEach(overflowActions) { item($0) }
+    }
+
+    private func item(_ action: MessageAttachmentActionPresentation) -> some View {
+        Button {
+            onAction(action.kind)
+        } label: {
+            Label(action.title, systemImage: action.systemImage)
+        }
+        .disabled(action.isDisabled)
+    }
+}
+#endif
+
 /// One attachment as a card: a file-type icon, the name, "kind · size", the
 /// primary action and a ••• menu with the rest. The reader wraps it with the
 /// macOS pointer interactions (hover, double-click to open, drag out).
 struct MessageAttachmentCard: View {
     let name: String
-    let systemImage: String
     let subtitle: String
     let isHovered: Bool
     let isDownloading: Bool
@@ -49,24 +154,16 @@ struct MessageAttachmentCard: View {
 
     var body: some View {
         HStack(spacing: BrevSpacing.sm) {
-            Image(systemName: systemImage)
-                .foregroundStyle(theme.textSecondary.color)
-                .frame(width: 32, height: 32)
-                .background(
-                    RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous)
-                        // Swap shades on hover so the icon tile stays visible.
-                        .fill(isHovered ? theme.bgSecondary.color : theme.bgTertiary.color)
-                )
-                .accessibilityHidden(true)
+            AttachmentTypeTile(filename: name, isOnHighlight: isHovered)
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 Text(verbatim: name)
-                    .brevFont(.footnote)
+                    .brevFont(.callout)
                     .foregroundStyle(theme.textPrimary.color)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(verbatim: subtitle)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
+                    .brevFont(.subheadline)
+                    .foregroundStyle(theme.textSecondary.color)
                     .lineLimit(1)
             }
             .accessibilityElement(children: .combine)
@@ -75,14 +172,14 @@ struct MessageAttachmentCard: View {
                 ProgressView()
                     .controlSize(.small)
             } else if let primaryAction {
-                Button {
+                BrevIconButton(
+                    systemName: primaryAction.systemImage,
+                    verbatimLabel: primaryAction.title,
+                    macHitSize: 26
+                ) {
                     onAction(primaryAction.kind)
-                } label: {
-                    Image(systemName: primaryAction.systemImage)
                 }
-                .buttonStyle(.borderless)
                 .disabled(primaryAction.isDisabled)
-                .accessibilityLabel(primaryAction.title)
             }
             Menu {
                 ForEach(overflowActions) { action in
@@ -94,11 +191,16 @@ struct MessageAttachmentCard: View {
                     .disabled(action.isDisabled)
                 }
             } label: {
-                Image(systemName: "ellipsis.circle")
+                Image(systemName: "ellipsis")
+                    .foregroundStyle(theme.textSecondary.color)
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
             }
             #if os(macOS)
-            .menuStyle(.borderlessButton)
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
             #endif
+            .buttonStyle(.plain)
             .fixedSize()
             .accessibilityLabel(String(localized: "More attachment actions", bundle: .module))
         }

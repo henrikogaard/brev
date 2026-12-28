@@ -42,7 +42,7 @@ struct MessageHeaderAnalyzerTests {
 
     @Test("sender warning disclosures are localized in Norwegian", arguments: [
         "Sender address: %@",
-        "Show sender details",
+        "Show Sender Details",
         "The sender’s domain could not be verified",
         "The name and sender domain don’t match",
         "This message came from %@, which may be impersonating %@.",

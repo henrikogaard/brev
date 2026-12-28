@@ -86,7 +86,7 @@ public enum SignInCodeNotificationPolicy {
     public static func makeCopyCodeAction() -> UNNotificationAction {
         UNNotificationAction(
             identifier: copyCodeActionIdentifier,
-            title: String(localized: "Copy code", bundle: .module),
+            title: String(localized: "Copy Code", bundle: .module),
             options: [.authenticationRequired]
         )
     }
@@ -95,7 +95,7 @@ public enum SignInCodeNotificationPolicy {
     public static func makeOpenLinkAction() -> UNNotificationAction {
         UNNotificationAction(
             identifier: openLinkActionIdentifier,
-            title: String(localized: "Open link", bundle: .module),
+            title: String(localized: "Open Link", bundle: .module),
             options: [.authenticationRequired, .foreground]
         )
     }
@@ -258,7 +258,7 @@ public struct SignInCodeLinkConfirmation: Identifiable, Equatable, Sendable,
 
     /// Localized confirm button label.
     public var openButtonTitle: String {
-        String(localized: "Open link", bundle: .module)
+        String(localized: "Open Link", bundle: .module)
     }
 
     /// Localized cancel button label.

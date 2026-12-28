@@ -50,9 +50,9 @@ struct MessageListUnsubscribePresentation: Equatable {
     private static func title(for method: ListUnsubscribeMethod) -> String {
         switch method {
         case .https:
-            return String(localized: "Open unsubscribe page", bundle: .module)
+            return String(localized: "Open Unsubscribe Page", bundle: .module)
         case .mailto:
-            return String(localized: "Draft unsubscribe email", bundle: .module)
+            return String(localized: "Draft Unsubscribe Email", bundle: .module)
         }
     }
 

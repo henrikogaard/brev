@@ -102,7 +102,7 @@ struct AccountServicesSetupView: View {
             BrevButton(
                 verbatim: model.hasServices(for: account)
                     ? String(localized: "Done", bundle: .module)
-                    : String(localized: "Continue with mail only", bundle: .module),
+                    : String(localized: "Continue with Mail Only", bundle: .module),
                 expands: true,
                 action: onFinish
             )

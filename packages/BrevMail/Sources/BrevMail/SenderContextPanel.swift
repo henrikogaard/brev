@@ -231,7 +231,7 @@ struct SenderContextPanel: View {
                 showsSenderDetails = false
                 onShowAllFromSender(header.from.email)
             } label: {
-                Label(String(localized: "Show all from sender", bundle: .module), systemImage: "magnifyingglass")
+                Label(String(localized: "Show All from Sender", bundle: .module), systemImage: "magnifyingglass")
             }
         }
         .foregroundStyle(theme.textPrimary.color)
@@ -249,7 +249,7 @@ struct SenderContextPanel: View {
                 MailContextSectionHeader(title: String(localized: "Recent mail", bundle: .module))
                 BrevIconButton(
                     systemName: "magnifyingglass",
-                    verbatimLabel: String(localized: "Show all from sender", bundle: .module),
+                    verbatimLabel: String(localized: "Show All from Sender", bundle: .module),
                     macHitSize: 26
                 ) { onShowAllFromSender(sender) }
             }

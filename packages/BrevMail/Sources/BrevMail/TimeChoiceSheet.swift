@@ -335,9 +335,9 @@ extension TimeChoiceSheet {
         ) {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(choices) { choice in
-                    TimeChoiceRow(
+                    BrevChoiceRow(
                         title: choice.title,
-                        symbolName: choice.symbolName,
+                        systemImage: choice.symbolName,
                         detail: label(choice, .compact),
                         action: { onConfirm(choice.date) }
                     )
@@ -345,9 +345,9 @@ extension TimeChoiceSheet {
                 }
                 customRow
                 if let extraAction {
-                    TimeChoiceRow(
+                    BrevChoiceRow(
                         title: extraAction.title,
-                        symbolName: extraAction.systemImage,
+                        systemImage: extraAction.systemImage,
                         action: extraAction.perform
                     )
                 }
@@ -369,9 +369,9 @@ extension TimeChoiceSheet {
 
     @ViewBuilder
     private var customRow: some View {
-        TimeChoiceRow(
+        BrevChoiceRow(
             title: String(localized: "Choose date & time…", bundle: .module),
-            symbolName: "calendar",
+            systemImage: "calendar",
             disclosure: isCustomExpanded,
             action: {
                 withAnimation(.easeInOut(duration: 0.2)) { isCustomExpanded.toggle() }
@@ -404,63 +404,11 @@ extension TimeChoiceSheet {
                 }
             }
             // Lines up with the row titles above.
-            .padding(.leading, TimeChoiceRow.titleInset)
+            .padding(.leading, BrevChoiceRow.titleInset)
             .padding(.trailing, BrevSpacing.sm)
             .padding(.top, BrevSpacing.xs)
             .padding(.bottom, BrevSpacing.md)
         }
-    }
-}
-
-/// One row in the macOS sheet. The whole row is the button and lights up under
-/// the pointer.
-private struct TimeChoiceRow: View {
-    static let iconWidth: CGFloat = 24
-    static var titleInset: CGFloat { BrevSpacing.sm + iconWidth + BrevSpacing.sm }
-
-    @Environment(\.brevTheme) private var theme
-    @State private var isHovered = false
-    let title: String
-    let symbolName: String
-    var detail: String?
-    /// Set for a row that opens something under it.
-    var disclosure: Bool?
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: BrevSpacing.sm) {
-                Image(systemName: symbolName)
-                    .foregroundStyle(theme.accent.color)
-                    .frame(width: Self.iconWidth)
-                    .accessibilityHidden(true)
-                Text(verbatim: title)
-                    .brevFont(.body)
-                    .foregroundStyle(theme.textPrimary.color)
-                Spacer(minLength: BrevSpacing.sm)
-                if let detail {
-                    Text(verbatim: detail)
-                        .brevFont(.callout)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .accessibilityHidden(true)
-                }
-                if let disclosure {
-                    Image(systemName: disclosure ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 12))
-                        .foregroundStyle(theme.textSecondary.color)
-                        .accessibilityHidden(true)
-                }
-            }
-            .padding(.horizontal, BrevSpacing.sm)
-            .frame(minHeight: 34)
-            .background {
-                RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                    .fill(theme.textPrimary.color.opacity(isHovered ? 0.06 : 0))
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
     }
 }
 #endif

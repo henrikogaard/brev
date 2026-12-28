@@ -286,7 +286,7 @@ struct PIMDetailRow<Value: View, Accessory: View>: View {
         content
             .contextMenu {
                 if let copies {
-                    Button { PIMClipboard.copy(copies) } label: {
+                    Button { TextClipboard.copy(copies) } label: {
                         Label(String(localized: "Copy", bundle: .module), systemImage: "doc.on.doc")
                     }
                 }
@@ -294,7 +294,7 @@ struct PIMDetailRow<Value: View, Accessory: View>: View {
             .accessibilityElement(children: .contain)
             .accessibilityActions {
                 if let copies {
-                    Button(String(localized: "Copy", bundle: .module)) { PIMClipboard.copy(copies) }
+                    Button(String(localized: "Copy", bundle: .module)) { TextClipboard.copy(copies) }
                 }
             }
     }
@@ -319,7 +319,7 @@ struct PIMDetailRow<Value: View, Accessory: View>: View {
             valueText.frame(maxWidth: .infinity, alignment: .leading)
             accessory
             if let copies {
-                Button { PIMClipboard.copy(copies) } label: {
+                Button { TextClipboard.copy(copies) } label: {
                     Image(systemName: "doc.on.doc")
                         .foregroundStyle(theme.textSecondary.color)
                         .contentShape(Rectangle())
@@ -597,8 +597,8 @@ enum PIMDetailText {
     }
 }
 
-/// Copies text from a page.
-enum PIMClipboard {
+/// Puts text on the clipboard.
+enum TextClipboard {
     static func copy(_ text: String) {
         #if os(macOS)
         NSPasteboard.general.clearContents()

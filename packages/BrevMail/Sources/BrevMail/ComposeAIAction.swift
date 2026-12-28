@@ -79,11 +79,11 @@ enum ComposeAIAction: Equatable, Identifiable, Sendable {
         switch action {
         case .shorten: String(localized: "Shorten", bundle: .module)
         case .expand: String(localized: "Expand", bundle: .module)
-        case .formal: String(localized: "Make formal", bundle: .module)
-        case .casual: String(localized: "Make casual", bundle: .module)
-        case .friendly: String(localized: "Make friendly", bundle: .module)
-        case .improveWriting: String(localized: "Improve writing", bundle: .module)
-        case .fixSpelling: String(localized: "Fix spelling & grammar", bundle: .module)
+        case .formal: String(localized: "Make Formal", bundle: .module)
+        case .casual: String(localized: "Make Casual", bundle: .module)
+        case .friendly: String(localized: "Make Friendly", bundle: .module)
+        case .improveWriting: String(localized: "Improve Writing", bundle: .module)
+        case .fixSpelling: String(localized: "Fix Spelling & Grammar", bundle: .module)
         case .translate: String(localized: "Translate", bundle: .module)
         }
     }

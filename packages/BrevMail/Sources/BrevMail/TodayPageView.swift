@@ -423,7 +423,7 @@ struct TodayPageView: View {
             if rows.count > limit {
                 Group {
                     #if os(macOS)
-                    BrevButton("Show all \(count)", style: .tertiary, size: .compact, bundle: .module) {
+                    BrevButton("Show All \(count)", style: .tertiary, size: .compact, bundle: .module) {
                         expandedSection = group
                     }
                     // The label starts where the avatars do; the button's own padding hangs outside.
@@ -432,7 +432,7 @@ struct TodayPageView: View {
                     Button {
                         expandedSection = group
                     } label: {
-                        Text("Show all \(count)", bundle: .module)
+                        Text("Show All \(count)", bundle: .module)
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
                     }
@@ -867,9 +867,9 @@ struct TodayPageView: View {
             }
             Spacer(minLength: BrevSpacing.sm)
             #if os(macOS)
-            BrevButton("Review sweep…", style: .secondary, size: .compact, bundle: .module, action: reviewSweep)
+            BrevButton("Review Sweep…", style: .secondary, size: .compact, bundle: .module, action: reviewSweep)
             #else
-            Button(String(localized: "Review sweep…", bundle: .module), action: reviewSweep)
+            Button(String(localized: "Review Sweep…", bundle: .module), action: reviewSweep)
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .tint(theme.accent.color)

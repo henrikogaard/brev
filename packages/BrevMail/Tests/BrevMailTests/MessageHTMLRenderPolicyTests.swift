@@ -149,14 +149,14 @@ struct MessageHTMLRenderPolicyTests {
         ) == MessageRemoteContentPrivacyCopy(
             title: "Tracking pixels blocked",
             explanation: "Brev blocked 1 likely tracking pixel. Loading remote content would contact track.example.net, which can reveal your IP address and when you opened this message.",
-            primaryActionTitle: "Download images"
+            primaryActionTitle: "Download Images"
         ))
         #expect(MessageRemoteContentPrivacyPresentation.resolve(
             ordinaryState
         ) == MessageRemoteContentPrivacyCopy(
             title: "Remote content blocked",
             explanation: "Brev blocked 1 remote asset. Loading remote content would contact cdn.example.com, which can reveal your IP address and when you opened this message.",
-            primaryActionTitle: "Download images"
+            primaryActionTitle: "Download Images"
         ))
     }
 
@@ -170,7 +170,7 @@ struct MessageHTMLRenderPolicyTests {
             policy: .defaults
         )
 
-        #expect(MessageRemoteContentPrivacyPresentation.resolve(state).primaryActionTitle == "Download images")
+        #expect(MessageRemoteContentPrivacyPresentation.resolve(state).primaryActionTitle == "Download Images")
     }
 
     @Test("privacy copy summarizes longer host lists")

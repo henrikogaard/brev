@@ -19,6 +19,7 @@ import SwiftUI
 /// filled-accent scope toggles, which are a stronger selection idiom.
 public struct BrevChipStyle: ViewModifier {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
     @ScaledMetric(relativeTo: .caption) private var scaledHitHeight: CGFloat = 44
     @ScaledMetric(relativeTo: .caption) private var verticalPadding: CGFloat = BrevSpacing.xxs
 
@@ -50,11 +51,13 @@ public struct BrevChipStyle: ViewModifier {
                 )
             )
             .overlay {
-                if isSelected {
+                // The tint is enough on its own. An outline as well made a chip
+                // look like a focused field.
+                if isSelected, contrast == .increased {
                     // Use `strokeBorder` so the 1 pt outline stays inside the
                     // capsule bounds instead of clipping against tight parents
                     // like `ViewThatFits`.
-                    Capsule().strokeBorder(theme.accent.color.opacity(0.55), lineWidth: 1)
+                    Capsule().strokeBorder(theme.accent.color, lineWidth: 1)
                 }
             }
             .modifier(ChipHitArea(scaledHeight: scaledHitHeight))

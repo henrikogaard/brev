@@ -61,26 +61,33 @@ struct MessageAttachmentActionPresentation: Equatable, Sendable, Identifiable {
                 )
             )
         }
-        actions.append(contentsOf: [
+        actions.append(
             MessageAttachmentActionPresentation(
                 kind: .save,
-                title: String(localized: "Save", bundle: .module),
-                systemImage: "arrow.down.circle",
-                isDisabled: isDisabled
-            ),
-            MessageAttachmentActionPresentation(
-                kind: .open,
-                title: String(localized: "Open", bundle: .module),
-                systemImage: "arrow.up.forward",
+                title: shareAvailable
+                    ? String(localized: "Save to Files…", bundle: .module)
+                    : String(localized: "Save As…", bundle: .module),
+                systemImage: shareAvailable ? "folder" : "arrow.down.circle",
                 isDisabled: isDisabled
             )
-        ])
+        )
+        // On iPhone and iPad opening a file is the same as previewing it.
+        if !shareAvailable {
+            actions.append(
+                MessageAttachmentActionPresentation(
+                    kind: .open,
+                    title: String(localized: "Open", bundle: .module),
+                    systemImage: "arrow.up.forward",
+                    isDisabled: isDisabled
+                )
+            )
+        }
         if driveAvailable {
             actions.append(
                 MessageAttachmentActionPresentation(
                     kind: .saveToDrive,
                     title: String(
-                        localized: "Save to Drive",
+                        localized: "Save to Drive…",
                         bundle: .module
                     ),
                     systemImage: "externaldrive",
@@ -91,24 +98,17 @@ struct MessageAttachmentActionPresentation: Equatable, Sendable, Identifiable {
         return actions
     }
 
-    /// Returns the inline action that makes attachment preview immediately discoverable.
+    /// What a tap on the row does, or the button on a Mac card.
     static func primaryAction(
         in actions: [MessageAttachmentActionPresentation]
     ) -> MessageAttachmentActionPresentation? {
         actions.first { $0.kind == .preview }
     }
 
-    /// Returns the native iOS Share Sheet action when offered on this platform.
-    static func shareAction(
-        in actions: [MessageAttachmentActionPresentation]
-    ) -> MessageAttachmentActionPresentation? {
-        actions.first { $0.kind == .share }
-    }
-
-    /// Returns file-management actions presented from the compact overflow menu.
+    /// The rest, for the ••• menu.
     static func overflowActions(
         in actions: [MessageAttachmentActionPresentation]
     ) -> [MessageAttachmentActionPresentation] {
-        actions.filter { $0.kind != .preview && $0.kind != .share }
+        actions.filter { $0.kind != .preview }
     }
 }

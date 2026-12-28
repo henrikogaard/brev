@@ -597,7 +597,7 @@ enum IMAPAccountSetupPresentation {
         guard appPasswordHelpURL(providerName: providerName) != nil else { return nil }
         switch providerName {
         case "iCloud Mail", "Gmail", "Google Workspace":
-            return String(localized: "Create app-specific password", bundle: .module)
+            return String(localized: "Create App-Specific Password", bundle: .module)
         default:
             return nil
         }

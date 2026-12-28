@@ -67,6 +67,7 @@ struct MessageRawSourceSheet: View {
     let onClose: () -> Void
 
     @State private var loadState: LoadState = .loading
+    @State private var hasCopied = false
 
     private enum LoadState: Equatable {
         case loading
@@ -77,17 +78,22 @@ struct MessageRawSourceSheet: View {
     var body: some View {
         nativeBody
             .presentationDetents([.large])
-            .task {
-                do {
-                    let raw = try await loadSource()
-                    loadState = .loaded(MessageRawSourcePresentation.body(from: raw, mode: mode))
-                } catch {
-                    loadState = .failed(MessageRawSourceErrorText.message(for: error))
-                }
-            }
+            .task { await load() }
     }
 
-    /// iOS: a standard navigation bar with the mode as its title and Done.
+    private func load() async {
+        loadState = .loading
+        do {
+            let raw = try await loadSource()
+            loadState = .loaded(MessageRawSourcePresentation.body(from: raw, mode: mode))
+        } catch {
+            guard !Task.isCancelled else { return }
+            loadState = .failed(MessageRawSourceErrorText.message(for: error))
+        }
+    }
+
+    /// iOS: a standard navigation bar with the mode as its title and Done, and
+    /// what to do with the text at the bottom.
     private var nativeBody: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 0) {
@@ -110,6 +116,26 @@ struct MessageRawSourceSheet: View {
                         Text("Done", bundle: .module)
                     }
                 }
+                if case .loaded(let text) = loadState, !text.isEmpty {
+                    ToolbarItemGroup(placement: .bottomBar) {
+                        Button {
+                            TextClipboard.copy(text)
+                            hasCopied = true
+                        } label: {
+                            Label(
+                                hasCopied ? String(localized: "Copied", bundle: .module) : String(
+                                    localized: "Copy",
+                                    bundle: .module
+                                ),
+                                systemImage: hasCopied ? "checkmark" : "doc.on.doc"
+                            )
+                        }
+                        Spacer()
+                        ShareLink(item: text) {
+                            Label(String(localized: "Share", bundle: .module), systemImage: "square.and.arrow.up")
+                        }
+                    }
+                }
             }
         }
         .presentationDragIndicator(.visible)
@@ -119,9 +145,9 @@ struct MessageRawSourceSheet: View {
     private var content: some View {
         switch loadState {
         case .loading:
-            MessageRawSourceStatus(symbol: "hourglass", message: String(localized: "Loading message source…", bundle: .module))
+            MessageRawSourceStatus(problem: nil)
         case .failed(let message):
-            MessageRawSourceStatus(symbol: "exclamationmark.triangle", message: message)
+            MessageRawSourceStatus(problem: message) { Task { await load() } }
         case .loaded(let text):
             MessageRawSourceText(text: text)
         }
@@ -137,7 +163,12 @@ struct MessageRawSourceText: View {
     var body: some View {
         ScrollView([.vertical, .horizontal]) {
             Text(text.isEmpty ? String(localized: "(Empty source)", bundle: .module) : text)
+            #if os(macOS)
+                // The Mac's footnote is too small to read addresses and dates in.
+                .font(.system(size: 12, design: .monospaced))
+            #else
                 .font(.system(.footnote, design: .monospaced))
+            #endif
                 .foregroundStyle(theme.textPrimary.color)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -146,21 +177,32 @@ struct MessageRawSourceText: View {
     }
 }
 
-/// Loading or error message shown in place of the raw source.
+/// Shown in place of the raw source while it loads, or when it can't be loaded.
 struct MessageRawSourceStatus: View {
     @Environment(\.brevTheme) private var theme
-    let symbol: String
-    let message: String
+    /// Why the source is missing, or `nil` while it loads.
+    let problem: String?
+    var onRetry: () -> Void = {}
 
     var body: some View {
-        VStack(spacing: BrevSpacing.sm) {
-            Image(systemName: symbol)
-                .font(.system(size: 28))
-                .foregroundStyle(theme.textTertiary.color)
-            Text(message)
-                .brevFont(.subheadline)
-                .foregroundStyle(theme.textSecondary.color)
-                .multilineTextAlignment(.center)
+        VStack(spacing: BrevSpacing.md) {
+            if let problem {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.system(size: 28))
+                    .foregroundStyle(theme.textSecondary.color)
+                    .accessibilityHidden(true)
+                Text(problem)
+                    .brevFont(.subheadline)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .multilineTextAlignment(.center)
+                BrevButton("Try Again", style: .secondary, bundle: .module, action: onRetry)
+            } else {
+                ProgressView()
+                    .accessibilityHidden(true)
+                Text("Loading message source…", bundle: .module)
+                    .brevFont(.subheadline)
+                    .foregroundStyle(theme.textSecondary.color)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(BrevSpacing.lg)

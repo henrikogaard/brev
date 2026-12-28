@@ -630,8 +630,8 @@ struct ReaderQuoteToggle: View {
     @Binding var expanded: Bool
     var body: some View {
         Button { expanded.toggle() } label: {
-            Label(expanded ? String(localized: "Hide quoted text", bundle: .module)
-                : String(localized: "Show quoted text", bundle: .module),
+            Label(expanded ? String(localized: "Hide Quoted Text", bundle: .module)
+                : String(localized: "Show Quoted Text", bundle: .module),
                 systemImage: expanded ? "chevron.up" : "ellipsis")
         }
         .buttonStyle(.borderless)

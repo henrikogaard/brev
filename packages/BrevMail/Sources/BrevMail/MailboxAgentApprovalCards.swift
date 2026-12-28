@@ -228,7 +228,7 @@ struct MailboxAgentCleanupReviewCard: View {
         case .archive:
             return String(localized: "Archive \(plan.messageCount)", bundle: .module)
         case .deletePermanently:
-            return String(localized: "Delete \(plan.messageCount) permanently", bundle: .module)
+            return String(localized: "Delete \(plan.messageCount) Permanently", bundle: .module)
         }
     }
 }
@@ -346,7 +346,7 @@ struct MailboxAgentDraftReviewCard: View {
                 Image(systemName: "square.and.pencil")
                     .foregroundStyle(theme.accent.color)
                     .accessibilityHidden(true)
-                Text("Review draft", bundle: .module)
+                Text("Review Draft", bundle: .module)
                     .brevFont(.headline)
                     .foregroundStyle(theme.textPrimary.color)
             }
@@ -407,8 +407,8 @@ struct MailboxAgentDraftReviewCard: View {
                     } label: {
                         Text(
                             isBodyExpanded
-                                ? String(localized: "Show less", bundle: .module)
-                                : String(localized: "Show full draft", bundle: .module)
+                                ? String(localized: "Show Less", bundle: .module)
+                                : String(localized: "Show Full Draft", bundle: .module)
                         )
                         .brevFont(.caption)
                         .foregroundStyle(theme.accent.color)
@@ -625,7 +625,7 @@ struct MailboxAgentCommitmentRemindersCard: View {
                         }
                     }
                     Spacer(minLength: BrevSpacing.xs)
-                    Button(String(localized: "Remind me", bundle: .module)) {
+                    Button(String(localized: "Remind Me", bundle: .module)) {
                         onRemind(item)
                     }
                     .buttonStyle(.bordered)

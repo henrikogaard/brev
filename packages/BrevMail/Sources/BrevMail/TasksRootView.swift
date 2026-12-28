@@ -531,7 +531,7 @@ public struct TasksRootView: View {
         }
         PIMSyncItem {
             PIMSyncButton(
-                label: String(localized: "Sync tasks now", bundle: .module),
+                label: String(localized: "Sync Tasks Now", bundle: .module),
                 canSync: model.canSyncAny, syncing: !model.syncingSourceIDs.isEmpty,
                 action: syncNowWithReplay
             )

@@ -240,11 +240,11 @@ public struct OutboxView: View {
             ), presenting: reviewAction) { action in
                 switch action {
                 case .change(let entry):
-                    Button(String(localized: "Choose send time…", bundle: .module)) {
+                    Button(String(localized: "Choose Send Time…", bundle: .module)) {
                         changingSchedule = entry; reviewAction = nil
                     }
                 case .cancel(let entry):
-                    Button(String(localized: "Remove schedule", bundle: .module)) {
+                    Button(String(localized: "Remove Schedule", bundle: .module)) {
                         reviewAction = nil
                         Task { await cancelSchedule(entry) }
                     }
