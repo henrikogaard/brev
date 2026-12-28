@@ -1155,11 +1155,16 @@ public struct IMAPAccountConnector: Sendable {
         let index = includeLocalStores ? localSearchIndex?(account.id) : nil
         // An unavailable recovery index cannot authorize persisted content reads.
         let includeContentCaches = includeLocalStores && (localSearchIndex == nil || index != nil)
-        return IMAPSMTPBackend(
+        let initialCredential = credential ?? MailAccountCredential(
+            incomingUsername: "",
+            outgoingUsername: "",
+            secret: "",
+            authentication: .password
+        )
+        let backend = IMAPSMTPBackend(
             account: account,
             configuration: configuration,
-            initialCredential: credential,
-            credentialLoader: credentialLoader,
+            credential: initialCredential,
             listFolders: listFolders,
             createFolder: createFolder,
             renameFolder: renameFolder,
@@ -1204,6 +1209,10 @@ public struct IMAPAccountConnector: Sendable {
             sentMessageLedger: SentMessageLedger(),
             attachmentIndexConsent: attachmentIndexConsent
         )
+        if credential == nil, let credentialLoader {
+            backend.deferCredentialLoad(credentialLoader)
+        }
+        return backend
     }
 
     private static func oauthRefresher(

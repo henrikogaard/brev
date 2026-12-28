@@ -221,7 +221,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     let configuration: IMAPAccountConfiguration
     private let credentialLock = NSLock()
     private var storedCredential: MailAccountCredential?
-    private let credentialLoader: CredentialLoadOperation?
+    private var credentialLoader: CredentialLoadOperation?
     private let credentialLoadCoordinator = IMAPOAuthCredentialRefreshCoordinator()
     var credential: MailAccountCredential? {
         credentialLock.withLock { storedCredential }
@@ -368,7 +368,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         set { contactLookupProviderLock.withLock { _contactLookupProvider = newValue } }
     }
 
-    public convenience init(
+    public init(
         account: BrevAccount,
         configuration: IMAPAccountConfiguration,
         credential: MailAccountCredential,
@@ -417,113 +417,11 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         signInTrustReconnectTimeout: TimeInterval = 5,
         signInReceiverProvenance: IMAPSignInReceiverProvenance? = nil
     ) {
-        self.init(
-            account: account,
-            configuration: configuration,
-            initialCredential: credential,
-            credentialLoader: nil,
-            listFolders: listFolders,
-            createFolder: createFolder,
-            renameFolder: renameFolder,
-            deleteFolder: deleteFolder,
-            listMessages: listMessages,
-            searchMessages: searchMessages,
-            searchMessagePage: searchMessagePage,
-            fetchMessageSource: fetchMessageSource,
-            fetchMessageBody: fetchMessageBody,
-            fetchMessagePart: fetchMessagePart,
-            setMessageFlag: setMessageFlag,
-            setMessageKeyword: setMessageKeyword,
-            setMessageLabels: setMessageLabels,
-            moveMessages: moveMessages,
-            moveMessagesWithResult: moveMessagesWithResult,
-            copyMessages: copyMessages,
-            permanentlyDeleteMessages: permanentlyDeleteMessages,
-            sendMessage: sendMessage,
-            refreshOAuthCredential: refreshOAuthCredential,
-            appendSentMessage: appendSentMessage,
-            appendDraftMessage: appendDraftMessage,
-            appendDraftMessageWithResult: appendDraftMessageWithResult,
-            deleteDraft: deleteDraft,
-            idleEvents: idleEvents,
-            condstoreSync: condstoreSync,
-            manageSieveRuleSync: manageSieveRuleSync,
-            searchRelatedHeaders: searchRelatedHeaders,
-            relatedConversationConsent: relatedConversationConsent,
-            disconnectSession: disconnectSession,
-            folderCache: folderCache,
-            headerCache: headerCache,
-            sourceCache: sourceCache,
-            bodyCache: bodyCache,
-            localSearchIndex: localSearchIndex,
-            draftStagingStore: draftStagingStore,
-            offlineMutationQueue: offlineMutationQueue,
-            offlineMutationConflictStore: offlineMutationConflictStore,
-            outboundMessagePreparer: outboundMessagePreparer,
-            sentMessageLedger: sentMessageLedger,
-            attachmentIndexConsent: attachmentIndexConsent,
-            sentCopyCheckDelays: sentCopyCheckDelays,
-            signInTrustNow: signInTrustNow,
-            signInTrustReconnectTimeout: signInTrustReconnectTimeout,
-            signInReceiverProvenance: signInReceiverProvenance
-        )
-    }
-
-    init(
-        account: BrevAccount,
-        configuration: IMAPAccountConfiguration,
-        initialCredential: MailAccountCredential?,
-        credentialLoader: CredentialLoadOperation?,
-        listFolders: @escaping FolderListingOperation,
-        createFolder: FolderCreateOperation? = nil,
-        renameFolder: FolderRenameOperation? = nil,
-        deleteFolder: FolderDeleteOperation? = nil,
-        listMessages: MessageListingOperation? = nil,
-        searchMessages: MessageSearchOperation? = nil,
-        searchMessagePage: MessageSearchPageOperation? = nil,
-        fetchMessageSource: MessageSourceFetchOperation? = nil,
-        fetchMessageBody: MessageBodyFetchOperation? = nil,
-        fetchMessagePart: MessagePartFetchOperation? = nil,
-        setMessageFlag: MessageFlagOperation? = nil,
-        setMessageKeyword: MessageKeywordOperation? = nil,
-        setMessageLabels: MessageLabelOperation? = nil,
-        moveMessages: MessageMoveOperation? = nil,
-        moveMessagesWithResult: MessageMoveWithResultOperation? = nil,
-        copyMessages: MessageCopyOperation? = nil,
-        permanentlyDeleteMessages: MessagePermanentDeleteOperation? = nil,
-        sendMessage: MessageSendOperation? = nil,
-        refreshOAuthCredential: OAuthCredentialRefreshOperation? = nil,
-        appendSentMessage: MessageAppendOperation? = nil,
-        appendDraftMessage: DraftAppendOperation? = nil,
-        appendDraftMessageWithResult: DraftAppendWithResultOperation? = nil,
-        deleteDraft: DraftDeleteOperation? = nil,
-        idleEvents: IdleEventOperation? = nil,
-        condstoreSync: CONDSTORESyncOperation? = nil,
-        manageSieveRuleSync: ManageSieveRuleSyncOperation? = nil,
-        searchRelatedHeaders: RelatedHeaderSearchOperation? = nil,
-        relatedConversationConsent: (any RelatedConversationConsenting)? = nil,
-        disconnectSession: SessionDisconnectOperation? = nil,
-        folderCache: (any IMAPFolderSnapshotCache)? = nil,
-        headerCache: (any IMAPMailboxHeaderCache)? = nil,
-        sourceCache: (any IMAPMessageSourceCache)? = nil,
-        bodyCache: (any IMAPMessageBodyCache)? = nil,
-        localSearchIndex: (any MailLocalSearchIndex)? = nil,
-        draftStagingStore: (any IMAPDraftStagingStore)? = nil,
-        offlineMutationQueue: (any OfflineMutationQueue)? = nil,
-        offlineMutationConflictStore: (any OfflineMutationConflictStore)? = nil,
-        outboundMessagePreparer: (any OutboundMessagePreparing)? = nil,
-        sentMessageLedger: SentMessageLedger? = nil,
-        attachmentIndexConsent: AttachmentIndexConsentStore? = nil,
-        sentCopyCheckDelays: [TimeInterval] = [0, 1, 2, 3, 4],
-        signInTrustNow: @escaping @Sendable () -> Date = { Date() },
-        signInTrustReconnectTimeout: TimeInterval = 5,
-        signInReceiverProvenance: IMAPSignInReceiverProvenance? = nil
-    ) {
         self.account = account
         scheduledWorkGate = ScheduledSendWorkGate.forAccount(account.id)
         self.configuration = configuration
-        storedCredential = initialCredential
-        self.credentialLoader = credentialLoader
+        storedCredential = credential
+        credentialLoader = nil
         listFoldersOperation = listFolders
         createFolderOperation = createFolder
         renameFolderOperation = renameFolder
@@ -812,20 +710,32 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         return true
     }
 
+    /// Clears any placeholder startup credential and defers Keychain loading
+    /// until the first authenticated IMAP/SMTP operation runs.
+    func deferCredentialLoad(_ loader: @escaping CredentialLoadOperation) {
+        credentialLock.withLock {
+            storedCredential = nil
+            credentialLoader = loader
+        }
+    }
+
     /// Resolves the IMAP/SMTP credential on demand when warm startup deferred
     /// Keychain access off the launch path. Concurrent callers share one lookup.
     func resolveCredential() async throws -> MailAccountCredential {
-        if let existing = credentialLock.withLock({ storedCredential }) {
+        let state: (credential: MailAccountCredential?, loader: CredentialLoadOperation?) = credentialLock.withLock {
+            (storedCredential, credentialLoader)
+        }
+        if let existing = state.credential {
             return existing
         }
-        guard let credentialLoader else {
+        guard let loader = state.loader else {
             throw MailBackendError.authenticationRequired
         }
-        return try await credentialLoadCoordinator.run { [self, credentialLoader] in
+        return try await credentialLoadCoordinator.run { [self, loader] in
             if let existing = credentialLock.withLock({ self.storedCredential }) {
                 return existing
             }
-            let loaded = try await credentialLoader()
+            let loaded = try await loader()
             replaceCredentialForReconnect(loaded)
             return loaded
         }
