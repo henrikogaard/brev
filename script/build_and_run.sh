@@ -780,8 +780,9 @@ build_app() {
       echo "error: built app does not have the isolated mock identity" >&2
       return 1
     fi
-    # Only this newly built product is modified; shared widget extensions must not register.
-    rm -rf "$APP_BUNDLE/Contents/PlugIns"
+    # Only this newly built product is modified; shared widget extensions must not register,
+    # and the helper that starts other programs has no place in a mock.
+    rm -rf "$APP_BUNDLE/Contents/PlugIns" "$APP_BUNDLE/Contents/XPCServices"
   fi
 
   stamp_built_app_config
@@ -862,6 +863,40 @@ macos_entitlements_path() {
   fi
 }
 
+# Signs the app and what it contains.
+#
+# --deep puts the app's entitlements on everything inside it, the sandbox included.
+# brev-mcp and the agent helper run outside the sandbox by design, so they are signed
+# again without entitlements, and then the app that seals them.
+sign_app_bundle() {
+  local identity="$1"
+  local entitlements="$2"
+  local app_args=(--force --sign "$identity")
+  local helper_args=(--force --sign "$identity")
+
+  if [[ -n "$entitlements" ]]; then
+    app_args+=(--entitlements "$entitlements")
+  else
+    app_args+=(--preserve-metadata=entitlements)
+  fi
+  if [[ "$BUILD_KIND" == "release" ]]; then
+    helper_args+=(--options runtime)
+  fi
+
+  codesign "${app_args[@]}" --deep "$APP_BUNDLE" >/dev/null || return 1
+  if [[ "$ISOLATED_MOCK_REQUESTED" -eq 1 ]]; then
+    return 0
+  fi
+
+  local helper
+  for helper in "$APP_BUNDLE/Contents/Helpers/brev-mcp" "$APP_BUNDLE/Contents/XPCServices/BrevAgentHelper.xpc"; do
+    if [[ -e "$helper" ]]; then
+      codesign "${helper_args[@]}" "$helper" >/dev/null || return 1
+    fi
+  done
+  codesign "${app_args[@]}" "$APP_BUNDLE" >/dev/null
+}
+
 resign_built_app_if_needed() {
   if [[ ! -x "$APP_EXECUTABLE" ]]; then
     return 0
@@ -869,7 +904,6 @@ resign_built_app_if_needed() {
 
   local signing_identity
   signing_identity="$(local_signing_identity)"
-  local codesign_args=(--force --deep --sign "$signing_identity")
   local local_entitlements=""
   local source_entitlements
   source_entitlements="$(macos_entitlements_path)"
@@ -902,19 +936,12 @@ resign_built_app_if_needed() {
         -e "s/\$(CFBundleIdentifier)/${BUNDLE_ID}/g" \
         "$local_entitlements"
     fi
-    codesign_args+=(--entitlements "$local_entitlements")
-  else
-    codesign_args+=(--preserve-metadata=entitlements)
   fi
 
-  if ! codesign "${codesign_args[@]}" "$APP_BUNDLE" >/dev/null; then
+  if ! sign_app_bundle "$signing_identity" "$local_entitlements"; then
     if [[ "$signing_identity" != "-" ]]; then
       echo "warning: Development signing failed; falling back to ad-hoc" >&2
-      codesign_args=(--force --deep --sign -)
-      if [[ -n "$local_entitlements" ]]; then
-        codesign_args+=(--entitlements "$local_entitlements")
-      fi
-      codesign "${codesign_args[@]}" "$APP_BUNDLE" >/dev/null
+      sign_app_bundle - "$local_entitlements"
     else
       if [[ -n "$local_entitlements" ]]; then
         rm -f "$local_entitlements"
@@ -1072,6 +1099,7 @@ if set(entitlements) != expected or any(value is not True for value in entitleme
     sys.exit("error: isolated mock permissions do not match profile")
 ' "$ISOLATED_MOCK_PROFILE" "$APP_BUNDLE/Contents/Info.plist" || return 1
   [[ ! -e "$APP_BUNDLE/Contents/PlugIns" ]] || return 1
+  [[ ! -e "$APP_BUNDLE/Contents/XPCServices" ]] || return 1
   [[ "$(/usr/libexec/PlistBuddy -c 'Print :BRIsolatedMock' "$APP_BUNDLE/Contents/Info.plist")" == "1" ]] || return 1
   [[ "$(/usr/libexec/PlistBuddy -c 'Print :BRBuildKind' "$APP_BUNDLE/Contents/Info.plist")" == "test" ]] || return 1
   [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_BUNDLE/Contents/Info.plist")" == "$BUNDLE_ID" ]]

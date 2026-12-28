@@ -202,5 +202,11 @@ if verify_isolated_mock_bundle >/dev/null 2>&1; then
   echo 'embedded extensions were accepted' >&2
   exit 1
 fi
+rmdir "$APP_BUNDLE/Contents/PlugIns"
+mkdir "$APP_BUNDLE/Contents/XPCServices"
+if verify_isolated_mock_bundle >/dev/null 2>&1; then
+  echo 'an embedded helper was accepted' >&2
+  exit 1
+fi
 
 echo 'test-isolated-mock.sh: OK'

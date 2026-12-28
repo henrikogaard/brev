@@ -159,6 +159,13 @@ public struct SettingsView: View {
         view.host = host
         return view
     }
+
+    /// Lets the AI page find and set up the AI apps on this Mac.
+    public func localAssistant(_ actions: LocalAssistantActions?) -> SettingsView {
+        var view = self
+        view.localAssistant = actions
+        return view
+    }
     #endif
 
     public var body: some View {

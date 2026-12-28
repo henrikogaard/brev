@@ -361,6 +361,7 @@ struct BrevApp: App {
                    !session.visibleBackends.isEmpty {
                     showRestoreErrorAlert = true
                 }
+                if !IsolatedMockConfiguration.isRequested() { await session.removeOldAgentBridge() }
             }
             .task {
                 // Out of the way of the launch, and on its own: a mailbox that
@@ -551,12 +552,12 @@ struct BrevApp: App {
                     await session.reloadConfiguredAIBackends()
                 },
                 agentMemoryController: session.agentMemoryStore.settingsController(),
-                localCLIAgentsController: session.localCLIAgentsController(),
                 onSignInCodeConsentChanged: { accountID in
                     session.cancelSignInCodeArrival(accountID: accountID)
                 },
                 backgroundIndexingModel: session.backgroundIndexing.statusModel
             )
+            .localAssistant(session.localAssistantActions)
             .brevWindowTranslucency(windowRole: .settings)
             .brevTransparentWindowToolbarBackground(theme: session.theme)
             .brevHiddenWindowTitle()
