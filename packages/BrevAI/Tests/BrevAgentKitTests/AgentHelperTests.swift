@@ -24,8 +24,8 @@ struct AgentHelperTests {
         private let listener = NSXPCListener.anonymous()
         private let service: AgentHelperService
 
-        init(_ home: TestHome) {
-            service = AgentHelperService(places: home.places, mailTool: nil)
+        init(_ home: TestHome, requirement: String? = nil) {
+            service = AgentHelperService(places: home.places, mailTool: nil, requirement: requirement)
             listener.delegate = service
             listener.resume()
             link = AgentHelperLink(endpoint: listener.endpoint)
@@ -62,6 +62,32 @@ struct AgentHelperTests {
             try await Task.sleep(for: .milliseconds(30))
         }
         #expect(kill(process, 0) != 0)
+    }
+
+    @Test("The helper listens to a program with the right signature and to no other")
+    func signature() async throws {
+        let home = try TestHome()
+        try home.program("echo-acp", Self.echo)
+        let own = try #require(Self.ownIdentifier())
+        for (name, isRight) in [(own, true), ("eu.brevmail.someone-else", false)] {
+            let helper = Helper(home, requirement: "identifier \"\(name)\"")
+            let run = try? await helper.link.start(.known("program:echo-acp"))
+            #expect((run != nil) == isRight)
+            if let run { await helper.link.stop(run.id) }
+            withExtendedLifetime(helper) {}
+        }
+    }
+
+    /// The name in the signature of the program that runs these tests.
+    private static func ownIdentifier() -> String? {
+        var code: SecCode?
+        var staticCode: SecStaticCode?
+        var information: CFDictionary?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+              SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode,
+              SecCodeCopySigningInformation(staticCode, [], &information) == errSecSuccess
+        else { return nil }
+        return (information as? [CFString: Any])?[kSecCodeInfoIdentifier] as? String
     }
 
     /// A helper that takes note of what it should do and never answers.

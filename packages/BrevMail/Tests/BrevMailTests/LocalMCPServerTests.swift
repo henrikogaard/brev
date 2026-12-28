@@ -751,6 +751,41 @@ struct LocalMCPServerTests {
     }
 
     #if os(macOS)
+    @Test(
+        "A private folder is used as it is, and an open one must become private first",
+        arguments: [(mode: 0o700, starts: true), (mode: 0o755, starts: false)]
+    )
+    func folderTheSandboxProtects(mode: Int, starts: Bool) throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("brev-dir-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: folder.path)
+        let broker = LocalMCPBroker(
+            backendsProvider: { [] },
+            settingsProvider: { AgentAccessSettings() },
+            auditStore: AgentAccessAuditLogStore(fileURL: nil, postsChangeNotification: false)
+        )
+        let socketURL = folder.appendingPathComponent("mcp.sock")
+        // The sandbox answers EPERM for the app group's own folder.
+        let refused = LocalMCPUnixSocketServer(socketURL: socketURL, broker: broker, setFolderMode: { _, _ in
+            errno = EPERM
+            return -1
+        })
+        defer { refused.stop() }
+        if starts {
+            try refused.start()
+        } else {
+            #expect(throws: POSIXError(.EPERM)) { try refused.start() }
+            let server = LocalMCPUnixSocketServer(socketURL: socketURL, broker: broker)
+            defer { server.stop() }
+            try server.start()
+            let attributes = try FileManager.default.attributesOfItem(atPath: folder.path)
+            #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o700)
+        }
+        #expect(refused.isRunning == starts)
+    }
+
     @Test("socket ownership prevents unstarted stop() or competing start() from removing a live listener's socket")
     func socketOwnershipProtectsLiveListenerAndCleansStaleSocket() throws {
         let tempDir = FileManager.default.temporaryDirectory

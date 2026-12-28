@@ -188,6 +188,7 @@ All notable changes to Brev are documented here.
 - The AI page lists the AI apps on your Mac first. Claude Code and Codex also need a connector. Brev shows where it comes from and how big it is, and downloads it only when you say yes. Apple Intelligence, downloaded models, Ollama, LM Studio and services with your own key are under **Add Another…**.
 - Choose what AI may read: which accounts, your calendar, your writing style and its memory. Each account can have its own assistant or none.
 - AI in the compose window works with your own accounts. Before, it only worked in the demo.
+- AI apps outside Brev can reach your mail when you turn on **Let other AI apps read mail**. In 0.3.0 the switch had no effect in the downloaded app.
 - Downloaded AI models start on Mac when you have llama.cpp. Before, macOS stopped them. Adding your own AI service works too. Before, it could not be saved.
 - When you add Anthropic, OpenAI or Google Gemini with your own key, Brev suggests a model that the service still has. If a service has shut down the model you chose, Brev says so and asks you to choose another.
 - Google Gemini no longer stops with an error when an answer needs your mail.

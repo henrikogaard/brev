@@ -3005,13 +3005,22 @@ public final class LocalMCPUnixSocketServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "eu.brevmail.local-mcp-socket", qos: .userInitiated, attributes: .concurrent)
     private let lock = NSLock()
     private let clientRegistry = ClientRegistry()
+    private let setMode: @Sendable (String, mode_t) -> Int32
     private var listenFD: Int32 = -1
     private var acceptSource: DispatchSourceRead?
     private var ownsSocketFile = false
 
-    public init(socketURL: URL = AgentAccessSocketConfiguration.defaultSocketURL(), broker: LocalMCPBroker) {
+    public convenience init(
+        socketURL: URL = AgentAccessSocketConfiguration.defaultSocketURL(), broker: LocalMCPBroker
+    ) {
+        self.init(socketURL: socketURL, broker: broker, setFolderMode: { chmod($0, $1) })
+    }
+
+    /// Tests pass `setFolderMode` to act like the sandbox, which refuses to change the shared folder.
+    init(socketURL: URL, broker: LocalMCPBroker, setFolderMode: @escaping @Sendable (String, mode_t) -> Int32) {
         self.socketURL = socketURL
         self.broker = broker
+        setMode = setFolderMode
     }
 
     deinit {
@@ -3042,8 +3051,11 @@ public final class LocalMCPUnixSocketServer: @unchecked Sendable {
         else {
             throw POSIXError(.EACCES)
         }
-        guard chmod(parentDir.path, mode_t(0o700)) == 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EACCES)
+        // macOS makes the shared folder private itself, and a sandboxed app may not change that folder's permissions.
+        if dirStat.st_mode & 0o777 != 0o700 {
+            guard setMode(parentDir.path, mode_t(0o700)) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EACCES)
+            }
         }
 
         let pathBytes = Array(socketURL.path.utf8)
