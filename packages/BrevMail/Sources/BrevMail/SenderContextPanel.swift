@@ -159,7 +159,7 @@ struct SenderContextPanel: View {
                 HStack(spacing: 6) {
                     SenderInspectorActionButton(
                         title: String(localized: "Reply", bundle: .module),
-                        systemImage: "envelope"
+                        systemImage: "arrowshape.turn.up.left"
                     ) {
                         composeActions.reply(header, sourceID: sourceID)
                     }
@@ -178,7 +178,7 @@ struct SenderContextPanel: View {
                     )
                     SenderInspectorActionButton(
                         title: String(localized: "Sender details", bundle: .module),
-                        systemImage: "ellipsis"
+                        systemImage: "info"
                     ) {
                         showsSenderDetails.toggle()
                     }
@@ -194,23 +194,25 @@ struct SenderContextPanel: View {
     }
 
     private func senderDetails(_ header: MessageHeader, snapshot: SenderContextSnapshot?) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            Text(header.from.email)
-                .brevFont(.headline)
-                .textSelection(.enabled)
-            if let snapshot {
-                ForEach(relationshipLines(for: snapshot), id: \.self) { line in
-                    Text(verbatim: line).foregroundStyle(theme.textSecondary.color)
+        VStack(alignment: .leading, spacing: BrevSpacing.md) {
+            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                Text(header.from.email)
+                    .brevFont(.headline)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .textSelection(.enabled)
+                if let snapshot {
+                    ForEach(relationshipLines(for: snapshot), id: \.self) { line in
+                        Text(verbatim: line)
+                            .brevFont(.callout)
+                            .foregroundStyle(theme.textSecondary.color)
+                    }
                 }
             }
-            Button {
+            BrevButton("Show All from Sender", systemImage: "magnifyingglass", style: .secondary, bundle: .module) {
                 showsSenderDetails = false
                 onShowAllFromSender(header.from.email)
-            } label: {
-                Label(String(localized: "Show All from Sender", bundle: .module), systemImage: "magnifyingglass")
             }
         }
-        .foregroundStyle(theme.textPrimary.color)
         .padding(BrevSpacing.lg)
         .frame(maxWidth: 320, alignment: .leading)
         .background(BrevWindowSurfaceBackground(role: .content))
@@ -326,7 +328,7 @@ private struct SenderContextRecentRow: View {
                     Text(item.subject)
                         .brevFont(.body, desktopSize: 14)
                         .fontWeight(item.isUnread ? .semibold : .regular)
-                        .foregroundStyle(theme.semanticAccent.color)
+                        .foregroundStyle(theme.textPrimary.color)
                         .multilineTextAlignment(.leading)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -341,11 +343,7 @@ private struct SenderContextRecentRow: View {
                             Image(systemName: "paperclip")
                                 .accessibilityLabel(String(localized: "Has attachments", bundle: .module))
                         }
-                        Text(formattedDate).layoutPriority(1)
-                        if let folderName = item.folderName {
-                            Text(verbatim: "•")
-                            Text(folderName)
-                        }
+                        FactPair(first: Text(formattedDate), second: item.folderName.map { Text(verbatim: $0) })
                     }
                     .brevFont(.callout, desktopSize: 13)
                     .foregroundStyle(theme.textSecondary.color)

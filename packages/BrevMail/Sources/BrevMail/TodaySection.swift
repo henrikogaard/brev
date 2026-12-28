@@ -61,7 +61,7 @@ struct TodaySection<Content: View>: View {
                         .fontWeight(.semibold)
                         .foregroundStyle(theme.textSecondary.color)
                     if let count {
-                        Text(verbatim: "\(count)")
+                        Text(count, format: .number)
                             .monospacedDigit()
                             .foregroundStyle(theme.textTertiary.color)
                     }

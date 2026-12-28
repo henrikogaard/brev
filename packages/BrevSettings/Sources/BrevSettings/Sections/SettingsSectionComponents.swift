@@ -1151,7 +1151,7 @@ struct SettingsDisclosureRow: View {
                     .foregroundStyle(theme.textPrimary.color)
                 Spacer(minLength: BrevSpacing.md)
                 if let count {
-                    Text(verbatim: "\(count)")
+                    Text(count, format: .number)
                         .brevFont(.body)
                         .foregroundStyle(theme.textSecondary.color)
                         .monospacedDigit()

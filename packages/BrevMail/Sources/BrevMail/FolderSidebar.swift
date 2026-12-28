@@ -3113,7 +3113,7 @@ public struct FolderSidebar: View {
     @ViewBuilder
     private func unreadBadge(_ count: Int, isSelected: Bool = false) -> some View {
         if count > 0 {
-            Text(verbatim: "\(count)")
+            Text(count, format: .number)
                 .brevFont(.caption, desktopSize: sidebarType.folderCount)
                 .fontWeight(isSelected ? .medium : .regular)
                 .foregroundStyle(FolderSidebarSectionHeaderStyle.unreadCountColor(isSelected: isSelected, in: theme))

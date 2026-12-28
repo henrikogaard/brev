@@ -108,7 +108,7 @@ struct UpdatesBundleRowView<ChildContent: View>: View {
                                     .fontWeight(bundle.unreadCount > 0 ? .semibold : .regular)
                                     .foregroundStyle(theme.textPrimary.color)
                                     .lineLimit(1)
-                                Text(verbatim: "\(bundle.headers.count)")
+                                Text(bundle.headers.count, format: .number)
                                     .brevFont(.footnote)
                                     .monospacedDigit()
                                     .foregroundStyle(theme.textSecondary.color)

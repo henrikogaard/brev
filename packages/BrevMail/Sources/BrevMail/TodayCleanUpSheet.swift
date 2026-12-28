@@ -130,7 +130,7 @@ struct TodayCleanUpSheet: View {
             HStack(spacing: BrevSpacing.xs) {
                 Text(verbatim: group.category.title)
                     .foregroundStyle(theme.textPrimary.color)
-                Text(verbatim: "\(group.items.count)")
+                Text(group.items.count, format: .number)
                     .monospacedDigit()
                     .foregroundStyle(theme.textSecondary.color)
             }
