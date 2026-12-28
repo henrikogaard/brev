@@ -120,6 +120,19 @@ struct ReaderQuickReplyBarTests {
         #expect(expanded == "Yes, Tuesday.")
     }
 
+    @Test("VoiceOver says who the reply field answers")
+    @MainActor
+    func fieldName() async throws {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 160), styleMask: [.titled], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let view = ReaderQuickReplyBar(recipientName: "Ada", onSend: { _ in false }, onExpand: { _ in }, isDisabled: false)
+        window.contentView = NSHostingView(rootView: view.brevTheme(.brevMonoLight))
+        _ = try await MailHostedControl.element(in: window, containing: "Reply to Ada", role: .textField)
+    }
+
     @Test("a failed quick reply shows what went wrong, not only that it failed")
     @MainActor
     func failureExplanation() async throws {

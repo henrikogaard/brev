@@ -13193,6 +13193,17 @@
         }
       }
     },
+    "Turn off AI": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slå av AI"
+          }
+        }
+      }
+    },
     "Use": {
       "extractionState": "manual",
       "localizations": {
