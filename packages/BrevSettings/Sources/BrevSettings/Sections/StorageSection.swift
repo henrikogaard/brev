@@ -75,7 +75,7 @@ struct StorageSection: View {
     /// Also on each account's page, and the name search finds it by.
     static let retentionTitle = settingsText(
         mac: String(localized: "Keep mail on this Mac", bundle: .module),
-        phone: String(localized: "Keep mail on this device", bundle: .module)
+        phone: String(localized: "Keep mail", bundle: .module)
     )
 
     static let retentionNote = String(

@@ -228,12 +228,14 @@ private struct RuleEntry<Choice: View, Value: View>: View {
 
 /// What a condition looks for, or what an action needs to know.
 private struct RuleValueField: View {
+    @Environment(\.brevTheme) private var theme
     let prompt: String
     @Binding var text: String
 
     var body: some View {
         #if os(iOS)
-        TextField(prompt, text: $text)
+        TextField(prompt, text: $text, prompt: Text(verbatim: prompt).foregroundStyle(theme.placeholderText.color))
+            .foregroundStyle(theme.textPrimary.color)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
         #else

@@ -90,24 +90,31 @@ struct SignInCodesSection: View {
     @ViewBuilder
     private func afterUsePicker(_ account: BrevAccount) -> some View {
         let current = settings.accountOverride(for: account.id)
-        let picker = Picker(selection: afterUse(account.id)) {
-            Text("Keep the message as it is", bundle: .module).tag(SignInCodeSettings.AfterUseAction.leaveUnchanged)
-            Text("Mark as read", bundle: .module).tag(SignInCodeSettings.AfterUseAction.markRead)
-            if archiveAvailability[account.id] == true
-                || (archiveAvailability[account.id] == nil && current.afterUse == .archive) {
-                Text("Archive", bundle: .module).tag(SignInCodeSettings.AfterUseAction.archive)
-            }
+        #if os(macOS)
+        Picker(selection: afterUse(account.id)) {
+            afterUseChoices(account.id, stored: current.afterUse)
         } label: {
             Text(verbatim: Self.afterUseTitle)
         }
-        #if os(macOS)
-        picker
-            .labelsHidden()
-            .disabled(!current.codesEnabled && !current.linksEnabled)
-            .accessibilityLabel(Text("After use, \(account.emailAddress)", bundle: .module))
+        .labelsHidden()
+        .disabled(!current.codesEnabled && !current.linksEnabled)
+        .accessibilityLabel(Text("After use, \(account.emailAddress)", bundle: .module))
         #else
-        picker
+        SettingsPickerRow(title: Self.afterUseTitle, selection: afterUse(account.id)) {
+            afterUseChoices(account.id, stored: current.afterUse)
+        }
         #endif
+    }
+
+    @ViewBuilder
+    private func afterUseChoices(
+        _ accountID: BrevAccount.ID, stored: SignInCodeSettings.AfterUseAction
+    ) -> some View {
+        Text("Do nothing", bundle: .module).tag(SignInCodeSettings.AfterUseAction.leaveUnchanged)
+        Text("Mark as read", bundle: .module).tag(SignInCodeSettings.AfterUseAction.markRead)
+        if archiveAvailability[accountID] == true || (archiveAvailability[accountID] == nil && stored == .archive) {
+            Text("Archive", bundle: .module).tag(SignInCodeSettings.AfterUseAction.archive)
+        }
     }
 
     /// A stored Archive choice shows as Leave unchanged only once the account is

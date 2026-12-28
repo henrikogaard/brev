@@ -12,13 +12,13 @@
 
 import Foundation
 
-/// The hour cycle for calendar displays, independent of the device language and time zone.
+/// Whether Brev writes times with 12 or 24 hours, independent of the device language and time zone.
 public enum CalendarClockFormat: String, CaseIterable, Sendable {
     case system
     case twentyFourHour
     case twelveHour
 
-    /// Shared local preference for calendar windows, sheets and invitations.
+    /// Where this device keeps the choice. The name is from when only the calendar followed it.
     public static let key = "calendar.clockFormat"
 
     static var settingTitle: String { String(localized: "Time format", bundle: .module) }
@@ -38,13 +38,22 @@ public enum CalendarClockFormat: String, CaseIterable, Sendable {
         components.hourCycle = self == .twentyFourHour ? .zeroToTwentyThree : .oneToTwelve
         return Locale(components: components)
     }
+
+    /// The saved choice, or the system's when there is none.
+    static func saved(in defaults: UserDefaults) -> CalendarClockFormat {
+        defaults.string(forKey: key).flatMap(CalendarClockFormat.init(rawValue:)) ?? .system
+    }
+
+    /// The locale to write a time in where no view passes one on, such as in a toast.
+    public static func displayLocale(defaults: UserDefaults = .standard) -> Locale {
+        saved(in: defaults).locale(for: .autoupdatingCurrent)
+    }
 }
 
 extension SettingsPersistenceStore {
     /// The locale to write times in on settings pages, so they look the way
     /// the user reads times everywhere else in Brev.
     func clockLocale(for locale: Locale) -> Locale {
-        let format = defaults.string(forKey: CalendarClockFormat.key).flatMap(CalendarClockFormat.init(rawValue:))
-        return (format ?? .system).locale(for: locale)
+        CalendarClockFormat.saved(in: defaults).locale(for: locale)
     }
 }

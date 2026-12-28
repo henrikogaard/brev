@@ -147,15 +147,14 @@ struct SettingsGroup<Content: View>: View {
             if !title.isEmpty {
                 Text(title)
                     .id(title)
-                    .textCase(nil)
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textSecondary.color)
+                    .brevGroupCaption()
             }
         } footer: {
             if !subtitle.isEmpty {
                 Text(subtitle)
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textSecondary.color)
+                    .brevGroupCaption()
+                    // The system puts the next heading right below it.
+                    .padding(.bottom, BrevSpacing.sm)
             }
         }
         #else
@@ -212,9 +211,7 @@ struct SettingsFootnote: View {
     #if os(iOS)
     private var section: some View {
         Section {} footer: {
-            Text(verbatim: text)
-                .brevFont(.footnote)
-                .foregroundStyle(theme.textSecondary.color)
+            Text(verbatim: text).brevGroupCaption()
         }
     }
     #endif
@@ -382,6 +379,9 @@ private struct SettingsReorderableRow: ViewModifier {
 /// moving a row in a list.
 struct SettingsButton: View {
     @Environment(\.brevTheme) private var theme
+    #if os(iOS)
+    @Environment(\.isEnabled) private var isEnabled
+    #endif
 
     private enum Title {
         case verbatim(String)
@@ -446,7 +446,10 @@ struct SettingsButton: View {
             }
         }
         .buttonStyle(.borderless)
+        // A title that wraps would otherwise be centred.
+        .multilineTextAlignment(.leading)
         .foregroundStyle(style == .destructive ? theme.danger.color : theme.accent.color)
+        .brevDisabledFade(!isEnabled)
         .settingsConfirmation(confirmationTitle, confirm: confirmTitle, isPresented: $isConfirming, action: action)
         #else
         let size: BrevButtonSize = style == .primary ? .regular : .compact

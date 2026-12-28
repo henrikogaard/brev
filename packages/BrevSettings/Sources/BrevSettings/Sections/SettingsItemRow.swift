@@ -22,6 +22,7 @@ import SwiftUI
 /// Down by itself.
 struct SettingsItemRow<Leading: View, Trailing: View, MenuItems: View>: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.settingsRowMoves) private var moves
     @State private var isConfirming = false
     #if os(macOS)
@@ -84,16 +85,7 @@ struct SettingsItemRow<Leading: View, Trailing: View, MenuItems: View>: View {
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: BrevSpacing.sm) {
-            if let onEdit {
-                Button(action: onEdit) { label }
-                    .buttonStyle(.plain)
-            } else {
-                label
-            }
-            trailing
-            actions
-        }
+        content
         #if os(macOS)
         .settingsRowFill(theme.textPrimary.color.opacity(isHovered ? 0.05 : 0))
         .onHover { isHovered = $0 && onEdit != nil }
@@ -110,6 +102,38 @@ struct SettingsItemRow<Leading: View, Trailing: View, MenuItems: View>: View {
         .settingsConfirmation(deleteQuestion, confirm: deleteTitle, isPresented: $isConfirming) { onDelete?() }
     }
 
+    /// With very large text a switch and a menu would leave the name a few
+    /// letters per line, so they go below it.
+    @ViewBuilder
+    private var content: some View {
+        if typeSize.isAccessibilitySize, Trailing.self != EmptyView.self {
+            VStack(alignment: .leading, spacing: 0) {
+                opener
+                HStack(spacing: BrevSpacing.sm) {
+                    Spacer(minLength: 0)
+                    trailing
+                    actions
+                }
+            }
+        } else {
+            HStack(alignment: .center, spacing: BrevSpacing.sm) {
+                opener
+                trailing
+                actions
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var opener: some View {
+        if let onEdit {
+            Button(action: onEdit) { label }
+                .buttonStyle(.plain)
+        } else {
+            label
+        }
+    }
+
     private var label: some View {
         HStack(spacing: SettingsLayout.symbolSpacing) {
             leading
@@ -117,12 +141,12 @@ struct SettingsItemRow<Leading: View, Trailing: View, MenuItems: View>: View {
                 Text(verbatim: title)
                     .brevFont(.body, desktopSize: SettingsLayout.rowTitleSize)
                     .foregroundStyle(theme.textPrimary.color)
-                    .lineLimit(2)
+                    .lineLimit(lineLimit)
                 if !detail.isEmpty {
                     Text(verbatim: detail)
                         .brevFont(.callout)
                         .foregroundStyle((needsAttention ? theme.warning : theme.textSecondary).color)
-                        .lineLimit(2)
+                        .lineLimit(lineLimit)
                 }
             }
             .multilineTextAlignment(.leading)
@@ -131,6 +155,8 @@ struct SettingsItemRow<Leading: View, Trailing: View, MenuItems: View>: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
+
+    private var lineLimit: Int? { typeSize.isAccessibilitySize ? nil : 2 }
 
     /// The menu, or the bin alone when deleting is all that can be done.
     @ViewBuilder

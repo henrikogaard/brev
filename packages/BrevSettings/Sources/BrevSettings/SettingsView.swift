@@ -421,9 +421,7 @@ public struct SettingsView: View {
         case .appearance:
             AppearanceSection(activeTheme: $activeTheme, settingsStore: settingsStore)
         case .mailboxes:
-            MailboxViewSection(
-                settingsStore: settingsStore, showsProfiles: navigation.availability.contains(SettingsSubpage.profiles)
-            )
+            MailboxViewSection(settingsStore: settingsStore)
         case .writing:
             ComposeSection(settingsStore: settingsStore)
         case .notifications:

@@ -231,7 +231,6 @@ extension SettingsSectionAvailability {
     /// Whether this app offers a subpage. Most follow their page.
     func contains(_ subpage: SettingsSubpage) -> Bool {
         switch subpage {
-        case .profiles: contains(SettingsSection.profiles)
         case .agentAccess: contains(SettingsSection.agentAccess)
         #if os(iOS)
         // Nothing on it works without a Mac.

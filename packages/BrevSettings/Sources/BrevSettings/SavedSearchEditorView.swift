@@ -78,15 +78,18 @@ public struct SavedSearchEditorView: View {
     private var iOSForm: some View {
         Form {
             Section {
-                TextField(String(localized: "Smart View name", bundle: .module), text: $presentation.name)
-                    .accessibilityLabel(String(localized: "Name", bundle: .module))
+                SettingsEditorTextField(
+                    label: String(localized: "Name", bundle: .module),
+                    text: $presentation.name,
+                    prompt: String(localized: "Invoices, for example", bundle: .module)
+                )
                 Picker(String(localized: "Show", bundle: .module), selection: $presentation.kind) {
                     Text("Messages", bundle: .module).tag(SmartMailboxKind.messageSearch)
                     Text("Attachments", bundle: .module).tag(SmartMailboxKind.attachmentSearch)
                 }
                 Toggle(String(localized: "Show in sidebar", bundle: .module), isOn: $presentation.isEnabled)
             } header: {
-                Text("Name", bundle: .module)
+                Text("Name", bundle: .module).brevGroupCaption()
             }
             .listRowBackground(theme.bgPrimary.color)
 
@@ -148,7 +151,7 @@ public struct SavedSearchEditorView: View {
                 Label(String(localized: "Add Condition", bundle: .module), systemImage: "plus")
             }
         } header: {
-            Text("Match all or any of these conditions", bundle: .module)
+            Text("Match all or any of these conditions", bundle: .module).brevGroupCaption()
         }
         .listRowBackground(theme.bgPrimary.color)
 
@@ -160,6 +163,7 @@ public struct SavedSearchEditorView: View {
                 "Searches the mail on this device for the accounts in this profile. Message preview looks in the subject, the people and the first lines.",
                 bundle: .module
             )
+            .brevGroupCaption()
         }
         .listRowBackground(theme.bgPrimary.color)
     }
@@ -167,13 +171,19 @@ public struct SavedSearchEditorView: View {
     @ViewBuilder
     private var iOSAttachmentConditions: some View {
         Section {
-            TextField(
-                String(localized: "Attachment name or subject", bundle: .module),
-                text: $presentation.queryText
+            SettingsEditorTextField(
+                label: String(localized: "Attachment name or subject", bundle: .module),
+                text: $presentation.queryText,
+                prompt: String(localized: "Attachment name or subject", bundle: .module)
             )
-            TextField(String(localized: "From", bundle: .module), text: $presentation.fromText)
+            SettingsEditorTextField(
+                label: String(localized: "From", bundle: .module),
+                text: $presentation.fromText,
+                prompt: String(localized: "From", bundle: .module)
+            )
         } footer: {
             Text("Looks at the names of attachments on this device, not inside them.", bundle: .module)
+                .brevGroupCaption()
         }
         .listRowBackground(theme.bgPrimary.color)
     }
@@ -189,7 +199,11 @@ public struct SavedSearchEditorView: View {
         ) {
             VStack(alignment: .leading, spacing: BrevSpacing.lg) {
                 BrevFormField(String(localized: "Name", bundle: .module)) {
-                    BrevTextField(String(localized: "Smart View name", bundle: .module), text: $presentation.name)
+                    BrevTextField(
+                        String(localized: "Name", bundle: .module),
+                        text: $presentation.name,
+                        prompt: String(localized: "Invoices, for example", bundle: .module)
+                    )
                 }
                 BrevFormField(String(localized: "Show", bundle: .module)) {
                     HStack(spacing: BrevSpacing.lg) {

@@ -384,10 +384,9 @@ enum BackgroundIndexingStatusPresentation {
             case .lowPowerMode: String(localized: "Waiting for Low Power Mode to be turned off.", bundle: .module)
             }
         case .completed:
-            return String(
-                localized: "Up to date: \(status.indexedMessagesCount) messages, \(status.indexedAttachmentsCount) attachments.",
-                bundle: .module
-            )
+            let messages = String(localized: "\(status.indexedMessagesCount) messages", bundle: .module)
+            let attachments = String(localized: "\(status.indexedAttachmentsCount) attachments", bundle: .module)
+            return String(localized: "Up to date: \(messages), \(attachments).", bundle: .module)
         case .failed(let message):
             return String(localized: "The download stopped: \(message)", bundle: .module)
         }

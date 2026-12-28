@@ -15,13 +15,17 @@ import Foundation
 
 extension SettingsSearch {
     /// Everything this build can find, in the order of the sidebar.
-    /// - Parameter accounts: The signed-in accounts, each found by its name and address.
+    /// - Parameters:
+    ///   - accounts: The signed-in accounts, each found by its name and address.
+    ///   - hasReadingPane: Whether the window has room for one. The page leaves the choice out otherwise.
     static func entries(
         availability: SettingsSectionAvailability,
-        accounts: [BrevAccount] = []
+        accounts: [BrevAccount] = [],
+        hasReadingPane: Bool = true
     ) -> [SettingsSearchEntry] {
-        (accounts.map(entry(for:)) + accountActions(accounts) + pageEntries)
-            .filter { availability.contains($0.section) }
+        (accounts.map(entry(for:)) + accountActions(accounts) + pageEntries).filter {
+            availability.contains($0.section) && (hasReadingPane || $0.title != AppearanceSection.readingPaneTitle)
+        }
     }
 
     private static func entry(for account: BrevAccount) -> SettingsSearchEntry {
@@ -105,7 +109,7 @@ extension SettingsSearch {
                     terms: String(localized: "search.terms.avatars", bundle: .module)
                 ),
                 Row(
-                    String(localized: "Reading pane", bundle: .module),
+                    AppearanceSection.readingPaneTitle,
                     terms: String(localized: "search.terms.readingPane", bundle: .module)
                 )
             ]),

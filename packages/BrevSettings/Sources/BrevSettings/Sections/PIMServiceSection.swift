@@ -83,6 +83,7 @@ struct PIMServiceSection: View {
 /// calendars or lists show, and removing it.
 private struct PIMServicePage: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     let source: PIMSource
     let model: PIMSourceSettingsModel
@@ -275,6 +276,11 @@ private struct PIMServicePage: View {
         )
     }
 
+    /// A lock tells the ones that can't be changed from those that can. When it is all of them, "Allow editing" says it.
+    private func showsLock(_ collection: PIMCollection) -> Bool {
+        collection.isReadOnly && collections.contains { !$0.isReadOnly }
+    }
+
     private func collectionLabel(_ collection: PIMCollection) -> some View {
         HStack(spacing: BrevSpacing.sm) {
             // Contact groups and most task lists have no colour of their own.
@@ -284,16 +290,21 @@ private struct PIMServicePage: View {
                     .frame(width: 9, height: 9)
                     .accessibilityHidden(true)
             }
-            Text(verbatim: collection.displayName)
-                .brevFont(.body, desktopSize: SettingsLayout.rowTitleSize)
-                .foregroundStyle(theme.textPrimary.color)
-                .fixedSize(horizontal: false, vertical: true)
-            if collection.isPrimary {
-                Text("Primary", bundle: .module)
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textSecondary.color)
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: BrevSpacing.sm))
+            layout {
+                Text(verbatim: collection.displayName)
+                    .brevFont(.body, desktopSize: SettingsLayout.rowTitleSize)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                if collection.isPrimary {
+                    Text("Primary", bundle: .module)
+                        .brevFont(.footnote)
+                        .foregroundStyle(theme.textSecondary.color)
+                }
             }
-            if collection.isReadOnly {
+            if showsLock(collection) {
                 Image(systemName: "lock")
                     .brevFont(.caption)
                     .foregroundStyle(theme.textSecondary.color)

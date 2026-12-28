@@ -27,11 +27,9 @@ struct MailboxViewSection: View {
     static let tabsTitle = String(localized: "Inbox tabs", bundle: .module)
 
     private let settingsStore: SettingsPersistenceStore
-    private let showsProfiles: Bool
 
-    init(settingsStore: SettingsPersistenceStore = .standard, showsProfiles: Bool = false) {
+    init(settingsStore: SettingsPersistenceStore = .standard) {
         self.settingsStore = settingsStore
-        self.showsProfiles = showsProfiles
         _settings = StoredSettings(settingsStore)
         _classification = StoredSettings(settingsStore)
         _folders = StoredSettings(settingsStore)
@@ -115,14 +113,12 @@ struct MailboxViewSection: View {
                 value: settingsCount(smartViewCount),
                 to: .smartViews
             )
-            if showsProfiles {
-                SettingsNavigationRow(
-                    SettingsSubpage.profiles.title,
-                    subtitle: String(localized: "Switch between sets of mailboxes", bundle: .module),
-                    value: settingsCount(profileCount),
-                    to: .profiles
-                )
-            }
+            SettingsNavigationRow(
+                SettingsSubpage.profiles.title,
+                subtitle: String(localized: "Switch between sets of mailboxes", bundle: .module),
+                value: settingsCount(profileCount),
+                to: .profiles
+            )
             SettingsNavigationRow(
                 SettingsSubpage.sidebarFolders.title,
                 value: settingsCount(SidebarFoldersSection.shownCount(folders)),

@@ -21,6 +21,9 @@ struct AIMemorySection: View {
     @State private var memory: AgentMemorySettingsSnapshot?
     @State private var edited: EditedFact?
     @State private var query = ""
+    #if os(iOS)
+    @FocusState private var isSearching: Bool
+    #endif
     @State private var isWorking = false
     @State private var problem: String?
 
@@ -118,7 +121,7 @@ struct AIMemorySection: View {
         #if os(macOS)
         return BrevSearchField(text: $query, prompt: title)
         #else
-        return TextField(title, text: $query).submitLabel(.search)
+        return BrevSearchField(text: $query, prompt: title, surface: .row, isFocused: $isSearching)
         #endif
     }
 

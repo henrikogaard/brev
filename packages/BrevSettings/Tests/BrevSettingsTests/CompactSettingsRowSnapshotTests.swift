@@ -22,6 +22,10 @@ import UIKit
 @Suite("Compact settings rows", .serialized)
 @MainActor
 struct CompactSettingsRowSnapshotTests {
+    private static var recording: SnapshotTestingConfiguration.Record? {
+        ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+    }
+
     @Test("appearance controls stack at accessibility text sizes", arguments: [false, true])
     func accessibleAppearance(dark: Bool) throws {
         let suite = "AccessibleAppearance-" + UUID().uuidString
@@ -45,8 +49,7 @@ struct CompactSettingsRowSnapshotTests {
         let host = UIHostingController(rootView: view)
         assertSnapshot(of: host, as: .image(size: CGSize(width: 375, height: 1800),
                                             traits: .init(displayScale: 2)),
-                       named: dark ? "appearance-accessible-dark" : "appearance-accessible-light",
-                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+                       named: dark ? "appearance-accessible-dark" : "appearance-accessible-light", record: Self.recording)
     }
 
     @Test("signature name and controls fit a narrow phone", arguments: [320.0, 375.0])
@@ -59,7 +62,8 @@ struct CompactSettingsRowSnapshotTests {
         let host = UIHostingController(rootView: SignatureSection(settingsStore: store)
             .brevTheme(.brevMonoLight).environment(\.colorScheme, .light))
         assertSnapshot(of: host, as: .image(size: CGSize(width: width, height: 900),
-                                            traits: .init(displayScale: 2)), named: "signature-\(Int(width))")
+                                            traits: .init(displayScale: 2)),
+                       named: "signature-\(Int(width))", record: Self.recording)
     }
 
     @Test("templates and rules fit a narrow phone", arguments: ["templates", "rules"])
@@ -88,7 +92,8 @@ struct CompactSettingsRowSnapshotTests {
         .environment(\.colorScheme, .light)
         let host = UIHostingController(rootView: view)
         assertSnapshot(of: host, as: .image(size: CGSize(width: 320, height: 568),
-                                            traits: .init(displayScale: 2)), named: "\(page)-320")
+                                            traits: .init(displayScale: 2)),
+                       named: "\(page)-320", record: Self.recording)
     }
 }
 #endif

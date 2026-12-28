@@ -435,17 +435,6 @@
         }
       }
     },
-    "%lld mailboxes in this profile are not connected right now." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld postkasser i denne profilen er ikke tilkoblet nå."
-          }
-        }
-      }
-    },
     "%lld messages are back in local folders." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5106,7 +5095,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kryptering og signering"
+            "value" : "Kryptering"
           }
         }
       }
@@ -5637,7 +5626,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Oppfølgingspåminnelser"
+            "value" : "Oppfølging"
           }
         },
         "en" : {
@@ -6754,40 +6743,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Behold e-post på denne Mac-en"
-          }
-        }
-      }
-    },
-    "Keep mail on this device" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Behold e-post på enheten"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Keep mail on this device"
-          }
-        }
-      }
-    },
-    "Keep the message as it is" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Keep the message as it is"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La meldingen være"
           }
         }
       }
@@ -8198,17 +8153,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ingen AI"
-          }
-        }
-      }
-    },
-    "No Settings Found" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ingen innstillinger funnet"
           }
         }
       }
@@ -12009,7 +11953,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Innloggingskoder og -lenker"
+            "value" : "Innloggingskoder"
           }
         }
       }
@@ -12149,17 +12093,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Hurtigtaster med én tast"
-          }
-        }
-      }
-    },
-    "Smart View name" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Smartvisningsnavn"
           }
         }
       }
@@ -13739,17 +13672,6 @@
         }
       }
     },
-    "Try a setting name, action, or provider." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Prøv et innstillingsnavn, en handling eller en leverandør."
-          }
-        }
-      }
-    },
     "Trying…" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -13909,23 +13831,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Til"
-          }
-        }
-      }
-    },
-    "Up to date: %lld messages, %lld attachments." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Up to date: %lld messages, %lld attachments."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Oppdatert: %lld meldinger, %lld vedlegg."
           }
         }
       }
@@ -18054,6 +17959,214 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kunne ikke importere e-posten."
+          }
+        }
+      }
+    },
+    "Keep mail" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Behold e-post"
+          }
+        }
+      }
+    },
+    "Do nothing" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ikke gjør noe"
+          }
+        }
+      }
+    },
+    "%lld mailboxes in this profile aren't connected right now." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld mailbox in this profile isn't connected right now."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld mailboxes in this profile aren't connected right now."
+                }
+              }
+            }
+          }
+        },
+        "nb" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld postkasse i denne profilen er ikke tilkoblet nå."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld postkasser i denne profilen er ikke tilkoblet nå."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "signIn.heading" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Innlogging"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign-in"
+          }
+        }
+      }
+    },
+    "%lld messages" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld message"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld messages"
+                }
+              }
+            }
+          }
+        },
+        "nb" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld melding"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld meldinger"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld attachments" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld attachment"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld attachments"
+                }
+              }
+            }
+          }
+        },
+        "nb" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld vedlegg"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld vedlegg"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Up to date: %@, %@." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oppdatert: %1$@, %2$@."
+          }
+        }
+      }
+    },
+    "No settings found" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ingen innstillinger funnet"
+          }
+        }
+      }
+    },
+    "Try another word." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prøv et annet ord."
+          }
+        }
+      }
+    },
+    "Invoices, for example" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For eksempel Fakturaer"
+          }
+        }
+      }
+    },
+    "Name of the model" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Navnet på modellen"
           }
         }
       }

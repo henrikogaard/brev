@@ -203,7 +203,7 @@ struct MailProfileEditorSheet: View {
     private var missingNotice: some View {
         let notice = BrevInlineStatus(
             message: String(
-                localized: "\(missingIDs.count) mailboxes in this profile are not connected right now.",
+                localized: "\(missingIDs.count) mailboxes in this profile aren't connected right now.",
                 bundle: .module
             ),
             actionTitle: String(localized: "Remove Them", bundle: .module),

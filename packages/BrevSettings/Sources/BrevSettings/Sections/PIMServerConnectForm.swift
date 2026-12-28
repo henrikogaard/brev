@@ -251,7 +251,7 @@ struct PIMSourceConnectSheet: View {
                 Section {
                     PIMCredentialFields(form: $form)
                 } header: {
-                    heading(String(localized: "Sign In", bundle: .module))
+                    heading(String(localized: "signIn.heading", defaultValue: "Sign-in", bundle: .module))
                 } footer: {
                     footnote(PIMCredentialFields.note)
                 }
@@ -296,10 +296,7 @@ struct PIMSourceConnectSheet: View {
     }
 
     private func heading(_ text: String) -> some View {
-        Text(verbatim: text)
-            .textCase(nil)
-            .brevFont(.footnote)
-            .foregroundStyle(theme.textSecondary.color)
+        Text(verbatim: text).brevGroupCaption()
     }
 
     private func footnote(_ text: String, isProblem: Bool = false) -> some View {

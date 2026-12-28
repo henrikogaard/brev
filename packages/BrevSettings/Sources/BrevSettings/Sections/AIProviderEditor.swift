@@ -230,7 +230,8 @@ struct AIProviderEditor: View {
                 BrevFormField(Self.modelTitle) {
                     VStack(alignment: .leading, spacing: BrevSpacing.sm) {
                         HStack(spacing: BrevSpacing.sm) {
-                            BrevTextField(Self.modelTitle, text: $model.draft.modelID).autocorrectionDisabled()
+                            BrevTextField(Self.modelTitle, text: $model.draft.modelID, prompt: Self.modelPrompt)
+                                .autocorrectionDisabled()
                             loadModelsButton
                         }
                         if !model.models.isEmpty { modelPicker.labelsHidden().fixedSize() }
@@ -286,50 +287,58 @@ struct AIProviderEditor: View {
 
     private var form: some View {
         Form {
-            if let problem = model.problem {
-                Section {
-                    BrevInlineStatus(message: problem, tone: .danger, lineLimit: nil)
-                        .brevInlineStatusPlacement(.row)
+            Group {
+                if let problem = model.problem {
+                    Section {
+                        BrevInlineStatus(message: problem, tone: .danger, lineLimit: nil)
+                            .brevInlineStatusPlacement(.row)
+                    }
                 }
-            }
-            if needsAddress { Section(Self.addressTitle) { addressField } }
-            if model.draft.kind.supportsOAuthSignIn { Section { signInButton } }
-            if showsKey {
+                if needsAddress {
+                    Section { addressField } header: { Text(verbatim: Self.addressTitle).brevGroupCaption() }
+                }
+                if model.draft.kind.supportsOAuthSignIn { Section { signInButton } }
+                if showsKey {
+                    Section {
+                        SettingsEditorTextField(
+                            label: Self.keyTitle, text: $model.draft.pendingAPIKey, prompt: keyPrompt, isSecure: true
+                        )
+                        getKeyButton
+                    } header: {
+                        Text(verbatim: Self.keyTitle).brevGroupCaption()
+                    } footer: {
+                        Text(verbatim: Self.keyNote).brevGroupCaption()
+                    }
+                }
                 Section {
-                    SecureField(keyPrompt, text: $model.draft.pendingAPIKey)
-                        .accessibilityLabel(Self.keyTitle)
-                    getKeyButton
+                    SettingsEditorTextField(label: Self.modelTitle, text: $model.draft.modelID, prompt: Self.modelPrompt)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                    loadModelsButton
+                    if !model.models.isEmpty { modelPicker }
                 } header: {
-                    Text(verbatim: Self.keyTitle)
+                    Text(verbatim: Self.modelTitle).brevGroupCaption()
                 } footer: {
-                    Text(verbatim: Self.keyNote)
+                    Text(verbatim: destination).brevGroupCaption()
                 }
-            }
-            Section {
-                TextField(Self.modelTitle, text: $model.draft.modelID)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                loadModelsButton
-                if !model.models.isEmpty { modelPicker }
-            } header: {
-                Text(verbatim: Self.modelTitle)
-            } footer: {
-                Text(verbatim: destination)
-            }
-            Section {
-                SettingsDisclosureRow(title: String(localized: "More", bundle: .module), isExpanded: $showsMore)
-                if showsMore {
-                    TextField(model.host ?? Self.nameTitle, text: $model.draft.displayName)
-                        .accessibilityLabel(Self.nameTitle)
-                    if !needsAddress { addressField }
-                }
-            }
-            if !model.isNew {
                 Section {
-                    SettingsButton(Self.removeTitle, style: .destructive) { isRemoving = true }
-                        .disabled(model.isWorking)
+                    SettingsDisclosureRow(title: String(localized: "More", bundle: .module), isExpanded: $showsMore)
+                    if showsMore {
+                        SettingsEditorTextField(
+                            label: Self.nameTitle, text: $model.draft.displayName, prompt: model.host ?? Self.nameTitle
+                        )
+                        if !needsAddress { addressField }
+                    }
+                }
+                if !model.isNew {
+                    Section {
+                        SettingsButton(Self.removeTitle, style: .destructive) { isRemoving = true }
+                            .disabled(model.isWorking)
+                    }
                 }
             }
+            .listRowBackground(theme.bgPrimary.color)
+            .listRowSeparatorTint(theme.separator.color)
         }
         .settingsFormChrome()
         .navigationTitle(title)
@@ -353,9 +362,9 @@ struct AIProviderEditor: View {
     }
 
     private var addressField: some View {
-        TextField(text: $model.draft.endpointURLString, prompt: Text(verbatim: "https://example.com/v1")) {
-            Text(verbatim: Self.addressTitle)
-        }
+        SettingsEditorTextField(
+            label: Self.addressTitle, text: $model.draft.endpointURLString, prompt: "https://example.com/v1"
+        )
         .keyboardType(.URL)
         .autocorrectionDisabled()
         .textInputAutocapitalization(.never)
@@ -386,6 +395,7 @@ struct AIProviderEditor: View {
     private static let keyTitle = String(localized: "API key", bundle: .module)
     private static let keyNote = String(localized: "Kept in the keychain on this device only.", bundle: .module)
     private static let modelTitle = String(localized: "Model", bundle: .module)
+    private static let modelPrompt = String(localized: "Name of the model", bundle: .module)
     private static let nameTitle = String(localized: "Name", bundle: .module)
     private static let addressTitle = String(localized: "Address", bundle: .module)
 

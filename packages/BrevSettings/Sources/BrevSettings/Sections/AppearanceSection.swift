@@ -128,6 +128,8 @@ struct AppearanceSection: View {
 
     // MARK: - Message list
 
+    static let readingPaneTitle = String(localized: "Reading pane", bundle: .module)
+
     private var messageListGroup: some View {
         SettingsGroup(title: String(localized: "Message list", bundle: .module)) {
             #if os(iOS)
@@ -146,12 +148,14 @@ struct AppearanceSection: View {
                 title: String(localized: "Sender images", bundle: .module),
                 isOn: $mailbox.showSenderAvatars
             )
-            SettingsPickerRow(
-                title: String(localized: "Reading pane", bundle: .module),
-                selection: $mailbox.readingPanePlacement
-            ) {
-                ForEach(MailboxReadingPanePlacement.allCases) { placement in
-                    Text(placement.title).tag(placement)
+            if SettingsWindowPolicy.hasRoomForReadingPane {
+                SettingsPickerRow(
+                    title: Self.readingPaneTitle,
+                    selection: $mailbox.readingPanePlacement
+                ) {
+                    ForEach(MailboxReadingPanePlacement.allCases) { placement in
+                        Text(placement.title).tag(placement)
+                    }
                 }
             }
         }
@@ -487,6 +491,9 @@ struct ThemePickerSheet: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @Binding var themeSettings: AppearanceThemeSettings
     @State private var draft: ThemePickerDraft
+    #if os(iOS)
+    @FocusState private var isSearching: Bool
+    #endif
     let onSettingsChanged: () -> Void
 
     private var columns: [GridItem] {
@@ -567,29 +574,11 @@ struct ThemePickerSheet: View {
 
     #if os(iOS)
     private var phoneSearch: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            Image(systemName: "magnifyingglass").accessibilityHidden(true)
-            TextField(
-                String(localized: "Search themes", bundle: .module), text: $draft.query,
-                prompt: Text("Search themes", bundle: .module).foregroundStyle(theme.textSecondary.color)
-            )
-            .foregroundStyle(theme.textPrimary.color)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .submitLabel(.search)
-            if !draft.query.isEmpty {
-                SettingsIconButton(
-                    systemName: "xmark.circle.fill",
-                    label: String(localized: "Clear search", bundle: .module)
-                ) {
-                    draft.query = ""
-                }
-            }
-        }
-        .foregroundStyle(theme.textSecondary.color)
-        .padding(.leading, BrevSpacing.md)
-        .frame(minHeight: BrevHitTarget.minimum)
-        .background(theme.bgSecondary.color, in: RoundedRectangle(cornerRadius: BrevRadius.md))
+        BrevSearchField(
+            text: $draft.query,
+            prompt: String(localized: "Search themes", bundle: .module),
+            isFocused: $isSearching
+        )
     }
     #endif
 

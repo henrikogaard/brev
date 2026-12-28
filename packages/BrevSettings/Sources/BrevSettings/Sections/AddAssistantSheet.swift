@@ -193,7 +193,7 @@ struct AddAssistantSheet: View {
     private var list: some View {
         Form {
             ForEach(groups) { group in
-                Section(group.title) {
+                Section {
                     ForEach(group.offers) { offer in
                         Button { choose(offer) } label: {
                             HStack(spacing: BrevSpacing.md) {
@@ -209,7 +209,11 @@ struct AddAssistantSheet: View {
                         }
                         .buttonStyle(.plain)
                     }
+                } header: {
+                    Text(verbatim: group.title).brevGroupCaption()
                 }
+                .listRowBackground(theme.bgPrimary.color)
+                .listRowSeparatorTint(theme.separator.color)
             }
         }
         .settingsFormChrome()

@@ -41,8 +41,7 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
     /// Senders whose images always load.
     case trustedSenders
     case blockedSenders
-    /// Sets of mailboxes to switch between. Only the Mac has this as a page;
-    /// iPhone and iPad open a sheet from the mailbox list.
+    /// Sets of mailboxes to switch between.
     case profiles
     /// Saved search conditions, sidebar visibility, and display order.
     case smartViews
@@ -88,13 +87,7 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
         switch self {
         case .updates, .developer, .agentAccess:
             return .capabilityGated
-        case .profiles:
-            #if os(macOS)
-            return .shipped
-            #else
-            return .capabilityGated
-            #endif
-        case .accounts, .appearance, .mailboxView, .signature, .compose,
+        case .accounts, .appearance, .mailboxView, .profiles, .signature, .compose,
              .templates, .vipAndReminders, .followUps, .trustedSenders, .blockedSenders, .smartViews, .rules,
              .autoReply, .folderSync, .mailStorage, .calendarContacts, .importExport, .general, .preferenceSync, .privacy,
              .security, .notifications, .aiWriter, .about:

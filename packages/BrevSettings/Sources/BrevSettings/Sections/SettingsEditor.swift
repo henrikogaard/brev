@@ -136,9 +136,9 @@ struct SettingsEditorField<Content: View>: View {
         Section {
             content
         } header: {
-            Text(verbatim: title).textCase(nil)
+            Text(verbatim: title).brevGroupCaption()
         } footer: {
-            if let note { Text(verbatim: note) }
+            if let note { Text(verbatim: note).brevGroupCaption() }
         }
         #endif
     }
@@ -146,6 +146,7 @@ struct SettingsEditorField<Content: View>: View {
 
 /// A one-line field in an editor.
 struct SettingsEditorTextField: View {
+    @Environment(\.brevTheme) private var theme
     /// The field's name for VoiceOver.
     let label: String
     @Binding var text: String
@@ -157,13 +158,16 @@ struct SettingsEditorTextField: View {
         #if os(macOS)
         BrevTextField(label, text: $text, prompt: prompt, isSecure: isSecure)
         #else
+        // The heading above names the field, so the field itself only holds an example.
+        let example = Text(verbatim: prompt ?? "").foregroundStyle(theme.placeholderText.color)
         Group {
             if isSecure {
-                SecureField(label, text: $text, prompt: Text(verbatim: prompt ?? label))
+                SecureField(label, text: $text, prompt: example)
             } else {
-                TextField(label, text: $text, prompt: Text(verbatim: prompt ?? label))
+                TextField(label, text: $text, prompt: example)
             }
         }
+        .foregroundStyle(theme.textPrimary.color)
         .accessibilityLabel(Text(verbatim: label))
         #endif
     }

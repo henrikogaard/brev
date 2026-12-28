@@ -339,20 +339,30 @@ struct SettingsSearchResultLabel: View {
 struct SettingsSearchEmptyState: View {
     @Environment(\.brevTheme) private var theme
 
+    private static let title = String(localized: "No settings found", bundle: .module)
+    private static let advice = String(localized: "Try another word.", bundle: .module)
+
     var body: some View {
+        #if os(iOS)
+        BrevEmptyState(title: Self.title, message: Self.advice, systemImage: "magnifyingglass")
+            .frame(minHeight: 200)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        #else
         VStack(spacing: BrevSpacing.sm) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(theme.textTertiary.color)
                 .accessibilityHidden(true)
-            Text("No Settings Found", bundle: .module)
+            Text(verbatim: Self.title)
                 .brevFont(.headline)
                 .foregroundStyle(theme.textPrimary.color)
-            Text("Try a setting name, action, or provider.", bundle: .module)
+            Text(verbatim: Self.advice)
                 .brevFont(.caption)
                 .foregroundStyle(theme.textSecondary.color)
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, BrevSpacing.lg)
+        #endif
     }
 }

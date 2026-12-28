@@ -128,13 +128,12 @@ struct SettingsNavigationStateTests {
         nav.open(SettingsSubpage.aiMemory)
         #expect(nav.place == SettingsPlace(.aiMemory))
         #if os(iOS)
-        // Commands and downloaded models only run on a Mac, and profiles open from the mailbox list.
+        // Commands and downloaded models only run on a Mac.
         #expect(!SettingsSectionAvailability.v1Default.contains(SettingsSubpage.aiDetails))
-        #expect(!SettingsSectionAvailability.v1Default.contains(SettingsSubpage.profiles))
         #else
         #expect(SettingsSectionAvailability.v1Default.contains(SettingsSubpage.aiDetails))
-        #expect(SettingsSectionAvailability.v1Default.contains(SettingsSubpage.profiles))
         #endif
+        #expect(SettingsSectionAvailability.v1Default.contains(SettingsSubpage.profiles))
     }
 
     @Test("an account's pages close when the account is removed")
@@ -240,11 +239,7 @@ struct SettingsNavigationStateTests {
         #expect(direct.contains(SettingsSection.updates) && direct.contains(SettingsSection.agentAccess))
         #expect(!direct.contains(SettingsSection.developer))
         #expect(SettingsSectionAvailability.macOSDeveloperDirectDownload.contains(.developer))
-        #if os(macOS)
         #expect(standard.contains(SettingsSection.profiles))
-        #else
-        #expect(!standard.contains(SettingsSection.profiles))
-        #endif
     }
 
     @Test("a build never lists a page twice, and never none")

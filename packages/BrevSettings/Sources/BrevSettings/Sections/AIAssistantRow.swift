@@ -77,7 +77,7 @@ struct AIAssistantRow: View {
     var body: some View {
         #if os(iOS)
         HStack(spacing: BrevSpacing.md) {
-            Button(action: choose) {
+            Button { if actionTitle != nil { choose() } } label: {
                 HStack(spacing: BrevSpacing.md) {
                     label
                     Spacer(minLength: 0)
@@ -85,8 +85,9 @@ struct AIAssistantRow: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .disabled(isBusy || actionTitle == nil)
+            .buttonStyle(AIAssistantRowStyle())
+            // The one in use has nothing to press, but isn't turned off for it.
+            .disabled(isBusy || (actionTitle == nil && !isInUse))
             .accessibilityAddTraits(isInUse ? .isSelected : [])
             menu
         }
@@ -130,7 +131,7 @@ struct AIAssistantRow: View {
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 Text(verbatim: entry.name)
                     .brevFont(.body, desktopSize: SettingsLayout.rowTitleSize)
-                    .foregroundStyle(theme.textPrimary.color)
+                    .foregroundStyle((entry.state == .unavailable ? theme.textSecondary : theme.textPrimary).color)
                 Text(verbatim: problem ?? entry.status)
                     .brevFont(.callout)
                     .foregroundStyle(statusColor)
@@ -192,6 +193,15 @@ struct AIAssistantRow: View {
         }
     }
 }
+
+#if os(iOS)
+/// Unlike the plain style it doesn't fade a row that can't be pressed, which says why.
+private struct AIAssistantRowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
+    }
+}
+#endif
 
 #if os(macOS)
 /// Shows which one of several rows is chosen.
