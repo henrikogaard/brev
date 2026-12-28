@@ -1348,7 +1348,7 @@ public struct ComposeView: View {
                 tone: .info,
                 actionTitle: String(localized: "Clear", bundle: .module),
                 onAction: clearScheduledSendDate,
-                lineLimit: 2
+                lineLimit: nil
             )
         }
     }

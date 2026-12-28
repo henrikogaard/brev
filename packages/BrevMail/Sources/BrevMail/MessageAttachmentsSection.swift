@@ -612,6 +612,7 @@ struct MessageAttachmentsSection: View {
                     onDismiss: error.isDismissible ? { controller.error = nil } : nil,
                     lineLimit: error.lineLimit
                 )
+                .brevInlineStatusPlacement(.form)
             }
             if let saveToast = controller.saveToast {
                 BrevToast(

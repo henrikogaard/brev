@@ -74,7 +74,7 @@ struct ComposeSecurityWarningBanner: View {
                 BrevInlineStatus(
                     message: message,
                     tone: .warning,
-                    lineLimit: 3
+                    lineLimit: nil
                 )
             }
         }

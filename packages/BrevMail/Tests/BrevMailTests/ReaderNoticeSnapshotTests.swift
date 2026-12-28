@@ -23,8 +23,8 @@ import AppKit
 import UIKit
 #endif
 
-/// What can stand above a message. A card carries something of its own, a
-/// notice tells or offers something. The message and the conversation reader
+/// What can stand above a message or a list. A card carries something of its own,
+/// a notice tells or offers something. The message and the conversation reader
 /// share them, so their pictures are kept together.
 @Suite("Reader notice snapshots", .serialized)
 @MainActor
@@ -109,25 +109,53 @@ struct ReaderNoticeSnapshotTests {
         }
     }
 
+    @Test("a notice above a list never cuts its reason short to make room for the button")
+    func listNotices() {
+        snapshot("list-notices", desktopWidth: 340, padding: 0) {
+            BrevInlineStatus(message: "Draft restored.", tone: .info, onDismiss: {})
+            BrevInlineStatus(
+                message: "May be out of date. Last updated 5 minutes ago.",
+                tone: .warning,
+                actionTitle: "Sync Now",
+                onAction: {}
+            )
+            Self.listError("The server is busy.")
+            Self.listError("An SSL error has occurred and a secure connection to the server cannot be made.")
+        }
+    }
+
+    /// What the mail list shows when older mail can't be fetched.
+    private static func listError(_ reason: String) -> some View {
+        let status = MessageListStatusBannerState()
+        status.setMutationError(
+            MessageListPresentation.loadMoreErrorStatus(for: MailBackendError.backendSpecific(message: reason))
+        )
+        return MessageListMutationErrorBanner(statusState: status, onRetry: {})
+    }
+
     /// Draws the parts below each other in one light and one dark theme.
     private func snapshot(
         _ name: String,
+        desktopWidth: CGFloat = 640,
+        padding: CGFloat = BrevSpacing.lg,
         testName: String = #function,
         @ViewBuilder _ content: () -> some View
     ) {
         #if os(macOS)
-        draw(name + "-light", theme: .brevMonoLight, width: 640, testName: testName, content)
-        draw(name + "-dark", theme: .brevMonoDark, width: 640, testName: testName, content)
+        let width = desktopWidth
         #else
-        draw("phone-" + name + "-light", theme: .brevMonoLight, width: 390, testName: testName, content)
-        draw("phone-" + name + "-dark", theme: .brevMonoDark, width: 390, testName: testName, content)
+        let width: CGFloat = 390
+        let name = "phone-" + name
         #endif
+        draw(name + "-light", theme: .brevMonoLight, width: width, padding: padding, testName: testName, content)
+        draw(name + "-dark", theme: .brevMonoDark, width: width, padding: padding, testName: testName, content)
     }
 
     private func draw(
         _ name: String,
         theme base: BrevTheme,
         width: CGFloat,
+        padding: CGFloat,
         testName: String,
         @ViewBuilder _ content: () -> some View
     ) {
@@ -135,7 +163,7 @@ struct ReaderNoticeSnapshotTests {
         let isDark = theme.mode == .dark
         let isRecording = ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES"
         let view = VStack(alignment: .leading, spacing: BrevSpacing.md, content: content)
-            .padding(BrevSpacing.lg)
+            .padding(padding)
             .frame(width: width)
             .fixedSize(horizontal: false, vertical: true)
             .background(theme.bgPrimary.color)

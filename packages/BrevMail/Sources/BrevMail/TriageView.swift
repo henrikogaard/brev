@@ -50,6 +50,7 @@ struct TriageView<ReaderContent: View>: View {
             progressLine
             if let errorMessage = session.errorMessage {
                 BrevInlineStatus(message: errorMessage, tone: .danger)
+                    .brevInlineStatusPlacement(.form)
                     .padding(.horizontal, BrevSpacing.lg)
                     .padding(.vertical, BrevSpacing.xs)
             }

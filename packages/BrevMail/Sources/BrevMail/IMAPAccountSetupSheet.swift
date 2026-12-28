@@ -362,9 +362,10 @@ public struct IMAPAccountSetupSheet: View {
                     providerShortcuts
                 }
                 VStack(alignment: .leading, spacing: BrevSpacing.lg) {
+                    // The offline preview has no password to go on to.
                     emailField(focus: .serverEmail)
-                        .submitLabel(.next)
-                        .onSubmit { focusedField = .serverPassword }
+                        .submitLabel(isSettingsPreview ? .done : .next)
+                        .onSubmit { focusedField = isSettingsPreview ? nil : .serverPassword }
                     passwordFields(focus: .serverPassword)
                 }
                 serverSection(

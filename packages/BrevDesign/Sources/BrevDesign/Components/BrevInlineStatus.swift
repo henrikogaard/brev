@@ -130,13 +130,21 @@ public struct BrevInlineStatus: View {
     private let lineLimit: Int?
     private let combinesInteractiveAccessibilityChildren = false
 
+    /// Creates a message.
+    /// - Parameters:
+    ///   - message: Already-localized text that says what there is to know.
+    ///   - tone: Decides the symbol and its colour.
+    ///   - actionTitle: The title of the button. It shows only together with `onAction`.
+    ///   - onAction: What the button does.
+    ///   - onDismiss: Adds a cross that removes the message.
+    ///   - lineLimit: How many lines a server's own explanation can take in a bar. Elsewhere the message is always whole.
     public init(
         message: String,
         tone: BrevInlineStatusTone = .info,
         actionTitle: String? = nil,
         onAction: (() -> Void)? = nil,
         onDismiss: (() -> Void)? = nil,
-        lineLimit: Int? = 2
+        lineLimit: Int? = 4
     ) {
         self.message = message
         self.tone = tone
@@ -159,26 +167,32 @@ public struct BrevInlineStatus: View {
 
     // MARK: - Bar
 
+    /// The buttons stand after a message of one or two lines. A longer one gets the whole width and has its button
+    /// under it, so "Try Again" never takes the room the reason needs.
     private var bar: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            symbol
-
-            Text(message)
-                .brevFont(.callout)
-                .foregroundStyle(theme.textPrimary.color)
-                .lineLimit(lineLimit)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Spacer(minLength: BrevSpacing.sm)
-
-            #if os(macOS)
-            if let actionTitle, let onAction {
-                BrevButton(verbatim: actionTitle, style: .secondary, size: .compact, action: onAction)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: BrevSpacing.sm) {
+                symbol
+                TwoLineWidth { messageText }
+                Spacer(minLength: BrevSpacing.sm)
+                #if os(macOS)
+                if let actionTitle, let onAction {
+                    BrevButton(verbatim: actionTitle, style: .secondary, size: .compact, action: onAction)
+                }
+                #else
+                actionButton
+                #endif
+                dismissButton
             }
+            stacked
+                .lineLimit(lineLimit)
+            #if os(macOS)
+                .padding(.vertical, BrevSpacing.xs)
             #else
-            actionButton
+                // The area around a button that answers a finger is room enough.
+                .padding(.top, onDismiss == nil ? BrevSpacing.sm : 0)
+                .padding(.bottom, actionTitle == nil || onAction == nil ? BrevSpacing.sm : 0)
             #endif
-            dismissButton
         }
         .padding(.horizontal, BrevSpacing.md)
         #if os(macOS)
@@ -237,7 +251,6 @@ public struct BrevInlineStatus: View {
                     BrevButton(verbatim: actionTitle, style: .secondary, size: .compact, action: onAction)
                 } else {
                     actionButton
-                        .brevFont(.callout)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -265,6 +278,7 @@ public struct BrevInlineStatus: View {
         if let actionTitle, let onAction {
             Button(actionTitle, action: onAction)
                 .buttonStyle(.borderless)
+                .brevFont(.callout)
                 .foregroundStyle(theme.accent.color)
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
@@ -287,5 +301,24 @@ public struct BrevInlineStatus: View {
             .foregroundStyle(theme.textTertiary.color)
             .accessibilityLabel(Text("Dismiss", bundle: .module))
         }
+    }
+}
+
+/// Tells a `ViewThatFits` how narrow a text can be and still need no more than two lines.
+private struct TwoLineWidth: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+        guard let text = subviews.first else { return .zero }
+        guard proposal.width == nil else { return text.sizeThatFits(proposal) }
+        let line = text.sizeThatFits(.unspecified)
+        // Words don't break in the middle, so half the width is rarely enough.
+        for width in stride(from: line.width / 2, to: line.width, by: 8) {
+            let size = text.sizeThatFits(ProposedViewSize(width: width, height: nil))
+            if size.height < line.height * 2.5 { return CGSize(width: width, height: size.height) }
+        }
+        return line
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
