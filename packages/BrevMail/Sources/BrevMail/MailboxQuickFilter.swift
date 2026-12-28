@@ -284,7 +284,7 @@ enum MailboxFilterMenuPresentation {
         case 1:
             return active[0].title
         default:
-            return String(localized: "\(active.count) Filters", bundle: .module)
+            return String(localized: "\(active.count) filters", bundle: .module)
         }
     }
 

@@ -1027,9 +1027,8 @@ struct ComposeDraftPreservationTests {
         try #require(await backing.draft(for: draft.id)?.remoteID == draft.remoteID)
         #expect(!mounted.flushedDismissalState().isDirty, "Drafts holds the screen")
 
-        let start = ContinuousClock.now
         await mounted.send(bypassingSendGuard: true)
-        #expect(start.duration(to: .now) < .seconds(15), "the error does not wait for an account that does not answer")
+        #expect(await backend.lateAnswerCount() == 0, "the error does not wait for an account that does not answer")
         await harness.render { mounted.currentErrorMessage != nil }
         #expect(mounted.currentErrorMessage == ComposePresentation.sendErrorMessage(for: CopyAfterStoppedSend.error))
         #expect(try await backing.draft(for: draft.id) == nil)
@@ -3001,6 +3000,7 @@ struct ComposeDraftPreservationTests {
         private let backing: MockBackend
         private let behavior: Behavior
         private let saveAttempts = ComposeSendAttemptCounter()
+        private let lateAnswers = ComposeSendAttemptCounter()
         private let keptCopy = ComposeKeptDraft()
         private let discards = ComposeDiscardLog()
         /// Set when a test needs the account to know which staged files it still has.
@@ -3096,7 +3096,10 @@ struct ComposeDraftPreservationTests {
             switch behavior {
             case .stopSend(leaving: .onThisDevice): return await keptCopy.draft
             case .stopSend(leaving: .unreadable): throw MailBackendError.network(underlying: "Offline")
-            case .stopSend(leaving: .unanswered): try await Task.sleep(for: .seconds(60))
+            case .stopSend(leaving: .unanswered):
+                // Whoever gives up waiting cancels this, so it is only recorded for a send that waited to the end.
+                try await Task.sleep(for: .seconds(60))
+                await lateAnswers.record()
             default: break
             }
             return nil
@@ -3171,6 +3174,8 @@ struct ComposeDraftPreservationTests {
         }
 
         func saveAttemptCount() async -> Int { await saveAttempts.count() }
+
+        func lateAnswerCount() async -> Int { await lateAnswers.count() }
 
         func draft(for messageID: String, sourceID: MailSourceID) async throws -> Draft? {
             try await backing.draft(for: messageID, sourceID: sourceID)

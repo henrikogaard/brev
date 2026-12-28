@@ -2613,7 +2613,7 @@ public struct MessageListView: View {
             parts.append(searchScope.title)
         }
         if !naturalLanguageSearchChips.isEmpty {
-            parts.append(String(localized: "\(naturalLanguageSearchChips.count) Filters", bundle: .module))
+            parts.append(String(localized: "\(naturalLanguageSearchChips.count) filters", bundle: .module))
         }
         return parts.joined(separator: " · ")
     }

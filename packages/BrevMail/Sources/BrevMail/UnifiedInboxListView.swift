@@ -1551,7 +1551,7 @@ struct UnifiedInboxListView: View {
     private var unifiedSearchOptionsSummary: String {
         var parts: [String] = [navigation.searchExecution.messageListTitle]
         if !naturalLanguageSearchChips.isEmpty {
-            parts.append(String(localized: "\(naturalLanguageSearchChips.count) Filters", bundle: .module))
+            parts.append(String(localized: "\(naturalLanguageSearchChips.count) filters", bundle: .module))
         }
         return parts.joined(separator: " · ")
     }
