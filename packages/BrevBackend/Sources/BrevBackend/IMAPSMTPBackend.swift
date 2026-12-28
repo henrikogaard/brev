@@ -1880,14 +1880,6 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         let interval = MailPerformanceDiagnostics.beginInterval("IMAP Body Fetch")
         defer { MailPerformanceDiagnostics.endInterval(interval) }
         let reference = try Self.messageReference(from: messageID)
-        if prioritizesForegroundIMAPRead {
-            beginForegroundIMAPRead()
-        }
-        defer {
-            if prioritizesForegroundIMAPRead {
-                endForegroundIMAPRead()
-            }
-        }
         if let cached = await cachedParsedBody(messageID: messageID) {
             return cached
         }
@@ -1898,6 +1890,15 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             )
             await bodyCache?.setBody(body, accountID: account.id, messageID: messageID)
             return body
+        }
+
+        if prioritizesForegroundIMAPRead {
+            beginForegroundIMAPRead()
+        }
+        defer {
+            if prioritizesForegroundIMAPRead {
+                endForegroundIMAPRead()
+            }
         }
 
         if fetchMessageBodyOperation != nil {
