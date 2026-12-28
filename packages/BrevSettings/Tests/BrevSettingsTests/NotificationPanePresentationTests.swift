@@ -15,10 +15,10 @@ import Testing
 
 @Suite("NotificationPanePresentation")
 struct NotificationPanePresentationTests {
-    @Test("the badge toggle names the dock only on macOS")
-    func badgeToggleTitleIsPlatformSpecific() {
-        #expect(NotificationPanePresentation.badgeToggleTitle(platform: .macOS) == "Show dock badge")
-        #expect(NotificationPanePresentation.badgeToggleTitle(platform: .iOS) == "App icon badge")
+    @Test("the number on the icon is about the Dock only on a Mac")
+    func badgeTitleIsPlatformSpecific() {
+        #expect(NotificationPanePresentation.badgeTitle(platform: .macOS) == "Number on the Dock icon")
+        #expect(NotificationPanePresentation.badgeTitle(platform: .iOS) == "Number on the app icon")
     }
 
     @Test("denied permission offers Open Settings; undecided offers a request; granted offers nothing")

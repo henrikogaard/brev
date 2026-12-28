@@ -67,7 +67,13 @@ struct ComposeSection: View {
     }
 
     private var sendGroup: some View {
-        SettingsGroup(title: String(localized: "Before you send", bundle: .module)) {
+        SettingsGroup(
+            title: String(localized: "Before you send", bundle: .module),
+            subtitle: settingsPhoneNote(String(
+                localized: "Brev asks before sending when the text mentions an attachment but there is none, or when a recipient is outside your own domain.",
+                bundle: .module
+            ))
+        ) {
             SettingsPickerRow(
                 title: String(localized: "Undo send", bundle: .module),
                 selection: $settings.undoSendDelay

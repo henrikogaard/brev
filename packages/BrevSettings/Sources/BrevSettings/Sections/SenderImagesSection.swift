@@ -37,8 +37,12 @@ struct SenderImagesSection: View {
                         bundle: .module
                     ))
                 }
-                SettingsGroup(subtitle: String(
-                    localized: "Brev draws the sender's initials when no source has an image.", bundle: .module
+                SettingsGroup(subtitle: settingsText(
+                    mac: String(localized: "Brev draws the sender's initials when no source has an image.", bundle: .module),
+                    phone: String(
+                        localized: "Contacts photos are looked up on this device. Gravatar gets a SHA-256 hash of the sender's address. BIMI logos and favicons come from the sender's domain. Brev draws the sender's initials when no source has an image.",
+                        bundle: .module
+                    )
                 )) {
                     source(
                         String(localized: "Use Contacts photos", bundle: .module),

@@ -140,8 +140,7 @@ struct MailboxViewSettingsTests {
         for key in [
             "Load remote images for trusted senders",
             "Automatically load remote images from your Contacts and people you have emailed. Known tracking pixels remain blocked.",
-            "Automatically load remote images from your Contacts and people you have emailed. Tracking-pixel removal is currently off.",
-            "Remote images load automatically for trusted senders; unknown senders stay blocked."
+            "Automatically load remote images from your Contacts and people you have emailed. Tracking-pixel removal is currently off."
         ] {
             let localizations = (strings[key] as? [String: Any])?["localizations"] as? [String: Any]
             let norwegian = localizations?["nb"] as? [String: Any]
@@ -218,9 +217,8 @@ struct MailboxViewSettingsTests {
     func trackingPixelPrivacyCopyHasNorwegianTranslations() throws {
         let strings = try Self.loadSettingsCatalogStrings()
         for key in [
-            "Remove tracking pixels",
-            "Remove likely tracking images before they render, even when remote content is allowed.",
-            "Images and web fonts stay blocked until you allow remote content; likely tracking images are removed by default."
+            "Remove tracking",
+            "Remove likely tracking images before they render, even when remote content is allowed."
         ] {
             let localizations = (strings[key] as? [String: Any])?["localizations"] as? [String: Any]
             let norwegian = localizations?["nb"] as? [String: Any]

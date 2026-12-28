@@ -33,7 +33,7 @@ struct SignatureSection: View {
 
     var body: some View {
         SectionScaffold(
-            title: String(localized: "Signature", bundle: .module),
+            title: SettingsSubpage.signatures.title,
             subtitle: settingsText(
                 mac: String(
                     localized: "A signature is added below the text of messages you write. Each account can use its own.",

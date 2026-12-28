@@ -4893,17 +4893,6 @@
         }
       }
     },
-    "Indexes text from attachments already on this iPhone; nothing is downloaded for it.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Indekserer tekst fra vedlegg som allerede er på denne iPhonen; ingenting lastes ned for det."
-          }
-        }
-      }
-    },
     "Indexing %lld of %lld recent messages…": {
       "extractionState": "manual",
       "localizations": {
@@ -5646,17 +5635,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bare e-post"
-          }
-        }
-      }
-    },
-    "Mail preview": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "E-postforhåndsvisning"
           }
         }
       }
@@ -16541,6 +16519,105 @@
           "stringUnit": {
             "state": "translated",
             "value": "Meldinger vises som ren tekst. Slå på formatering i Innstillinger → Postkasser først."
+          }
+        }
+      }
+    },
+    "Summaries and priority work only with AI that runs on this device.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sammendrag og prioritet virker bare med AI som kjører på denne enheten."
+          }
+        }
+      }
+    },
+    "Summaries see only meetings that belong to the conversation, and whether the time is free. Your writing style is up to three short excerpts of your earlier mail to the same recipients, with private details removed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sammendrag ser bare møter som hører til samtalen, og om tiden er ledig. Skrivestilen din er inntil tre korte utdrag av tidligere e-post til de samme mottakerne, uten private opplysninger."
+          }
+        }
+      }
+    },
+    "Likely tracking images are removed before they show, even when images are allowed. Spotlight finds mail only on this device, without Trash and Spam.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sannsynlige sporingsbilder fjernes før de vises, også når bilder er tillatt. Spotlight finner e-post bare på denne enheten, uten Papirkurv og Søppelpost."
+          }
+        }
+      }
+    },
+    "Contacts photos are looked up on this device. Gravatar gets a SHA-256 hash of the sender's address. BIMI logos and favicons come from the sender's domain. Brev draws the sender's initials when no source has an image.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bilder i Kontakter slås opp på denne enheten. Gravatar får en SHA-256-hash av avsenderadressen. BIMI-logoer og favikoner hentes fra avsenderens domene. Brev viser initialene til avsenderen når ingen kilde har et bilde."
+          }
+        }
+      }
+    },
+    "Brev asks before sending when the text mentions an attachment but there is none, or when a recipient is outside your own domain.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev spør før sending når teksten nevner et vedlegg, men ingenting er lagt ved, eller når en mottaker er utenfor ditt eget domene."
+          }
+        }
+      }
+    },
+    "Brev reads Apple Contacts but never changes them. Recent recipients are stored only in Brev on this device.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev leser Apple Kontakter, men endrer dem aldri. Nylige mottakere lagres bare i Brev på denne enheten."
+          }
+        }
+      }
+    },
+    "Attachment search reads only files already on this device; nothing is downloaded for it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Søk i vedlegg leser bare filer som allerede er på denne enheten; ingenting lastes ned for det."
+          }
+        }
+      }
+    },
+    "Settings sync through your own iCloud: signatures, templates, VIP senders, smart views and more. Never mail, accounts or passwords.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Innstillinger synkroniseres gjennom din egen iCloud: signaturer, maler, VIP-avsendere, smarte visninger og mer. Aldri e-post, kontoer eller passord."
+          }
+        }
+      }
+    },
+    "Instant Gmail push keeps a read-only connection to imap.gmail.com open with your Google sign-in, so mail arrives in 1–2 seconds instead of up to 20.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Øyeblikkelig Gmail-push holder en skrivebeskyttet forbindelse til imap.gmail.com åpen med Google-påloggingen din, så e-post kommer på 1–2 sekunder i stedet for opptil 20."
           }
         }
       }

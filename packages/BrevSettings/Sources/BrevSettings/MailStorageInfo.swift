@@ -331,10 +331,6 @@ enum MailStorageRepairPlan {
             return [.resetLocalCacheAndIndex, .rebuildSearchIndex]
         }
     }
-
-    static func pollsSyncHealth(during action: MailStorageRepairAction) -> Bool {
-        steps(for: action).contains(.rebuildSearchIndex)
-    }
 }
 
 enum MailStorageActionAvailability {

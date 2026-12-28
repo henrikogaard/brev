@@ -31,7 +31,7 @@ struct MailProfilesSection: View {
 
     var body: some View {
         SectionScaffold(
-            title: String(localized: "Profiles", bundle: .module),
+            title: SettingsSubpage.profiles.title,
             subtitle: String(
                 localized: "A profile shows a chosen set of mailboxes in the sidebar and Unified Inbox. Your other mailboxes stay connected.",
                 bundle: .module

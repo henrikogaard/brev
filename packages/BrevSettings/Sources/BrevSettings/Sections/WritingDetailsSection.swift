@@ -58,9 +58,15 @@ struct WritingDetailsSection: View {
     private var suggestionsGroup: some View {
         SettingsGroup(
             title: String(localized: "Recipient suggestions", bundle: .module),
-            subtitle: String(
-                localized: "Recent recipients are stored only in Brev on this device. Removing one never changes the Contacts app.",
-                bundle: .module
+            subtitle: settingsText(
+                mac: String(
+                    localized: "Recent recipients are stored only in Brev on this device. Removing one never changes the Contacts app.",
+                    bundle: .module
+                ),
+                phone: String(
+                    localized: "Brev reads Apple Contacts but never changes them. Recent recipients are stored only in Brev on this device.",
+                    bundle: .module
+                )
             )
         ) {
             SettingsToggleRow(

@@ -75,12 +75,27 @@ struct StorageSection: View {
         phone: String(localized: "Keep mail on this device", bundle: .module)
     )
 
+    static let retentionNote = String(
+        localized: "Older mail stays on the server and opens when you need it.", bundle: .module
+    )
+    static let attachmentNote = settingsText(
+        mac: String(
+            localized: "Indexes text from attachments already on this Mac; nothing is downloaded for it.", bundle: .module
+        ),
+        phone: String(
+            localized: "Attachment search reads only files already on this device; nothing is downloaded for it.",
+            bundle: .module
+        )
+    )
+
     private var mailGroup: some View {
-        SettingsGroup {
+        SettingsGroup(subtitle: settingsPhoneNote(
+            attachmentAccountIDs.isEmpty ? Self.retentionNote : Self.retentionNote + " " + Self.attachmentNote
+        )) {
             StorageUsageRow(usage: usage)
             SettingsPickerRow(
                 title: Self.retentionTitle,
-                subtitle: String(localized: "Older mail stays on the server and opens when you need it.", bundle: .module),
+                subtitle: Self.retentionNote,
                 selection: retention
             ) {
                 ForEach(OfflineRetentionPolicy.allCases) { Text($0.displayName).tag($0) }
@@ -88,16 +103,7 @@ struct StorageSection: View {
             if !attachmentAccountIDs.isEmpty {
                 SettingsToggleRow(
                     title: String(localized: "Search inside attachments", bundle: .module),
-                    subtitle: settingsText(
-                        mac: String(
-                            localized: "Indexes text from attachments already on this Mac; nothing is downloaded for it.",
-                            bundle: .module
-                        ),
-                        phone: String(
-                            localized: "Indexes text from attachments already on this iPhone; nothing is downloaded for it.",
-                            bundle: .module
-                        )
-                    ),
+                    subtitle: Self.attachmentNote,
                     isOn: Binding(
                         get: { searchesAttachments },
                         set: { isOn in

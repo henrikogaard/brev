@@ -113,7 +113,11 @@ extension SettingsSearch {
                     terms: String(localized: "search.terms.transparency", bundle: .module),
                     isMacOnly: true
                 ),
-                Row(String(localized: "Background effect", bundle: .module), isMacOnly: true),
+                Row(
+                    String(localized: "Background effect", bundle: .module),
+                    near: String(localized: "Transparency", bundle: .module),
+                    isMacOnly: true
+                ),
                 Row(String(localized: "Unified title bar", bundle: .module), isMacOnly: true),
                 Row(String(localized: "Reset to Defaults", bundle: .module), isOnPage: false)
             ])
@@ -364,28 +368,30 @@ extension SettingsSearch {
         var terms = ""
         /// The link it belongs to, when that is not the page's own.
         var section: SettingsSection?
-        /// Whether there is always a row with this title to scroll to. Buttons have none.
-        var isOnPage = true
+        /// The row to scroll to, or nil to stay at the top.
+        let row: String?
         var isMacOnly = false
 
+        /// - Parameters:
+        ///   - isOnPage: Whether a row has this title. Buttons have none.
+        ///   - neighbor: The row to scroll to instead of one that isn't always there.
         init(
             _ title: String,
             terms: String = "",
             section: SettingsSection? = nil,
             isOnPage: Bool = true,
+            near neighbor: String? = nil,
             isMacOnly: Bool = false
         ) {
             self.title = title
             self.terms = terms
             self.section = section
-            self.isOnPage = isOnPage
+            row = neighbor ?? (isOnPage ? title : nil)
             self.isMacOnly = isMacOnly
         }
 
         func entry(_ pageSection: SettingsSection, _ place: SettingsPlace) -> SettingsSearchEntry {
-            SettingsSearchEntry(
-                section: section ?? pageSection, place: place, title: title, row: isOnPage ? title : nil, terms: terms
-            )
+            SettingsSearchEntry(section: section ?? pageSection, place: place, title: title, row: row, terms: terms)
         }
     }
 

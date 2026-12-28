@@ -28,7 +28,7 @@ struct DeveloperSection: View {
     }
 
     var body: some View {
-        SectionScaffold(title: String(localized: "Developer", bundle: .module)) {
+        SectionScaffold(title: SettingsPage.developer.title) {
             SettingsGroupStack {
                 SettingsGroup(
                     title: String(localized: "Runtime", bundle: .module),

@@ -17,22 +17,6 @@ import Testing
 
 @Suite("MailStorageSection")
 struct MailStorageSectionTests {
-    @Test("storage summary includes scoped folder overrides")
-    func scopedRetentionSummary() {
-        var settings = AccountMailboxSyncSettings.defaults
-        settings.setRetentionPolicy(.headersOnly, forFolderID: "INBOX",
-                                    sourceID: MailSourceID(accountID: "account", mailboxID: "work"))
-        #expect(MailStoragePresentation.retentionSummary(for: settings).detail.contains("1 folder override"))
-    }
-
-    @Test("mail storage section is shipped in default settings navigation")
-    func mailStorageSectionIsShippedInDefaultSettingsNavigation() {
-        #expect(SettingsSection.mailStorage.title == "Mail Storage")
-        #expect(SettingsSection.mailStorage.symbolName == "internaldrive")
-        #expect(SettingsSection.mailStorage.availability == .shipped)
-        #expect(SettingsSectionAvailability.v1Default.visibleSections.contains(.mailStorage))
-    }
-
     @Test("mail storage reload key changes when backend availability changes")
     func mailStorageReloadKeyChangesWhenBackendAvailabilityChanges() {
         let firstBackend = MockBackend(account: BrevAccount(
@@ -103,10 +87,6 @@ struct MailStorageSectionTests {
         ])
         #expect(rows.last?.value == "4 KB")
         #expect(rows.last?.detail == "34 index objects - 12 headers - 7 bodies - 12 docs - 3 folders")
-        #expect(MailStoragePresentation.totalValue(
-            for: breakdown,
-            indexMetrics: indexMetrics
-        ) == "\(MailStorageInfo.formattedSize(7680)) - 40 objects")
     }
 
     @Test("storage reset confirmation includes total local footprint")
@@ -282,19 +262,11 @@ struct MailStorageSectionTests {
         #expect(other.offlineMetadataBytes == 55)
     }
 
-    @Test("mail storage repair actions rebuild and apply retention")
-    func mailStorageRepairActionsRebuildAndApplyRetention() {
-        #expect(MailStorageRepairPlan.steps(for: .downloadAllMail) == [
-            .rebuildSearchIndex,
-            .applyRetentionAfterDownload,
-        ])
-        #expect(MailStorageRepairPlan.steps(for: .resetAndRedownload) == [
-            .resetLocalCacheAndIndex,
-            .rebuildSearchIndex,
-            .applyRetentionAfterDownload,
-        ])
-        #expect(MailStorageRepairPlan.pollsSyncHealth(during: .downloadAllMail))
-        #expect(MailStorageRepairPlan.pollsSyncHealth(during: .resetAndRedownload))
+    /// What is older than someone keeps is removed by the mail window, which knows the pinned messages.
+    @Test("storage actions download without deciding what stays")
+    func repairStepsLeaveRetentionToTheMailWindow() {
+        #expect(MailStorageRepairPlan.steps(for: .downloadAllMail) == [.rebuildSearchIndex])
+        #expect(MailStorageRepairPlan.steps(for: .resetAndRedownload) == [.resetLocalCacheAndIndex, .rebuildSearchIndex])
     }
 
     @Test("mail storage actions describe long-running download states")
@@ -359,146 +331,6 @@ struct MailStorageSectionTests {
         ))
     }
 
-    @Test("retention explanation makes full body download path explicit")
-    func retentionExplanationMakesFullBodyDownloadPathExplicit() {
-        #expect(MailStoragePresentation.retentionDownloadExplanation.contains("Download all mail applies this policy"))
-        #expect(MailStoragePresentation.retentionDownloadExplanation.contains("Choose Everything"))
-        #expect(MailStoragePresentation.retentionDownloadExplanation.contains("full body search for all mail"))
-    }
-
-    @Test("retention changes apply immediately when storage has backend and source")
-    func retentionChangesApplyImmediatelyWhenStorageHasBackendAndSource() {
-        #expect(MailStorageRetentionChangePolicy.decision(
-            hasBackend: true,
-            hasSourceID: true,
-            isActionRunning: false,
-            syncHealthState: .healthy
-        ) == MailStorageRetentionChangeDecision(
-            appliesImmediately: true,
-            postsChangeNotification: true,
-            statusMessage: nil
-        ))
-        #expect(MailStorageRetentionChangePolicy.decision(
-            hasBackend: false,
-            hasSourceID: true,
-            isActionRunning: false,
-            syncHealthState: nil
-        ).appliesImmediately == false)
-        #expect(MailStorageRetentionChangePolicy.decision(
-            hasBackend: false,
-            hasSourceID: true,
-            isActionRunning: false,
-            syncHealthState: nil
-        ).postsChangeNotification)
-        #expect(MailStorageRetentionChangePolicy.decision(
-            hasBackend: true,
-            hasSourceID: false,
-            isActionRunning: false,
-            syncHealthState: nil
-        ).appliesImmediately == false)
-        #expect(MailStorageRetentionChangePolicy.decision(
-            hasBackend: true,
-            hasSourceID: false,
-            isActionRunning: false,
-            syncHealthState: nil
-        ).postsChangeNotification)
-    }
-
-    @Test("retention changes wait while storage action runs")
-    func retentionChangesWaitWhileStorageActionRuns() {
-        let decision = MailStorageRetentionChangePolicy.decision(
-            hasBackend: true,
-            hasSourceID: true,
-            isActionRunning: true,
-            syncHealthState: .healthy
-        )
-        let indexingDecision = MailStorageRetentionChangePolicy.decision(
-            hasBackend: true,
-            hasSourceID: true,
-            isActionRunning: false,
-            syncHealthState: .indexing
-        )
-
-        #expect(decision.appliesImmediately == false)
-        #expect(decision.postsChangeNotification == false)
-        #expect(decision.statusMessage == "Saved cache lookback; it will apply after the current storage action finishes.")
-        #expect(indexingDecision.appliesImmediately == false)
-        #expect(indexingDecision.postsChangeNotification == false)
-        #expect(indexingDecision.statusMessage == decision.statusMessage)
-    }
-
-    @Test("download retention plan maps saved policies per folder")
-    func downloadRetentionPlanMapsSavedPoliciesPerFolder() {
-        let folders = [
-            Folder(id: "inbox", name: "Inbox", role: .inbox),
-            Folder(id: "archive", name: "Archive", role: .archive),
-            Folder(id: "inbox", name: "Inbox duplicate", role: .inbox),
-        ]
-        let settings = AccountMailboxSyncSettings(
-            roleMappingsByAccountID: [:],
-            folderSyncScope: .allFolders,
-            includeSharedFolders: true,
-            includeArchiveFolders: true,
-            offlineRetentionPolicy: .keep30Days,
-            folderOverrides: [
-                "archive": FolderSyncOverride(retentionPolicy: .headersOnly),
-            ]
-        )
-
-        let applications = MailStorageRetentionPlan.applications(
-            for: folders,
-            sourceID: MailSourceID(accountID: "account", mailboxID: "mailbox"),
-            settings: settings
-        )
-
-        #expect(applications == [
-            MailStorageRetentionApplication(
-                sourceID: MailSourceID(accountID: "account", mailboxID: "mailbox"),
-                folderID: "inbox",
-                retentionDays: 30,
-                keepsBodies: true
-            ),
-            MailStorageRetentionApplication(
-                sourceID: MailSourceID(accountID: "account", mailboxID: "mailbox"),
-                folderID: "archive",
-                retentionDays: nil,
-                keepsBodies: false
-            ),
-        ])
-    }
-
-    @Test("retention summary exposes cache lookback and overrides")
-    func retentionSummaryExposesCacheLookbackAndOverrides() {
-        let noOverrides = AccountMailboxSyncSettings(
-            roleMappingsByAccountID: [:],
-            folderSyncScope: .allFolders,
-            includeSharedFolders: true,
-            includeArchiveFolders: true,
-            offlineRetentionPolicy: .keep1Year
-        )
-        let withOverrides = AccountMailboxSyncSettings(
-            roleMappingsByAccountID: [:],
-            folderSyncScope: .allFolders,
-            includeSharedFolders: true,
-            includeArchiveFolders: true,
-            offlineRetentionPolicy: .headersOnly,
-            folderOverrides: [
-                "archive": FolderSyncOverride(retentionPolicy: .keep30Days),
-                "sent": FolderSyncOverride(retentionPolicy: .keep7Days),
-                "drafts": FolderSyncOverride(),
-            ]
-        )
-
-        #expect(MailStoragePresentation.retentionSummary(for: noOverrides) == MailStorageRetentionSummary(
-            title: "1 year",
-            detail: "Keep full message content for the latest year. No folder overrides."
-        ))
-        #expect(MailStoragePresentation.retentionSummary(for: withOverrides) == MailStorageRetentionSummary(
-            title: "Headers only",
-            detail: "Keep headers only; load body content on demand. 2 folder overrides."
-        ))
-    }
-
     @Test("index summary describes ready and rebuilding states")
     func indexSummaryDescribesReadyAndRebuildingStates() {
         let sourceID = MailSourceID(accountID: "account", mailboxID: "mailbox")
@@ -547,14 +379,6 @@ struct MailStorageSectionTests {
             == "Downloading and indexing mail: 42% complete. 23 index objects, 8 headers, "
             + "5 bodies, 8 search docs, 2 folders. 2/5 folders complete, 41 messages indexed, "
             + "1 body cache failure.")
-    }
-
-    @Test("advanced disclosure titles and collapsed gate")
-    func advancedDisclosureTitlesAndCollapsedGate() {
-        #expect(MailStoragePresentation.advancedDisclosureTitle(isExpanded: false) == "Advanced storage…")
-        #expect(MailStoragePresentation.advancedDisclosureTitle(isExpanded: true) == "Hide advanced storage")
-        #expect(!MailStoragePresentation.showsAdvancedContent(isExpanded: false))
-        #expect(MailStoragePresentation.showsAdvancedContent(isExpanded: true))
     }
 
     private static func makeHeader(id: String) -> MessageHeader {

@@ -88,7 +88,10 @@ struct PrivacySection: View {
     }
 
     private var mailGroup: some View {
-        SettingsGroup {
+        SettingsGroup(subtitle: settingsPhoneNote(String(
+            localized: "Likely tracking images are removed before they show, even when images are allowed. Spotlight finds mail only on this device, without Trash and Spam.",
+            bundle: .module
+        ))) {
             SettingsPickerRow(
                 title: String(localized: "Load images in mail", bundle: .module),
                 subtitle: imageNote,

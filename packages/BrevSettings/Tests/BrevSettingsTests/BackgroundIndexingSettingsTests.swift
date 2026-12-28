@@ -167,15 +167,9 @@ struct BackgroundIndexingSettingsTests {
         #expect(BackgroundIndexingStatusPresentation.summary(settings: enabled, status: failed).contains("network timeout"))
     }
 
-    @Test("settings search indexes background indexing controls under Mail Storage")
-    func settingsSearchFindsBackgroundIndexingControls() {
-        let results = SettingsSearchResult.results(
-            for: "background",
-            sections: SettingsSection.allCases
-        )
-        #expect(results.contains { $0.section == .mailStorage && $0.title == "Background indexing" })
-        #expect(results.contains {
-            $0.section == .mailStorage && $0.title == "Index recent mail & attachments in background"
-        })
+    @Test("settings search finds background indexing")
+    func settingsSearchFindsBackgroundIndexing() {
+        let results = SettingsSearch.results(for: "background", in: SettingsSearch.entries(availability: .v1Default))
+        #expect(results.contains { $0.place == SettingsPlace(.storageDetails) })
     }
 }

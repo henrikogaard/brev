@@ -135,14 +135,6 @@ public struct AIWriterSettings: Equatable, Sendable {
         }
     }
 
-    public mutating func resetConsent() {
-        isEnabled = false
-        consentGiven = false
-        proactiveOnDeviceTriageEnabled = false
-        composeVoiceMatchingEnabled = false
-        threadSummaryCalendarContextEnabled = false
-    }
-
     private static func bool(
         for key: String,
         defaultValue: Bool,

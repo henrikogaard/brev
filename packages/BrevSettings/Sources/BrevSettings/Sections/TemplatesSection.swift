@@ -37,7 +37,7 @@ struct TemplatesSection: View {
 
     var body: some View {
         SectionScaffold(
-            title: String(localized: "Templates", bundle: .module),
+            title: SettingsSubpage.templates.title,
             subtitle: String(localized: "Reusable compose text for repeated replies and common messages.", bundle: .module)
         ) {
             SettingsGroupStack {

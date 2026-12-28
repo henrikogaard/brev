@@ -78,7 +78,10 @@ struct MailboxViewSection: View {
     }
 
     private var listGroup: some View {
-        SettingsGroup(title: String(localized: "Message list", bundle: .module)) {
+        SettingsGroup(
+            title: String(localized: "Message list", bundle: .module),
+            subtitle: settingsPhoneNote(classification.mode.subtitle)
+        ) {
             SettingsPickerRow(
                 title: String(localized: "Sort by", bundle: .module),
                 selection: $settings.sortOrder

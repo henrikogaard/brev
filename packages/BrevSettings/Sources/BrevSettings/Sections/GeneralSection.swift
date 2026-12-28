@@ -130,7 +130,10 @@ struct GeneralSection: View {
     // MARK: - Brev itself
 
     private var brevGroup: some View {
-        SettingsGroup {
+        SettingsGroup(subtitle: settingsPhoneNote(String(
+            localized: "Settings sync through your own iCloud: signatures, templates, VIP senders, smart views and more. Never mail, accounts or passwords.",
+            bundle: .module
+        ))) {
             SettingsToggleRow(
                 title: String(localized: "Same settings on all devices", bundle: .module),
                 subtitle: String(

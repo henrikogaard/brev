@@ -171,7 +171,12 @@ struct AISection: View {
     // MARK: - What it does and sees
 
     private var helpsWith: some View {
-        SettingsGroup(title: String(localized: "Helps with", bundle: .module)) {
+        SettingsGroup(
+            title: String(localized: "Helps with", bundle: .module),
+            subtitle: settingsPhoneNote(String(
+                localized: "Summaries and priority work only with AI that runs on this device.", bundle: .module
+            ))
+        ) {
             SettingsToggleRow(
                 title: String(localized: "Write and improve drafts", bundle: .module),
                 isOn: setting(\.isDraftingEnabled),
@@ -190,7 +195,13 @@ struct AISection: View {
     }
 
     private var maySee: some View {
-        SettingsGroup(title: String(localized: "May see", bundle: .module)) {
+        SettingsGroup(
+            title: String(localized: "May see", bundle: .module),
+            subtitle: settingsPhoneNote(String(
+                localized: "Summaries see only meetings that belong to the conversation, and whether the time is free. Your writing style is up to three short excerpts of your earlier mail to the same recipients, with private details removed.",
+                bundle: .module
+            ))
+        ) {
             SettingsNavigationRow(
                 SettingsSubpage.aiAccounts.title,
                 subtitle: hasExceptions ? String(localized: "Some have their own assistant", bundle: .module) : "",

@@ -46,7 +46,7 @@ public struct SmartViewsSection: View {
     /// Rows reorder by dragging in edit mode, like `MailboxFavoritesEditor`,
     /// instead of per-row up and down buttons.
     private var iOSBody: some View {
-        SectionScaffold(title: String(localized: "Smart Views", bundle: .module),
+        SectionScaffold(title: SettingsSubpage.smartViews.title,
                         subtitle: String(
                             localized: "Choose what appears in the sidebar and arrange it in your preferred order.",
                             bundle: .module
@@ -127,7 +127,7 @@ public struct SmartViewsSection: View {
     #endif
 
     private var macBody: some View {
-        SectionScaffold(title: String(localized: "Smart Views", bundle: .module),
+        SectionScaffold(title: SettingsSubpage.smartViews.title,
                         subtitle: String(
                             localized: "Choose what appears in the sidebar and arrange it in your preferred order.",
                             bundle: .module

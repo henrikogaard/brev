@@ -42,10 +42,6 @@ public struct SettingsUpdateActions {
     }
 }
 
-public enum GitHubReleaseCheckPolicy {
-    public static let shouldRunOnSettingsOpen = false
-}
-
 /// Looks for a new version now. A copy that cannot update itself reads the GitHub
 /// release feed instead, only when asked.
 struct UpdateCheckGroup: View {

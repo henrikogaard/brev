@@ -30,8 +30,7 @@ enum SettingsLayout {
     static let symbolWidth: CGFloat = 24
     static let symbolSpacing: CGFloat = BrevSpacing.sm
     static let symbolColumn: CGFloat = symbolWidth + symbolSpacing
-    /// Trailing slot for popups; each popup hugs its value and ends on the
-    /// same right edge as the switches above and below it.
+    /// Width of a slider at the end of a row. Menus and switches take their own width.
     static let trailingControlWidth: CGFloat = 240
     /// The narrowest a row label gets before its control moves below it.
     static let wrappingLabelWidth: CGFloat = 240
@@ -108,6 +107,12 @@ func settingsText(mac: @autoclosure () -> String, phone: @autoclosure () -> Stri
     #else
     phone()
     #endif
+}
+
+/// Text below a group on iPhone and iPad, where a switch shows only its title.
+/// On the Mac each row explains itself.
+func settingsPhoneNote(_ text: @autoclosure () -> String) -> String {
+    settingsText(mac: "", phone: text())
 }
 
 /// A group of settings rows. macOS draws a small heading above one rounded
@@ -671,7 +676,6 @@ struct SettingsPickerRow<Selection: Hashable, Content: View>: View {
                             idealWidth: SettingsLayout.wrappingLabelWidth, maxWidth: .infinity, alignment: .leading
                         )
                     picker
-                        .frame(width: SettingsLayout.trailingControlWidth, alignment: .trailing)
                 }
             }
             stacked

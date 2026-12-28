@@ -47,23 +47,6 @@ struct AIWriterSettingsTests {
         #expect(restored.isProactiveOnDeviceTriageAvailable)
     }
 
-    @Test("reset consent clears enabled, consent, and proactive triage flags")
-    func resetConsentClearsEnabledAndConsentFlags() throws {
-        let defaults = try Self.makeDefaults()
-        var settings = AIWriterSettings(
-            isEnabled: true,
-            consentGiven: true,
-            proactiveOnDeviceTriageEnabled: true
-        )
-
-        settings.resetConsent()
-        settings.save(to: defaults)
-        let restored = AIWriterSettings.load(from: defaults)
-
-        #expect(restored == .defaults)
-        #expect(restored.proactiveOnDeviceTriageEnabled == false)
-    }
-
     @Test("privacy copy uses provider-hosted defaults")
     func privacyCopyMatchesV1ProviderHostedDisclosure() {
         #expect(AIWriterDisclosure.defaultProvider.displayName == "Provider-hosted AI assistant")

@@ -172,7 +172,10 @@ struct AccountSection: View {
     // MARK: - The account's own choices
 
     private var ownChoicesGroup: some View {
-        SettingsGroup(title: String(localized: "This account", bundle: .module)) {
+        SettingsGroup(
+            title: String(localized: "This account", bundle: .module),
+            subtitle: settingsPhoneNote(StorageSection.retentionNote)
+        ) {
             SettingsPickerRow(
                 title: String(localized: "Signature", bundle: .module),
                 selection: Binding(
@@ -194,7 +197,7 @@ struct AccountSection: View {
             }
             SettingsPickerRow(
                 title: StorageSection.retentionTitle,
-                subtitle: String(localized: "Older mail stays on the server and opens when you need it.", bundle: .module),
+                subtitle: StorageSection.retentionNote,
                 selection: Binding(
                     get: { syncSettings.accountRetention?[account.id] },
                     set: { policy in

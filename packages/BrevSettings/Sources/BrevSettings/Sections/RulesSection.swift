@@ -76,7 +76,7 @@ public struct RulesSection: View {
 /// The rules one account's mail service runs, and the changes made to them.
 @MainActor
 @Observable
-private final class ServerRulesModel {
+final class ServerRulesModel {
     /// A change that waits for a permission the account has not given Brev.
     enum PendingChange {
         case toggle(ServerRule, isEnabled: Bool)

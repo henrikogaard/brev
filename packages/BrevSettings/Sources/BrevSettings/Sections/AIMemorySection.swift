@@ -30,16 +30,17 @@ struct AIMemorySection: View {
         _memory = State(initialValue: memory)
     }
 
+    private var useNote: String {
+        String(localized: "Brev uses what it remembers in Today, drafts and the assistant's answers.", bundle: .module)
+    }
+
     var body: some View {
         SectionScaffold(title: SettingsSubpage.aiMemory.title) {
             SettingsGroupStack {
-                SettingsGroup {
+                SettingsGroup(subtitle: settingsPhoneNote(useNote)) {
                     SettingsToggleRow(
                         title: String(localized: "Use memory", bundle: .module),
-                        subtitle: String(
-                            localized: "Brev uses what it remembers in Today, drafts and the assistant's answers.",
-                            bundle: .module
-                        ),
+                        subtitle: useNote,
                         isOn: isInUse,
                         isEnabled: memory != nil && !isWorking
                     )

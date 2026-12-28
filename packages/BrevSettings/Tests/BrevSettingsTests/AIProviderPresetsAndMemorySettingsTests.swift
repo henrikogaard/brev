@@ -15,31 +15,13 @@ import BrevAI
 import Foundation
 import Testing
 
-@Suite("Provider presets, 3-category setup, and optional MCP scopes (Slice 4)")
+@Suite("Provider defaults and optional MCP scopes (Slice 4)")
 struct AIProviderPresetsAndMemorySettingsTests {
-    @Test("all provider kinds map cleanly into the three goal-first setup categories with sensible defaults")
-    func providerCategoriesAndDefaults() {
-        let onDevice = AIProviderSetupCategory.onDevice.providerKinds
-        #expect(onDevice == [.appleIntelligence, .onDeviceDownloadedModel])
-
-        let subscriptions = AIProviderSetupCategory.subscriptionsAndSignIn.providerKinds
-        #expect(subscriptions.contains(.openRouter))
-        #expect(subscriptions.contains(.openCode))
-        #expect(subscriptions.contains(.chatGPTOAuth))
-
-        let apiAndLocal = AIProviderSetupCategory.apiKeysAndLocalServers.providerKinds
-        #expect(apiAndLocal.contains(.anthropic))
-        #expect(apiAndLocal.contains(.openAIResponses))
-        #expect(apiAndLocal.contains(.mistral))
-        #expect(apiAndLocal.contains(.gemini))
-        #expect(apiAndLocal.contains(.ollamaLocal))
-        #expect(apiAndLocal.contains(.lmStudio))
-
-        // Local servers require no API key by default.
+    @Test("model servers need no key, and services start with their own address and a model")
+    func providerDefaults() {
         #expect(!AIProviderSettingsDraft.new(kind: .ollamaLocal).requiresAPIKey)
         #expect(!AIProviderSettingsDraft.new(kind: .lmStudio).requiresAPIKey)
 
-        // Hosted & OAuth presets require a Keychain secret and default to HTTPS.
         for hosted: AIProviderKind in [.openRouter, .openCode, .chatGPTOAuth, .anthropic, .openAIResponses, .mistral, .gemini] {
             let draft = AIProviderSettingsDraft.new(kind: hosted)
             #expect(draft.requiresAPIKey)
@@ -134,10 +116,11 @@ struct AIProviderPresetsAndMemorySettingsTests {
         trailingSlashDraft.updateEndpointURLString("https://api.openai.com/v1/")
         #expect(trailingSlashDraft.matchesModelDiscoveryBinding(binding))
 
-        // Switching preset invalidates the binding.
-        var switchedPresetDraft = openAIDraft
-        switchedPresetDraft.applyPreset(.anthropic)
-        #expect(!switchedPresetDraft.matchesModelDiscoveryBinding(binding))
+        // Another service invalidates the binding.
+        var otherServiceDraft = openAIDraft
+        otherServiceDraft.kind = .anthropic
+        otherServiceDraft.endpointURLString = AIProviderKind.anthropic.defaultEndpointURLString
+        #expect(!otherServiceDraft.matchesModelDiscoveryBinding(binding))
 
         // Editing endpoint host or path invalidates the binding.
         var editedPathDraft = openAIDraft

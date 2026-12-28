@@ -426,8 +426,21 @@ struct AccountsSection: View {
 
     // MARK: - Fetching
 
+    private var hasGmail: Bool {
+        model.accounts.contains { $0.backendIdentifier == BrevAccount.gmailAPIBackendIdentifier }
+    }
+
+    private var fetchNote: String {
+        let interval = FetchSchedulePresentation.intervalSubtitle(fetchSettings.interval)
+        guard hasGmail else { return interval }
+        return interval + " " + String(
+            localized: "Instant Gmail push keeps a read-only connection to imap.gmail.com open with your Google sign-in, so mail arrives in 1–2 seconds instead of up to 20.",
+            bundle: .module
+        )
+    }
+
     private var fetchGroup: some View {
-        SettingsGroup(title: String(localized: "Fetching", bundle: .module)) {
+        SettingsGroup(title: String(localized: "Fetching", bundle: .module), subtitle: settingsPhoneNote(fetchNote)) {
             SettingsPickerRow(
                 title: String(localized: "Check for new mail", bundle: .module),
                 subtitle: FetchSchedulePresentation.intervalSubtitle(fetchSettings.interval),
@@ -444,7 +457,7 @@ struct AccountsSection: View {
                 }
             }
 
-            if model.accounts.contains(where: { $0.backendIdentifier == BrevAccount.gmailAPIBackendIdentifier }) {
+            if hasGmail {
                 SettingsToggleRow(
                     title: String(localized: "Instant Gmail push (IMAP IDLE)", bundle: .module),
                     subtitle: String(

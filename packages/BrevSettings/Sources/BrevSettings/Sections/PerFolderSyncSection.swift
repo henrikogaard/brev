@@ -189,25 +189,11 @@ struct PerFolderSyncSection: View {
             ) {
                 SettingsToggleRow(
                     title: String(localized: "Search inside attachments", bundle: .module),
-                    subtitle: attachmentIndexingSubtitle,
+                    subtitle: StorageSection.attachmentNote,
                     isOn: attachmentIndexingBinding
                 )
             }
         }
-    }
-
-    private var attachmentIndexingSubtitle: String {
-        #if os(iOS)
-        String(
-            localized: "Indexes text from attachments already on this iPhone; nothing is downloaded for it.",
-            bundle: .module
-        )
-        #else
-        String(
-            localized: "Indexes text from attachments already on this Mac; nothing is downloaded for it.",
-            bundle: .module
-        )
-        #endif
     }
 
     private var attachmentIndexingBinding: Binding<Bool> {
