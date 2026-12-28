@@ -168,7 +168,7 @@ public struct TaskEditorView: View {
                     BrevInlineStatus(message: lastError, tone: .danger, lineLimit: nil)
                 }
                 BrevFormField(String(localized: "Title", bundle: .module)) {
-                    BrevTextField(String(localized: "Task title", bundle: .module), text: $draft.title)
+                    BrevTextField(String(localized: "Title", bundle: .module), text: $draft.title, prompt: "")
                 }
                 BrevFormField(String(localized: "List", bundle: .module)) {
                     listPicker

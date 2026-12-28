@@ -241,7 +241,7 @@ struct AIProviderEditor: View {
                 if showsMore {
                     if !needsAddress { addressField }
                     BrevFormField(Self.nameTitle) {
-                        BrevTextField(Self.nameTitle, text: $model.draft.displayName, prompt: model.host)
+                        BrevTextField(Self.nameTitle, text: $model.draft.displayName, prompt: model.host ?? "")
                     }
                 }
             }

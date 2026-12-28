@@ -151,7 +151,8 @@ struct SettingsEditorTextField: View {
     /// The field's name for VoiceOver.
     let label: String
     @Binding var text: String
-    var prompt: String?
+    /// An example. The heading above already says what the field is for.
+    var prompt = ""
     /// Hides what is typed, for a password.
     var isSecure = false
 
@@ -159,8 +160,7 @@ struct SettingsEditorTextField: View {
         #if os(macOS)
         BrevTextField(label, text: $text, prompt: prompt, isSecure: isSecure)
         #else
-        // The heading above names the field, so the field itself only holds an example.
-        let example = Text(verbatim: prompt ?? "").foregroundStyle(theme.placeholderText.color)
+        let example = Text(verbatim: prompt).foregroundStyle(theme.placeholderText.color)
         Group {
             if isSecure {
                 SecureField(label, text: $text, prompt: example)

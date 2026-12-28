@@ -734,7 +734,7 @@ private extension CalendarEventEditorView {
                     BrevInlineStatus(message: lastError, tone: .danger, lineLimit: nil)
                 }
                 BrevFormField(String(localized: "Title", bundle: .module)) {
-                    BrevTextField(String(localized: "Event title", bundle: .module), text: $draft.summary)
+                    BrevTextField(String(localized: "Title", bundle: .module), text: $draft.summary, prompt: "")
                 }
                 BrevFormField(String(localized: "Calendar", bundle: .module)) {
                     targetPicker
@@ -746,7 +746,7 @@ private extension CalendarEventEditorView {
                     VStack(alignment: .leading, spacing: BrevSpacing.sm) { repeatControls }
                 }
                 BrevFormField(String(localized: "Location", bundle: .module)) {
-                    BrevTextField(String(localized: "Add a place", bundle: .module), text: $draft.location)
+                    BrevTextField(String(localized: "Location", bundle: .module), text: $draft.location, prompt: "")
                 }
                 conferenceSection
                 BrevFormField(String(localized: "Attendees", bundle: .module)) { attendeeFields }

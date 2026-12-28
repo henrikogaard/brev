@@ -16,7 +16,7 @@ import BrevThemes
 import SwiftUI
 
 /// The profiles a person has made. Each shows a chosen set of mailboxes in the
-/// mailbox list and Unified Inbox.
+/// mailbox list and All Inboxes.
 struct MailProfilesSection: View {
     @AppStorage(MailProfileStorage.storageKey) private var storedProfiles = ""
     @State private var editing: MailProfile?
@@ -180,8 +180,8 @@ struct MailProfileEditorSheet: View {
             return String(localized: "Choose at least one mailbox.", bundle: .module)
         }
         return settingsText(
-            mac: String(localized: "These appear in the sidebar and Unified Inbox.", bundle: .module),
-            phone: String(localized: "These appear in the mailbox list and Unified Inbox.", bundle: .module)
+            mac: String(localized: "These appear in the sidebar and in All Inboxes.", bundle: .module),
+            phone: String(localized: "These appear in the mailbox list and in All Inboxes.", bundle: .module)
         )
     }
 

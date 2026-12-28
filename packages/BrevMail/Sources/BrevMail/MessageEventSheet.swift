@@ -166,7 +166,7 @@ struct MessageEventSheet: View {
             VStack(alignment: .leading, spacing: BrevSpacing.lg) {
                 VStack(alignment: .leading, spacing: BrevSpacing.lg) {
                     BrevFormField(String(localized: "Title", bundle: .module)) {
-                        BrevTextField(String(localized: "Meeting title", bundle: .module), text: $draft.title)
+                        BrevTextField(String(localized: "Title", bundle: .module), text: $draft.title, prompt: "")
                     }
                     BrevFormField(String(localized: "Time", bundle: .module)) {
                         timeField

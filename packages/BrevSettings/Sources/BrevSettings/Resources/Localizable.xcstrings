@@ -13181,34 +13181,6 @@
         }
       }
     },
-    "These appear in the mailbox list and Unified Inbox." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "These appear in the mailbox list and Unified Inbox."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Disse vises i postkasselisten og Samlet innboks."
-          }
-        }
-      }
-    },
-    "These appear in the sidebar and Unified Inbox." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Disse vises i sidepanelet og den samlede innboksen."
-          }
-        }
-      }
-    },
     "These are the %lld newest. Search to find the others." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -18091,6 +18063,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Brev fikk ikke gjort disse endringene på serveren. Gjør dem på nytt hvis du fortsatt vil ha dem."
+          }
+        }
+      }
+    },
+    "Weekly report, for example" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ukerapport, for eksempel"
+          }
+        }
+      }
+    },
+    "These appear in the sidebar and in All Inboxes." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disse vises i sidepanelet og i Alle innbokser."
+          }
+        }
+      }
+    },
+    "These appear in the mailbox list and in All Inboxes." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disse vises i postkasselisten og i Alle innbokser."
           }
         }
       }

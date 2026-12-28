@@ -161,7 +161,11 @@ struct TemplateEditor: View {
             onSave: { onSave(template) }
         ) {
             SettingsEditorField(String(localized: "Name", bundle: .module)) {
-                SettingsEditorTextField(label: String(localized: "Template name", bundle: .module), text: $template.name)
+                SettingsEditorTextField(
+                    label: String(localized: "Template name", bundle: .module),
+                    text: $template.name,
+                    prompt: String(localized: "Weekly report, for example", bundle: .module)
+                )
             }
             SettingsEditorField(String(localized: "Subject (optional)", bundle: .module)) {
                 SettingsEditorTextField(

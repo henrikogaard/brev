@@ -1474,7 +1474,8 @@ struct UnifiedInboxListView: View {
             : (navigation.mailboxFilter.isActive || !trimmedSearchText.isEmpty)
         return MessageListPresentation.folderStatsFooter(
             MessageListFolderStats(
-                folderName: savedSearchTitle ?? smartView?.title ?? "Unified Inbox",
+                folderName: savedSearchTitle ?? smartView?.title
+                    ?? String(localized: "All Inboxes", bundle: .module),
                 totalCount: isScopedView
                     ? max(presentation.visibleItems.count, isConstrained ? items.count : 0)
                     : max(unifiedInboxTotalCount, items.count),

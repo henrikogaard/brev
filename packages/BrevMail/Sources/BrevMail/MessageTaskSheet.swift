@@ -180,7 +180,7 @@ struct MessageTaskSheet: View {
             VStack(alignment: .leading, spacing: BrevSpacing.lg) {
                 VStack(alignment: .leading, spacing: BrevSpacing.lg) {
                     BrevFormField(String(localized: "Title", bundle: .module)) {
-                        BrevTextField(String(localized: "Task title", bundle: .module), text: $draft.title)
+                        BrevTextField(String(localized: "Title", bundle: .module), text: $draft.title, prompt: "")
                     }
                     BrevFormField(String(localized: "Save to", bundle: .module)) {
                         targetPicker
