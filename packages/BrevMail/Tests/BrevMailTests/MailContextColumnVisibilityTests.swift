@@ -10,6 +10,9 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+#if os(macOS)
+import AppKit
+#endif
 @testable import BrevMail
 import SwiftUI
 import Testing
@@ -81,6 +84,19 @@ struct MailContextColumnVisibilityTests {
     func aiSidebarTabs() {
         #expect(MailContextColumnTab.allCases == [.sender, .chat])
         #expect(MailContextColumnTab(rawValue: "chat") == .chat)
+    }
+
+    @Test("VoiceOver can tell what is in the AI Sidebar apart")
+    @MainActor
+    func partsKeepTheirNames() async throws {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 600), styleMask: [.titled], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let column = MailContextColumn(onOpenSettings: {}, tabSelection: .constant(.chat))
+        window.contentView = NSHostingView(rootView: column.brevTheme(.brevPaper))
+        _ = try await MailHostedControl.element(in: window, containing: "Set Up AI", role: .button)
     }
     #endif
 

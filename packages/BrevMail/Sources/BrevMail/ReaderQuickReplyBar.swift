@@ -542,6 +542,7 @@ struct ReaderQuickReplyBar: View {
         // A growing field wraps its own prompt, so a long name in a narrow
         // reader made the empty bar two lines tall. This prompt is cut instead.
         TextField(placeholder, text: $draftText, prompt: Text(verbatim: ""), axis: .vertical)
+            .accessibilityLabel(placeholder)
             .overlay(alignment: .leading) {
                 if draftText.isEmpty {
                     Text(placeholder)

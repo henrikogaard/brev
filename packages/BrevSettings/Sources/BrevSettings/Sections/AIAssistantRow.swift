@@ -164,7 +164,11 @@ struct AIAssistantRow: View {
                 .foregroundStyle(theme.accent.color)
             #else
             SettingsButton(actionTitle, action: choose)
-                .accessibilityLabel(Text(verbatim: "\(actionTitle) \(entry.name)"))
+                .accessibilityLabel(
+                    entry.id == .off
+                        ? Text("Turn off AI", bundle: .module)
+                        : Text(verbatim: "\(actionTitle) \(entry.name)")
+                )
             #endif
         } else if isInUse {
             #if os(iOS)

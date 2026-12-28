@@ -163,8 +163,8 @@ struct AppSessionRestoreOrderTests {
         defer { stored.cleanUp() }
         let session = stored.session
         let restore = Task { await session.restoreAllAccounts() }
-        let deadline = ContinuousClock.now + .seconds(20)
-        while session.visibleBackends.count < 4 || session.isRestoringSession, ContinuousClock.now < deadline {
+        // Tries and not seconds: on a slow machine over a thousand tests wait for the main thread together.
+        for _ in 0 ..< 4000 where session.visibleBackends.count < 4 || session.isRestoringSession {
             try await Task.sleep(for: .milliseconds(5))
         }
         #expect(Shown(session).current == stored.accounts[0].id)

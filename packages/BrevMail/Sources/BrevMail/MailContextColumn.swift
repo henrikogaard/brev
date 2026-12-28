@@ -138,6 +138,8 @@ struct MailContextColumn: View {
         // brightest pane in the window, even over the toolbar band.
         .brevMacSidebarPaneSurface()
         .overlay(alignment: .leading) { MailContextColumnLeadingEdge() }
+        // Without an element of its own, the label would replace the name of everything in the column.
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(MailContextColumnVisibility.toolbarLabel)
         .onChange(of: activeTab.wrappedValue, initial: true) { oldTab, tab in
             if tab == .chat {

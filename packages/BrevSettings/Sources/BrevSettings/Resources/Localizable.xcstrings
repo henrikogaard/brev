@@ -18128,6 +18128,16 @@
           }
         }
       }
+    },
+    "Turn off AI" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slå av AI"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
