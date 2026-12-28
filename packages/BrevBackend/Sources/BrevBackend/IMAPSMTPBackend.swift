@@ -6158,7 +6158,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             return (
                 0,
                 String(
-                    localized: "Brev couldn't read the changes that are waiting: \(Self.userFacingDescription(for: error))",
+                    localized: "Brev couldn't read the changes that are waiting. \(Self.userFacingDescription(for: error))",
                     bundle: .module
                 )
             )
@@ -6175,7 +6175,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             return (
                 0,
                 String(
-                    localized: "Brev couldn't read the changes that failed: \(Self.userFacingDescription(for: error))",
+                    localized: "Brev couldn't read the changes that failed. \(Self.userFacingDescription(for: error))",
                     bundle: .module
                 )
             )

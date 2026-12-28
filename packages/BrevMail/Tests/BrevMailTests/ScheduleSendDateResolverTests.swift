@@ -149,14 +149,13 @@ struct ScheduleSendDateResolverTests {
         #expect(inUTC.contains("juni"))
     }
 
-    @Test("quit warning names the pending scheduled message count")
-    func quitWarningNamesPendingCount() {
-        #expect(ScheduleSendReliabilityPresentation.quitWarningMessage(pendingCount: 0) == nil)
-        let one = ScheduleSendReliabilityPresentation.quitWarningMessage(pendingCount: 1)
-        #expect(one?.contains("1 scheduled message ") == true)
-        #expect(one?.contains("next opened") == true)
-        let many = ScheduleSendReliabilityPresentation.quitWarningMessage(pendingCount: 3)
-        #expect(many?.contains("3 scheduled messages ") == true)
+    @Test("the question before Brev quits says how many messages wait to be sent")
+    func quitWarning() {
+        #expect(ScheduleSendReliabilityPresentation.quitWarningMessage(waitingCount: 0) == nil)
+        let one = ScheduleSendReliabilityPresentation.quitWarningMessage(waitingCount: 1)
+        #expect(one?.hasPrefix("A message is waiting to be sent.") == true)
+        let many = ScheduleSendReliabilityPresentation.quitWarningMessage(waitingCount: 3)
+        #expect(many?.hasPrefix("3 messages are waiting to be sent.") == true)
     }
 
     @Test("scheduled send notice surfaces fully quit behavior")

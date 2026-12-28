@@ -263,7 +263,12 @@ public struct OutboxView: View {
                 await editor.deliverDueScheduledSends()
                 guard isCurrentContext(context, generation: generation) else { return }
             }
-        } catch { actionError = error.localizedDescription }
+        } catch {
+            let summary = date <= Date()
+                ? String(localized: "Couldn't send the message.", bundle: .module)
+                : String(localized: "Couldn't change when the message is sent.", bundle: .module)
+            actionError = summary.explained(by: error)
+        }
         guard isCurrentContext(context, generation: generation) else { return }
         notice = actionError.map { OutboxNotice(message: $0, tone: .danger) }
         await loadMutations(context: context, generation: generation)
@@ -289,7 +294,7 @@ public struct OutboxView: View {
             }
             onScheduledSendCancelled?(entry.draftID)
         } catch {
-            actionError = error.localizedDescription
+            actionError = String(localized: "Couldn't move the message to Drafts.", bundle: .module).explained(by: error)
         }
         guard isCurrentContext(context, generation: generation) else { return }
         notice = actionError.map { OutboxNotice(message: $0, tone: .danger) }

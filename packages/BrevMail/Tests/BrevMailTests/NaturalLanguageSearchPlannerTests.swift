@@ -74,7 +74,7 @@ struct NaturalLanguageSearchPlannerTests {
     func pdfCopy() throws {
         let strings = try LocalizationCatalogTestSupport.loadCatalogStrings()
         for (key, expected) in [
-            "Has PDF, on this device": "Har: PDF (lokalt)",
+            "Has PDF, on this device": "Har PDF, på denne enheten",
             "Brev finds PDFs only in downloaded mail. Search on this device instead.": "Brev finner PDF-er bare i nedlastet e-post. Søk på enheten i stedet."
         ] {
             let entry = strings[key] as? [String: Any]

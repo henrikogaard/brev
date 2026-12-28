@@ -530,6 +530,7 @@ public struct CalendarRootView: View {
         PIMNotices(
             isOutOfDate: !model.staleSources.isEmpty || model.hasRetainedCache,
             lastSyncAt: model.lastSyncAt,
+            syncFailures: PIMProblem.syncFailures(of: model.sources, lastSyncAt: model.lastSyncAt),
             onSync: model.canSyncAny ? { Task { await syncNowWithReplay() } } : nil,
             errors: [model.lastError, editing?.lastError],
             linkNotice: model.deepLinkNotice,

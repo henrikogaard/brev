@@ -24,10 +24,8 @@ struct CountPluralLocalizationTests {
         "%@, %lld messages, collapsed",
         "%@, %lld messages, expanded",
         "%lld messages",
-        "%lld need you",
         "Archive %lld Messages",
         "%lld messages shown",
-        "%lld threads shown",
         "Show %lld earlier messages",
         "%lld Filters",
         "Sort and filter, %lld filters active, %@",
@@ -38,8 +36,9 @@ struct CountPluralLocalizationTests {
         "%lld years ago",
         "%lld times",
         "Couldn't load mailboxes for %lld accounts.",
-        "%lld scheduled messages remain in Outbox. Waiting mail is checked when Brev is next opened; messages needing review will not retry automatically.",
-        "%lld unavailable mailboxes are still part of this profile. Reconnect them in Accounts, or remove their membership here."
+        "%lld conversations",
+        "%lld conversations need a reply.",
+        "%lld recipients sent read receipts for this message."
     ]
 
     @Test("count strings define one and other for en and nb", arguments: pluralKeys)
@@ -53,7 +52,7 @@ struct CountPluralLocalizationTests {
                 let value = plural?[form]
                 #expect(value?.isEmpty == false, "missing \(language) plural \(form) for \(key)")
             }
-            #expect(plural?["one"]?.contains("%lld") == true, "\(language) one-form lost the count for \(key)")
+            #expect(plural?["one"]?.contains("lld") == true, "\(language) one-form lost the count for \(key)")
         }
     }
 
@@ -76,42 +75,23 @@ struct CountPluralLocalizationTests {
         let localizations = ((strings["%@, %lld messages, collapsed"] as? [String: Any])?["localizations"]) as? [String: Any]
         let norwegian = Self.pluralForms(localizations?["nb"])
 
-        #expect(norwegian?["one"] == "%@, %lld melding, sammenfoldet")
+        #expect(norwegian?["one"] == "%1$@, %2$lld melding, lukket")
     }
 
     /// Presentation-layer strings that used to be plain `String` literals and
     /// therefore never reached the catalog (audit finding N4).
     private static let presentationKeys = [
-        "Unsubscribe available",
-        "Open the unsubscribe page?",
-        "Draft an unsubscribe email?",
         "Open Page",
-        "Draft Email",
-        "Download Images",
-        "Tracking pixels blocked",
-        "Remote content blocked",
-        "Brev blocked %@ and %@.",
-        "Brev blocked %@.",
         "1 likely tracker may load",
         "%lld likely trackers may load",
-        "the remote hosts",
         "%@ and %@",
         "%@, %@, and %@",
-        "Read receipt requested",
         "Send Receipt",
-        "Read receipt received",
-        "Read receipts received",
-        "The recipient %@ the message.",
         "Preview",
         "Save",
         "Open",
         "Recent",
-        "Ready to send",
-        "Retry on Send",
-        "Upload failed: %@",
-        "Couldn't choose attachment: %@",
-        "Couldn't attach \"%@\": %@",
-        "Couldn't attach dropped image: %@"
+        "Couldn't open the file."
     ]
 
     @Test("presentation strings are translated to nb", arguments: presentationKeys)

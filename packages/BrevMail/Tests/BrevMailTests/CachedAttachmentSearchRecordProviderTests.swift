@@ -67,7 +67,6 @@ struct CachedAttachmentSearchRecordProviderTests {
         let record = try #require(records.first)
         #expect(record.attachment.id == "att-pdf")
         #expect(record.bodyCacheState == .cached)
-        #expect(record.contentIndexState == .notIndexed)
         #expect(record.sourceID == MailSourceID(accountID: "acct-a", mailboxID: "mailbox-a"))
         #expect(record.sourceName == "Work")
         #expect(record.folderName == "Inbox")

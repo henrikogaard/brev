@@ -525,7 +525,7 @@ struct MailboxAgentRunnerTests {
         await unreadyController.send(userText: "Summarize this folder")
         #expect(await neverCalledAI.recordedRequests.isEmpty)
         #expect(unreadyController.turns.contains { turn in
-            if case .clarification(let text, _) = turn { return text.contains("Select a folder") }
+            if case .clarification(let text, _) = turn { return text.contains("Open a folder") }
             return false
         })
     }

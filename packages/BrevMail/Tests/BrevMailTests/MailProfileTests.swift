@@ -149,66 +149,12 @@ struct MailProfileTests {
         #expect(decoded == [custom])
     }
 
-    @Test("custom profiles can be moved without crossing list boundaries")
-    func customProfilesCanBeMovedWithoutCrossingListBoundaries() {
-        let sourceID = Self.sourceID(account: "a", mailbox: "one")
-        let profiles = [
-            MailProfile(id: "focus", name: "Focus", sourceIDs: [sourceID]),
-            MailProfile(id: "work", name: "Work", sourceIDs: [sourceID]),
-            MailProfile(id: "personal", name: "Personal", sourceIDs: [sourceID]),
-        ]
-
-        let movedDown = MailProfileSelectionPolicy.moveCustomProfile(
-            id: "focus",
-            direction: .down,
-            in: profiles
-        )
-        let movedUp = MailProfileSelectionPolicy.moveCustomProfile(
-            id: "personal",
-            direction: .up,
-            in: profiles
-        )
-        let alreadyFirst = MailProfileSelectionPolicy.moveCustomProfile(
-            id: "focus",
-            direction: .up,
-            in: profiles
-        )
-        let alreadyLast = MailProfileSelectionPolicy.moveCustomProfile(
-            id: "personal",
-            direction: .down,
-            in: profiles
-        )
-
-        #expect(movedDown.map(\.id) == ["work", "focus", "personal"])
-        #expect(movedUp.map(\.id) == ["focus", "personal", "work"])
-        #expect(alreadyFirst == profiles)
-        #expect(alreadyLast == profiles)
-    }
-
-    @Test("profile management sheet fits compact presentations")
-    func profileManagementSheetFitsCompactPresentations() {
-        let compactFrame = MailProfileManagementLayoutPolicy.sheetFrame(for: .compact)
-        let regularFrame = MailProfileManagementLayoutPolicy.sheetFrame(for: .regular)
-
-        #expect(compactFrame.minimumWidth == nil)
-        #expect(compactFrame.maximumWidth == .infinity)
-        #expect(compactFrame.minimumHeight == nil)
-        #expect(regularFrame.minimumWidth == 520)
-        #expect(regularFrame.minimumHeight == 420)
-    }
-
     @Test("The editor rejects incomplete profiles before normalization can remove them")
     func profileFormValidation() {
         let source = Self.sourceID(account: "work", mailbox: "inbox")
         #expect(MailProfile(name: "  Work ", sourceIDs: [source]).isValidForSaving)
         #expect(!MailProfile(name: " \n  ", sourceIDs: [source]).isValidForSaving)
         #expect(!MailProfile(name: "Work", sourceIDs: []).isValidForSaving)
-    }
-
-    @Test("profile editor stacks before phone width can clip columns")
-    func profileEditorStacksBeforePhoneWidthCanClipColumns() {
-        #expect(MailProfileManagementLayoutPolicy.editorLayout(for: 393) == .stacked)
-        #expect(MailProfileManagementLayoutPolicy.editorLayout(for: 640) == .columns)
     }
 
     private static func sourceID(account: String, mailbox: String) -> MailSourceID {

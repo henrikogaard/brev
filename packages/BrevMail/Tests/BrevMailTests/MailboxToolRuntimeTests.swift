@@ -603,7 +603,7 @@ struct MailboxToolRuntimeTests {
         #expect(outcome.affectedCount == 2)
         #expect(outcome.undoDescription == nil)
         #expect(undoQueue.current == nil)
-        #expect(outcome.warnings.contains { $0.contains("Undo is unavailable") })
+        #expect(outcome.warnings.contains { $0.contains("can't be undone") })
     }
 
     @Test("deletePermanently revalidates live Trash membership and rejects messages restored after planning")

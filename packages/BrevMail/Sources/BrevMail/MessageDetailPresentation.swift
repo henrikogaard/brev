@@ -11,6 +11,7 @@
  */
 
 import BrevBackend
+import BrevDesign
 import Foundation
 
 struct MessageDetailStatus: Equatable, Sendable {
@@ -225,14 +226,8 @@ enum MessageDetailPresentation {
     }
 
     static func attachmentDownloadErrorMessage(filename: String, error: any Error) -> String {
-        let reason = localizedMessage(
-            for: error,
-            fallback: String(localized: "Unknown error.", bundle: .module)
-        )
-        return String(
-            localized: "Couldn't download “\(attachmentDisplayName(filename))”: \(reason)",
-            bundle: .module
-        )
+        String(localized: "Couldn't download “\(attachmentDisplayName(filename))”.", bundle: .module)
+            .explained(by: error)
     }
 
     static func attachmentDownloadErrorStatus(filename: String, error: any Error) -> MessageDetailInlineStatus {

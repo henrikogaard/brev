@@ -11,6 +11,7 @@
  */
 
 import BrevCalendar
+import BrevDesign
 import Foundation
 
 /// Browsing model behind the Calendar surface (ADR-0072).
@@ -515,7 +516,7 @@ public final class CalendarBrowsingModel {
             sources = try await coordinator?.allSources()
                 .filter { $0.kind == .calendar } ?? []
         } catch {
-            lastError = error.localizedDescription
+            lastError = String(localized: "Couldn't load your calendars.", bundle: .module).explained(by: error)
             return
         }
         if let coordinator {
@@ -630,20 +631,19 @@ public final class CalendarBrowsingModel {
         else { return }
         syncingSourceIDs.insert(sourceID)
         defer { syncingSourceIDs.remove(sourceID) }
+        var reason: String?
         do {
             try await collectionService?.retryMissingDiscovery(for: sourceID)
-            let summary = try await eventSyncService.syncNow(
-                sourceID: sourceID
-            )
-            if let first = summary.failures.first {
-                lastError = first.message
-            } else {
-                lastError = nil
-            }
+            reason = try await eventSyncService.syncNow(sourceID: sourceID).failures.first?.message
         } catch {
-            lastError = error.localizedDescription
+            reason = error.localizedDescription
         }
+        // Reloading clears `lastError`, so the reason comes after it.
         await load()
+        if let reason, let source = sources.first(where: { $0.id == sourceID }),
+           let failure = PIMProblem.unsavedSyncFailure(of: source, reason: reason) {
+            lastError = failure
+        }
     }
 
     /// Whether any source can run a Sync Now pass right now.
@@ -686,7 +686,7 @@ public final class CalendarBrowsingModel {
         do {
             try await collectionService.setVisible(isVisible, collectionID: collection.id, sourceID: sourceID)
         } catch {
-            lastError = error.localizedDescription
+            lastError = String(localized: "Couldn't save which calendars to show.", bundle: .module).explained(by: error)
         }
         if let saved = try? await collectionService.collections(for: sourceID) {
             collectionsBySource[sourceID] = saved

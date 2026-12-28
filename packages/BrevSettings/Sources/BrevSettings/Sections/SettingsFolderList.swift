@@ -11,6 +11,7 @@
  */
 
 import BrevBackend
+import BrevDesign
 import Foundation
 import Observation
 
@@ -64,9 +65,7 @@ final class SettingsFolderList {
             scope.folders = folders
         } catch {
             guard scope.sourceID == sourceID, !Task.isCancelled else { return }
-            problem = String(
-                localized: "Couldn't load the folders: \(error.localizedDescription)", bundle: .module
-            )
+            problem = String(localized: "Couldn't load the folders.", bundle: .module).explained(by: error)
         }
     }
 

@@ -203,7 +203,7 @@ struct RelatedConversationFootnote: View {
         case .failed:
             String(localized: "Couldn't load related mail.", bundle: .module)
         case .partial:
-            String(localized: "Partial — some folders couldn't be searched.", bundle: .module)
+            String(localized: "Some folders couldn't be searched.", bundle: .module)
         }
     }
 }

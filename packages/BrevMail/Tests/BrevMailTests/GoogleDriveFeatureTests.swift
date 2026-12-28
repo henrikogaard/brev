@@ -292,7 +292,7 @@ struct GoogleDrivePickerViewTests {
         )
         #expect(
             GoogleDrivePickerView.handle(message: ["bogus": true])
-                == .failed("unreadable picker message")
+                == .failed("Google Drive sent an answer Brev can't read.")
         )
     }
 

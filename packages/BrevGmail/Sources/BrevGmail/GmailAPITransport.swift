@@ -350,7 +350,7 @@ public enum GmailAPIError: Error, Sendable, Equatable, LocalizedError, IMAPFallb
                 bundle: .module
             )
         case .invalidRequest: return String(localized: "Brev couldn't ask Gmail for this. Try again.", bundle: .module)
-        case .invalidResponse: return String(localized: "Gmail returned data Brev could not read.", bundle: .module)
+        case .invalidResponse: return String(localized: "Gmail sent an answer Brev couldn't read.", bundle: .module)
         case .responseTooLarge(let limit): return String(
                 localized: "Gmail sent more than Brev can take in (limit \(limit) bytes).",
                 bundle: .module
@@ -387,10 +387,10 @@ public enum GmailAPIError: Error, Sendable, Equatable, LocalizedError, IMAPFallb
                 localized: "Gmail refused the request (error \(statusCode)).",
                 bundle: .module
             )
-        case .malformedResponse: return String(localized: "Gmail returned data Brev could not read.", bundle: .module)
+        case .malformedResponse: return String(localized: "Gmail sent an answer Brev couldn't read.", bundle: .module)
         case .transportFailure: return String(localized: "Brev couldn't reach Gmail. Check the connection.", bundle: .module)
         case .ambiguousSendOutcome: return String(
-                localized: "The message may have been delivered, but Gmail did not confirm it. Check Sent before trying again.",
+                localized: "The message may already be sent, but Gmail never confirmed it. Look in Sent before you try again.",
                 bundle: .module
             )
         case .ambiguousDraftWriteOutcome: return String(

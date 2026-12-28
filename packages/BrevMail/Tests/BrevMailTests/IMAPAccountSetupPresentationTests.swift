@@ -69,7 +69,7 @@ struct IMAPAccountSetupPresentationTests {
         #expect(IMAPAccountSetupPresentation.connectionTestSuccessMessage.localizedCaseInsensitiveContains("IMAP"))
         #expect(IMAPAccountSetupPresentation.connectionTestSuccessMessage.localizedCaseInsensitiveContains("SMTP"))
         #expect(IMAPAccountSetupPresentation.connectionTestSuccessMessage.localizedCaseInsensitiveContains("No account"))
-        #expect(IMAPAccountSetupPresentation.connectionTestUnavailableMessage.localizedCaseInsensitiveContains("not available"))
+        #expect(IMAPAccountSetupPresentation.connectionTestUnavailableMessage.contains("can't test"))
     }
 
     @Test("the provider list is skipped when it would hold one choice")
@@ -222,7 +222,7 @@ struct IMAPAccountSetupPresentationTests {
             forSessionSignInError: MailBackendError.authenticationRequired.localizedDescription
         )
 
-        #expect(message.localizedCaseInsensitiveContains("credentials"))
+        #expect(message.localizedCaseInsensitiveContains("email address or password"))
         #expect(message.localizedCaseInsensitiveContains("app password"))
         #expect(!message.localizedCaseInsensitiveContains("sign in again"))
     }
@@ -233,7 +233,7 @@ struct IMAPAccountSetupPresentationTests {
             for: IMAPClientError.authenticationFailed("A2 NO authentication failed")
         )
 
-        #expect(message.localizedCaseInsensitiveContains("IMAP authentication failed"))
+        #expect(message.contains("incoming mail server didn't accept"))
         #expect(message.localizedCaseInsensitiveContains("app password"))
     }
 
@@ -241,8 +241,8 @@ struct IMAPAccountSetupPresentationTests {
     func unavailableDiscoveryExplainsManualSetupRemainsAvailable() {
         let message = IMAPAccountSetupPresentation.discoveryUnavailableMessage
 
-        #expect(message.localizedCaseInsensitiveContains("automatic"))
-        #expect(message.localizedCaseInsensitiveContains("manual"))
+        #expect(message.contains("can't look up"))
+        #expect(message.contains("Enter the mail servers yourself"))
         #expect(!message.localizedCaseInsensitiveContains("valid email"))
     }
 
@@ -359,7 +359,7 @@ struct IMAPAccountSetupPresentationTests {
         )
 
         #expect(!IMAPAccountSetupPresentation.canSubmit(state))
-        #expect(IMAPAccountSetupPresentation.credentialWarning(state)?.contains("invalid") == true)
+        #expect(IMAPAccountSetupPresentation.credentialWarning(state)?.contains("can't be used") == true)
     }
 
     @Test("unsafe username templates block account submission")
@@ -457,10 +457,9 @@ struct IMAPAccountSetupPresentationTests {
         )
 
         #expect(!IMAPAccountSetupPresentation.canSubmit(state))
-        #expect(IMAPAccountSetupPresentation.authenticationWarning(state)?.contains("OAuth2") == true)
         #expect(IMAPAccountSetupPresentation.authenticationWarning(state)?.contains("Microsoft") == true)
         let unavailable = IMAPAccountSetupPresentation.authenticationWarning(state, oauthAvailable: false)
-        #expect(unavailable?.contains("OAuth2 sign-in is unavailable") == true)
+        #expect(unavailable?.contains("sign-in page") == true)
         #expect(unavailable?.contains("Sign in with Microsoft") == false)
     }
 
@@ -480,8 +479,8 @@ struct IMAPAccountSetupPresentationTests {
 
         let warning = IMAPAccountSetupPresentation.authenticationWarning(state)
 
-        #expect(warning?.contains("Change") == true)
-        #expect(warning?.contains("TLS/STARTTLS") == true)
+        #expect(warning?.contains("Incoming IMAP") == true)
+        #expect(warning?.contains("Choose Password or App password") == true)
     }
 
     @Test("discovered iCloud profile explains app-specific password and where to create one")
@@ -494,7 +493,7 @@ struct IMAPAccountSetupPresentationTests {
         let guidance = IMAPAccountSetupPresentation.appPasswordGuidance(providerName: discovery.displayName)
 
         #expect(guidance.localizedCaseInsensitiveContains("app-specific password"))
-        #expect(guidance.localizedCaseInsensitiveContains("appleid.apple.com"))
+        #expect(guidance.contains("account.apple.com"))
     }
 
     @Test("iCloud app-password guidance exposes Apple ID action")

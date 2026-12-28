@@ -11,6 +11,7 @@
  */
 
 import BrevBackend
+import BrevDesign
 import Foundation
 import Observation
 
@@ -341,7 +342,7 @@ final class TriageSession {
             return true
         } catch {
             restore(item, at: removedIndex)
-            errorMessage = error.localizedDescription
+            errorMessage = String(localized: "Couldn't archive this conversation.", bundle: .module).explained(by: error)
             return false
         }
     }

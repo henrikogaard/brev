@@ -64,9 +64,9 @@ enum MessageEventCreationError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .calendarsUnavailable:
-            String(localized: "Apple Calendar is unavailable.", bundle: .module)
+            String(localized: "Apple Calendar isn't available.", bundle: .module)
         case .calendarsAccessDenied:
-            String(localized: "Brev does not have permission to create calendar events.", bundle: .module)
+            String(localized: "Brev isn't allowed to add events to your calendars.", bundle: .module)
         }
     }
 }

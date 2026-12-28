@@ -12,6 +12,7 @@
 
 import BrevBackend
 import BrevCalendar
+import BrevDesign
 import Foundation
 import Observation
 
@@ -352,10 +353,8 @@ public final class CalendarEditingModel {
             )
             lastError = nil
         } catch {
-            lastError = String(
-                localized: "The change could not be discarded. \(error.localizedDescription)",
-                bundle: .module
-            )
+            lastError = String(localized: "The change couldn't be discarded.", bundle: .module)
+                .explained(by: error)
         }
         await refreshOfflineQueueState()
     }
@@ -416,7 +415,7 @@ public final class CalendarEditingModel {
                 driveEligibleSourceIDs = []
             }
         } catch {
-            lastError = error.localizedDescription
+            lastError = String(localized: "Couldn't load your calendars.", bundle: .module).explained(by: error)
         }
         await refreshOfflineQueueState()
     }
@@ -508,8 +507,7 @@ public final class CalendarEditingModel {
             await refreshOfflineQueueState()
             return saved
         } catch {
-            lastError = (error as? LocalizedError)?.errorDescription
-                ?? error.localizedDescription
+            lastError = PIMProblem.saving(String(localized: "Couldn't save the event.", bundle: .module), error)
             await refreshOfflineQueueState()
             throw error
         }
@@ -586,8 +584,7 @@ public final class CalendarEditingModel {
             }
             await refreshOfflineQueueState()
         } catch {
-            lastError = (error as? LocalizedError)?.errorDescription
-                ?? error.localizedDescription
+            lastError = PIMProblem.saving(String(localized: "Couldn't delete the event.", bundle: .module), error)
             await refreshOfflineQueueState()
             throw error
         }

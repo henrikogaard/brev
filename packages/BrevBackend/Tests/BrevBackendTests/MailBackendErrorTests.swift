@@ -33,7 +33,8 @@ struct MailBackendErrorTests {
                 == "The mail server didn't allow this action. Provider permission denied."
         )
         #expect(MailBackendError.quotaExceeded.localizedDescription == "This mailbox is full.")
-        #expect(MailBackendError.network(underlying: "offline").localizedDescription == "Couldn't connect: offline")
+        #expect(MailBackendError.network(underlying: "The internet is off.").localizedDescription == "The internet is off.")
+        #expect(MailBackendError.network(underlying: "").localizedDescription == "Brev couldn't reach the mail server.")
     }
 
     @Test("permanent OAuth refresh failures never queue or hide behind cache")

@@ -12,6 +12,7 @@
 
 import BrevAI
 import BrevBackend
+import BrevDesign
 import BrevSettings
 import Combine
 import Foundation
@@ -412,9 +413,7 @@ final class MailboxChatController: ObservableObject {
             } catch is CancellationError {
                 return nil
             } catch {
-                let message = error.localizedDescription.isEmpty
-                    ? String(localized: "Brev couldn't answer. Try again.", bundle: .module)
-                    : error.localizedDescription
+                let message = String(localized: "Brev couldn't answer.", bundle: .module).explained(by: error)
                 return .error(
                     text: message,
                     providerLabel: MailboxChatProviderLabelPolicy.aiError(backend: aiBackend)
@@ -472,9 +471,7 @@ final class MailboxChatController: ObservableObject {
                 ))
             } catch {
                 guard sessionPartitionKey == startPartition else { return }
-                let message = error.localizedDescription.isEmpty
-                    ? String(localized: "Brev couldn't finish that. Try again.", bundle: .module)
-                    : error.localizedDescription
+                let message = String(localized: "Brev couldn't finish that.", bundle: .module).explained(by: error)
                 turns.append(.error(
                     text: message,
                     providerLabel: MailboxChatProviderLabelPolicy.localError()
@@ -607,9 +604,7 @@ final class MailboxChatController: ObservableObject {
             } catch is CancellationError {
                 return nil
             } catch {
-                let message = error.localizedDescription.isEmpty
-                    ? String(localized: "Mailbox action couldn't be prepared right now.", bundle: .module)
-                    : error.localizedDescription
+                let message = String(localized: "Brev couldn't prepare that.", bundle: .module).explained(by: error)
                 return .error(
                     text: message,
                     providerLabel: MailboxChatProviderLabelPolicy.localError()
@@ -883,9 +878,7 @@ final class MailboxChatController: ObservableObject {
             } catch {
                 guard activeRequestGeneration == generation else { return nil }
                 removeStreamingPlaceholders()
-                let errText = error.localizedDescription.isEmpty
-                    ? String(localized: "Brev couldn't answer. Try again.", bundle: .module)
-                    : error.localizedDescription
+                let errText = String(localized: "Brev couldn't answer.", bundle: .module).explained(by: error)
                 return .error(
                     text: errText,
                     providerLabel: MailboxChatProviderLabelPolicy.aiError(backend: aiBackend)
@@ -969,8 +962,10 @@ final class MailboxChatController: ObservableObject {
                 turns.append(.clarification(text: summary, providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()))
             } catch {
                 guard sessionPartitionKey == startPartition else { return }
+                var message = String(localized: "Brev couldn't clean up.", bundle: .module).explained(by: error)
                 if case MailboxToolError.confirmationRequired = error {
                     // Keep the card actionable so the user can re-enter the confirmation phrase.
+                    message = error.localizedDescription
                 } else {
                     removeCleanupCard(id: plan.id)
                     resolvePendingApprovalToolCall(
@@ -980,7 +975,7 @@ final class MailboxChatController: ObservableObject {
                     )
                 }
                 turns.append(.error(
-                    text: error.localizedDescription,
+                    text: message,
                     providerLabel: MailboxChatProviderLabelPolicy.localError()
                 ))
             }
@@ -1048,7 +1043,7 @@ final class MailboxChatController: ObservableObject {
                     isError: true
                 )
                 turns.append(.error(
-                    text: error.localizedDescription,
+                    text: String(localized: "Brev couldn't save this memory.", bundle: .module).explained(by: error),
                     providerLabel: MailboxChatProviderLabelPolicy.localError()
                 ))
             }
@@ -1100,7 +1095,7 @@ final class MailboxChatController: ObservableObject {
                 }
             }
             turns.append(.error(
-                text: error.localizedDescription,
+                text: String(localized: "Couldn't undo the change.", bundle: .module).explained(by: error),
                 providerLabel: MailboxChatProviderLabelPolicy.localError()
             ))
         }
@@ -1155,7 +1150,7 @@ final class MailboxChatController: ObservableObject {
                     isError: true
                 )
                 turns.append(.error(
-                    text: error.localizedDescription,
+                    text: String(localized: "Brev couldn't save the draft.", bundle: .module).explained(by: error),
                     providerLabel: MailboxChatProviderLabelPolicy.localError()
                 ))
             }
@@ -1199,7 +1194,10 @@ final class MailboxChatController: ObservableObject {
                 resultText: "Saving the proposed local mail rule failed.",
                 isError: true
             )
-            turns.append(.error(text: error.localizedDescription, providerLabel: MailboxChatProviderLabelPolicy.localError()))
+            turns.append(.error(
+                text: String(localized: "Brev couldn't save the rule.", bundle: .module).explained(by: error),
+                providerLabel: MailboxChatProviderLabelPolicy.localError()
+            ))
         }
     }
 
@@ -1306,7 +1304,7 @@ final class MailboxChatController: ObservableObject {
                 if result.failedCount > 0, result.movedCount > 0 {
                     turns.append(.clarification(
                         text: String(
-                            localized: "Moved \(result.movedCount) receipts to \(proposal.targetFolder.name); \(result.failedCount) could not be moved.",
+                            localized: "Moved \(result.movedCount) receipts to \(proposal.targetFolder.name). \(result.failedCount) couldn't be moved.",
                             bundle: .module
                         ),
                         providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()
@@ -1332,7 +1330,10 @@ final class MailboxChatController: ObservableObject {
                 guard sessionPartitionKey == startPartition,
                       conversationResetEpoch == startEpoch
                 else { return }
-                turns.append(.error(text: error.localizedDescription, providerLabel: MailboxChatProviderLabelPolicy.localError()))
+                turns.append(.error(
+                    text: String(localized: "Brev couldn't move the receipts.", bundle: .module).explained(by: error),
+                    providerLabel: MailboxChatProviderLabelPolicy.localError()
+                ))
             }
         }
         activeReceiptConfirmationTasks[cardKey] = task

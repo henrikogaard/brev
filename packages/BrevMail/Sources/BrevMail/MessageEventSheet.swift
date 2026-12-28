@@ -212,10 +212,7 @@ struct MessageEventSheet: View {
 
 enum MessageEventSheetPresentation {
     static func errorMessage(for error: any Error) -> String {
-        let message = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-        return message.isEmpty
-            ? String(localized: "Couldn't create this meeting.", bundle: .module)
-            : String(localized: "Couldn't create this meeting: \(message)", bundle: .module)
+        String(localized: "Couldn't create this meeting.", bundle: .module).explained(by: error)
     }
 }
 

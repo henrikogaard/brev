@@ -1256,7 +1256,7 @@ struct AppSessionTests {
         await session.restoreCurrentAccount()
 
         #expect(session.backend == nil)
-        #expect(session.signInError == "IMAP authentication failed.")
+        #expect(session.signInError == "The incoming mail server didn't accept your sign-in.")
         #expect(session.authFailedIMAPAccountEmail == account.emailAddress)
         #expect(await accountStore.accounts == [account])
         #expect(await accountStore.current == account)
@@ -1342,9 +1342,9 @@ struct AppSessionTests {
         await session.restoreAllAccounts()
 
         #expect(session.visibleBackends.isEmpty)
-        #expect(session.signInError == "IMAP authentication failed.")
+        #expect(session.signInError == "The incoming mail server didn't accept your sign-in.")
         #expect(session.authFailedIMAPAccountEmail == account.emailAddress)
-        #expect(session.accountRestoreErrors[account.id] == "IMAP authentication failed.")
+        #expect(session.accountRestoreErrors[account.id] == "The incoming mail server didn't accept your sign-in.")
         #expect(await accountStore.accounts == [account])
         #expect(await accountStore.current == account)
         #expect(session.canRetrySessionRestore)
@@ -2057,12 +2057,12 @@ struct AppSessionTests {
                 return AppSession.LoginResult(backend: MockBackend(account: account), account: account)
             },
             restoreCoordinator: { _ in
-                throw MailBackendError.network(underlying: "offline")
+                throw MailBackendError.network(underlying: "The connection was lost.")
             }
         )
 
         await session.restoreCurrentAccount()
-        #expect(session.signInError == "Network error: offline")
+        #expect(session.signInError == "The connection was lost.")
         #expect(session.canRetrySessionRestore)
 
         await session.signOut(account: account)
@@ -2328,7 +2328,6 @@ struct AppSessionTests {
         session.finishInitialMailboxSelection(for: account.id)
         let setup = try #require(session.pendingSourceSetup)
         #expect(setup.id == account.id)
-        #expect(setup.kinds == [.calendar, .contacts, .tasks])
         #expect(setup.model.canEnableGoogleFeatures == (provider == BrevAccount.gmailAPIBackendIdentifier))
         session.finishSourceSetup(for: account.id)
         #expect(session.pendingSourceSetupAccountID == nil)

@@ -354,58 +354,6 @@
         }
       }
     },
-    "%@, and %lld more hosts" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%@, and %lld more host"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%@, and %lld more hosts"
-                }
-              }
-            }
-          }
-        },
-        "nb" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%@ og %lld vert til"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%@ og %lld verter til"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "%@, and 1 more host" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ og 1 vert til"
-          }
-        }
-      }
-    },
     "%@, but Brev couldn't save a copy to Sent." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -506,47 +454,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld kalenderkonflikter i dag"
-          }
-        }
-      }
-    },
-    "%lld can't be undone." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld can't be undone."
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld can't be undone."
-                }
-              }
-            }
-          }
-        },
-        "nb" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld kan ikke angres."
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld kan ikke angres."
-                }
-              }
-            }
           }
         }
       }
@@ -1060,47 +967,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld lastet inn"
-          }
-        }
-      }
-    },
-    "%lld mailboxes skipped because server search is unavailable." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld mailbox skipped because server search is unavailable."
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld mailboxes skipped because server search is unavailable."
-                }
-              }
-            }
-          }
-        },
-        "nb" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld postkasse hoppet over fordi serversøk ikke er tilgjengelig."
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld postkasser hoppet over fordi serversøk ikke er tilgjengelig."
-                }
-              }
-            }
           }
         }
       }
@@ -1787,47 +1653,6 @@
         }
       }
     },
-    "%lld scheduled messages remain in Outbox. Waiting mail is checked when Brev is next opened; messages needing review will not retry automatically." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld scheduled message remains in Outbox. Waiting mail is checked when Brev is next opened; a message needing review will not retry automatically."
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld scheduled messages remain in Outbox. Waiting mail is checked when Brev is next opened; messages needing review will not retry automatically."
-                }
-              }
-            }
-          }
-        },
-        "nb" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld planlagt melding ligger igjen i Utboks. Ventende e-post sjekkes neste gang Brev åpnes; en melding som trenger gjennomgang prøves ikke på nytt automatisk."
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld planlagte meldinger ligger igjen i Utboks. Ventende e-post sjekkes neste gang Brev åpnes; meldinger som trenger gjennomgang prøves ikke på nytt automatisk."
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "%lld scheduled messages will not be sent until you review them in Outbox." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2267,17 +2092,6 @@
         }
       }
     },
-    "1 scheduled message remains in Outbox. Waiting mail is checked when Brev is next opened; messages needing review will not retry automatically." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Én planlagt melding ligger igjen i Utboks. Ventende e-post sjekkes neste gang Brev åpnes; meldinger som trenger gjennomgang prøves ikke på nytt automatisk."
-          }
-        }
-      }
-    },
     "1 scheduled message will not be sent until you review it in Outbox." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2524,17 +2338,6 @@
         }
       }
     },
-    "AOL requires an app password — not your login password. Generate one in AOL → Account Security → Generate app password." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "AOL krever et app-passord — ikke innloggings­passordet ditt. Generer ett i AOL → Account Security → Generate app password."
-          }
-        }
-      }
-    },
     "API token" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2592,23 +2395,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Konto­innstillinger …"
-          }
-        }
-      }
-    },
-    "Account not found." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Account not found."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fant ikke kontoen."
           }
         }
       }
@@ -3487,17 +3273,6 @@
         }
       }
     },
-    "Apple Calendar is unavailable." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apple Kalender er ikke tilgjengelig."
-          }
-        }
-      }
-    },
     "Apple Reminders is unavailable." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4345,23 +4120,6 @@
         }
       }
     },
-    "Brev couldn't answer. Try again." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Brev couldn't answer. Try again."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Brev klarte ikke å svare. Prøv igjen."
-          }
-        }
-      }
-    },
     "Brev couldn't check this conversation. Try again when you're online." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4390,23 +4148,6 @@
         }
       }
     },
-    "Brev couldn't finish that. Try again." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Brev couldn't finish that. Try again."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Brev klarte ikke å fullføre dette. Prøv igjen."
-          }
-        }
-      }
-    },
     "Brev couldn't move the receipts. Try again." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4419,7 +4160,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Brev klarte ikke å flytte kvitteringene. Prøv igjen."
+            "value" : "Brev kunne ikke flytte kvitteringene. Prøv igjen."
           }
         }
       }
@@ -4475,35 +4216,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Brev klarte ikke å oppsummere denne samtalen."
-          }
-        }
-      }
-    },
-    "Brev couldn't summarize this conversation. %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Brev couldn't summarize this conversation. %@"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Brev klarte ikke å oppsummere denne samtalen. %@"
-          }
-        }
-      }
-    },
-    "Brev does not have permission to create calendar events." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Brev har ikke tillatelse til å opprette kalender­hendelser."
+            "value" : "Brev kunne ikke oppsummere denne samtalen."
           }
         }
       }
@@ -5174,23 +4887,6 @@
         }
       }
     },
-    "Check if the invite “%@” conflicts with my schedule." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Check if the invite “%@” conflicts with my schedule."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sjekk om invitasjonen «%@» kolliderer med kalenderen min."
-          }
-        }
-      }
-    },
     "Check your internet connection and try again." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5740,67 +5436,6 @@
         }
       }
     },
-    "Cleaned up %lld messages, but %lld can't be undone." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cleaned up %#@messages@, but %2$lld can't be undone."
-          },
-          "substitutions" : {
-            "messages" : {
-              "argNum" : 1,
-              "formatSpecifier" : "lld",
-              "variations" : {
-                "plural" : {
-                  "one" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%arg message"
-                    }
-                  },
-                  "other" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%arg messages"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ryddet %#@messages@, men %2$lld kan ikke angres."
-          },
-          "substitutions" : {
-            "messages" : {
-              "argNum" : 1,
-              "formatSpecifier" : "lld",
-              "variations" : {
-                "plural" : {
-                  "one" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%arg melding"
-                    }
-                  },
-                  "other" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%arg meldinger"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "Cleaned up %lld messages, but %lld couldn't be moved." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5924,23 +5559,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Fjern nylige søk"
-          }
-        }
-      }
-    },
-    "Clear search" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nullstill søk"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Clear search"
           }
         }
       }
@@ -6870,58 +6488,6 @@
         }
       }
     },
-    "Could not load %@ settings." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kunne ikke laste innstillinger for %@."
-          }
-        }
-      }
-    },
-    "Could not move %d message(s) from %@: %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Could not move %1$d message from %2$@: %3$@"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Could not move %1$d messages from %2$@: %3$@"
-                }
-              }
-            }
-          }
-        },
-        "nb" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Kunne ikke flytte %1$d melding fra %2$@: %3$@"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Kunne ikke flytte %1$d meldinger fra %2$@: %3$@"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "Couldn't archive all messages from this sender." : {
       "localizations" : {
         "en" : {
@@ -6945,28 +6511,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kunne ikke legge ved bildet. %@"
-          }
-        }
-      }
-    },
-    "Couldn't attach “%@”: %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kunne ikke legge ved «%@»: %@"
-          }
-        }
-      }
-    },
-    "Couldn't choose attachment: %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kunne ikke velge vedlegg: %@"
           }
         }
       }
@@ -7057,17 +6601,6 @@
         }
       }
     },
-    "Couldn't create this meeting: %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kunne ikke opprette dette møtet: %@"
-          }
-        }
-      }
-    },
     "Couldn't create this task." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7079,17 +6612,6 @@
         }
       }
     },
-    "Couldn't create this task: %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kunne ikke opprette denne oppgaven: %@"
-          }
-        }
-      }
-    },
     "Couldn't discard the draft." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7097,17 +6619,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kunne ikke forkaste utkastet."
-          }
-        }
-      }
-    },
-    "Couldn't download “%@”: %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kunne ikke laste ned «%@»: %@"
           }
         }
       }
@@ -7157,7 +6668,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kunne ikke laste mapper."
+            "value" : "Kunne ikke hente mapper."
           }
         }
       }
@@ -7168,18 +6679,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kunne ikke laste postkasser for %@."
-          }
-        }
-      }
-    },
-    "Couldn't load mailboxes for %@: %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kunne ikke laste postkasser for %@: %@"
+            "value" : "Kunne ikke hente postkasser for %@."
           }
         }
       }
@@ -7211,13 +6711,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Kunne ikke laste postkasser for %lld konto."
+                  "value" : "Kunne ikke hente postkasser for %lld konto."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Kunne ikke laste postkasser for %lld kontoer."
+                  "value" : "Kunne ikke hente postkasser for %lld kontoer."
                 }
               }
             }
@@ -7231,7 +6731,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kunne ikke laste postkasser."
+            "value" : "Kunne ikke hente postkasser."
           }
         }
       }
@@ -7242,7 +6742,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kunne ikke laste meldingen"
+            "value" : "Kunne ikke hente meldingen"
           }
         }
       }
@@ -7253,18 +6753,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kunne ikke laste meldingsteksten."
-          }
-        }
-      }
-    },
-    "Couldn't load messages." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kunne ikke laste meldinger."
+            "value" : "Kunne ikke hente meldingsteksten."
           }
         }
       }
@@ -7275,29 +6764,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kunne ikke laste flere meldinger."
-          }
-        }
-      }
-    },
-    "Couldn't load one mailbox account." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kunne ikke laste én e-postkonto."
-          }
-        }
-      }
-    },
-    "Couldn't load one mailbox account: %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kunne ikke laste én e-postkonto: %@"
+            "value" : "Kunne ikke hente flere meldinger."
           }
         }
       }
@@ -7308,7 +6775,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kunne ikke laste relatert e-post."
+            "value" : "Kunne ikke hente relatert e-post."
           }
         }
       }
@@ -7341,7 +6808,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kunne ikke laste inn den opprinnelige meldingen, så filene fra den mangler."
+            "value" : "Kunne ikke hente den opprinnelige meldingen, så filene fra den mangler."
           }
         }
       }
@@ -7370,23 +6837,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kunne ikke åpne utkastet"
-          }
-        }
-      }
-    },
-    "Couldn't print the message. %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn't print the message. %@"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kunne ikke skrive ut meldingen. %@"
           }
         }
       }
@@ -7437,39 +6887,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kunne ikke oppdatere e-post."
-          }
-        }
-      }
-    },
-    "Couldn't retry sync." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kunne ikke prøve synkroniseringen på nytt."
-          }
-        }
-      }
-    },
-    "Couldn't run search." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kunne ikke kjøre søket."
-          }
-        }
-      }
-    },
-    "Couldn't save draft:" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kunne ikke lagre utkastet:"
           }
         }
       }
@@ -7546,17 +6963,6 @@
         }
       }
     },
-    "Couldn't send:" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kunne ikke sende:"
-          }
-        }
-      }
-    },
     "Couldn't sign in." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7575,17 +6981,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kunne ikke bytte postkasse."
-          }
-        }
-      }
-    },
-    "Couldn't update folder." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kunne ikke oppdatere mappen."
           }
         }
       }
@@ -7652,7 +7047,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kunne ikke laste inn meldingskilden"
+            "value" : "Kunne ikke hente meldingskilden"
           }
         }
       }
@@ -7675,17 +7070,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kunne ikke lese dette bildet. Sjekk filen og prøv igjen."
-          }
-        }
-      }
-    },
-    "Couldn't undo the change: %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kunne ikke angre endringen: %@"
           }
         }
       }
@@ -9694,17 +9078,6 @@
         }
       }
     },
-    "Fastmail requires an app password — not your login password. Create one in Fastmail → Settings → Privacy & Security → Connected apps & app passwords." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fastmail krever et app-passord — ikke innloggings­passordet ditt. Lag ett i Fastmail → Settings → Privacy & Security → Connected apps & app passwords."
-          }
-        }
-      }
-    },
     "Favorites" : {
       "localizations" : {
         "nb" : {
@@ -10134,23 +9507,6 @@
         }
       }
     },
-    "Folder not found: %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Folder not found: %@"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fant ikke mappen: %@"
-          }
-        }
-      }
-    },
     "Folder: %@" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -10175,17 +9531,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mapper"
-          }
-        }
-      }
-    },
-    "Folders may be stale" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mappene kan være utdaterte"
           }
         }
       }
@@ -10812,23 +10157,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Google åpner sin egen sikre innlogging, og så henter Brev inn innboksen din."
-          }
-        }
-      }
-    },
-    "Google requires an app password, not your normal password. Create one in your Google Account under Security → 2-Step Verification → App passwords." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Google requires an app password, not your normal password. Create one in your Google Account under Security → 2-Step Verification → App passwords."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Google krever et app-passord, ikke det vanlige passordet ditt. Lag ett i Google-kontoen din under Sikkerhet → Totrinnsbekreftelse → App-passord."
           }
         }
       }
@@ -11664,23 +10992,6 @@
         }
       }
     },
-    "Invite conflict" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Invite conflict"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Invitasjon kolliderer"
-          }
-        }
-      }
-    },
     "Is flagged" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -12074,17 +11385,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Siste melding"
-          }
-        }
-      }
-    },
-    "Last check failed: %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Siste sjekk mislyktes: %@"
           }
         }
       }
@@ -12650,23 +11950,6 @@
         }
       }
     },
-    "Mailbox action couldn't be prepared right now." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mailbox action couldn't be prepared right now."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Postkassehandlingen kunne ikke klargjøres akkurat nå."
-          }
-        }
-      }
-    },
     "Mailbox folders are not ready. Wait for the mailbox to load and try again." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -12768,17 +12051,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Manuell IMAP/SMTP"
-          }
-        }
-      }
-    },
-    "Manual mode — listening for server pushes only" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Manuell modus — lytter bare etter server-push"
           }
         }
       }
@@ -13388,23 +12660,6 @@
         }
       }
     },
-    "Message body is not in Brev's local cache." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Message body is not in Brev's local cache."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Meldingsteksten er ikke i Brevs lokale buffer."
-          }
-        }
-      }
-    },
     "Message content is taking too long to load. Check the connection and try again." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -13423,23 +12678,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Meldingsvisning"
-          }
-        }
-      }
-    },
-    "Message not found in local cache." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Message not found in local cache."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fant ikke meldingen i den lokale bufferen."
           }
         }
       }
@@ -13517,23 +12755,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Meldinger mottatt i dag vises her."
-          }
-        }
-      }
-    },
-    "Messages were cleaned up, but blocking %@ failed: %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Messages were cleaned up, but blocking %@ failed: %@"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Meldingene ble ryddet opp, men blokkering av %1$@ mislyktes: %2$@"
           }
         }
       }
@@ -14109,67 +13330,6 @@
                 "stringUnit" : {
                   "state" : "translated",
                   "value" : "Flyttet %1$lld kvitteringer til %2$@."
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "Moved %lld receipts to %@; %lld could not be moved." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Moved %#@receipts@ to %2$@; %3$lld could not be moved."
-          },
-          "substitutions" : {
-            "receipts" : {
-              "argNum" : 1,
-              "formatSpecifier" : "lld",
-              "variations" : {
-                "plural" : {
-                  "one" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%arg receipt"
-                    }
-                  },
-                  "other" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%arg receipts"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Flyttet %#@receipts@ til %2$@. %3$lld kunne ikke flyttes."
-          },
-          "substitutions" : {
-            "receipts" : {
-              "argNum" : 1,
-              "formatSpecifier" : "lld",
-              "variations" : {
-                "plural" : {
-                  "one" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%arg kvittering"
-                    }
-                  },
-                  "other" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%arg kvitteringer"
-                    }
-                  }
                 }
               }
             }
@@ -16262,17 +15422,6 @@
         }
       }
     },
-    "Partial — some folders couldn't be searched." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Delvis — noen mapper kunne ikke søkes i."
-          }
-        }
-      }
-    },
     "Password" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -16696,23 +15845,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Skriv ut / Eksporter"
-          }
-        }
-      }
-    },
-    "Print / Export Failed" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn't print or export"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Utskrift/eksport mislyktes"
           }
         }
       }
@@ -17360,17 +16492,6 @@
         }
       }
     },
-    "Remove search predicate: %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fjern søkepredikat: %@"
-          }
-        }
-      }
-    },
     "Rename" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -17653,28 +16774,6 @@
         }
       }
     },
-    "Retry Undo" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Prøv å angre på nytt"
-          }
-        }
-      }
-    },
-    "Retry after %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Prøv igjen etter %@"
-          }
-        }
-      }
-    },
     "Retry saved session" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -17682,17 +16781,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Prøv lagret økt på nytt"
-          }
-        }
-      }
-    },
-    "Retry search" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Prøv søket på nytt"
           }
         }
       }
@@ -17965,23 +17053,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Lagre alle vedlegg"
-          }
-        }
-      }
-    },
-    "Save as template" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Save as template"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Lagre som mal"
           }
         }
       }
@@ -18584,28 +17655,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Søk etter en by"
-          }
-        }
-      }
-    },
-    "Search help" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Søke­hjelp"
-          }
-        }
-      }
-    },
-    "Search help: %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Søke­hjelp: %@"
           }
         }
       }
@@ -19497,17 +18546,6 @@
         }
       }
     },
-    "Show %@ search operators" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Vis %@-søke­operatorer"
-          }
-        }
-      }
-    },
     "Show %lld earlier messages" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -20363,17 +19401,6 @@
         }
       }
     },
-    "Snooze state changed in another window. Try again." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Utsettelsen ble endret i et annet vindu. Prøv igjen."
-          }
-        }
-      }
-    },
     "Snooze until tomorrow" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -20521,17 +19548,6 @@
         }
       }
     },
-    "Some mailboxes couldn't load. %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Noen postkasser kunne ikke lastes. %@"
-          }
-        }
-      }
-    },
     "Some messages were snoozed without the rest of their conversation." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -20589,17 +19605,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Noen treff dekker bare e-post på denne enheten"
-          }
-        }
-      }
-    },
-    "Something went wrong" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Noe gikk galt"
           }
         }
       }
@@ -21406,17 +20411,6 @@
         }
       }
     },
-    "That action is taking too long. The view has been unblocked — refresh to confirm the result." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Handlingen tar for lang tid. Visningen er låst opp – oppdater for å bekrefte resultatet."
-          }
-        }
-      }
-    },
     "That is another file. Choose the one that is attached to the event." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -21469,17 +20463,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kalenderen «%@» er oppdatert."
-          }
-        }
-      }
-    },
-    "The change could not be discarded. %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Endringen kunne ikke forkastes. %@"
           }
         }
       }
@@ -21687,23 +20670,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Invitasjonen er ikke hentet ennå."
-          }
-        }
-      }
-    },
-    "The invite “%@” overlaps with %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The invite “%1$@” overlaps with %2$@"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Invitasjonen «%1$@» overlapper med %2$@"
           }
         }
       }
@@ -22813,17 +21779,6 @@
         }
       }
     },
-    "This mailbox is no longer connected. Open the message again to retry the action." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Denne postkassen er ikke lenger tilkoblet. Åpne meldingen igjen for å prøve handlingen på nytt."
-          }
-        }
-      }
-    },
     "This memory change can no longer be undone." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -23757,17 +22712,6 @@
         }
       }
     },
-    "Unknown error." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ukjent feil."
-          }
-        }
-      }
-    },
     "Unpin" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -24638,17 +23582,6 @@
         }
       }
     },
-    "Yahoo requires an app password — not your login password. Generate one in Yahoo → Account Security → Generate app password." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Yahoo krever et app-passord — ikke innloggings­passordet ditt. Generer ett i Yahoo → Account Security → Generate app password."
-          }
-        }
-      }
-    },
     "Yearly" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -24998,23 +23931,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Notatet ditt"
-          }
-        }
-      }
-    },
-    "Your own label" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Your own label"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Egendefinert etikett"
           }
         }
       }
@@ -25406,24 +24322,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kunne ikke laste mapper"
-          }
-        }
-      }
-    },
-    "couldntUpdateAiWriter.period" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "AI Writer couldn't change the text."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "AI-skriver kunne ikke endre teksten."
+            "value" : "Kunne ikke hente mapper"
           }
         }
       }
@@ -25728,17 +24627,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "https://example.com eller navn@example.com"
-          }
-        }
-      }
-    },
-    "iCloud Mail requires an app-specific password — not your Apple ID password. Create one at appleid.apple.com → Sign-In and Security → App-Specific Passwords." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iCloud Mail krever et app-spesifikt passord — ikke Apple ID-passordet ditt. Lag ett på appleid.apple.com → Sign-In and Security → App-Specific Passwords."
           }
         }
       }
@@ -26566,23 +25454,6 @@
         }
       }
     },
-    "AI Writer couldn't change the text:" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "AI Writer couldn't change the text:"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "AI-skriver kunne ikke endre teksten:"
-          }
-        }
-      }
-    },
     "To sign, add your certificate in Settings → Privacy." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -26885,6 +25756,1022 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Brev finner PDF-er bare i nedlastet e-post. Søk på enheten i stedet."
+          }
+        }
+      }
+    },
+    "AI Writer couldn't change the text." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI Writer couldn't change the text."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI-skriver kunne ikke endre teksten."
+          }
+        }
+      }
+    },
+    "A message is waiting to be sent. Brev must be open to send it. Otherwise it is sent the next time you open Brev." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A message is waiting to be sent. Brev must be open to send it. Otherwise it is sent the next time you open Brev."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En melding venter på å bli sendt. Brev må være åpent for å sende den. Ellers sendes den neste gang du åpner Brev."
+          }
+        }
+      }
+    },
+    "%lld messages are waiting to be sent. Brev must be open to send them. Otherwise they are sent the next time you open Brev." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld messages are waiting to be sent. Brev must be open to send them. Otherwise they are sent the next time you open Brev."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld meldinger venter på å bli sendt. Brev må være åpent for å sende dem. Ellers sendes de neste gang du åpner Brev."
+          }
+        }
+      }
+    },
+    "%@, and 1 other site" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@, and 1 other site"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ og 1 nettsted til"
+          }
+        }
+      }
+    },
+    "%@, and %lld other sites" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@, and %lld other sites"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ og %2$lld nettsteder til"
+          }
+        }
+      }
+    },
+    "Couldn't print the message" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't print the message"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke skrive ut meldingen"
+          }
+        }
+      }
+    },
+    "Couldn't export the message" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't export the message"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke eksportere meldingen"
+          }
+        }
+      }
+    },
+    "Save as Template" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save as Template"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lagre som mal"
+          }
+        }
+      }
+    },
+    "Your Own Label" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your Own Label"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Egendefinert etikett"
+          }
+        }
+      }
+    },
+    "Some mailboxes couldn't load." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noen postkasser kunne ikke hentes."
+          }
+        }
+      }
+    },
+    "Couldn't load new messages." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke hente nye meldinger."
+          }
+        }
+      }
+    },
+    "Try again in a moment." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prøv igjen om litt."
+          }
+        }
+      }
+    },
+    "couldntLoadMessages.title" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke hente meldinger"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't load messages"
+          }
+        }
+      }
+    },
+    "Couldn't search your mail" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke søke i e-posten din"
+          }
+        }
+      }
+    },
+    "Remove filter: %@" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fjern filter: %@"
+          }
+        }
+      }
+    },
+    "Some folders couldn't be searched." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noen mapper kunne ikke søkes i."
+          }
+        }
+      }
+    },
+    "%lld mailboxes weren't searched, because their server can't search." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld mailbox wasn't searched, because its server can't search."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld mailboxes weren't searched, because their server can't search."
+                }
+              }
+            }
+          }
+        },
+        "nb" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld postkasse ble ikke søkt i, fordi serveren ikke kan søke."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld postkasser ble ikke søkt i, fordi serverne ikke kan søke."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Couldn't change the folder." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke endre mappen."
+          }
+        }
+      }
+    },
+    "Couldn't sync this mailbox." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke synkronisere denne postkassen."
+          }
+        }
+      }
+    },
+    "This mailbox is no longer connected. Open the message again and try once more." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne postkassen er ikke lenger tilkoblet. Åpne meldingen igjen, og prøv en gang til."
+          }
+        }
+      }
+    },
+    "This is taking longer than it should. Refresh to see what happened." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dette tar lengre tid enn det skal. Oppdater for å se hva som skjedde."
+          }
+        }
+      }
+    },
+    "Couldn't load one of your accounts." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke hente en av kontoene dine."
+          }
+        }
+      }
+    },
+    "Couldn't undo the change." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke angre endringen."
+          }
+        }
+      }
+    },
+    "The last check failed." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Siste sjekk mislyktes."
+          }
+        }
+      }
+    },
+    "Automatic checking is off" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisk sjekk er av"
+          }
+        }
+      }
+    },
+    "Couldn't open the file." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke åpne filen."
+          }
+        }
+      }
+    },
+    "Couldn't attach “%@”." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke legge ved «%@»."
+          }
+        }
+      }
+    },
+    "Couldn't download “%@”." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke laste ned «%@»."
+          }
+        }
+      }
+    },
+    "The change couldn't be discarded." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Endringen kunne ikke forkastes."
+          }
+        }
+      }
+    },
+    "Couldn't load the settings for %@." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke hente innstillingene for %@."
+          }
+        }
+      }
+    },
+    "iCloud needs an app-specific password, not the password for your Apple Account. Create one at account.apple.com under Sign-In and Security → App-Specific Passwords." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud trenger et app-spesifikt passord, ikke passordet til Apple-kontoen din. Lag ett på account.apple.com under Pålogging og sikkerhet → App-spesifikke passord."
+          }
+        }
+      }
+    },
+    "Fastmail needs an app password, not your normal password. Create one in Fastmail under Settings → Privacy & Security → Connected apps & app passwords." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fastmail trenger et app-passord, ikke det vanlige passordet ditt. Lag ett i Fastmail under Settings → Privacy & Security → Connected apps & app passwords."
+          }
+        }
+      }
+    },
+    "Google needs an app password, not your normal password. Create one in your Google Account under Security → 2-Step Verification → App passwords." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Google trenger et app-passord, ikke det vanlige passordet ditt. Lag ett i Google-kontoen din under Sikkerhet → Totrinnsbekreftelse → App-passord."
+          }
+        }
+      }
+    },
+    "Yahoo needs an app password, not your normal password. Create one in Yahoo under Account Security → Generate app password." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yahoo trenger et app-passord, ikke det vanlige passordet ditt. Lag ett i Yahoo under Account Security → Generate app password."
+          }
+        }
+      }
+    },
+    "AOL needs an app password, not your normal password. Create one in AOL under Account Security → Generate app password." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AOL trenger et app-passord, ikke det vanlige passordet ditt. Lag ett i AOL under Account Security → Generate app password."
+          }
+        }
+      }
+    },
+    "Apple Calendar isn't available." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Kalender er ikke tilgjengelig."
+          }
+        }
+      }
+    },
+    "Brev isn't allowed to add events to your calendars." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev har ikke lov til å legge til hendelser i kalenderne dine."
+          }
+        }
+      }
+    },
+    "%lld messages in “%@” couldn't be moved." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$lld message in “%2$@” couldn't be moved."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$lld messages in “%2$@” couldn't be moved."
+                }
+              }
+            }
+          }
+        },
+        "nb" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$lld melding i «%2$@» kunne ikke flyttes."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$lld meldinger i «%2$@» kunne ikke flyttes."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "The messages are cleaned up, but %@ couldn't be blocked." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Meldingene er ryddet bort, men %@ kunne ikke blokkeres."
+          }
+        }
+      }
+    },
+    "Moved %lld receipts to %@. %lld couldn't be moved." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moved %#@receipts@ to %2$@. %3$lld couldn't be moved."
+          },
+          "substitutions" : {
+            "receipts" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg receipt"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg receipts"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flyttet %#@receipts@ til %2$@. %3$lld kunne ikke flyttes."
+          },
+          "substitutions" : {
+            "receipts" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg kvittering"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg kvitteringer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Folders may be out of date" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mappene kan være utdaterte"
+          }
+        }
+      }
+    },
+    "%lld of them can't be undone." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld av dem kan ikke angres."
+          }
+        }
+      }
+    },
+    "Clear Search" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nullstill søk"
+          }
+        }
+      }
+    },
+    "Overlapping invitation" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invitasjon som overlapper"
+          }
+        }
+      }
+    },
+    "Check if the invitation “%@” overlaps with anything in my calendar." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sjekk om invitasjonen «%@» overlapper med noe i kalenderen min."
+          }
+        }
+      }
+    },
+    "The invitation “%@” overlaps with %@" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invitasjonen «%1$@» overlapper med %2$@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The invitation “%1$@” overlaps with %2$@"
+          }
+        }
+      }
+    },
+    "Brev couldn't answer." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev kunne ikke svare."
+          }
+        }
+      }
+    },
+    "Brev couldn't finish that." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev kunne ikke fullføre dette."
+          }
+        }
+      }
+    },
+    "Brev couldn't prepare that." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev kunne ikke forberede dette."
+          }
+        }
+      }
+    },
+    "Brev couldn't clean up." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev kunne ikke rydde opp."
+          }
+        }
+      }
+    },
+    "Brev couldn't save this memory." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev kunne ikke lagre dette minnet."
+          }
+        }
+      }
+    },
+    "Brev couldn't save the draft." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev kunne ikke lagre utkastet."
+          }
+        }
+      }
+    },
+    "Brev couldn't save the rule." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev kunne ikke lagre regelen."
+          }
+        }
+      }
+    },
+    "Brev couldn't move the receipts." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev kunne ikke flytte kvitteringene."
+          }
+        }
+      }
+    },
+    "This account is no longer in Brev." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne kontoen er ikke lenger i Brev."
+          }
+        }
+      }
+    },
+    "This message is no longer in Brev." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne meldingen er ikke lenger i Brev."
+          }
+        }
+      }
+    },
+    "Brev hasn't downloaded the text of this message yet." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev har ikke lastet ned teksten i denne meldingen ennå."
+          }
+        }
+      }
+    },
+    "There is no folder named “%@”." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det finnes ingen mappe som heter «%@»."
+          }
+        }
+      }
+    },
+    "Couldn't send the message." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke sende meldingen."
+          }
+        }
+      }
+    },
+    "Couldn't change when the message is sent." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke endre når meldingen sendes."
+          }
+        }
+      }
+    },
+    "Couldn't move the message to Drafts." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke flytte meldingen til Utkast."
+          }
+        }
+      }
+    },
+    "Couldn't load your calendars." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke hente kalenderne dine."
+          }
+        }
+      }
+    },
+    "Couldn't save the event." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke lagre hendelsen."
+          }
+        }
+      }
+    },
+    "Couldn't delete the event." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke slette hendelsen."
+          }
+        }
+      }
+    },
+    "Couldn't load your contacts." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke hente kontaktene dine."
+          }
+        }
+      }
+    },
+    "Couldn't save the contact." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke lagre kontakten."
+          }
+        }
+      }
+    },
+    "Couldn't delete the contact." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke slette kontakten."
+          }
+        }
+      }
+    },
+    "Couldn't load your tasks." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke hente oppgavene dine."
+          }
+        }
+      }
+    },
+    "Couldn't save the task." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke lagre oppgaven."
+          }
+        }
+      }
+    },
+    "Couldn't delete the task." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke slette oppgaven."
+          }
+        }
+      }
+    },
+    "Couldn't save which calendars to show." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke lagre hvilke kalendere som vises."
+          }
+        }
+      }
+    },
+    "Last updated %@." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sist oppdatert %@."
+          }
+        }
+      }
+    },
+    "Couldn't sync %@." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke synkronisere %@."
+          }
+        }
+      }
+    },
+    "Couldn't sync everything in %@." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke synkronisere alt i %@."
+          }
+        }
+      }
+    },
+    "Couldn't create the folder." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke opprette mappen."
+          }
+        }
+      }
+    },
+    "Couldn't move %lld messages." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Couldn't move the message."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Couldn't move %lld messages."
+                }
+              }
+            }
+          }
+        },
+        "nb" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Kunne ikke flytte meldingen."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Kunne ikke flytte %lld meldinger."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Couldn't archive this conversation." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke arkivere denne samtalen."
+          }
+        }
+      }
+    },
+    "Couldn't snooze the message." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke utsette meldingen."
+          }
+        }
+      }
+    },
+    "Another window has just changed this conversation. Try again." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Et annet vindu har nettopp endret denne samtalen. Prøv igjen."
+          }
+        }
+      }
+    },
+    "Couldn't connect to Google Drive." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke koble til Google Disk."
           }
         }
       }

@@ -19,9 +19,9 @@ struct FolderMetadataRefreshPresentationTests {
     @Test("refresh errors include retry action and localized message")
     func refreshErrorsIncludeRetryActionAndLocalizedMessage() {
         #expect(FolderMetadataRefreshPresentation.refreshErrorStatus(
-            for: MailBackendError.network(underlying: "offline")
+            for: MailBackendError.network(underlying: "The connection was lost.")
         ) == MailRootStatus(
-            message: "Network error: offline",
+            message: "Couldn't refresh folders. The connection was lost.",
             actionTitle: "Try Again"
         ))
     }

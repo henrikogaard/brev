@@ -111,51 +111,57 @@ public enum MicrosoftGraphError: Error, Sendable, Equatable, LocalizedError, IMA
     public var errorDescription: String? {
         switch self {
         case .invalidURL:
-            return String(localized: "The Microsoft Graph request URL is not valid.", bundle: .module)
+            return String(localized: "Brev couldn't ask Microsoft 365 for this. Try again.", bundle: .module)
         case .insecureRedirect:
-            return String(localized: "Microsoft Graph redirected to an insecure address.", bundle: .module)
+            return String(localized: "Microsoft 365 sent Brev on to an address that isn't secure.", bundle: .module)
         case .untrustedRedirect:
-            return String(localized: "Microsoft Graph redirected to an untrusted host.", bundle: .module)
+            return String(localized: "Microsoft 365 sent Brev on to another server.", bundle: .module)
         case .tooManyRedirects:
-            return String(localized: "Microsoft Graph redirected too many times.", bundle: .module)
+            return String(localized: "Microsoft 365 kept sending Brev on to new addresses.", bundle: .module)
         case .missingAccessToken:
-            return String(localized: "Microsoft 365 authorization is unavailable.", bundle: .module)
+            return String(
+                localized: "Brev can't use your Microsoft 365 sign-in right now. Sign in to the account again in Settings → Accounts.",
+                bundle: .module
+            )
         case .reauthenticationRequired:
             return String(localized: "Your Microsoft 365 sign-in has expired. Sign in again to continue.", bundle: .module)
         case .forbidden(_, let message):
             if let message, !message.isEmpty {
                 return message
             }
-            return String(localized: "Microsoft 365 denied access to this mailbox action.", bundle: .module)
-        case .notFound(let id):
-            return String(localized: "Microsoft 365 could not find \(id).", bundle: .module)
+            return String(localized: "Microsoft 365 doesn't allow this in this mailbox.", bundle: .module)
+        case .notFound:
+            return String(localized: "Brev can't find this any more. It may have been moved or deleted.", bundle: .module)
         case .rateLimited(let retryAfter):
             if let retryAfter {
                 return String(
-                    localized: "Microsoft 365 is throttling requests. Try again in \(Int(retryAfter.rounded())) seconds.",
+                    localized: "Microsoft 365 asked Brev to wait. Try again in \(Int(retryAfter.rounded())) seconds.",
                     bundle: .module
                 )
             }
-            return String(localized: "Microsoft 365 is throttling requests. Try again later.", bundle: .module)
+            return String(localized: "Microsoft 365 asked Brev to wait. Try again later.", bundle: .module)
         case .serverError(let statusCode, _):
-            return String(localized: "Microsoft 365 returned a temporary server error (HTTP \(statusCode)).", bundle: .module)
+            return String(localized: "Microsoft 365 isn't available right now (error \(statusCode)).", bundle: .module)
         case .httpError(let statusCode, _, _):
-            return String(localized: "Microsoft 365 rejected the request (HTTP \(statusCode)).", bundle: .module)
+            return String(localized: "Microsoft 365 refused the request (error \(statusCode)).", bundle: .module)
         case .invalidResponse:
-            return String(localized: "Microsoft 365 returned an unreadable response.", bundle: .module)
+            return String(localized: "Microsoft 365 sent an answer Brev couldn't read.", bundle: .module)
         case .networkFailure:
-            return String(localized: "Could not reach Microsoft 365. Check your network connection.", bundle: .module)
+            return String(localized: "Brev couldn't reach Microsoft 365. Check the connection.", bundle: .module)
         case .deliveryOutcomeUnknown:
             return String(
-                localized: "The message may have been delivered, but Microsoft 365 did not confirm it. Check Sent before trying again.",
+                localized: "The message may already be sent, but Microsoft 365 never confirmed it. Look in Sent before you try again.",
                 bundle: .module
             )
         case .invalidMailboxAddress:
-            return String(localized: "Enter a valid shared mailbox email address.", bundle: .module)
+            return String(localized: "Enter a valid address for the shared mailbox.", bundle: .module)
         case .syncTokenExpired:
-            return String(localized: "Microsoft 365 sync state expired and must refresh.", bundle: .module)
+            return String(localized: "Brev has to get this mailbox again. Refresh it.", bundle: .module)
         case .storeFailure:
-            return String(localized: "Brev could not read or update the local Microsoft 365 mail cache.", bundle: .module)
+            return String(
+                localized: "Brev couldn't save mail on this device. Check that there is free space, and try again.",
+                bundle: .module
+            )
         }
     }
 }

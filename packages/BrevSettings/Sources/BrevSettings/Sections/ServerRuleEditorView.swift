@@ -308,7 +308,7 @@ public struct ServerRuleEditorView: View {
                 permissionRequirement = requirement
                 return
             }
-            saveError = String(localized: "Couldn't save rule: \(error.localizedDescription)", bundle: .module)
+            saveError = String(localized: "Couldn't save the rule.", bundle: .module).explained(by: error)
         }
     }
 }

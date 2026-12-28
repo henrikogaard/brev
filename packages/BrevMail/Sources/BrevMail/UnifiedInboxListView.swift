@@ -564,7 +564,9 @@ struct UnifiedInboxListView: View {
                    let offline = MessageListPresentation.unavailableStatus(isOnline: false, incomplete: true, paused: false) {
                     MessageListEmptyStateView(status: offline)
                 } else if let errorMessage {
-                    MessageListEmptyStateView(status: MessageListPresentation.errorStatus(errorMessage)) {
+                    MessageListEmptyStateView(
+                        status: MessageListPresentation.errorStatus(errorMessage, isSearching: !navigation.searchText.isEmpty)
+                    ) {
                         Task { await reloadVisibleItems() }
                     }
                 } else if isLoading, items.isEmpty {
@@ -1392,7 +1394,7 @@ struct UnifiedInboxListView: View {
                     sourceRevision: sourceRevision
                 ) else { return }
                 if items.isEmpty {
-                    errorMessage = MessageListPresentation.loadErrorMessage(for: error)
+                    errorMessage = MessageListPresentation.errorReason(for: error)
                 } else {
                     partialLoadErrorStatus = MessageListPresentation.partialLoadErrorStatus(for: error)
                 }
@@ -2843,7 +2845,7 @@ struct UnifiedInboxListView: View {
         if !selectedItemIDs.isEmpty { selectedItemIDs.formIntersection(items.map(\.id)) }
         reconcileNavigationAfterItemsChanged()
         if items.isEmpty, let firstError {
-            errorMessage = MessageListPresentation.loadErrorMessage(for: firstError)
+            errorMessage = MessageListPresentation.errorReason(for: firstError)
             MailUIPerformanceDiagnostics.logListFailed(
                 surface: .unifiedInbox,
                 path: .reload,
@@ -2993,7 +2995,7 @@ struct UnifiedInboxListView: View {
         if let firstError {
             let status = MessageListPresentation.partialLoadErrorStatus(for: firstError)
             if items.isEmpty {
-                errorMessage = MessageListPresentation.loadErrorMessage(for: firstError)
+                errorMessage = MessageListPresentation.errorReason(for: firstError)
             } else {
                 partialLoadErrorStatus = status
             }
@@ -3270,7 +3272,7 @@ struct UnifiedInboxListView: View {
         if let firstError {
             let error = MailBackendError.backendSpecific(message: firstError)
             if items.isEmpty {
-                errorMessage = MessageListPresentation.loadErrorMessage(for: error)
+                errorMessage = MessageListPresentation.errorReason(for: error)
             } else {
                 partialLoadErrorStatus = MessageListPresentation.partialLoadErrorStatus(for: error)
             }
@@ -3434,7 +3436,7 @@ struct UnifiedInboxListView: View {
         reconcileNavigationAfterItemsChanged()
         let skippedCount = sourceSections.count - searchPlans.count
         if items.isEmpty, let firstError {
-            errorMessage = MessageListPresentation.searchErrorMessage(for: firstError)
+            errorMessage = MessageListPresentation.errorReason(for: firstError)
             MailUIPerformanceDiagnostics.logListFailed(
                 surface: .unifiedInbox,
                 path: .search,
@@ -3454,7 +3456,7 @@ struct UnifiedInboxListView: View {
         } else if unavailableServerCount > 0 {
             partialLoadErrorStatus = MessageListFooterStatus(
                 message: String(
-                    localized: "\(unavailableServerCount) mailboxes skipped because server search is unavailable.",
+                    localized: "\(unavailableServerCount) mailboxes weren't searched, because their server can't search.",
                     bundle: .module
                 ),
                 actionTitle: String(localized: "Refresh", bundle: .module)

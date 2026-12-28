@@ -342,36 +342,29 @@ enum MessageListPresentation {
         return remainder.isEmpty ? text : remainder
     }
 
-    static func loadErrorMessage(for error: any Error) -> String {
-        localizedMessage(
-            for: error,
-            fallback: String(localized: "Couldn't load messages.", bundle: .module)
-        )
+    /// Why loading or searching failed. What failed is said by the text around it.
+    static func errorReason(for error: any Error) -> String {
+        localizedMessage(for: error, fallback: String(localized: "Try again in a moment.", bundle: .module))
     }
 
-    static func searchErrorMessage(for error: any Error) -> String {
-        localizedMessage(
-            for: error,
-            fallback: String(localized: "Couldn't run search.", bundle: .module)
+    /// Loading failed while the rows from before are still shown.
+    static func refreshErrorStatus(for error: any Error) -> MessageListFooterStatus {
+        MessageListFooterStatus(
+            message: String(localized: "Couldn't load new messages.", bundle: .module).explained(by: error),
+            actionTitle: String(localized: "Try Again", bundle: .module)
         )
     }
 
     static func loadMoreErrorStatus(for error: any Error) -> MessageListFooterStatus {
         MessageListFooterStatus(
-            message: localizedMessage(
-                for: error,
-                fallback: String(localized: "Couldn't load more messages.", bundle: .module)
-            ),
+            message: String(localized: "Couldn't load more messages.", bundle: .module).explained(by: error),
             actionTitle: String(localized: "Try Again", bundle: .module)
         )
     }
 
     static func partialLoadErrorStatus(for error: any Error) -> MessageListFooterStatus {
         MessageListFooterStatus(
-            message: String(
-                localized: "Some mailboxes couldn't load. \(loadErrorMessage(for: error))",
-                bundle: .module
-            ),
+            message: String(localized: "Some mailboxes couldn't load.", bundle: .module).explained(by: error),
             actionTitle: String(localized: "Try Again", bundle: .module)
         )
     }
@@ -395,11 +388,14 @@ enum MessageListPresentation {
         )
     }
 
-    static func errorStatus(_ message: String) -> MessageListStatus {
+    /// Nothing can be shown: what failed, then the reason.
+    static func errorStatus(_ reason: String, isSearching: Bool = false) -> MessageListStatus {
         MessageListStatus(
-            title: String(localized: "Something went wrong", bundle: .module),
+            title: isSearching
+                ? String(localized: "Couldn't search your mail", bundle: .module)
+                : String(localized: "couldntLoadMessages.title", defaultValue: "Couldn't load messages", bundle: .module),
             icon: "exclamationmark.triangle",
-            subtitle: message,
+            subtitle: reason,
             actionTitle: String(localized: "Try Again", bundle: .module)
         )
     }
@@ -438,7 +434,7 @@ enum MessageListPresentation {
                 title: String(localized: "No messages", bundle: .module),
                 icon: "magnifyingglass",
                 subtitle: String(localized: "No results for “\(query)”.", bundle: .module),
-                actionTitle: String(localized: "Clear search", bundle: .module)
+                actionTitle: String(localized: "Clear Search", bundle: .module)
             )
         }
         if filtersActive {

@@ -36,12 +36,57 @@ struct PIMPendingSyncBadge: View {
     }
 }
 
+/// What went wrong in Calendar, Contacts and Tasks, in words for the user.
+enum PIMProblem {
+    /// `summary`, then the reason. When the server never answered, the change may be saved after all.
+    /// The error says so itself, and “Couldn't save” would contradict it.
+    static func saving(_ summary: String, _ error: any Error) -> String {
+        switch error as? PIMWriteInterruption {
+        case .outcomeUnknown, .serverError: error.localizedDescription
+        default: summary.explained(by: error)
+        }
+    }
+
+    /// Why each account that couldn't sync isn't up to date. The account keeps the reason, so a sync
+    /// that failed in the background counts too.
+    static func syncFailures(of sources: [PIMSource], lastSyncAt: Date?) -> [String] {
+        sources.compactMap { source in
+            guard let reason = source.statusDetail, !reason.isEmpty, let summary = summary(of: source) else { return nil }
+            let text = summary.explained(by: reason)
+            // With several accounts the last sync can be that of another one.
+            guard sources.count == 1, let lastSyncAt else { return text }
+            return text + " " + String(
+                localized: "Last updated \(lastSyncAt.formatted(.relative(presentation: .named))).", bundle: .module
+            )
+        }
+    }
+
+    /// A sync that stopped so early that the account doesn't know about it. `nil` when `syncFailures` tells it.
+    static func unsavedSyncFailure(of source: PIMSource, reason: String) -> String? {
+        guard syncFailures(of: [source], lastSyncAt: nil).isEmpty else { return nil }
+        return String(localized: "Couldn't sync \(source.displayName).", bundle: .module).explained(by: reason)
+    }
+
+    private static func summary(of source: PIMSource) -> String? {
+        switch source.status {
+        case .failed, .authenticationRequired:
+            String(localized: "Couldn't sync \(source.displayName).", bundle: .module)
+        case .ready:
+            String(localized: "Couldn't sync everything in \(source.displayName).", bundle: .module)
+        case .connecting, .syncing, .permissionLimited, .disconnected:
+            nil
+        }
+    }
+}
+
 /// What to know before trusting the list under it, above Calendar, Contacts and Tasks: that it may
 /// be out of date, and what went wrong.
 struct PIMNotices: View {
     /// A source that failed, needs a sign-in or was disconnected still shows what was saved last.
     let isOutOfDate: Bool
     let lastSyncAt: Date?
+    /// Why accounts couldn't sync. Says more than “May be out of date”, so it takes its place.
+    var syncFailures: [String] = []
     /// Fetches everything again; `nil` when no source can.
     var onSync: (() -> Void)?
     /// `nil` entries are left out.
@@ -51,12 +96,13 @@ struct PIMNotices: View {
     var onDismissLinkNotice: (() -> Void)?
 
     var body: some View {
-        if isOutOfDate {
+        ForEach(Array(outOfDateTexts.enumerated()), id: \.offset) { index, text in
+            let sync = index == 0 ? onSync : nil
             BrevInlineStatus(
-                message: Self.outOfDateText(lastSyncAt: lastSyncAt),
+                message: text,
                 tone: .warning,
-                actionTitle: onSync == nil ? nil : String(localized: "Sync Now", bundle: .module),
-                onAction: onSync,
+                actionTitle: sync == nil ? nil : String(localized: "Sync Now", bundle: .module),
+                onAction: sync,
                 lineLimit: nil
             )
         }
@@ -66,6 +112,11 @@ struct PIMNotices: View {
         if let linkNotice {
             BrevInlineStatus(message: linkNotice, tone: .warning, onDismiss: onDismissLinkNotice, lineLimit: nil)
         }
+    }
+
+    private var outOfDateTexts: [String] {
+        if !syncFailures.isEmpty { return syncFailures }
+        return isOutOfDate ? [Self.outOfDateText(lastSyncAt: lastSyncAt)] : []
     }
 
     static func outOfDateText(lastSyncAt: Date?) -> String {

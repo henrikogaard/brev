@@ -20,14 +20,12 @@ struct MessageSecurityStateTests {
     func noneStateProperties() {
         #expect(!MessageSecurityState.none.isSecure)
         #expect(!MessageSecurityState.none.hasWarning)
-        #expect(MessageSecurityState.none.summary.isEmpty)
     }
 
     @Test("encrypted state is not secure and has a warning")
     func encryptedStateProperties() {
         #expect(!MessageSecurityState.encrypted.isSecure)
         #expect(MessageSecurityState.encrypted.hasWarning)
-        #expect(!MessageSecurityState.encrypted.summary.isEmpty)
     }
 
     @Test("decrypted+verified is secure and has no warning")
@@ -35,7 +33,6 @@ struct MessageSecurityStateTests {
         let state = MessageSecurityState.decrypted(signatureState: .verified(signer: "Alice <alice@example.com>"))
         #expect(state.isSecure)
         #expect(!state.hasWarning)
-        #expect(state.summary.contains("Verified"))
     }
 
     @Test("decrypted+unverified is not secure and has a warning")
@@ -45,11 +42,10 @@ struct MessageSecurityStateTests {
         #expect(state.hasWarning)
     }
 
-    @Test("decryptionFailed has warning and descriptive summary")
+    @Test("decryptionFailed has a warning")
     func decryptionFailedHasWarning() {
         let state = MessageSecurityState.decryptionFailed(reason: "No matching private key")
         #expect(state.hasWarning)
-        #expect(state.summary.contains("No matching"))
     }
 
     @Test("signed+verified state is secure")

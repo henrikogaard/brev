@@ -873,7 +873,7 @@ enum FolderSidebarPresentation {
                 )
             }
             return FolderSidebarStatus(
-                title: String(localized: "Folders may be stale", bundle: .module),
+                title: String(localized: "Folders may be out of date", bundle: .module),
                 icon: "wifi.slash",
                 subtitle: String(localized: "Showing saved folders while Brev tries again. \(trimmedError)", bundle: .module),
                 actionTitle: String(localized: "Try Again", bundle: .module)

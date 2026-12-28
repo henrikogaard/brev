@@ -991,7 +991,7 @@ public enum MessageCommandPresentation {
     static func mutationTimeoutStatus() -> MailRootStatus {
         MailRootStatus(
             message: String(
-                localized: "That action is taking too long. The view has been unblocked — refresh to confirm the result.",
+                localized: "This is taking longer than it should. Refresh to see what happened.",
                 bundle: .module
             ),
             tone: .warning,

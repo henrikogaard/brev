@@ -256,7 +256,7 @@ struct ThreadMessageBodyPresentationTests {
         let presentation = ThreadMessageBodyPresentation.resolve(
             ThreadMessageBodyPresentation.Context(
                 isLoading: false,
-                errorMessage: "Could not load message.",
+                errorMessage: "The connection was lost.",
                 renderedBody: nil,
                 useRichRenderer: false,
                 allowRemoteContent: false,
@@ -264,7 +264,7 @@ struct ThreadMessageBodyPresentationTests {
             )
         )
 
-        #expect(presentation == .error("Could not load message."))
+        #expect(presentation == .error("The connection was lost."))
     }
 
     @Test("thread card honors trusted-sender remote image toggle and allowlist")
@@ -497,7 +497,7 @@ struct ThreadCalendarInvitePresentationTests {
         )
 
         #expect(presentation?.showsActions == false)
-        #expect(presentation?.unsupportedMessage == "Calendar replies require server support or an SMTP-capable account.")
+        #expect(presentation?.unsupportedMessage == "This account can't answer invitations.")
     }
 
     @Test("SMTP-capable invites show client-side RSVP actions")
@@ -570,7 +570,7 @@ struct ThreadCalendarInvitePresentationTests {
             localResponse: nil
         )
 
-        #expect(presentation?.responseLabel == "Responded")
+        #expect(presentation?.responseLabel == "You have answered this invitation")
         #expect(presentation?.showsActions == false)
     }
 

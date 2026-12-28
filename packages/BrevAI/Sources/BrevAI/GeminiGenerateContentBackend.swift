@@ -69,7 +69,7 @@ public actor GeminiGenerateContentBackend: AIBackend {
             }
         }
         guard !collected.isEmpty else {
-            throw AIBackendError.serverError(statusCode: 200, message: "Empty response")
+            throw AIBackendError.answerCutOff(detail: "Empty response")
         }
         return AIResponse(text: collected)
     }
@@ -115,7 +115,9 @@ public actor GeminiGenerateContentBackend: AIBackend {
         )
         components?.queryItems = [URLQueryItem(name: "alt", value: "sse")]
         guard let url = components?.url else {
-            throw AIBackendError.networkError("Invalid Gemini endpoint URL.")
+            throw AIBackendError.unavailable(
+                String(localized: "The address of the AI service isn't valid. Check it in Settings → AI.", bundle: .module)
+            )
         }
 
         var httpRequest = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 120)
@@ -185,7 +187,7 @@ public actor GeminiGenerateContentBackend: AIBackend {
         }
 
         guard AIProviderConfiguration.isAllowedEndpointURL(baseURL) else {
-            throw AIBackendError.unavailable("Remote AI endpoints require HTTPS; plaintext HTTP is only allowed for localhost.")
+            throw AIBackendError.unavailable(AIProviderModelDiscoveryError.insecureRemoteEndpoint.localizedDescription)
         }
         httpRequest.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
@@ -196,10 +198,7 @@ public actor GeminiGenerateContentBackend: AIBackend {
                 let preview = await redacted(AIShortcutPromptText.readErrorPreview(from: bytes))
                 if status == 429 { throw AIBackendError.rateLimited }
                 if status == 401 || status == 403 {
-                    throw AIBackendError.serverError(
-                        statusCode: status,
-                        message: "Authorization failed. Check your Gemini API key."
-                    )
+                    throw AIBackendError.credentialRejected
                 }
                 if AIBackendError.isAboutModel(modelID, status: status, detail: preview) {
                     throw AIBackendError.modelNotFound(modelID)
@@ -247,9 +246,7 @@ public actor GeminiGenerateContentBackend: AIBackend {
                         throw AIBackendError.contentFiltered
                     }
                     if finishReason != "STOP" {
-                        throw AIBackendError.networkError(
-                            "Gemini stream ended with unsuccessful finishReason: \(finishReason)."
-                        )
+                        throw AIBackendError.answerCutOff(detail: "finishReason: \(finishReason)")
                     }
                 }
 
@@ -264,7 +261,7 @@ public actor GeminiGenerateContentBackend: AIBackend {
                     if let fn = part["functionCall"] as? [String: Any] {
                         guard let name = fn["name"] as? String,
                               !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                            throw AIBackendError.networkError("Gemini stream emitted a functionCall without a valid name.")
+                            throw AIBackendError.answerCutOff(detail: "functionCall without a name")
                         }
                         callCounter += 1
                         let argsJSON: String
@@ -275,7 +272,7 @@ public actor GeminiGenerateContentBackend: AIBackend {
                                   let encoded = try? JSONSerialization.data(withJSONObject: argsDict, options: [.sortedKeys]),
                                   let str = String(data: encoded, encoding: .utf8)
                             else {
-                                throw AIBackendError.networkError("Gemini stream emitted malformed functionCall arguments.")
+                                throw AIBackendError.answerCutOff(detail: "Malformed functionCall arguments")
                             }
                             argsJSON = str
                         } else {
@@ -292,7 +289,7 @@ public actor GeminiGenerateContentBackend: AIBackend {
             }
 
             guard terminalFinishReason == "STOP" else {
-                throw AIBackendError.networkError("Gemini stream ended unexpectedly before a successful STOP finishReason.")
+                throw AIBackendError.answerCutOff(detail: "Stream ended before STOP")
             }
             for call in bufferedToolCalls {
                 continuation.yield(.toolCallRequested(call))

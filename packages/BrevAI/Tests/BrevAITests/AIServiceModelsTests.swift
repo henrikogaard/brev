@@ -58,9 +58,7 @@ struct AIServiceModelsTests {
     @Test("A key that is refused is not taken for a missing model")
     func refusedKey() async throws {
         let backend = try await Service(status: 401, answers: ["{}"]).backend(.anthropic)
-        await #expect(throws: AIBackendError.serverError(
-            statusCode: 401, message: "Authorization failed. Check your Anthropic API key."
-        )) {
+        await #expect(throws: AIBackendError.credentialRejected) {
             for try await _ in backend.streamTurn(AIAgentTurnRequest(messages: [.user("Hi")])) {}
         }
     }

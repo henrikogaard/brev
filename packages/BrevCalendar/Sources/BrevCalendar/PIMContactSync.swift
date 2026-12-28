@@ -84,7 +84,7 @@ public enum PIMContactSyncError: Error, Sendable, Hashable, LocalizedError {
             )
         case .unsupportedServer:
             return String(
-                localized: "The server does not support contacts sync.",
+                localized: "This server can't sync contacts.",
                 bundle: .module
             )
         case .unsupportedKind:

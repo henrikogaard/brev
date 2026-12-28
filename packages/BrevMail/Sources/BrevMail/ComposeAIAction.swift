@@ -73,9 +73,7 @@ enum ComposeAIAction: Equatable, Identifiable, Sendable {
         }
     }
 
-    /// `AIShortcutAction` lives in BrevAI, so its English `displayLabel`
-    /// stays a model token and this layer owns the localized words.
-    private static func shortcutTitle(_ action: AIShortcutAction) -> String {
+    static func shortcutTitle(_ action: AIShortcutAction) -> String {
         switch action {
         case .shorten: String(localized: "Shorten", bundle: .module)
         case .expand: String(localized: "Expand", bundle: .module)

@@ -6977,9 +6977,8 @@ public struct BrevMailRootView: View {
                 finishCommandMutation(mutationRequest)
                 return
             }
-            let message = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
             rootStatus = MailRootStatus(
-                message: message.isEmpty ? String(localized: "Couldn't import mail.", bundle: .module) : message,
+                message: String(localized: "Couldn't import mail.", bundle: .module).explained(by: error),
                 actionTitle: String(localized: "Refresh", bundle: .module)
             )
             shouldRetryMailboxLoad = false
@@ -7007,9 +7006,8 @@ public struct BrevMailRootView: View {
     }
 
     private func handleFolderMutationFailure(_ error: any Error) {
-        let message = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
         rootStatus = MailRootStatus(
-            message: message.isEmpty ? String(localized: "Couldn't update folder.", bundle: .module) : message,
+            message: String(localized: "Couldn't change the folder.", bundle: .module).explained(by: error),
             actionTitle: String(localized: "Refresh", bundle: .module)
         )
         shouldRetryMailboxLoad = false
@@ -7634,7 +7632,7 @@ public struct BrevMailRootView: View {
                 handleDetachedMessageCommand(request)
             } else {
                 rootStatus = MailRootStatus(message: String(
-                    localized: "This mailbox is no longer connected. Open the message again to retry the action.",
+                    localized: "This mailbox is no longer connected. Open the message again and try once more.",
                     bundle: .module
                 ))
             }
@@ -7813,8 +7811,7 @@ public struct BrevMailRootView: View {
             await refreshImportSyncHealth(sourceID: sourceID, backend: activeBackend)
             guard statusBannerState.retryAvailableAt == nil else { return }
             rootStatus = MailRootStatus(
-                message: error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-                    .isEmpty ? String(localized: "Couldn't retry sync.", bundle: .module) : error.localizedDescription,
+                message: String(localized: "Couldn't sync this mailbox.", bundle: .module).explained(by: error),
                 actionTitle: String(localized: "Try Again", bundle: .module)
             )
         }
@@ -9048,7 +9045,9 @@ public struct BrevMailRootView: View {
                 ) else { return }
                 readerSnoozeLookupTask = nil
                 if !(error is CancellationError) {
-                    rootStatus = MailRootStatus(message: error.localizedDescription, tone: .warning)
+                    let message = (error as? LocalMessageWorkflowConversationCacheError)?.localizedDescription
+                        ?? String(localized: "Couldn't snooze the message.", bundle: .module).explained(by: error)
+                    rootStatus = MailRootStatus(message: message, tone: .warning)
                 }
             }
         }
@@ -11836,18 +11835,15 @@ enum QuickSweepOutcomeToastPolicy {
                 tone: .danger
             )
         }
-        var sentences: [String] = []
-        if failedCount > 0 {
-            sentences.append(String(
-                localized: "Cleaned up \(movedCount) messages, but \(failedCount) couldn't be moved.", bundle: .module
-            ))
-            if missingUndoCount > 0 {
-                sentences.append(String(localized: "\(missingUndoCount) can't be undone.", bundle: .module))
-            }
-        } else {
-            sentences.append(String(
-                localized: "Cleaned up \(movedCount) messages, but \(missingUndoCount) can't be undone.", bundle: .module
-            ))
+        var sentences = [
+            failedCount > 0
+                ? String(localized: "Cleaned up \(movedCount) messages, but \(failedCount) couldn't be moved.", bundle: .module)
+                : WorkflowUndoText.cleanedUp(movedCount) + "."
+        ]
+        if missingUndoCount >= movedCount {
+            sentences.append(String(localized: "This cannot be undone.", bundle: .module))
+        } else if missingUndoCount > 0 {
+            sentences.append(String(localized: "\(missingUndoCount) of them can't be undone.", bundle: .module))
         }
         return MailRootEphemeralToast(message: sentences.joined(separator: " "), tone: .warning)
     }

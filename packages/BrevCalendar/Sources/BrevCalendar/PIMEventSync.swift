@@ -112,7 +112,7 @@ public enum PIMEventSyncError: Error, Sendable, Hashable, LocalizedError {
             )
         case .unsupportedServer:
             return String(
-                localized: "The server does not support calendar sync.",
+                localized: "This server can't sync calendars.",
                 bundle: .module
             )
         case .unsupportedKind:

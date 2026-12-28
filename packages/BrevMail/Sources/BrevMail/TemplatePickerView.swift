@@ -34,7 +34,7 @@ struct TemplatePickerView: View {
 
     var body: some View {
         platformBody
-            .alert(String(localized: "Save as template", bundle: .module), isPresented: $isNaming) {
+            .alert(String(localized: "Save as Template", bundle: .module), isPresented: $isNaming) {
                 TextField(String(localized: "Template name", bundle: .module), text: $newName)
                 Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
                 Button(String(localized: "Save", bundle: .module)) { onSaveAsTemplate(trimmedNewName) }

@@ -106,7 +106,7 @@ final class MailImportModel {
                 state = .stopped(count: copiedCount, folderName: folder.name)
             }
         } catch {
-            state = .failed(error.localizedDescription)
+            state = .failed(String(localized: "Couldn't import the mail.", bundle: .module).explained(by: error))
         }
         await loadFolders()
         onFoldersChanged()

@@ -1101,21 +1101,4 @@ struct OnDeviceThreadTriageStoreTests {
         #expect(clearedAfterOptOut)
     }
     #endif
-
-    @Test("BrevMail proactive summary header string has Norwegian catalog translation")
-    func norwegianCatalogCoverage() throws {
-        let catalogURL = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Sources/BrevMail/Resources/Localizable.xcstrings")
-        let data = try Data(contentsOf: catalogURL)
-        let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-        let strings = try #require(json["strings"] as? [String: Any])
-
-        let entry = try #require(strings["On-device summary"] as? [String: Any])
-        let nb = (entry["localizations"] as? [String: Any])?["nb"] as? [String: Any]
-        let unit = nb?["stringUnit"] as? [String: Any]
-        #expect((unit?["value"] as? String)?.isEmpty == false)
-    }
 }

@@ -29,6 +29,9 @@ struct MailSearchOptionsBar: View {
     var isUnifiedInbox = false
     var resultCount: Int?
     var isSearching = false
+    /// Words the account's own search understands. They're offered while the server is searched.
+    var searchWords: ServerSearchSyntaxDescription?
+    var onAddSearchWord: (ServerSearchSyntaxExample) -> Void = { _ in }
 
     var body: some View {
         controls
@@ -167,6 +170,17 @@ struct MailSearchOptionsBar: View {
                     Label(option.messageListTitle, systemImage: option.messageListSymbolName).tag(option)
                 }
             }
+            if let searchWords, execution != .cacheOnly, !searchWords.examples.isEmpty {
+                Divider()
+                Menu(searchWords.displayName) {
+                    ForEach(searchWords.examples) { word in
+                        Button { onAddSearchWord(word) } label: {
+                            Text(verbatim: word.query)
+                            Text(verbatim: word.explanation)
+                        }
+                    }
+                }
+            }
         } label: {
             #if os(macOS)
             HStack(spacing: BrevSpacing.xs) {
@@ -197,6 +211,14 @@ struct MailSearchOptionsBar: View {
         if let scope = fieldScope?.wrappedValue, scope != .all { parts.append(scope.title) }
         if execution != .cacheThenServer { parts.append(execution.messageListTitle) }
         return parts.isEmpty ? String(localized: "Filters", bundle: .module) : parts.joined(separator: " · ")
+    }
+}
+
+extension ServerSearchSyntaxExample {
+    /// The search text with this word at the end, ready for more typing.
+    func added(to text: String) -> String {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? query : "\(text) \(query)"
     }
 }
 

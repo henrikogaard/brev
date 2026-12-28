@@ -895,18 +895,17 @@ final class BrevMacOSAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    // Scheduled ("send later") drafts are delivered by an in-process poller, so
-    // quitting with pending entries silently defers them until the next launch.
-    // Ask before quitting instead of losing the send window unnoticed.
+    // Brev sends scheduled mail while it runs, so quitting puts it off until the
+    // next launch. Mail that needs a decision in the Outbox waits either way.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let session = Self.currentSession else { return .terminateNow }
-        let pendingCount = MainActor.assumeIsolated {
+        let waitingCount = MainActor.assumeIsolated {
             let backends: [any MailBackend] = Array(session.backends.values)
             return backends
                 .compactMap { $0.extensionService(ScheduledSendManaging.self) }
-                .reduce(0) { $0 + $1.pendingScheduledSends().count }
+                .reduce(0) { $0 + $1.pendingScheduledSends().count { $0.state != .needsReview } }
         }
-        guard let message = ScheduleSendReliabilityPresentation.quitWarningMessage(pendingCount: pendingCount) else {
+        guard let message = ScheduleSendReliabilityPresentation.quitWarningMessage(waitingCount: waitingCount) else {
             flushLocalCachesThenTerminate(session)
             return .terminateLater
         }
@@ -914,7 +913,7 @@ final class BrevMacOSAppDelegate: NSObject, NSApplicationDelegate {
         alert.messageText = String(localized: "Quit Brev?")
         alert.informativeText = message
         alert.alertStyle = .warning
-        alert.addButton(withTitle: String(localized: "Quit Anyway"))
+        alert.addButton(withTitle: String(localized: "Quit"))
         alert.addButton(withTitle: String(localized: "Cancel"))
         guard alert.runModal() == .alertFirstButtonReturn else {
             return .terminateCancel

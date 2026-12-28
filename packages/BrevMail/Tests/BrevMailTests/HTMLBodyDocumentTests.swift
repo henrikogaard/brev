@@ -647,7 +647,7 @@ struct HTMLBodyDocumentTests {
         )
 
         #expect(plan == .blockedFallback)
-        #expect(document.contains("Remote content is blocked"))
+        #expect(document.contains("Images from the internet are blocked."))
         #expect(!document.contains("https://cdn.example.com/pixel.png"))
         #expect(!document.contains("<img"))
     }

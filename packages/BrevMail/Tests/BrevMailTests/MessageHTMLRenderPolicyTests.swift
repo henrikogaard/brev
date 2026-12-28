@@ -145,32 +145,36 @@ struct MessageHTMLRenderPolicyTests {
         )
 
         #expect(MessageRemoteContentPrivacyPresentation.resolve(
-            trackerState
+            trackerState.report
         ) == MessageRemoteContentPrivacyCopy(
-            title: "Tracking pixels blocked",
-            explanation: "Brev blocked 1 likely tracking pixel. Loading remote content would contact track.example.net, which can reveal your IP address and when you opened this message.",
-            primaryActionTitle: "Download Images"
+            title: "Blocked 1 tracker",
+            explanation: "Loading them tells track.example.net that you opened this message, and roughly where you are.",
+            primaryActionTitle: "Load Images"
         ))
         #expect(MessageRemoteContentPrivacyPresentation.resolve(
-            ordinaryState
+            ordinaryState.report
         ) == MessageRemoteContentPrivacyCopy(
-            title: "Remote content blocked",
-            explanation: "Brev blocked 1 remote asset. Loading remote content would contact cdn.example.com, which can reveal your IP address and when you opened this message.",
-            primaryActionTitle: "Download Images"
+            title: "Images are not loaded",
+            explanation: "Loading them tells cdn.example.com that you opened this message, and roughly where you are.",
+            primaryActionTitle: "Load Images"
         ))
     }
 
-    @Test("privacy copy names the per-message image action")
-    func privacyCopyNamesPerMessageImageAction() {
+    @Test("a message with pictures and a tracker says both")
+    func privacyCopyNamesImagesAndTrackers() {
         let state = MessageRemoteContentRenderPolicy.state(
-            html: #"<img src="https://cdn.example.com/header.png">"#,
+            html: #"""
+            <img src="https://cdn.example.com/header.png">
+            <img src="https://track.example.net/open.gif" width="1" height="1">
+            """#,
             senderEmail: "news@example.com",
             allowRemoteContentDefault: false,
             loadOnce: false,
             policy: .defaults
         )
 
-        #expect(MessageRemoteContentPrivacyPresentation.resolve(state).primaryActionTitle == "Download Images")
+        #expect(MessageRemoteContentPrivacyPresentation.resolve(state.report)
+            .title == "Images are not loaded · Blocked 1 tracker")
     }
 
     @Test("privacy copy summarizes longer host lists")
@@ -188,8 +192,8 @@ struct MessageHTMLRenderPolicyTests {
             policy: .defaults
         )
 
-        #expect(MessageRemoteContentPrivacyPresentation.resolve(state).explanation ==
-            "Brev blocked 4 remote assets. Loading remote content would contact a.example.com, b.example.com, c.example.com, and 1 more host, which can reveal your IP address and when you opened this message.")
+        #expect(MessageRemoteContentPrivacyPresentation.resolve(state.report).explanation ==
+            "Loading them tells a.example.com, b.example.com, c.example.com, and 1 other site that you opened this message, and roughly where you are.")
     }
 
     @Test("trusted sender loads normal remote images when enabled while tracking pixels remain stripped")

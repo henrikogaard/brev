@@ -78,9 +78,9 @@ public enum MailImportReadError: Error, Sendable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .cannotOpenFile(let name):
-            String(localized: "Brev couldn't open the file: \(name)", bundle: .module)
+            String(localized: "Brev couldn't open “\(name)”.", bundle: .module)
         case .readFailed(let reason):
-            String(localized: "Brev couldn't read the file: \(reason)", bundle: .module)
+            String(localized: "Brev couldn't read the file. \(reason)", bundle: .module)
         }
     }
 }
@@ -351,7 +351,7 @@ public struct MBOXParser: Sendable {
             while true {
                 let count = stream.read(&buffer, maxLength: buffer.count)
                 if count < 0 {
-                    throw MailImportReadError.readFailed(stream.streamError?.localizedDescription ?? "unknown error")
+                    throw MailImportReadError.readFailed(stream.streamError?.localizedDescription ?? "")
                 }
                 if count == 0 { break }
 
@@ -377,7 +377,7 @@ public struct MBOXParser: Sendable {
             while true {
                 let count = stream.read(&buffer, maxLength: buffer.count)
                 if count < 0 {
-                    throw MailImportReadError.readFailed(stream.streamError?.localizedDescription ?? "unknown error")
+                    throw MailImportReadError.readFailed(stream.streamError?.localizedDescription ?? "")
                 }
                 if count == 0 { break }
 

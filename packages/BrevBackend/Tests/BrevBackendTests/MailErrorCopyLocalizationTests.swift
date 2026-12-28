@@ -61,7 +61,7 @@ struct MailErrorCopyLocalizationTests {
         "The mail server didn't allow this action. %@",
         "This mailbox is full.",
         "The mail server asked Brev to wait. Try again later.",
-        "Couldn't connect: %@",
+        "Brev couldn't reach the mail server.",
         "The keychain is locked, so Brev can't read your sign-in yet. Try again in a moment.",
         "The mail account couldn't complete this action.",
         // Queued changes that need review.

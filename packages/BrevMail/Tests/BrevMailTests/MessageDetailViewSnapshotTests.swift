@@ -141,7 +141,7 @@ struct MessageDetailViewSnapshotTests {
         let theme = BrevTheme.brevPaper
         let view = MessageDetailStatusView(
             status: MessageDetailPresentation.bodyLoadErrorStatus(
-                "Network error: offline"
+                "The connection was lost."
             )
         ) {}
             .frame(width: 390, height: 200)

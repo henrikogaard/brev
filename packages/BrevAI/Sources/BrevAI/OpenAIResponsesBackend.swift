@@ -72,7 +72,7 @@ public actor OpenAIResponsesBackend: AIBackend {
             }
         }
         guard !collected.isEmpty else {
-            throw AIBackendError.serverError(statusCode: 200, message: "Empty response")
+            throw AIBackendError.answerCutOff(detail: "Empty response")
         }
         return AIResponse(text: collected)
     }
@@ -178,7 +178,7 @@ public actor OpenAIResponsesBackend: AIBackend {
         }
 
         guard AIProviderConfiguration.isAllowedEndpointURL(baseURL) else {
-            throw AIBackendError.unavailable("Remote AI endpoints require HTTPS; plaintext HTTP is only allowed for localhost.")
+            throw AIBackendError.unavailable(AIProviderModelDiscoveryError.insecureRemoteEndpoint.localizedDescription)
         }
         httpRequest.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
@@ -189,10 +189,7 @@ public actor OpenAIResponsesBackend: AIBackend {
                 let preview = await redacted(AIShortcutPromptText.readErrorPreview(from: bytes))
                 if status == 429 { throw AIBackendError.rateLimited }
                 if status == 401 || status == 403 {
-                    throw AIBackendError.serverError(
-                        statusCode: status,
-                        message: "Authorization failed. Check your OpenAI credentials."
-                    )
+                    throw AIBackendError.credentialRejected
                 }
                 if AIBackendError.isAboutModel(modelID, status: status, detail: preview) {
                     throw AIBackendError.modelNotFound(modelID)
@@ -215,14 +212,12 @@ public actor OpenAIResponsesBackend: AIBackend {
                 switch eventType {
                 case "error":
                     let errorObj = json["error"] as? [String: Any]
-                    let msg = (errorObj?["message"] as? String)
-                        ?? (json["message"] as? String)
-                        ?? "OpenAI Responses stream error."
+                    let msg = (errorObj?["message"] as? String) ?? (json["message"] as? String) ?? ""
                     throw AIBackendError.serverError(statusCode: 200, message: redacted(msg))
                 case "response.failed":
                     let resp = json["response"] as? [String: Any]
                     let err = resp?["error"] as? [String: Any]
-                    let msg = (err?["message"] as? String) ?? "OpenAI response failed."
+                    let msg = (err?["message"] as? String) ?? ""
                     throw AIBackendError.serverError(statusCode: 200, message: redacted(msg))
                 case "response.incomplete":
                     let resp = json["response"] as? [String: Any]
@@ -231,7 +226,7 @@ public actor OpenAIResponsesBackend: AIBackend {
                     if reason == "content_filter" {
                         throw AIBackendError.contentFiltered
                     }
-                    throw AIBackendError.serverError(statusCode: 200, message: "Response incomplete (\(reason)).")
+                    throw AIBackendError.answerCutOff(detail: "response.incomplete: \(reason)")
                 case "response.output_text.delta":
                     if let delta = json["delta"] as? String, !delta.isEmpty {
                         continuation.yield(.textDelta(delta))
@@ -249,7 +244,7 @@ public actor OpenAIResponsesBackend: AIBackend {
                         let rawArgs = (item["arguments"] as? String) ?? ""
                         let args = rawArgs.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "{}" : rawArgs
                         guard AIShortcutPromptText.isValidJSONObjectString(args) else {
-                            throw AIBackendError.networkError("OpenAI Responses emitted malformed tool arguments.")
+                            throw AIBackendError.answerCutOff(detail: "Malformed tool arguments")
                         }
                         continuation.yield(.toolCallRequested(AIToolCall(
                             id: callID,
@@ -275,7 +270,7 @@ public actor OpenAIResponsesBackend: AIBackend {
             }
 
             guard sawCompleted else {
-                throw AIBackendError.networkError("OpenAI Responses stream ended before response.completed.")
+                throw AIBackendError.answerCutOff(detail: "Stream ended before response.completed")
             }
             continuation.yield(.completed(usage: usage))
         } catch is CancellationError {

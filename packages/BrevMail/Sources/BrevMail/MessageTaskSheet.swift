@@ -269,10 +269,7 @@ struct MessageHandoffActions: View {
 
 enum MessageTaskSheetPresentation {
     static func errorMessage(for error: any Error) -> String {
-        let message = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-        return message.isEmpty
-            ? String(localized: "Couldn't create this task.", bundle: .module)
-            : String(localized: "Couldn't create this task: \(message)", bundle: .module)
+        String(localized: "Couldn't create this task.", bundle: .module).explained(by: error)
     }
 }
 

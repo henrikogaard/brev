@@ -294,11 +294,11 @@ public protocol ProviderLabelCatalogManaging: BackendExtensionService {
     ) async throws -> ProviderLabel
 }
 
-/// One documented example of a provider's native search language.
+/// One word a provider's own search understands.
 public struct ServerSearchSyntaxExample: Sendable, Hashable, Codable, Identifiable {
-    /// The provider-native query users can enter.
+    /// What is added to the search field, for example “has:attachment” or “from:”.
     public let query: String
-    /// A short explanation suitable for a search-help surface.
+    /// What the word finds, in a few words.
     public let explanation: String
 
     /// Stable identity derived from the query text.
@@ -315,11 +315,9 @@ public struct ServerSearchSyntaxExample: Sendable, Hashable, Codable, Identifiab
 public struct ServerSearchSyntaxDescription: Sendable, Hashable, Codable {
     /// Stable syntax identifier, opaque to the view layer.
     public let identifier: String
-    /// User-visible name for the syntax.
+    /// Title of the menu with the words, for example “Gmail Search Words”.
     public let displayName: String
-    /// Plain-language summary of what the syntax can search.
-    public let summary: String
-    /// Curated examples for search help and education.
+    /// The words worth offering.
     public let examples: [ServerSearchSyntaxExample]
     /// Optional provider documentation URL.
     public let documentationURL: URL?
@@ -328,13 +326,11 @@ public struct ServerSearchSyntaxDescription: Sendable, Hashable, Codable {
     public init(
         identifier: String,
         displayName: String,
-        summary: String,
         examples: [ServerSearchSyntaxExample] = [],
         documentationURL: URL? = nil
     ) {
         self.identifier = identifier
         self.displayName = displayName
-        self.summary = summary
         self.examples = examples
         self.documentationURL = documentationURL
     }

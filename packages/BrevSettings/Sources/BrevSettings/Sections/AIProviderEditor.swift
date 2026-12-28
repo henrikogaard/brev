@@ -89,7 +89,7 @@ final class AIProviderEditorModel {
     /// Opens the service's sign-in page in the browser and keeps what it gives back until the draft is saved.
     func signIn() async {
         guard canSignIn, let binding = draft.oauthInitiationBinding(for: draft.kind) else { return }
-        await work {
+        await work(orSay: String(localized: "Couldn't sign in.", bundle: .module)) {
             let secret = switch self.draft.kind {
             case .chatGPTOAuth: try await ChatGPTOAuthFlow().signIn().encodeStoredSecret()
             default: try await OpenRouterOAuthFlow().signIn()
@@ -119,22 +119,26 @@ final class AIProviderEditorModel {
             problem = nil
         } catch {
             guard draft.matchesModelDiscoveryBinding(binding) else { return }
-            problem = message(for: error)
+            problem = message(for: error, summary: String(localized: "Couldn't load the models.", bundle: .module))
         }
     }
 
     /// Saves the provider. A new one is used right away. Returns whether it worked.
     func save() async -> Bool {
-        await work { try await self.assistants.save(self.namedDraft, isNew: self.isNew) }
+        await work(orSay: String(localized: "Couldn't save the AI service.", bundle: .module)) {
+            try await self.assistants.save(self.namedDraft, isNew: self.isNew)
+        }
     }
 
     /// Removes the provider and its key. Returns whether it worked.
     func remove() async -> Bool {
-        await work { try await self.assistants.removeProvider(self.draft.id) }
+        await work(orSay: String(localized: "Couldn't remove the AI service.", bundle: .module)) {
+            try await self.assistants.removeProvider(self.draft.id)
+        }
     }
 
     @discardableResult
-    private func work(_ action: () async throws -> Void) async -> Bool {
+    private func work(orSay summary: String, _ action: () async throws -> Void) async -> Bool {
         isWorking = true
         defer { isWorking = false }
         do {
@@ -144,7 +148,7 @@ final class AIProviderEditorModel {
         } catch OpenRouterOAuthFlowError.userCancelled, ChatGPTOAuthFlowError.userCancelled {
             problem = nil
         } catch {
-            problem = message(for: error)
+            problem = message(for: error, summary: summary)
         }
         return false
     }
@@ -163,10 +167,11 @@ final class AIProviderEditorModel {
         )
     }
 
-    /// What went wrong, without the key in case a service repeats it.
-    private func message(for error: any Error) -> String {
+    /// What went wrong, without the key in case a service repeats it. Brev's own errors say it all.
+    /// Those of the system only give a reason, so `summary` comes first.
+    private func message(for error: any Error, summary: String) -> String {
         let key = draft.pendingAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        let message = error.localizedDescription
+        let message = error is any LocalizedError ? error.localizedDescription : summary.explained(by: error)
         return key.isEmpty ? message : message.replacingOccurrences(of: key, with: "…")
     }
 }

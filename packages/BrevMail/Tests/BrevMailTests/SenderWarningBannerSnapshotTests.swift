@@ -21,13 +21,13 @@ import SwiftUI
 import Testing
 
 /// macOS snapshot coverage for `SenderWarningBanner` in collapsed and expanded
-/// disclosure states (#301).
+/// the full explanation (#301).
 /// Set `RECORD_SNAPSHOTS=YES` to record or refresh baselines on macOS 26+.
 @Suite("Sender warning banner snapshots")
 @MainActor
 struct SenderWarningBannerSnapshotTests {
-    @Test("look-alike sender warning renders collapsed and expanded details", arguments: ["light", "dark"])
-    func lookAlikeWarningStates(_ mode: String) {
+    @Test("a look-alike sender is explained at once", arguments: ["light", "dark"])
+    func lookAlikeWarning(_ mode: String) {
         let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
         let header = MessageHeader(
             id: "msg-spoof",
@@ -45,23 +45,20 @@ struct SenderWarningBannerSnapshotTests {
             writtenAddresses: [],
             knownDomains: ["paypal.com"]
         ) == .lookAlikeDomain("paypal.com"))
-        let view = VStack(alignment: .leading, spacing: 14) {
-            SenderWarningBanner(header: header, authenticationResults: nil, initiallyExpanded: false)
-            SenderWarningBanner(header: header, authenticationResults: nil, initiallyExpanded: true)
-        }
-        .padding(16)
-        .frame(width: 560, height: 300, alignment: .topLeading)
-        .background(theme.bgPrimary.color)
-        .brevTheme(theme)
-        .environment(\.senderWarningHistory, SenderWarningHistory(written: [], knownDomains: ["paypal.com"]))
-        .environment(\.colorScheme, theme.mode.colorScheme)
-        .environment(\.locale, Locale(identifier: "en_US"))
+        let view = SenderWarningBanner(header: header, authenticationResults: nil)
+            .padding(16)
+            .frame(width: 560, height: 150, alignment: .topLeading)
+            .background(theme.bgPrimary.color)
+            .brevTheme(theme)
+            .environment(\.senderWarningHistory, SenderWarningHistory(written: [], knownDomains: ["paypal.com"]))
+            .environment(\.colorScheme, theme.mode.colorScheme)
+            .environment(\.locale, Locale(identifier: "en_US"))
 
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 560, height: 300)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 560, height: 150)),
             named: "sender-warning-lookalike-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -82,8 +79,7 @@ struct SenderWarningBannerSnapshotTests {
         )
         let view = SenderWarningBanner(
             header: header,
-            authenticationResults: "mx.example.org; dmarc=fail header.from=northwind.example",
-            initiallyExpanded: true
+            authenticationResults: "mx.example.org; dmarc=fail header.from=northwind.example"
         )
         .padding(16)
         .frame(width: 560, height: 150, alignment: .topLeading)

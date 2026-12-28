@@ -1978,7 +1978,7 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
                     return
                 } catch {
                     guard registry.pendingImport == request else { return }
-                    self?.onInlineImageRejected?(error.localizedDescription)
+                    self?.onInlineImageRejected?((error as? ComposeImageImport.Failure ?? .unreadable).localizedDescription)
                 }
             }
         }

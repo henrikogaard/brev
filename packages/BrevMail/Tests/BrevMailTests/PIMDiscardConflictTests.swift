@@ -321,7 +321,7 @@ struct PIMDiscardConflictTests {
         await model.discardConflict(conflict, restoringWith: sync)
 
         #expect(model.conflicts == [conflict])
-        #expect(model.lastError?.contains("could not be discarded") == true)
+        #expect(model.lastError?.contains("couldn't be discarded") == true)
         #expect(try await store.events(for: session.source.id) == edited)
 
         await session.server.setOnline(true)

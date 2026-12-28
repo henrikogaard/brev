@@ -172,8 +172,7 @@ struct CalendarInviteResponsePresentation: Equatable {
         }
     }
 
-    /// Your answer as a sentence without its full stop. `AttendeeState` lives in
-    /// BrevBackend, so its English `displayLabel` stays a model token.
+    /// Your answer as a sentence without its full stop.
     private static func sentence(for response: AttendeeState) -> String {
         switch response {
         case .accepted:

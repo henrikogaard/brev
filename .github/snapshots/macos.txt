@@ -49,7 +49,6 @@ BrevMail SavedSearchEditorViewSnapshotTests
 BrevMail ScheduledOutboxSnapshotTests
 BrevMail SearchFolderPhraseSnapshotTests
 BrevMail SenderWarningBannerSnapshotTests
-BrevMail ServerSearchSyntaxHintSnapshotTests
 BrevMail SignInCodePanelSnapshotTests
 BrevMail SnoozeWakeOrderSnapshotTests
 BrevMail TaskDetailSnapshotTests

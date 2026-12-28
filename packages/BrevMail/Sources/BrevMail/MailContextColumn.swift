@@ -637,10 +637,7 @@ enum SenderContextPanelStatePolicy {
             }
             return .loaded(selectedHeader, snapshot)
         case .failure(let error):
-            let message = error.localizedDescription.isEmpty
-                ? String(localized: "Unknown error.", bundle: .module)
-                : error.localizedDescription
-            return .failed(selectedHeader, message)
+            return .failed(selectedHeader, error.localizedDescription)
         }
     }
 }

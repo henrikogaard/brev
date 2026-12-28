@@ -139,7 +139,7 @@ struct NotificationInlineReplyTests {
         let explained: [(any Error, String)] = [
             (MailBackendError.backendSpecific(message: checkSent), checkSent),
             (MailBackendError.authenticationRequired, "Sign in again to continue."),
-            (MailBackendError.quotaExceeded, "Mailbox quota exceeded."),
+            (MailBackendError.quotaExceeded, "This mailbox is full."),
             (
                 ExplainedFailure(errorDescription: "It may have been delivered. Check Sent."),
                 "It may have been delivered. Check Sent."

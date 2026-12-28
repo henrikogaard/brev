@@ -24,13 +24,9 @@ struct ComposeCopyLocalizationTests {
         "Send to external recipients without an attachment?",
         "This draft mentions an attachment, but no file is attached.",
         "Some recipients are outside this account's email domain.",
-        "Display text",
         "Cc/Bcc",
-        "Save the current message as a template\nto reuse it in future conversations.",
         "Your last draft couldn't be reopened here. Any saved copy is still in Drafts.",
         "Remind Me If No Reply in 3 Days",
-        "Quoted message preserved",
-        "Kept intact when saving or sending",
         "Show quoted message",
         "Hide quoted message",
         "Strikethrough",
@@ -45,20 +41,19 @@ struct ComposeCopyLocalizationTests {
         "Heading 2",
         "Cell 1",
         "Cell 2",
-        "Only PNG, JPEG, GIF, and WebP images can be inserted inline.",
-        "That image exceeds the inline image size limit.",
         // Draft restoration refusals and status (#278).
-        "Restoring draft…",
         "Brev kept this draft from last time.",
         "Not sent. You left Brev before Undo Send ended, so this is now a draft.",
         "Brev couldn't open the saved draft. Close this window to leave it as it is.",
-        "This draft's formatting cannot be restored safely in the current editor mode. "
-            + "Close this window to leave the original unchanged.",
         "This draft has pictures in the text that Brev can't open for editing yet. The draft is unchanged.",
         "The attachments in this draft aren't on this device, so Brev can't open it for editing. The draft is unchanged.",
         // Accessibility labels and row actions audited in Norwegian UI (#281).
         "Message body",
-        "Open"
+        "Open",
+        "Quoted message",
+        "This image is too large for the text. Attach it as a file instead.",
+        "Only PNG, JPEG, GIF and WebP images can go in the text. Attach it as a file instead.",
+        "This draft has formatting that Brev can't edit. Close this window to leave the draft as it is."
     ]
 
     @Test("compose copy has a Norwegian translation", arguments: keys)

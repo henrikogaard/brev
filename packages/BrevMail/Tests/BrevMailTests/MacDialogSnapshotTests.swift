@@ -180,12 +180,11 @@ struct MacDialogSnapshotTests {
             )
         ])
         for (name, value) in [("templates", settings), ("templates-empty", .defaults)] {
-            snapshot(name, size: CGSize(width: 480, height: 460)) {
+            snapshot(name, size: CGSize(width: 440, height: 420)) {
                 TemplatePickerView(
-                    templateSettings: .constant(value),
+                    templateSettings: value,
                     accountID: nil,
-                    currentSubject: "",
-                    currentBody: "",
+                    canSaveMessage: true,
                     onInsert: { _ in },
                     onSaveAsTemplate: { _ in }
                 )

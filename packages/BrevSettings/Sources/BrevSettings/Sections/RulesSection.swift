@@ -373,7 +373,7 @@ final class ServerRulesModel {
             rules = loaded
         } catch {
             guard backend.account.id == self.backend?.account.id else { return }
-            problem = String(localized: "Couldn't load server rules: \(error.localizedDescription)", bundle: .module)
+            problem = String(localized: "Couldn't load the rules on the server.", bundle: .module).explained(by: error)
         }
         // A rule reads well enough without the folder's name.
         let folders = await (try? Self.folders(of: backend)) ?? []
@@ -425,8 +425,8 @@ final class ServerRulesModel {
                 return
             }
             problem = switch change {
-            case .save: String(localized: "Couldn't update rule: \(error.localizedDescription)", bundle: .module)
-            case .delete: String(localized: "Couldn't delete rule: \(error.localizedDescription)", bundle: .module)
+            case .save: String(localized: "Couldn't change the rule.", bundle: .module).explained(by: error)
+            case .delete: String(localized: "Couldn't delete the rule.", bundle: .module).explained(by: error)
             }
         }
     }
@@ -445,7 +445,7 @@ final class ServerRulesModel {
                 ? String(localized: "The rules are on the server.", bundle: .module)
                 : String(localized: "\(left) rules use something this server can't do. They still run in Brev.", bundle: .module)
         } catch {
-            copyProblem = String(localized: "Couldn't copy the rules: \(error.localizedDescription)", bundle: .module)
+            copyProblem = String(localized: "Couldn't copy the rules.", bundle: .module).explained(by: error)
         }
     }
 }

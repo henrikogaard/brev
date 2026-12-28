@@ -155,7 +155,7 @@ struct RelatedConversationBar: View {
              String(localized: "Couldn't load related mail.", bundle: .module))
         case .partial:
             ("exclamationmark.circle", theme.warning.color,
-             String(localized: "Partial — some folders couldn't be searched.", bundle: .module))
+             String(localized: "Some folders couldn't be searched.", bundle: .module))
         }
     }
 

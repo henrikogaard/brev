@@ -117,8 +117,8 @@ enum MessageRemoteContentPrivacyPresentation {
         let leading = hosts.prefix(3).joined(separator: ", ")
         let remaining = hosts.count - 3
         return remaining == 1
-            ? String(localized: "\(leading), and 1 more host", bundle: .module)
-            : String(localized: "\(leading), and \(remaining) more hosts", bundle: .module)
+            ? String(localized: "\(leading), and 1 other site", bundle: .module)
+            : String(localized: "\(leading), and \(remaining) other sites", bundle: .module)
     }
 
     private static func list(_ values: [String]) -> String {

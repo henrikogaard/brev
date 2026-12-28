@@ -15,31 +15,40 @@ import BrevBackend
 import Foundation
 import Testing
 
-@Suite("ListUnsubscribePresentation")
+@Suite("Unsubscribe question")
 struct ListUnsubscribePresentationTests {
-    @Test("presentation separates HTTPS and mailto actions and requires confirmation")
-    func presentationSeparatesMethodsAndRequiresConfirmation() {
-        let presentation = MessageListUnsubscribePresentation.resolve(
-            options: ListUnsubscribeOptions(methods: [
-                .https(URL(string: "https://lists.example.org/unsubscribe")!, supportsOneClick: true),
-                .mailto(URL(string: "mailto:leave@example.org")!)
-            ])
-        )
+    private static let page = ListUnsubscribeMethod.https(
+        URL(string: "https://lists.example.org/unsubscribe")!, supportsOneClick: true
+    )
+    private static let mail = ListUnsubscribeMethod.mailto(URL(string: "mailto:leave@example.org?subject=unsubscribe")!)
 
-        #expect(presentation?.title == "Unsubscribe available")
-        #expect(presentation?.actions.map(\.title) == ["Open Unsubscribe Page", "Draft Unsubscribe Email"])
-        #expect(presentation?.requiresExplicitConfirmation == true)
-        #expect(presentation?.warning?.contains("No unsubscribe request is sent") == true)
-        #expect(presentation?.actions.first?.confirmationTitle == "Open the unsubscribe page?")
-        #expect(presentation?.actions.first?.confirmationMessage.contains("one-click unsubscribe") == true)
-        #expect(presentation?.actions.last?.confirmationTitle == "Draft an unsubscribe email?")
-        #expect(presentation?.actions.last?.confirmationMessage.contains("Review the message before sending") == true)
+    @Test("the question names the list and has a button for each way out")
+    func bothWays() throws {
+        let question = try #require(UnsubscribeQuestion(
+            senderName: "Harbor Weekly", options: ListUnsubscribeOptions(methods: [Self.page, Self.mail])
+        ))
+        #expect(question.title == "Unsubscribe from “Harbor Weekly”?")
+        #expect(question.ways.map(\.buttonTitle) == ["Open Page", "Write Email"])
+        #expect(question.ways.map(\.method) == [Self.page, Self.mail])
     }
 
-    @Test("empty options do not render controls")
-    func emptyOptionsDoNotRenderControls() {
-        #expect(MessageListUnsubscribePresentation.resolve(
-            options: ListUnsubscribeOptions(methods: [])
-        ) == nil)
+    @Test("a page opens in the browser, and Brev never claims to unsubscribe by itself")
+    func page() {
+        let way = UnsubscribeQuestion.Way(Self.page)
+        #expect(way.message
+            == "Brev opens lists.example.org in your browser. The site can see your IP address and when you visit.")
+        #expect(!way.message.contains("one-click"))
+    }
+
+    @Test("an email opens as a draft and says that nothing is sent")
+    func email() {
+        let way = UnsubscribeQuestion.Way(Self.mail)
+        #expect(way.message == "Brev opens a draft to leave@example.org. Nothing is sent until you press Send.")
+    }
+
+    @Test("no question without a way out")
+    func noWay() {
+        #expect(UnsubscribeQuestion(senderName: "Harbor Weekly", options: ListUnsubscribeOptions(methods: [])) == nil)
+        #expect(UnsubscribeQuestion(senderName: "Harbor Weekly", options: nil) == nil)
     }
 }

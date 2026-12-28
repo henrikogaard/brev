@@ -54,7 +54,7 @@ public enum AppleIntelligenceAvailability: Equatable, Sendable {
             #endif
         case .deviceNotEligible:
             return String(
-                localized: "This device does not support Apple Intelligence.",
+                localized: "This device doesn't support Apple Intelligence.",
                 bundle: .module
             )
         case .appleIntelligenceNotEnabled:

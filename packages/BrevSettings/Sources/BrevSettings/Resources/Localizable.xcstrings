@@ -2484,23 +2484,6 @@
         }
       }
     },
-    "Brev cannot count this account's unsynced mail right now. Drafts and changes that exist only on this device will be lost." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Brev cannot count this account's unsynced mail right now. Drafts and changes that exist only on this device will be lost."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Brev kan ikke telle usynkronisert e-post for denne kontoen akkurat nå. Utkast og endringer som bare finnes på denne enheten, går tapt."
-          }
-        }
-      }
-    },
     "Brev can't sign or encrypt mail with this certificate." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4075,17 +4058,6 @@
         }
       }
     },
-    "Couldn't delete rule: %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kunne ikke slette regel: %@"
-          }
-        }
-      }
-    },
     "Couldn't grant access" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4103,40 +4075,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kunne ikke laste mapper: %@"
-          }
-        }
-      }
-    },
-    "Couldn't load server rules: %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kunne ikke laste serverregler: %@"
-          }
-        }
-      }
-    },
-    "Couldn't save rule: %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kunne ikke lagre regel: %@"
-          }
-        }
-      }
-    },
-    "Couldn't update rule: %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kunne ikke oppdatere regel: %@"
+            "value" : "Kunne ikke hente mapper: %@"
           }
         }
       }
@@ -4158,23 +4097,6 @@
         }
       }
     },
-    "Couldn't copy the rules: %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn't copy the rules: %@"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kunne ikke kopiere reglene: %@"
-          }
-        }
-      }
-    },
     "Couldn't load the automatic reply. %@" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4188,23 +4110,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kunne ikke hente det automatiske svaret. %@"
-          }
-        }
-      }
-    },
-    "Couldn't load the folders: %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn't load the folders: %@"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kunne ikke laste inn mappene: %@"
           }
         }
       }
@@ -4256,23 +4161,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kunne ikke lagre det automatiske svaret. %@"
-          }
-        }
-      }
-    },
-    "Couldn't save the backup: %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn't save the backup: %@"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kunne ikke lagre sikkerhetskopien: %@"
           }
         }
       }
@@ -18029,6 +17917,143 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Brev får ikke brukt Nøkkelringen akkurat nå. Prøv igjen."
+          }
+        }
+      }
+    },
+    "Couldn't delete the rule." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke slette regelen."
+          }
+        }
+      }
+    },
+    "Couldn't load the rules on the server." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke hente reglene på serveren."
+          }
+        }
+      }
+    },
+    "Couldn't change the rule." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke endre regelen."
+          }
+        }
+      }
+    },
+    "Couldn't copy the rules." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke kopiere reglene."
+          }
+        }
+      }
+    },
+    "Couldn't save the rule." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke lagre regelen."
+          }
+        }
+      }
+    },
+    "Couldn't save the backup." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke lagre sikkerhetskopien."
+          }
+        }
+      }
+    },
+    "Couldn't load the folders." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke hente mappene."
+          }
+        }
+      }
+    },
+    "Brev can't count this account's unsynced mail right now. Drafts and changes that exist only on this device will be lost." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev can't count this account's unsynced mail right now. Drafts and changes that exist only on this device will be lost."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev kan ikke telle usynkronisert e-post for denne kontoen akkurat nå. Utkast og endringer som bare finnes på denne enheten, går tapt."
+          }
+        }
+      }
+    },
+    "Couldn't load the models." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke hente modellene."
+          }
+        }
+      }
+    },
+    "Couldn't sign in." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke logge inn."
+          }
+        }
+      }
+    },
+    "Couldn't save the AI service." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke lagre AI-tjenesten."
+          }
+        }
+      }
+    },
+    "Couldn't remove the AI service." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke fjerne AI-tjenesten."
+          }
+        }
+      }
+    },
+    "Couldn't import the mail." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke importere e-posten."
           }
         }
       }

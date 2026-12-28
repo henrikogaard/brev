@@ -33,7 +33,7 @@ struct MessageRuleDraftBuilderTests {
     @Test("seeds a Sender contains condition from the message sender")
     func seedsSender() {
         let draft = MessageRuleDraftBuilder.draft(for: header(name: "Bob", email: "bob@example.org"))
-        #expect(draft.conditionKind == .senderContains)
+        #expect(draft.conditions == [.senderContains("bob@example.org")])
         #expect(draft.makeRule().conditions == [.senderContains("bob@example.org")])
     }
 

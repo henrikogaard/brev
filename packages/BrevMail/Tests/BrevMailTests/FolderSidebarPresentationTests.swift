@@ -50,13 +50,13 @@ struct FolderSidebarPresentationTests {
         #expect(FolderSidebarPresentation.status(
             folders: [],
             loadError: FolderLoadError(
-                message: "Network error: offline",
+                message: "The connection was lost.",
                 isNetworkError: true
             )
         ) == FolderSidebarStatus(
             title: String(localized: "couldntLoadFolders.plain", bundle: .module),
             icon: "exclamationmark.triangle",
-            subtitle: "Network error: offline",
+            subtitle: "The connection was lost.",
             actionTitle: "Try Again"
         ))
     }
@@ -68,13 +68,13 @@ struct FolderSidebarPresentationTests {
         #expect(FolderSidebarPresentation.status(
             folders: [inbox],
             loadError: FolderLoadError(
-                message: "Offline",
+                message: "The connection was lost.",
                 isNetworkError: true
             )
         ) == FolderSidebarStatus(
-            title: "Folders may be stale",
+            title: "Folders may be out of date",
             icon: "wifi.slash",
-            subtitle: "Showing cached folders while Brev retries: Offline",
+            subtitle: "Showing saved folders while Brev tries again. The connection was lost.",
             actionTitle: "Try Again"
         ))
     }
@@ -587,7 +587,6 @@ struct FolderSidebarPresentationTests {
         #expect(presentation.canRenameFolder)
         #expect(presentation.canDeleteFolder)
         #expect(!presentation.canFlushFolder)
-        #expect(presentation.flushActionTitle == "Empty Folder")
     }
 
     @Test("trash folders expose destructive flush actions")
@@ -603,7 +602,7 @@ struct FolderSidebarPresentationTests {
         #expect(!presentation.canRenameFolder)
         #expect(!presentation.canDeleteFolder)
         #expect(presentation.canFlushFolder)
-        #expect(presentation.flushActionTitle == "Empty Trash")
+        #expect(presentation.flushActionTitle == "Empty Trash…")
     }
 
     @Test("context actions are disabled while root work is active")

@@ -10,21 +10,14 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevDesign
 import Foundation
 
 enum MailRefreshPresentation {
     static func refreshErrorStatus(for error: any Error) -> MailRootStatus {
         MailRootStatus(
-            message: localizedMessage(
-                for: error,
-                fallback: String(localized: "Couldn't refresh mail.", bundle: .module)
-            ),
+            message: String(localized: "Couldn't refresh mail.", bundle: .module).explained(by: error),
             actionTitle: String(localized: "Try Again", bundle: .module)
         )
-    }
-
-    private static func localizedMessage(for error: any Error, fallback: String) -> String {
-        let message = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-        return message.isEmpty ? fallback : message
     }
 }

@@ -188,18 +188,18 @@ public enum ScheduleSendReliabilityPresentation {
         bundle: .module
     )
 
-    /// Body text for the quit confirmation shown while scheduled sends are
-    /// still pending, or `nil` when there is nothing to warn about.
-    public static func quitWarningMessage(pendingCount: Int) -> String? {
-        guard pendingCount > 0 else { return nil }
-        if pendingCount == 1 {
+    /// What the question before Brev quits says about scheduled mail, or `nil` when none is waiting.
+    /// - Parameter waitingCount: Messages that Brev sends by itself when their time comes.
+    public static func quitWarningMessage(waitingCount: Int) -> String? {
+        guard waitingCount > 0 else { return nil }
+        if waitingCount == 1 {
             return String(
-                localized: "1 scheduled message remains in Outbox. Waiting mail is checked when Brev is next opened; messages needing review will not retry automatically.",
+                localized: "A message is waiting to be sent. Brev must be open to send it. Otherwise it is sent the next time you open Brev.",
                 bundle: .module
             )
         }
         return String(
-            localized: "\(pendingCount) scheduled messages remain in Outbox. Waiting mail is checked when Brev is next opened; messages needing review will not retry automatically.",
+            localized: "\(waitingCount) messages are waiting to be sent. Brev must be open to send them. Otherwise they are sent the next time you open Brev.",
             bundle: .module
         )
     }

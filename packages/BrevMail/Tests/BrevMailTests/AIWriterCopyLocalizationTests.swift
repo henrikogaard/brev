@@ -11,6 +11,7 @@
  */
 
 import BrevAI
+@testable import BrevMail
 import Foundation
 import Testing
 
@@ -19,22 +20,15 @@ import Testing
 @Suite("AI Writer copy localization")
 struct AIWriterCopyLocalizationTests {
     private static let availabilityKeys = [
-        "No AI assistant for this account.",
         "AI is turned off.",
-        "AI needs your consent before it can send text.",
-        "Finish the current compose action first.",
-        "AI Writer is already working.",
-        "Write draft text before using this action.",
-        "Select text before using this action.",
-        "Enter a prompt before using this action.",
-        "Open this from a reply compose window.",
-        "Open a compose window with an editable subject.",
+        "Select some text first.",
+        "Write something first."
     ]
 
     private static let keys = [
         "Replace Draft", "Replace Subject", "Replace Selection",
         "Draft from Prompt", "Draft Reply", "Suggest Subject",
-    ] + AIShortcutAction.allCases.map(\.displayLabel) + availabilityKeys
+    ] + AIShortcutAction.allCases.map(ComposeAIAction.shortcutTitle) + availabilityKeys
 
     @Test("AI Writer copy has a Norwegian translation", arguments: keys)
     func norwegian(key: String) throws {

@@ -15,26 +15,6 @@ import Testing
 
 @Suite("ComposeSecurityPresentation")
 struct ComposeSecurityPresentationTests {
-    @Test("menu help text reflects selected security controls")
-    func menuHelpTextReflectsSelections() {
-        #expect(ComposeSecurityPresentation.menuHelpText(
-            isSigningEnabled: false,
-            isEncryptionEnabled: false
-        ) == "Security options")
-        #expect(ComposeSecurityPresentation.menuHelpText(
-            isSigningEnabled: true,
-            isEncryptionEnabled: false
-        ) == "Signing enabled")
-        #expect(ComposeSecurityPresentation.menuHelpText(
-            isSigningEnabled: false,
-            isEncryptionEnabled: true
-        ) == "Encryption enabled")
-        #expect(ComposeSecurityPresentation.menuHelpText(
-            isSigningEnabled: true,
-            isEncryptionEnabled: true
-        ) == "Signing and encryption enabled")
-    }
-
     @Test("missing key warning prefers signing warning first")
     func missingKeyWarningPrefersSigningWarningFirst() {
         #expect(ComposeSecurityPresentation.missingKeyWarning(
@@ -42,7 +22,7 @@ struct ComposeSecurityPresentationTests {
             hasTrustedSigningIdentity: false,
             isEncryptionEnabled: true,
             hasTrustedEncryptionIdentity: false
-        ) == "Signing is enabled, but no trusted local signing identity is available.")
+        ) == "You have no certificate to sign with. Add yours in Settings → Privacy, or turn off signing.")
     }
 
     @Test("missing key warning reports encryption warning when signing is satisfied")
@@ -52,7 +32,7 @@ struct ComposeSecurityPresentationTests {
             hasTrustedSigningIdentity: true,
             isEncryptionEnabled: true,
             hasTrustedEncryptionIdentity: false
-        ) == "Encryption is enabled, but no trusted local encryption identity is available.")
+        ) == "You have no certificates to encrypt with. Add them in Settings → Privacy, or turn off encryption.")
     }
 
     @Test("missing key warning is nil when required identities exist")

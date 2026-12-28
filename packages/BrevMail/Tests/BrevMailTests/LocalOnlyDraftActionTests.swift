@@ -116,12 +116,13 @@ struct LocalOnlyDraftActionTests {
             headers: [Self.localDraft, Self.header("7B2A-new", onlyHere: true)], folders: Self.folders
         )
         #expect(two.permanent == 2)
-        #expect(two.message == "Permanently delete 2 drafts? They exist only on this device and will not be moved to Trash.")
-        #expect(MailDeleteConfirmation(headers: [Self.localDraft], folders: Self.folders).message
-            == LocalizationCatalogTestSupport.english(
-                "Permanently delete 1 draft? It exists only on this device and will not be moved to Trash.",
-                uncompiled: "Permanently delete 1 drafts? They exist only on this device and will not be moved to Trash."
-            ))
+        #expect(two.question == "Delete 2 drafts for good?")
+        #expect(two.message == "They exist only on this device, so they can't be moved to Trash. This cannot be undone.")
+        let one = MailDeleteConfirmation(headers: [Self.localDraft], folders: Self.folders)
+        #expect(one.question == LocalizationCatalogTestSupport.english(
+            "Delete this draft for good?", uncompiled: "Delete 1 drafts for good?"
+        ))
+        #expect(one.message == "It exists only on this device, so it can't be moved to Trash. This cannot be undone.")
     }
 
     @Test("a mixed selection says how many messages are deleted permanently")
@@ -143,8 +144,7 @@ struct LocalOnlyDraftActionTests {
             + "4 messages will be moved to Trash.")
         #expect(message(local: 0, trashed: 2, moved: 3)
             == "2 messages will be deleted permanently. This cannot be undone. 3 messages will be moved to Trash.")
-        #expect(message(local: 0, trashed: 2, moved: 0)
-            == "Permanently delete 2 messages? They are already in Trash, so this cannot be undone.")
+        #expect(message(local: 0, trashed: 2, moved: 0) == "This cannot be undone.")
     }
 
     @Test("a selection from two accounts uses each account's own folders")

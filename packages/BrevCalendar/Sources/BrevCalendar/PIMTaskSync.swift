@@ -87,7 +87,7 @@ public enum PIMTaskSyncError: Error, Sendable, Hashable, LocalizedError {
             )
         case .unsupportedServer:
             return String(
-                localized: "The server does not support task sync.",
+                localized: "This server can't sync tasks.",
                 bundle: .module
             )
         case .unsupportedKind:

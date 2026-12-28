@@ -12,6 +12,7 @@
 
 #if os(macOS)
 import BrevBackend
+import BrevDesign
 import SwiftUI
 
 /// Immutable snapshot of the background-mail status shown in the menu bar
@@ -63,13 +64,10 @@ public struct BackgroundMailStatusPresentation: Equatable, Sendable {
             return String(localized: "Checking…", bundle: .module)
         }
         if let lastFailureSummary {
-            return String(localized: "Last check failed: \(lastFailureSummary)", bundle: .module)
+            return String(localized: "The last check failed.", bundle: .module).explained(by: lastFailureSummary)
         }
         if isManualSchedule {
-            return String(
-                localized: "Manual mode — listening for server pushes only",
-                bundle: .module
-            )
+            return String(localized: "Automatic checking is off", bundle: .module)
         }
         if let lastSuccessfulRefresh {
             let time = lastSuccessfulRefresh.formatted(.dateTime.hour().minute().locale(timeLocale))

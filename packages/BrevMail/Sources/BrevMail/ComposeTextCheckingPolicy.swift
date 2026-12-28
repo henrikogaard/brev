@@ -24,8 +24,6 @@ struct ComposeTextCheckingConfiguration: Equatable, Sendable {
 enum ComposeTextCheckingPolicy {
     static let storageKey = "compose.textChecking.enabled"
     static let defaultIsEnabled = true
-    static let settingsTitle = "Check spelling while typing"
-    static let settingsSubtitle = "Use the system spell-check, grammar, and autocorrect helpers in the compose body."
 
     static func configuration(isEnabled: Bool) -> ComposeTextCheckingConfiguration {
         let mode: ComposeTextCheckingMode = isEnabled ? .native : .disabled

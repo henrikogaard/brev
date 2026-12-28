@@ -100,7 +100,6 @@ struct MailSearchStatusView: View {
                     .buttonStyle(.borderless)
                     .fixedSize()
                     .foregroundStyle(theme.accent.color)
-                    .accessibilityLabel(String(localized: "Retry search", bundle: .module))
                 }
             }
             .padding(.leading, leadingInset)
@@ -133,7 +132,6 @@ struct MailSearchStatusView: View {
                 // narrow layout; the explanation wraps in the remaining space.
                 .fixedSize()
                 .foregroundStyle(theme.accent.color)
-                .accessibilityLabel(String(localized: "Retry search", bundle: .module))
             }
         }
         #if os(iOS)

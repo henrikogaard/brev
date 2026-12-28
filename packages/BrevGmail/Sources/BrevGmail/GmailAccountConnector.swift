@@ -74,7 +74,7 @@ public enum GmailAccountConnectorError: Error, Sendable, Equatable, LocalizedErr
                 bundle: .module
             )
         case .removalCleanupFailed: return String(
-                localized: "Brev could not remove the Gmail account's local data. Try removing it again.",
+                localized: "Brev couldn't remove this account's mail from this device. Remove the account once more.",
                 bundle: .module
             )
         case .pendingCleanupFailed: return String(

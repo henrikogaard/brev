@@ -95,7 +95,7 @@ final class BackupSettingsModel {
             note = Note(message: String(localized: "Saved as “\(url.lastPathComponent)”.", bundle: .module))
         } catch {
             note = Note(
-                message: String(localized: "Couldn't save the backup: \(error.localizedDescription)", bundle: .module),
+                message: String(localized: "Couldn't save the backup.", bundle: .module).explained(by: error),
                 isProblem: true
             )
         }

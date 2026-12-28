@@ -129,17 +129,6 @@
         }
       }
     },
-    "Brev couldn't save the download. Check that there is free space, and try again." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Brev kunne ikke lagre nedlastingen. Sjekk at det er ledig plass, og prøv igjen."
-          }
-        }
-      }
-    },
     "Brev writes, summarizes and answers on this device. Your mail isn't sent anywhere." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -771,28 +760,6 @@
         }
       }
     },
-    "The model couldn't be downloaded: %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Modellen kunne ikke lastes ned: %@"
-          }
-        }
-      }
-    },
-    "The model couldn't be saved on this device: %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Modellen kunne ikke lagres på denne enheten: %@"
-          }
-        }
-      }
-    },
     "The model download was cancelled." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -844,17 +811,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Det finnes ingen kobling til denne appen på denne Mac-en."
-          }
-        }
-      }
-    },
-    "This device does not support Apple Intelligence." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Denne enheten støtter ikke Apple Intelligence."
           }
         }
       }
@@ -979,23 +935,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tjenesten har ikke modellen «%@». Velg en annen i Innstillinger → AI."
-          }
-        }
-      }
-    },
-    "Couldn't connect: %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn't connect: %@"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kunne ikke koble til: %@"
           }
         }
       }
@@ -1255,23 +1194,6 @@
         }
       }
     },
-    "The connector couldn't be downloaded: %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The connector couldn't be downloaded: %@"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Koblingen kunne ikke lastes ned: %@"
-          }
-        }
-      }
-    },
     "The downloaded file isn't the one Brev expects, so it was removed." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1302,6 +1224,137 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Koblingen kunne ikke pakkes ut."
+          }
+        }
+      }
+    },
+    "The model couldn't be saved on this device. %@" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modellen kunne ikke lagres på denne enheten. %@"
+          }
+        }
+      }
+    },
+    "The model couldn't be downloaded. %@" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modellen kunne ikke lastes ned. %@"
+          }
+        }
+      }
+    },
+    "Check that there is free space, and try again." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sjekk at det er ledig plass, og prøv igjen."
+          }
+        }
+      }
+    },
+    "The connector couldn't be downloaded. %@" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koblingen kunne ikke lastes ned. %@"
+          }
+        }
+      }
+    },
+    "This device doesn't support Apple Intelligence." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne enheten støtter ikke Apple Intelligence."
+          }
+        }
+      }
+    },
+    "Couldn't connect to the AI service." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke koble til AI-tjenesten."
+          }
+        }
+      }
+    },
+    "The AI service answered with an error (%lld)." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI-tjenesten svarte med en feil (%lld)."
+          }
+        }
+      }
+    },
+    "The AI service reported a problem: %@" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI-tjenesten meldte om et problem: %@"
+          }
+        }
+      }
+    },
+    "The AI service didn't accept your key or sign-in. Check it in Settings → AI." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI-tjenesten godtok ikke nøkkelen eller innloggingen. Sjekk den i Innstillinger → AI."
+          }
+        }
+      }
+    },
+    "The ChatGPT sign-in no longer works. Sign in again in Settings → AI." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Innloggingen med ChatGPT virker ikke lenger. Logg inn igjen i Innstillinger → AI."
+          }
+        }
+      }
+    },
+    "The AI service stopped before the answer was finished. Try again." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI-tjenesten stoppet før svaret var ferdig. Prøv igjen."
+          }
+        }
+      }
+    },
+    "The address of the AI service isn't valid. Check it in Settings → AI." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adressen til AI-tjenesten er ikke gyldig. Sjekk den i Innstillinger → AI."
+          }
+        }
+      }
+    },
+    "The assistant app reported a problem (error %@)." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI-appen meldte om et problem (feil %@)."
           }
         }
       }

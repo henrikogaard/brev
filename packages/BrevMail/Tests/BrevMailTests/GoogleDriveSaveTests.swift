@@ -66,7 +66,7 @@ struct GoogleDriveSaveTests {
             }
             let sheet = try #require(window.attachedSheet)
             _ = try await MailHostedControl.element(
-                in: sheet, containing: "without changing the existing file", role: .staticText
+                in: sheet, containing: "with a new name", role: .staticText
             )
             _ = try await MailHostedControl.element(in: sheet, containing: "Keep Both", role: .button)
             _ = try await MailHostedControl.element(in: sheet, containing: "Cancel", role: .button)

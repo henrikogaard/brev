@@ -1252,8 +1252,9 @@ public struct MessageListView: View {
                 Task { await reloadVisibleMessages() }
             }
         } else if let errorMessage {
-            let status = MessageListPresentation.errorStatus(errorMessage)
-            MessageListEmptyStateView(status: status) {
+            MessageListEmptyStateView(
+                status: MessageListPresentation.errorStatus(errorMessage, isSearching: !navigation.searchText.isEmpty)
+            ) {
                 Task { await reloadVisibleMessages() }
             }
         } else if isLoading, headers.isEmpty {
@@ -2645,7 +2646,9 @@ public struct MessageListView: View {
                 folderScope: folderScopeSelection,
                 fieldScope: $navigation.searchFieldScope,
                 resultCount: resultCount,
-                isSearching: searchProgress.isSearching || isLoading
+                isSearching: searchProgress.isSearching || isLoading,
+                searchWords: searchSyntaxDescription,
+                onAddSearchWord: { navigation.searchText = $0.added(to: navigation.searchText) }
             )
             if !naturalLanguageSearchChips.isEmpty {
                 ScrollView(.horizontal) {
@@ -2660,11 +2663,6 @@ public struct MessageListView: View {
                 #endif
                 .scrollIndicators(.hidden)
                 .padding(.horizontal, BrevSpacing.md)
-            }
-            if let searchSyntaxDescription,
-               ServerSearchSyntaxHintPolicy.shouldShow(searchSyntaxDescription) {
-                ServerSearchSyntaxHint(description: searchSyntaxDescription)
-                    .padding(.horizontal, BrevSpacing.md)
             }
         }
     }
@@ -3535,12 +3533,9 @@ public struct MessageListView: View {
                 loaded: keepsLoadedRows ? loadedFolderHeaders : [], savedDrafts: savedDrafts
             )
             if rows.isEmpty {
-                errorMessage = MessageListPresentation.loadErrorMessage(for: error)
+                errorMessage = MessageListPresentation.errorReason(for: error)
             } else {
-                mutationErrorStatus = MessageListFooterStatus(
-                    message: MessageListPresentation.loadErrorMessage(for: error),
-                    actionTitle: String(localized: "Try Again", bundle: .module)
-                )
+                mutationErrorStatus = MessageListPresentation.refreshErrorStatus(for: error)
             }
             if !keepsLoadedRows || rows.count > loadedFolderHeaders.count {
                 loadedFolderHeaders = rows
@@ -3964,8 +3959,9 @@ public struct MessageListView: View {
                 return
             }
             searchProgress.fail(source: progressSource, request: progressRequest)
-            errorMessage = searchProgress.headers(for: progressSource).isEmpty ? MessageListPresentation
-                .searchErrorMessage(for: error) : nil
+            errorMessage = searchProgress.headers(for: progressSource).isEmpty
+                ? MessageListPresentation.errorReason(for: error)
+                : nil
             MailUIPerformanceDiagnostics.logListFailed(
                 surface: .messageList,
                 path: .search,
@@ -5178,8 +5174,8 @@ struct NaturalLanguageSearchChipStrip: View {
                 .fixedSize(horizontal: true, vertical: false)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(String(localized: "Remove search predicate: \(chip.label)", bundle: .module))
-            .help(String(localized: "Remove \(chip.label)", bundle: .module))
+            .accessibilityLabel(String(localized: "Remove filter: \(chip.label)", bundle: .module))
+            .help(String(localized: "Remove filter: \(chip.label)", bundle: .module))
         }
     }
 }

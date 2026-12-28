@@ -6022,12 +6022,24 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         try validateSource(sourceID)
         return ServerSearchSyntaxDescription(
             identifier: "gmail-q",
-            displayName: "Gmail search",
-            summary: "Search Gmail with operators such as from:, label:, has:attachment, and is:unread.",
+            displayName: String(localized: "Gmail Search Words", bundle: .module),
             examples: [
-                ServerSearchSyntaxExample(query: "from:alice@example.com", explanation: "Messages from a sender."),
-                ServerSearchSyntaxExample(query: "has:attachment", explanation: "Messages with attachments."),
-                ServerSearchSyntaxExample(query: "is:unread", explanation: "Unread messages.")
+                ServerSearchSyntaxExample(
+                    query: "from:",
+                    explanation: String(localized: "Mail from someone", bundle: .module)
+                ),
+                ServerSearchSyntaxExample(
+                    query: "label:",
+                    explanation: String(localized: "Mail with a label", bundle: .module)
+                ),
+                ServerSearchSyntaxExample(
+                    query: "has:attachment",
+                    explanation: String(localized: "Mail with attachments", bundle: .module)
+                ),
+                ServerSearchSyntaxExample(
+                    query: "is:unread",
+                    explanation: String(localized: "Unread mail", bundle: .module)
+                )
             ],
             documentationURL: URL(string: "https://support.google.com/mail/answer/7190")
         )

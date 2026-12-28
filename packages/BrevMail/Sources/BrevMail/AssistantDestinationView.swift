@@ -499,14 +499,14 @@ struct AssistantDestinationView: View {
             ForEach(briefing.schedule.inviteCollisions.prefix(2)) { item in
                 AssistantLinkRow(
                     icon: "calendar.badge.exclamationmark", tint: theme.warning.color,
-                    title: String(localized: "Invite conflict", bundle: .module, locale: locale),
+                    title: String(localized: "Overlapping invitation", bundle: .module, locale: locale),
                     detail: item.inviteTitle
                 ) {
                     if let onOpenBriefingMessage {
                         onOpenBriefingMessage(item.sourceID, item.header)
                     } else {
                         prepare(String(
-                            localized: "Check if the invite “\(item.inviteTitle)” conflicts with my schedule.",
+                            localized: "Check if the invitation “\(item.inviteTitle)” overlaps with anything in my calendar.",
                             bundle: .module, locale: locale
                         ))
                     }

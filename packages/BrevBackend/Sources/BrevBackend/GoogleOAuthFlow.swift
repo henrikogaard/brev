@@ -55,7 +55,7 @@ public enum GoogleOAuthFlowError: Error, Sendable, Equatable, LocalizedError {
         case .userCancelled:
             return String(localized: "Google sign-in was cancelled.", bundle: .module)
         case .missingCodeInCallback:
-            return String(localized: "Google did not return an authorization code.", bundle: .module)
+            return String(localized: "Google didn't finish the sign-in. Try again.", bundle: .module)
         case .authorizationFailed(let error, let description):
             let detail = description.map { ": \($0)" } ?? ""
             return String(localized: "Google rejected sign-in (\(error))\(detail)", bundle: .module)
@@ -74,13 +74,16 @@ public enum GoogleOAuthFlowError: Error, Sendable, Equatable, LocalizedError {
         case .userInfoRequestFailed(let code, _):
             return String(localized: "Google couldn't confirm which account you signed in with (error \(code)).", bundle: .module)
         case .malformedUserInfoResponse(let reason):
-            return String(localized: "Google returned an unreadable account profile: \(reason)", bundle: .module)
+            return String(localized: "Brev couldn't read your Google profile. (\(reason))", bundle: .module)
         case .identityMismatch:
-            return String(localized: "Google returned inconsistent account identity data.", bundle: .module)
+            return String(
+                localized: "Google's answers point to two different accounts, so Brev stopped. Try again.",
+                bundle: .module
+            )
         case .missingEmail:
-            return String(localized: "Google did not return a verified email address.", bundle: .module)
+            return String(localized: "Google didn't confirm the email address. Try again.", bundle: .module)
         case .presentationContextUnavailable:
-            return String(localized: "Brev could not open the Google sign-in sheet.", bundle: .module)
+            return String(localized: "Google's sign-in page didn't open. Try again.", bundle: .module)
         }
     }
 }

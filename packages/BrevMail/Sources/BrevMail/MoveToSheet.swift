@@ -344,7 +344,7 @@ public struct MoveToSheet: View {
             isMoving = false
             await performMove(to: folder)
         } catch {
-            moveError = error.localizedDescription
+            moveError = String(localized: "Couldn't create the folder.", bundle: .module).explained(by: error)
             isMoving = false
         }
     }
@@ -435,7 +435,7 @@ public struct MoveToSheet: View {
             }
             onClose?()
         } catch {
-            moveError = error.localizedDescription
+            moveError = String(localized: "Couldn't move \(messageIDs.count) messages.", bundle: .module).explained(by: error)
         }
         isMoving = false
     }

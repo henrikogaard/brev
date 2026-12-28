@@ -1177,7 +1177,7 @@ struct MailboxChatControllerTests {
         #expect(controller.turns == [
             .user("What invoices are recent?"),
             .clarification(
-                text: "Select an account mailbox to ask about its messages.",
+                text: "Choose an account to ask about its mail.",
                 providerLabel: MailboxChatProviderLabelPolicy.localClarification()
             )
         ])
@@ -1295,7 +1295,7 @@ struct MailboxChatControllerTests {
         #expect(controller.turns == [
             MailboxChatTurnKind.user("Did Ada pay the invoice?"),
             MailboxChatTurnKind.clarification(
-                text: "I couldn't find cached messages from ada@example.com that answer that yet.",
+                text: "I couldn't find any mail from ada@example.com on this device that answers that.",
                 providerLabel: MailboxChatProviderLabelPolicy.localClarification()
             )
         ])

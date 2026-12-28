@@ -112,9 +112,9 @@ public enum LocalModelDownloadError: Error, LocalizedError, Equatable, Sendable 
         case .cancelled:
             return String(localized: "The model download was cancelled.", bundle: .module)
         case .storageError(let detail):
-            return String(localized: "The model couldn't be saved on this device: \(detail)", bundle: .module)
+            return String(localized: "The model couldn't be saved on this device. \(detail)", bundle: .module)
         case .transportError(let detail):
-            return String(localized: "The model couldn't be downloaded: \(detail)", bundle: .module)
+            return String(localized: "The model couldn't be downloaded. \(detail)", bundle: .module)
         }
     }
 }
@@ -738,7 +738,7 @@ private final class StreamingWriteState: @unchecked Sendable {
         guard fd >= 0 else {
             throw LocalModelDownloadError.storageError(
                 String(
-                    localized: "Brev couldn't save the download. Check that there is free space, and try again.",
+                    localized: "Check that there is free space, and try again.",
                     bundle: .module
                 )
             )
@@ -749,7 +749,7 @@ private final class StreamingWriteState: @unchecked Sendable {
             close(fd)
             throw LocalModelDownloadError.storageError(
                 String(
-                    localized: "Brev couldn't save the download. Check that there is free space, and try again.",
+                    localized: "Check that there is free space, and try again.",
                     bundle: .module
                 )
             )
@@ -769,7 +769,7 @@ private final class StreamingWriteState: @unchecked Sendable {
         guard let handle = fileHandle else {
             throw LocalModelDownloadError.storageError(
                 String(
-                    localized: "Brev couldn't save the download. Check that there is free space, and try again.",
+                    localized: "Check that there is free space, and try again.",
                     bundle: .module
                 )
             )

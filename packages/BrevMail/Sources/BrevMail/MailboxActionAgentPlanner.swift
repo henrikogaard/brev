@@ -659,9 +659,6 @@ enum MailboxActionAgentCompletionPresentation {
     }
 }
 
-/// Delete wording shared by every surface that asks for the typed confirmation.
-/// Deleting skips Trash when the account has none, the message is already there or the
-/// draft exists only on this device.
 /// The question a mailbox action asks, for example “Archive 12 messages from
 /// news@example.com?”. Every card and confirmation words it the same way.
 enum MailboxActionAgentQuestion {
@@ -706,6 +703,9 @@ enum MailboxActionAgentQuestion {
     }
 }
 
+/// Delete wording shared by every surface that asks for the typed confirmation.
+/// Deleting skips Trash when the account has none, the message is already there or the
+/// draft exists only on this device.
 enum MailboxActionAgentDeletePrompt {
     static func question(for plan: MailboxActionAgentPlan) -> String {
         question(sender: plan.senderEmail, outcome: plan.deleteOutcome)

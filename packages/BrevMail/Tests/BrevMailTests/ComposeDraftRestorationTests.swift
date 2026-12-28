@@ -219,7 +219,7 @@ struct ComposeDraftRestorationTests {
         var pending = try await ComposeDraftRestoration.pendingAttachments(from: service.localDraftAttachments(for: draft))
         let row = try ComposeAttachmentRowPresentation.presentation(for: #require(pending.first))
         #expect(row.filename == "old.txt")
-        #expect(row.statusText == "Ready to send")
+        #expect(row.statusText == nil)
         #expect(row.removeAccessibilityLabel.contains("old.txt"))
         #expect(!ComposeSendDraftPersistencePolicy.shouldPersistDraftBeforeSend(
             hasPendingAttachments: pending.contains { $0.uploadedAttachmentID == nil },

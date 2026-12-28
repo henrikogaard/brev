@@ -11,6 +11,7 @@
  */
 
 import BrevCalendar
+import BrevDesign
 import Foundation
 import Observation
 
@@ -247,10 +248,8 @@ public final class ContactsEditingModel {
             )
             lastError = nil
         } catch {
-            lastError = String(
-                localized: "The change could not be discarded. \(error.localizedDescription)",
-                bundle: .module
-            )
+            lastError = String(localized: "The change couldn't be discarded.", bundle: .module)
+                .explained(by: error)
         }
         await refreshOfflineQueueState()
     }
@@ -323,7 +322,7 @@ public final class ContactsEditingModel {
                 uniqueKeysWithValues: sources.map { ($0.id, $0) }
             )
         } catch {
-            lastError = error.localizedDescription
+            lastError = String(localized: "Couldn't load your contacts.", bundle: .module).explained(by: error)
         }
         await refreshOfflineQueueState()
     }
@@ -414,8 +413,7 @@ public final class ContactsEditingModel {
             await refreshOfflineQueueState()
             return saved
         } catch {
-            lastError = (error as? LocalizedError)?.errorDescription
-                ?? error.localizedDescription
+            lastError = PIMProblem.saving(String(localized: "Couldn't save the contact.", bundle: .module), error)
             await refreshOfflineQueueState()
             throw error
         }
@@ -435,8 +433,7 @@ public final class ContactsEditingModel {
             try await writeService.delete(contact, source: source)
             await refreshOfflineQueueState()
         } catch {
-            lastError = (error as? LocalizedError)?.errorDescription
-                ?? error.localizedDescription
+            lastError = PIMProblem.saving(String(localized: "Couldn't delete the contact.", bundle: .module), error)
             await refreshOfflineQueueState()
             throw error
         }

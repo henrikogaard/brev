@@ -1159,7 +1159,7 @@ struct ProactiveAssistantEngineTests {
             firstProviderError: nil
         ))
         #expect(missingUndo.tone == .warning)
-        #expect(missingUndo.message.contains("Undo"))
+        #expect(missingUndo.message == "Cleaned up 3 messages. This cannot be undone.")
 
         let partialFailureAndMissingUndo = try #require(QuickSweepOutcomeToastPolicy.toast(
             movedCount: 2,
@@ -1169,7 +1169,16 @@ struct ProactiveAssistantEngineTests {
             firstProviderError: "timeout"
         ))
         #expect(partialFailureAndMissingUndo.tone == .warning)
-        #expect(partialFailureAndMissingUndo.message.contains("Undo"))
+        #expect(partialFailureAndMissingUndo.message.hasSuffix("This cannot be undone."))
+
+        let someCannotBeUndone = try #require(QuickSweepOutcomeToastPolicy.toast(
+            movedCount: 5,
+            missingDestinationCount: 0,
+            providerFailureCount: 0,
+            missingUndoCount: 2,
+            firstProviderError: nil
+        ))
+        #expect(someCannotBeUndone.message == "Cleaned up 5 messages. 2 of them can't be undone.")
     }
 }
 

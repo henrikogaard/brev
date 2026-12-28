@@ -104,38 +104,43 @@ struct MessageListPresentationTests {
         #expect(MessageListPresentation.unavailableStatus(isOnline: true, incomplete: false, paused: false) == nil)
     }
 
-    @Test("load errors include a retry action")
+    @Test("load errors say what failed, why, and offer another try")
     func loadErrorsIncludeRetryAction() {
-        #expect(MessageListPresentation.errorStatus(
-            "Couldn't load messages."
-        ) == MessageListStatus(
-            title: "Something went wrong",
+        #expect(MessageListPresentation.errorStatus("The connection was lost.") == MessageListStatus(
+            title: String(localized: "couldntLoadMessages.title", defaultValue: "Couldn't load messages", bundle: .module),
             icon: "exclamationmark.triangle",
-            subtitle: "Couldn't load messages.",
+            subtitle: "The connection was lost.",
             actionTitle: "Try Again"
         ))
+        #expect(MessageListPresentation.errorStatus("The connection was lost.", isSearching: true).title
+            == "Couldn't search your mail")
     }
 
-    @Test("load errors keep localized backend messages")
+    @Test("the reason is the one the mail service gave")
     func loadErrorsKeepLocalizedBackendMessages() {
-        #expect(MessageListPresentation.loadErrorMessage(
+        #expect(MessageListPresentation.errorReason(
             for: MailBackendError.rateLimited(retryAfter: 12)
-        ) == "Rate limited. Try again in 12 seconds.")
+        ) == "The mail server asked Brev to wait. Try again in 12 seconds.")
+        let silent = NSError(domain: "BrevTests", code: 1, userInfo: [NSLocalizedDescriptionKey: " "])
+        #expect(MessageListPresentation.errorReason(for: silent) == "Try again in a moment.")
     }
 
-    @Test("search errors keep localized backend messages")
-    func searchErrorsKeepLocalizedBackendMessages() {
-        #expect(MessageListPresentation.searchErrorMessage(
-            for: MailBackendError.network(underlying: "offline")
-        ) == "Network error: offline")
+    @Test("a failed refresh keeps the list and says so below it")
+    func refreshErrorsKeepTheList() {
+        #expect(MessageListPresentation.refreshErrorStatus(
+            for: MailBackendError.network(underlying: "The connection was lost.")
+        ) == MessageListFooterStatus(
+            message: "Couldn't load new messages. The connection was lost.",
+            actionTitle: "Try Again"
+        ))
     }
 
     @Test("load more errors include a retry action and localized message")
     func loadMoreErrorsIncludeRetryActionAndLocalizedMessage() {
         #expect(MessageListPresentation.loadMoreErrorStatus(
-            for: MailBackendError.network(underlying: "connection lost")
+            for: MailBackendError.network(underlying: "The connection was lost.")
         ) == MessageListFooterStatus(
-            message: "Network error: connection lost",
+            message: "Couldn't load more messages. The connection was lost.",
             actionTitle: "Try Again"
         ))
     }
@@ -143,9 +148,9 @@ struct MessageListPresentationTests {
     @Test("partial unified inbox errors keep loaded messages visible with retry")
     func partialUnifiedInboxErrorsKeepLoadedMessagesVisibleWithRetry() {
         #expect(MessageListPresentation.partialLoadErrorStatus(
-            for: MailBackendError.network(underlying: "one account offline")
+            for: MailBackendError.network(underlying: "The connection was lost.")
         ) == MessageListFooterStatus(
-            message: "Some mailboxes couldn't load. Network error: one account offline",
+            message: "Some mailboxes couldn't load. The connection was lost.",
             actionTitle: "Try Again"
         ))
     }
@@ -153,9 +158,9 @@ struct MessageListPresentationTests {
     @Test("mutation errors include a refresh action and localized message")
     func mutationErrorsIncludeRefreshActionAndLocalizedMessage() {
         #expect(MessageListPresentation.mutationErrorStatus(
-            for: MailBackendError.network(underlying: "offline")
+            for: MailBackendError.network(underlying: "The connection was lost.")
         ) == MessageListFooterStatus(
-            message: "Network error: offline",
+            message: "The connection was lost.",
             actionTitle: "Refresh"
         ))
     }
@@ -189,8 +194,8 @@ struct MessageListPresentationTests {
         ) == MessageListStatus(
             title: "No messages",
             icon: "magnifyingglass",
-            subtitle: "No results for \"budget\".",
-            actionTitle: "Clear search"
+            subtitle: "No results for “budget”.",
+            actionTitle: "Clear Search"
         ))
     }
 
@@ -215,8 +220,8 @@ struct MessageListPresentationTests {
         ) == MessageListStatus(
             title: "No messages",
             icon: "magnifyingglass",
-            subtitle: "No results for \"budget\".",
-            actionTitle: "Clear search"
+            subtitle: "No results for “budget”.",
+            actionTitle: "Clear Search"
         ))
     }
 
@@ -484,8 +489,8 @@ struct MessageListPresentationTests {
             detail: .detailed
         )
 
-        #expect(presentation.text == "Inbox · 18 threads shown · 229 total · 15 unread · 2 pinned · 64 loaded")
-        #expect(presentation.accessibilityLabel == "Inbox, 18 threads shown, 229 total, 15 unread, 2 pinned, 64 loaded")
+        #expect(presentation.text == "Inbox · 18 conversations shown · 229 total · 15 unread · 2 pinned · 64 loaded")
+        #expect(presentation.accessibilityLabel == "Inbox, 18 conversations shown, 229 total, 15 unread, 2 pinned, 64 loaded")
     }
 
     @Test("section header toggle hints use complete localized sentences with Norwegian nb copy (#363)")

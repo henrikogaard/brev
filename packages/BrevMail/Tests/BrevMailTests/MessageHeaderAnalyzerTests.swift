@@ -44,8 +44,6 @@ struct MessageHeaderAnalyzerTests {
         "Sender address: %@",
         "Show Sender Details",
         "The sender couldn't be confirmed",
-        "The name and sender domain don't match",
-        "This message came from %@, which may be impersonating %@.",
         "This mail may not come from the address it shows. Check the address before you reply.",
         "The name mentions another domain than the sender's address.",
         "The name or address looks like someone you know. Check the spelling before you reply."

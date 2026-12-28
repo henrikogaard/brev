@@ -200,7 +200,7 @@ struct MailboxQuickFilterTests {
         #expect(MailboxFilterMenuPresentation.title(
             activeFilters: [.unread, .flagged],
             allFilters: all
-        ) == "2 Filters")
+        ) == "2 filters")
     }
 
     @Test("filter menu title ignores active filters the menu does not present")

@@ -377,7 +377,7 @@ struct MailSyncPauseLabel: View {
             time: .shortened, locale: locale
         ))
         let title = String(localized: LocalizedStringResource(
-            "Retry after \(deadline)", locale: locale, bundle: .atURL(Bundle.module.bundleURL)
+            "Next try: \(deadline)", locale: locale, bundle: .atURL(Bundle.module.bundleURL)
         ))
         Label(title, systemImage: "clock")
             .brevFont(.caption)

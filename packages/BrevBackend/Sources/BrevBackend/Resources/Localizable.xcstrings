@@ -56,50 +56,6 @@
         }
       }
     },
-    "Brev could not open the Google sign-in sheet.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev kunne ikke åpne Google-innloggingsarket."
-          }
-        }
-      }
-    },
-    "Brev could not open the Microsoft sign-in sheet.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev kunne ikke åpne Microsoft-innloggingsarket."
-          }
-        }
-      }
-    },
-    "Connection closed by server.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tilkoblingen ble lukket av serveren."
-          }
-        }
-      }
-    },
-    "Connection failed: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tilkobling mislyktes: %@"
-          }
-        }
-      }
-    },
     "Drafts": {
       "extractionState": "manual",
       "localizations": {
@@ -133,28 +89,6 @@
         }
       }
     },
-    "Google did not return a verified email address.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Google returnerte ingen verifisert e-postadresse."
-          }
-        }
-      }
-    },
-    "Google did not return an authorization code.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Google returnerte ingen autorisasjonskode."
-          }
-        }
-      }
-    },
     "Google rejected sign-in (%@)%@": {
       "extractionState": "manual",
       "localizations": {
@@ -162,28 +96,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Google avviste innloggingen (%@)%@"
-          }
-        }
-      }
-    },
-    "Google returned an unreadable account profile: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Google returnerte en uleselig kontoprofil: %@"
-          }
-        }
-      }
-    },
-    "Google returned inconsistent account identity data.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Google returnerte inkonsistente kontoidentitetsdata."
           }
         }
       }
@@ -232,17 +144,6 @@
         }
       }
     },
-    "Local folder %@ does not exist.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Den lokale mappen %@ finnes ikke."
-          }
-        }
-      }
-    },
     "Local folder names can't be empty.": {
       "extractionState": "manual",
       "localizations": {
@@ -250,28 +151,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Lokale mappenavn kan ikke være tomme."
-          }
-        }
-      }
-    },
-    "Local message %@ does not exist.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Den lokale meldingen %@ finnes ikke."
-          }
-        }
-      }
-    },
-    "Microsoft did not return an authorization code.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Microsoft returnerte ingen autorisasjonskode."
           }
         }
       }
@@ -316,17 +195,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "På min iPhone"
-          }
-        }
-      }
-    },
-    "Read failed: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lesing mislyktes: %@"
           }
         }
       }
@@ -430,17 +298,6 @@
         }
       }
     },
-    "The email address is not valid.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "E-postadressen er ikke gyldig."
-          }
-        }
-      }
-    },
     "The messages may already have been copied. Check the destination folder before copying them again.": {
       "extractionState": "manual",
       "localizations": {
@@ -463,17 +320,6 @@
         }
       }
     },
-    "This Google file cannot be exported as an attachment.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Denne Google-filen kan ikke eksporteres som vedlegg."
-          }
-        }
-      }
-    },
     "This build can't sign or encrypt mail yet, so the message was not sent. Turn off message security to send it, or wait for an update that adds encryption.": {
       "extractionState": "manual",
       "localizations": {
@@ -492,17 +338,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Papirkurv"
-          }
-        }
-      }
-    },
-    "Write failed: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skriving mislyktes: %@"
           }
         }
       }
@@ -1051,17 +886,6 @@
         }
       }
     },
-    "Couldn't connect: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kunne ikke koble til: %@"
-          }
-        }
-      }
-    },
     "The mailbox is full, so the server refused the change.": {
       "extractionState": "manual",
       "localizations": {
@@ -1107,7 +931,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Brev klarte ikke å finne ut hvilke meldinger som hører til denne samtalen."
+            "value": "Brev kunne ikke finne ut hvilke meldinger som hører til denne samtalen."
           }
         }
       }
@@ -1255,39 +1079,6 @@
         }
       }
     },
-    "Brev couldn't find the server settings: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev fant ikke serverinnstillingene: %@"
-          }
-        }
-      }
-    },
-    "Brev couldn't read the changes that are waiting: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev kunne ikke lese endringene som venter: %@"
-          }
-        }
-      }
-    },
-    "Brev couldn't read the changes that failed: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev kunne ikke lese endringene som mislyktes: %@"
-          }
-        }
-      }
-    },
     "The keychain is locked, so Brev can't read your sign-in yet. Try again in a moment.": {
       "extractionState": "manual",
       "localizations": {
@@ -1356,50 +1147,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Brev kunne ikke lese krypteringsnøkkelen fra Nøkkelringen."
-          }
-        }
-      }
-    },
-    "Brev couldn't read the file: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev kunne ikke lese filen: %@"
-          }
-        }
-      }
-    },
-    "Brev couldn't open the file: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev kunne ikke åpne filen: %@"
-          }
-        }
-      }
-    },
-    "Brev couldn't create the file: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev kunne ikke opprette filen: %@"
-          }
-        }
-      }
-    },
-    "Brev couldn't save the export: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev kunne ikke lagre eksporten: %@"
           }
         }
       }
@@ -1482,7 +1229,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Brev klarte ikke å lagre meldingen på denne enheten. Prøv igjen."
+            "value": "Brev kunne ikke lagre meldingen på denne enheten. Prøv igjen."
           }
         }
       }
@@ -2332,17 +2079,6 @@
         }
       }
     },
-    "Couldn't reach the server for mail rules: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fikk ikke kontakt med serveren for e-postregler: %@"
-          }
-        }
-      }
-    },
     "The server for mail rules closed the connection.": {
       "extractionState": "manual",
       "localizations": {
@@ -2626,6 +2362,264 @@
           "stringUnit": {
             "state": "translated",
             "value": "Det finnes ikke noe sertifikat for %@, så meldingen kan ikke krypteres. Legg det til i Innstillinger → Personvern, eller slå av kryptering."
+          }
+        }
+      }
+    },
+    "Brev couldn't reach the mail server.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev couldn't reach the mail server."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev fikk ikke kontakt med e-postserveren."
+          }
+        }
+      }
+    },
+    "No connection: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No connection: %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen forbindelse: %@"
+          }
+        }
+      }
+    },
+    "The connection was lost: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The connection was lost: %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forbindelsen ble brutt: %@"
+          }
+        }
+      }
+    },
+    "The server closed the connection.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server closed the connection."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren lukket forbindelsen."
+          }
+        }
+      }
+    },
+    "The email address isn't valid.": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-postadressen er ikke gyldig."
+          }
+        }
+      }
+    },
+    "Brev couldn't find the server settings. %@": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev fant ikke serverinnstillingene. %@"
+          }
+        }
+      }
+    },
+    "Brev couldn't read the changes that are waiting. %@": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke lese endringene som venter. %@"
+          }
+        }
+      }
+    },
+    "Brev couldn't read the changes that failed. %@": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke lese endringene som mislyktes. %@"
+          }
+        }
+      }
+    },
+    "Brev couldn't open “%@”.": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke åpne «%@»."
+          }
+        }
+      }
+    },
+    "Brev couldn't read the file. %@": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke lese filen. %@"
+          }
+        }
+      }
+    },
+    "Brev couldn't create “%@”.": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke opprette «%@»."
+          }
+        }
+      }
+    },
+    "Brev couldn't save the export. %@": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke lagre eksporten. %@"
+          }
+        }
+      }
+    },
+    "Couldn't reach the server for mail rules. %@": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fikk ikke kontakt med serveren for e-postregler. %@"
+          }
+        }
+      }
+    },
+    "Google's sign-in page didn't open. Try again.": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Innloggingssiden til Google åpnet seg ikke. Prøv igjen."
+          }
+        }
+      }
+    },
+    "Microsoft's sign-in page didn't open. Try again.": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Innloggingssiden til Microsoft åpnet seg ikke. Prøv igjen."
+          }
+        }
+      }
+    },
+    "Google didn't finish the sign-in. Try again.": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google fullførte ikke innloggingen. Prøv igjen."
+          }
+        }
+      }
+    },
+    "Microsoft didn't finish the sign-in. Try again.": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft fullførte ikke innloggingen. Prøv igjen."
+          }
+        }
+      }
+    },
+    "Google didn't confirm the email address. Try again.": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google bekreftet ikke e-postadressen. Prøv igjen."
+          }
+        }
+      }
+    },
+    "Brev couldn't read your Google profile. (%@)": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke lese Google-profilen din. (%@)"
+          }
+        }
+      }
+    },
+    "Google's answers point to two different accounts, so Brev stopped. Try again.": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Svarene fra Google peker på to ulike kontoer, så Brev stoppet. Prøv igjen."
+          }
+        }
+      }
+    },
+    "This Google file can't be attached.": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne Google-filen kan ikke legges ved."
+          }
+        }
+      }
+    },
+    "Brev can't find this folder any more.": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev finner ikke denne mappen lenger."
+          }
+        }
+      }
+    },
+    "Brev can't find this message any more. It may have been deleted.": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev finner ikke denne meldingen lenger. Den kan være slettet."
           }
         }
       }

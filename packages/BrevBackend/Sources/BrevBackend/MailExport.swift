@@ -107,9 +107,9 @@ public enum MailExportError: Error, Sendable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .cannotOpenFile(let name):
-            String(localized: "Brev couldn't create the file: \(name)", bundle: .module)
+            String(localized: "Brev couldn't create “\(name)”.", bundle: .module)
         case .writeFailed(let reason):
-            String(localized: "Brev couldn't save the export: \(reason)", bundle: .module)
+            String(localized: "Brev couldn't save the export. \(reason)", bundle: .module)
         }
     }
 }

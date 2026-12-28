@@ -1004,7 +1004,7 @@ public struct IMAPAccountSetupSheet: View {
             result = discovered
         } else {
             localStatus = SetupStatus(
-                message: String(localized: "Could not load \(shortcut.title) settings.", bundle: .module),
+                message: String(localized: "Couldn't load the settings for \(shortcut.title).", bundle: .module),
                 tone: .warning
             )
             return

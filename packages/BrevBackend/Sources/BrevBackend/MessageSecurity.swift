@@ -52,23 +52,6 @@ public enum MessageSecurityState: Sendable, Hashable {
         default: return false
         }
     }
-
-    /// Short human-readable summary for badge or toolbar.
-    public var summary: String {
-        switch self {
-        case .none: return ""
-        case .encrypted: return "Encrypted — no local key"
-        case .decrypted(.unsigned): return "Decrypted"
-        case .decrypted(.verified(let signer)): return "Decrypted · Verified: \(signer)"
-        case .decrypted(.unverified(let reason)): return "Decrypted · Unverified: \(reason)"
-        case .decrypted(.failed(let reason)): return "Decrypted · Signature error: \(reason)"
-        case .decryptionFailed(let reason): return "Decryption failed: \(reason)"
-        case .signed(.unsigned): return ""
-        case .signed(.verified(let signer)): return "Verified: \(signer)"
-        case .signed(.unverified(let reason)): return "Unverified: \(reason)"
-        case .signed(.failed(let reason)): return "Signature error: \(reason)"
-        }
-    }
 }
 
 /// The verification state of a digital signature on a message.

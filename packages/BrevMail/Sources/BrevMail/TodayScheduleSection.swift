@@ -196,7 +196,7 @@ struct TodayScheduleSection: View {
     /// Which event an unanswered invite is in the way of.
     static func headline(_ invite: ProactiveInviteCollisionItem) -> String {
         let event = title(invite.collision.occurrence.event.summary)
-        return String(localized: "The invite “\(invite.inviteTitle)” overlaps with \(event)", bundle: .module)
+        return String(localized: "The invitation “\(invite.inviteTitle)” overlaps with \(event)", bundle: .module)
     }
 
     private static func title(_ summary: String?) -> String {

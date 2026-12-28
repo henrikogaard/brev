@@ -142,7 +142,7 @@ struct AccountUnsyncedChanges: Equatable, Sendable {
             }
         } else {
             sentences.append(String(
-                localized: "Brev cannot count this account's unsynced mail right now. Drafts and changes that exist only on this device will be lost.",
+                localized: "Brev can't count this account's unsynced mail right now. Drafts and changes that exist only on this device will be lost.",
                 bundle: .module
             ))
         }

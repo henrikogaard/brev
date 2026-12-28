@@ -55,6 +55,7 @@ public enum MailBackendError: Error, Sendable {
     case permissionDenied(message: String)
     case quotaExceeded
     case rateLimited(retryAfter: TimeInterval?)
+    /// The server can't be reached. `underlying` is shown as is, so pass a localized sentence.
     case network(underlying: String)
     /// The credential store can't be read right now (e.g. the system Keychain
     /// is locked before first unlock at launch). Distinct from
@@ -120,7 +121,7 @@ extension MailBackendError: LocalizedError {
                 String(localized: "The mail server asked Brev to wait. Try again later.", bundle: .module)
             }
         case .network(let underlying):
-            String(localized: "Couldn't connect: \(underlying)", bundle: .module)
+            underlying.isEmpty ? String(localized: "Brev couldn't reach the mail server.", bundle: .module) : underlying
         case .credentialStoreUnavailable:
             String(
                 localized: "The keychain is locked, so Brev can't read your sign-in yet. Try again in a moment.",

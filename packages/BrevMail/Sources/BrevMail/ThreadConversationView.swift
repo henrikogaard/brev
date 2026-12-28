@@ -156,6 +156,12 @@ private final class ThreadConversationMenuMemo {
     var offlineRetentionByID: [SourceMessageID: Bool] = [:]
 }
 
+/// Printing or an export that failed: what didn't happen, and why.
+private struct ReaderFileFailure {
+    let title: String
+    let reason: String
+}
+
 @MainActor
 public struct ThreadConversationView: View {
     @Environment(\.readerCommandAction) private var readerCommandAction
@@ -217,7 +223,7 @@ public struct ThreadConversationView: View {
     @State private var showUnreadOnly = false
     @State private var revealedMegaThreadExtraCount = 0
     @State private var unfoldAllMegaThreadCards = false
-    @State private var printExportErrorMessage: String?
+    @State private var fileFailure: ReaderFileFailure?
     #if os(iOS)
     /// iOS share-sheet target for exported files — PDF export and .eml
     /// Save As both land here (#79).
@@ -653,12 +659,14 @@ public struct ThreadConversationView: View {
                     }
                 }
             #endif
-                .alert(String(localized: "Print / Export Failed", bundle: .module), isPresented: printExportErrorBinding) {
-                    Button(String(localized: "OK", bundle: .module), role: .cancel) {
-                        printExportErrorMessage = nil
-                    }
-                } message: {
-                    Text(printExportErrorMessage ?? "")
+                .alert(
+                    fileFailure?.title ?? "",
+                    isPresented: Binding(get: { fileFailure != nil }, set: { if !$0 { fileFailure = nil } }),
+                    presenting: fileFailure
+                ) { _ in
+                    Button(String(localized: "OK", bundle: .module), role: .cancel) {}
+                } message: { failure in
+                    Text(verbatim: failure.reason)
                 }
             #if os(iOS)
                 .sheet(isPresented: Binding(
@@ -1016,9 +1024,9 @@ public struct ThreadConversationView: View {
                 )
                 #endif
             } catch {
-                printExportErrorMessage = String(
-                    localized: "Couldn't print the message. \(error.localizedDescription)",
-                    bundle: .module
+                fileFailure = ReaderFileFailure(
+                    title: String(localized: "Couldn't print the message", bundle: .module),
+                    reason: error.localizedDescription
                 )
             }
         }
@@ -1036,9 +1044,9 @@ public struct ThreadConversationView: View {
                 let messageBody = try await body(for: header.id)
                 try MessagePrintExportRenderer.exportPDF(header: header, body: messageBody, to: url)
             } catch {
-                printExportErrorMessage = String(
-                    localized: "Couldn't create the PDF. \(error.localizedDescription)",
-                    bundle: .module
+                fileFailure = ReaderFileFailure(
+                    title: String(localized: "Couldn't create the PDF", bundle: .module),
+                    reason: error.localizedDescription
                 )
             }
         }
@@ -1052,9 +1060,9 @@ public struct ThreadConversationView: View {
                 )
                 exportShareURL = url
             } catch {
-                printExportErrorMessage = String(
-                    localized: "Couldn't create the PDF. \(error.localizedDescription)",
-                    bundle: .module
+                fileFailure = ReaderFileFailure(
+                    title: String(localized: "Couldn't create the PDF", bundle: .module),
+                    reason: error.localizedDescription
                 )
             }
         }
@@ -1081,9 +1089,9 @@ public struct ThreadConversationView: View {
                     rawMessageData: rawMessageData
                 )
             } catch {
-                printExportErrorMessage = String(
-                    localized: "Couldn't export the message. \(error.localizedDescription)",
-                    bundle: .module
+                fileFailure = ReaderFileFailure(
+                    title: String(localized: "Couldn't export the message", bundle: .module),
+                    reason: error.localizedDescription
                 )
             }
         }
@@ -1094,17 +1102,6 @@ public struct ThreadConversationView: View {
         let fallback = header.subject.isEmpty ? String(localized: "message", bundle: .module) : header.subject
         let invalid = CharacterSet(charactersIn: ":/\\?%*|\"<>")
         return fallback.components(separatedBy: invalid).joined(separator: "_")
-    }
-
-    private var printExportErrorBinding: Binding<Bool> {
-        Binding(
-            get: { printExportErrorMessage != nil },
-            set: { isPresented in
-                if !isPresented {
-                    printExportErrorMessage = nil
-                }
-            }
-        )
     }
 
     private func printThread() {
@@ -1130,9 +1127,9 @@ public struct ThreadConversationView: View {
                 let messages = await printableThreadMessages()
                 try MessagePrintExportRenderer.exportPDF(messages: messages, to: url)
             } catch {
-                printExportErrorMessage = String(
-                    localized: "Couldn't create the PDF. \(error.localizedDescription)",
-                    bundle: .module
+                fileFailure = ReaderFileFailure(
+                    title: String(localized: "Couldn't create the PDF", bundle: .module),
+                    reason: error.localizedDescription
                 )
             }
         }
@@ -1143,9 +1140,9 @@ public struct ThreadConversationView: View {
                 let url = try MailPrintController.exportPDF(messages: messages, fileName: pdfBaseName)
                 exportShareURL = url
             } catch {
-                printExportErrorMessage = String(
-                    localized: "Couldn't create the PDF. \(error.localizedDescription)",
-                    bundle: .module
+                fileFailure = ReaderFileFailure(
+                    title: String(localized: "Couldn't create the PDF", bundle: .module),
+                    reason: error.localizedDescription
                 )
             }
         }

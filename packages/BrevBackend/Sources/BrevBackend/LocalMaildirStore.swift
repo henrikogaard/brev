@@ -71,9 +71,9 @@ public actor LocalMaildirStore {
         public var errorDescription: String? {
             switch self {
             case .folderNotFound(let id):
-                String(localized: "Local folder \(id) does not exist.", bundle: .module)
+                String(localized: "Brev can't find this folder any more.", bundle: .module)
             case .messageNotFound(let id):
-                String(localized: "Local message \(id) does not exist.", bundle: .module)
+                String(localized: "Brev can't find this message any more. It may have been deleted.", bundle: .module)
             case .duplicateFolderName(let name):
                 String(localized: "A local folder named “\(name)” already exists.", bundle: .module)
             case .emptyFolderName:

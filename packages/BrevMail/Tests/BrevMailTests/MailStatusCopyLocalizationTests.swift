@@ -34,9 +34,6 @@ struct MailStatusCopyLocalizationTests {
     /// source text.
     private static let statusCopyKeys = [
         "Sending",
-        "Read receipt sent.",
-        "Read receipt declined.",
-        "Couldn't send read receipt. Try again.",
         "Focus Reading",
         "Exit Focus Reading",
         "Find in Message",
@@ -44,13 +41,10 @@ struct MailStatusCopyLocalizationTests {
         "Show Quoted Text",
         "No matches",
         "Loading mailboxes…",
-        "Some mailboxes couldn't refresh.",
-        "Remote content is blocked.",
-        "The privacy filter was unavailable. Read the plain text or allow remote content if you trust the sender.",
         // Action titles
         "Try Again",
         "Refresh",
-        "Clear search",
+        "Clear Search",
         // Reuses the existing key from MessageListView's filters menu; the
         // catalog rejects two keys that differ only by case.
         "Clear Filters",
@@ -59,45 +53,33 @@ struct MailStatusCopyLocalizationTests {
         "Couldn't refresh folders.",
         "Couldn't load mailboxes.",
         "Couldn't switch mailboxes.",
-        "Couldn't load messages.",
-        "Couldn't run search.",
+        "Couldn't load new messages.",
+        "Couldn't search your mail",
         "Couldn't load more messages.",
         "Couldn't update message.",
-        "Some mailboxes couldn't load. %@",
-        "That action is taking too long. The view has been unblocked — refresh to confirm the result.",
+        "Some mailboxes couldn't load.",
+        "This is taking longer than it should. Refresh to see what happened.",
         "The mailbox is no longer available.",
         "Brev hasn't downloaded any folders yet, so it can't check this conversation.",
         "Brev couldn't check this conversation. Try again when you're online.",
-        "Snooze state changed in another window. Try again.",
-        "Only this message was snoozed because it has no usable reply identifiers.",
-        "Messages without usable reply identifiers were snoozed individually.",
+        "Another window has just changed this conversation. Try again.",
         // Reader statuses
         "Couldn't load message body.",
         "Couldn't load message",
         "Couldn't mark as read",
-        "Couldn't mark this message as read.",
         "Couldn't send your answer",
-        "Couldn't send your invite response.",
         "Couldn't load the invitation",
-        "Couldn't load the calendar invite.",
         "Couldn't read the invitation",
-        "Brev couldn't parse \"%@\" as a calendar invite.",
-        "Couldn't download \"%@\": %@",
-        "Unknown error.",
-        "Link destination differs",
         "This link is shown as %@, but it opens %@.",
         "This link opens %@.",
         "%@, Show all %lld",
-        "Showing a preview only",
         "The full message couldn't be downloaded.",
         // Empty states
         "No folder selected",
         "Choose a folder from the sidebar.",
-        "Something went wrong",
         "No messages",
         "No matching messages",
         "No matches",
-        "No results for \"%@\".",
         "No messages match the current filters.",
         "No messages match this saved search.",
         "Messages you receive will appear here.",
@@ -108,9 +90,6 @@ struct MailStatusCopyLocalizationTests {
         "Add a sender to VIP to see their messages here.",
         "Set a no-reply reminder when you send a message to track it here.",
         "Waiting",
-        // Calendar/Contacts/Tasks kept-cache banner
-        "Showing cached data",
-        "Last updated %@",
         // iOS system search: scope bar, tokens and suggestions
         "Current mailbox",
         "All mailboxes",
@@ -179,7 +158,7 @@ struct MailStatusCopyLocalizationTests {
     @Test("skipped-mailbox status carries Norwegian plural translations")
     func skippedMailboxStatusCarriesNorwegianPlurals() throws {
         let strings = try Self.loadCatalogStrings()
-        let key = "%lld mailboxes skipped because server search is unavailable."
+        let key = "%lld mailboxes weren't searched, because their server can't search."
 
         let entry = strings[key] as? [String: Any]
         let localizations = entry?["localizations"] as? [String: Any]

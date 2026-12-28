@@ -11,6 +11,7 @@
  */
 
 import BrevBackend
+import BrevDesign
 import Foundation
 import Observation
 
@@ -274,7 +275,7 @@ public final class GoogleDriveFeature {
             lastError = nil
         } catch {
             lastError = (error as? LocalizedError)?.errorDescription
-                ?? error.localizedDescription
+                ?? String(localized: "Couldn't connect to Google Drive.", bundle: .module).explained(by: error)
             throw error
         }
     }

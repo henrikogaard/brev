@@ -31,36 +31,24 @@ struct MailboxChatAvailabilityTests {
         ) == .consentRequired)
     }
 
-    @Test("composer interactivity requires idle enabled chat")
-    func composerInteractivityRequiresIdleEnabledChat() {
-        #expect(MailboxChatComposerPolicy.isComposerInteractive(
-            isSending: false,
-            disabledReason: nil
-        ))
-        #expect(!MailboxChatComposerPolicy.isComposerInteractive(
-            isSending: true,
-            disabledReason: nil
-        ))
-        #expect(!MailboxChatComposerPolicy.isComposerInteractive(
-            isSending: false,
-            disabledReason: .missingBackend
-        ))
-        #expect(!MailboxChatComposerPolicy.isComposerInteractive(
-            isSending: false,
-            disabledReason: .notEnabled
-        ))
-        #expect(!MailboxChatComposerPolicy.isComposerInteractive(
-            isSending: false,
-            disabledReason: .consentRequired
-        ))
-    }
+    @Test("a question is sent only when it says something and nothing is running")
+    func aQuestionIsSentOnlyWhenItCanBeAnswered() {
+        func outcome(
+            _ prompt: String,
+            isSending: Bool = false,
+            _ reason: MailboxChatDisabledReason? = nil
+        ) -> AssistantPromptSubmissionGate.Outcome {
+            AssistantPromptSubmissionGate.evaluate(prompt: prompt, isSending: isSending, disabledReason: reason)
+        }
 
-    @Test("disabled sends either show consent or ignore")
-    func disabledSendsEitherShowConsentOrIgnore() {
-        #expect(MailboxChatComposerPolicy.sendOutcome(disabledReason: nil) == .send)
-        #expect(MailboxChatComposerPolicy.sendOutcome(disabledReason: .missingBackend) == .ignore)
-        #expect(MailboxChatComposerPolicy.sendOutcome(disabledReason: .notEnabled) == .showConsent)
-        #expect(MailboxChatComposerPolicy.sendOutcome(disabledReason: .consentRequired) == .showConsent)
+        #expect(outcome("  Any invoices?\n") == .send("Any invoices?"))
+        #expect(outcome(" \n ") == .ignore)
+        #expect(outcome("Any invoices?", isSending: true) == .ignore)
+        #expect(outcome("Any invoices?", .missingBackend) == .openSettings)
+        #expect(outcome("Any invoices?", .notEnabled) == .requestConsent)
+        #expect(outcome("Any invoices?", .consentRequired) == .requestConsent)
+        // Nothing to send opens nothing either.
+        #expect(outcome("", .missingBackend) == .ignore)
     }
 }
 
@@ -73,29 +61,5 @@ private extension MailboxChatAvailabilityState {
             settings: settings ?? self.settings,
             hasProviderBackend: hasProviderBackend ?? self.hasProviderBackend
         )
-    }
-}
-
-@Suite("MailboxChatEmptyTranscriptPolicy")
-struct MailboxChatEmptyTranscriptPolicyTests {
-    @Test("empty transcript describes the panel rather than repeating the disabled reason")
-    func emptyTranscriptDoesNotRepeatDisabledReason() {
-        let message = MailboxChatEmptyTranscriptPolicy.message
-
-        // The composer callout is the one place a disabled reason appears.
-        let reasons: [MailboxChatDisabledReason] = [.missingBackend, .notEnabled, .consentRequired]
-        for reason in reasons {
-            #expect(message != reason.title)
-        }
-    }
-
-    @Test("empty transcript message adds to its title rather than restating it")
-    func emptyTranscriptDoesNotRestateItsTitle() {
-        let message = MailboxChatEmptyTranscriptPolicy.message
-
-        // The title is already an invitation to ask; the message has to earn
-        // its line by saying something the title does not.
-        #expect(!message.lowercased().hasPrefix("ask "))
-        #expect(message.contains("cached on this Mac"))
     }
 }

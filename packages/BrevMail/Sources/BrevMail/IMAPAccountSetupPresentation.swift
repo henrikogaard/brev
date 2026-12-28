@@ -548,27 +548,27 @@ enum IMAPAccountSetupPresentation {
         switch providerName {
         case "iCloud Mail":
             return String(
-                localized: "iCloud Mail requires an app-specific password — not your Apple ID password. Create one at appleid.apple.com → Sign-In and Security → App-Specific Passwords.",
+                localized: "iCloud needs an app-specific password, not the password for your Apple Account. Create one at account.apple.com under Sign-In and Security → App-Specific Passwords.",
                 bundle: .module
             )
         case "Fastmail":
             return String(
-                localized: "Fastmail requires an app password — not your login password. Create one in Fastmail → Settings → Privacy & Security → Connected apps & app passwords.",
+                localized: "Fastmail needs an app password, not your normal password. Create one in Fastmail under Settings → Privacy & Security → Connected apps & app passwords.",
                 bundle: .module
             )
         case "Gmail", "Google Workspace":
             return String(
-                localized: "Google requires an app password, not your normal password. Create one in your Google Account under Security → 2-Step Verification → App passwords.",
+                localized: "Google needs an app password, not your normal password. Create one in your Google Account under Security → 2-Step Verification → App passwords.",
                 bundle: .module
             )
         case "Yahoo Mail":
             return String(
-                localized: "Yahoo requires an app password — not your login password. Generate one in Yahoo → Account Security → Generate app password.",
+                localized: "Yahoo needs an app password, not your normal password. Create one in Yahoo under Account Security → Generate app password.",
                 bundle: .module
             )
         case "AOL Mail":
             return String(
-                localized: "AOL requires an app password — not your login password. Generate one in AOL → Account Security → Generate app password.",
+                localized: "AOL needs an app password, not your normal password. Create one in AOL under Account Security → Generate app password.",
                 bundle: .module
             )
         default:

@@ -11,6 +11,7 @@
  */
 
 import BrevBackend
+import BrevDesign
 import Foundation
 import Observation
 import SwiftUI
@@ -63,7 +64,8 @@ final class GoogleDriveAttachModel {
             accessToken = try await provider(accountID)
             step = .picking
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = (error as? LocalizedError)?.errorDescription
+                ?? String(localized: "Couldn't connect to Google Drive.", bundle: .module).explained(by: error)
         }
     }
 
@@ -146,8 +148,8 @@ final class GoogleDriveAttachModel {
                 attachments.wrappedValue.append(file)
             } catch {
                 guard !Task.isCancelled, !(error is CancellationError) else { return }
-                errorMessage.wrappedValue = (error as? LocalizedError)?.errorDescription
-                    ?? error.localizedDescription
+                errorMessage.wrappedValue = String(localized: "Couldn't attach “\(pick.name)”.", bundle: .module)
+                    .explained(by: error)
             }
         }
     }

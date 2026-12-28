@@ -133,8 +133,7 @@ struct SenderContactDetailSheet: View {
             try await editing.delete(contact)
             onChanged()
         } catch {
-            errorMessage = (error as? LocalizedError)?.errorDescription
-                ?? error.localizedDescription
+            errorMessage = PIMProblem.saving(String(localized: "Couldn't delete the contact.", bundle: .module), error)
         }
     }
 }

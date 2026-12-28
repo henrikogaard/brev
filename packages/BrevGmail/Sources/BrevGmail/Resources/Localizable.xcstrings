@@ -1,26 +1,6 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    "Gmail returned data Brev could not read.": {
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gmail returnerte data Brev ikke kunne lese."
-          }
-        }
-      }
-    },
-    "Brev could not remove the Gmail account's local data. Try removing it again.": {
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev kunne ikke fjerne Gmail-kontoens lokale data. Prøv å fjerne den igjen."
-          }
-        }
-      }
-    },
     "Gmail can't send encrypted mail with Bcc recipients without revealing them. Remove the Bcc recipients or turn off encryption.": {
       "extractionState": "manual",
       "localizations": {
@@ -184,23 +164,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Et utkast som bare finnes på denne enheten, kan ikke flyttes eller endres her. Åpne det og lagre det på serveren først."
-          }
-        }
-      }
-    },
-    "The message may have been delivered, but Gmail did not confirm it. Check Sent before trying again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The message may have been delivered, but Gmail did not confirm it. Check Sent before trying again."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Meldingen kan ha blitt levert, men Gmail bekreftet det ikke. Sjekk Sendt før du prøver igjen."
           }
         }
       }
@@ -693,6 +656,86 @@
           "stringUnit": {
             "state": "translated",
             "value": "Gmail ba Brev om å vente (%@). Prøv igjen senere."
+          }
+        }
+      }
+    },
+    "Gmail Search Words": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Søkeord for Gmail"
+          }
+        }
+      }
+    },
+    "Mail from someone": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-post fra noen"
+          }
+        }
+      }
+    },
+    "Mail with a label": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-post med en etikett"
+          }
+        }
+      }
+    },
+    "Mail with attachments": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-post med vedlegg"
+          }
+        }
+      }
+    },
+    "Unread mail": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ulest e-post"
+          }
+        }
+      }
+    },
+    "Gmail sent an answer Brev couldn't read.": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gmail sendte et svar Brev ikke kunne lese."
+          }
+        }
+      }
+    },
+    "The message may already be sent, but Gmail never confirmed it. Look in Sent before you try again.": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meldingen kan allerede være sendt, men Gmail bekreftet det aldri. Se i Sendt før du prøver igjen."
+          }
+        }
+      }
+    },
+    "Brev couldn't remove this account's mail from this device. Remove the account once more.": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke fjerne e-posten til denne kontoen fra enheten. Fjern kontoen en gang til."
           }
         }
       }

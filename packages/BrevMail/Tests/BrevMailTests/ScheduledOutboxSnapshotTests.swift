@@ -39,7 +39,7 @@ struct ScheduledOutboxSnapshotTests {
         ]
         let view = VStack(alignment: .leading, spacing: 16) {
             ForEach(entries) { entry in
-                ScheduledOutboxRow(entry: entry, isBusy: false, canEdit: true, onChange: {}, onCancel: {})
+                ScheduledOutboxRow(entry: entry, isBusy: false, canEdit: true, onChange: {}, onMoveToDrafts: {})
             }
         }
         .padding(16).frame(width: 620, height: 355)

@@ -77,7 +77,7 @@ public struct GoogleDriveClient: Sendable {
             case .exportUnsupported:
                 String(
                     localized:
-                    "This Google file cannot be exported as an attachment.",
+                    "This Google file can't be attached.",
                     bundle: .module
                 )
             }

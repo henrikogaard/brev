@@ -63,7 +63,7 @@ private func signingRecord(id: String = "sign-1") -> SecurityKeyMaterialSettings
 }
 
 private func settings(_ records: [SecurityKeyMaterialSettings.Record]) -> SecurityKeyMaterialSettings {
-    SecurityKeyMaterialSettings(records: records, importExport: .defaults)
+    SecurityKeyMaterialSettings(records: records)
 }
 
 @Suite("KeychainSMIMEResolver", .serialized)

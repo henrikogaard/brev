@@ -581,9 +581,9 @@ struct MessageCommandPresentationTests {
     @Test("mutation errors include a refresh action and localized message")
     func mutationErrorsIncludeRefreshActionAndLocalizedMessage() {
         #expect(MessageCommandPresentation.mutationErrorStatus(
-            for: MailBackendError.network(underlying: "offline")
+            for: MailBackendError.network(underlying: "The connection was lost.")
         ) == MailRootStatus(
-            message: "Network error: offline",
+            message: "The connection was lost.",
             actionTitle: "Refresh"
         ))
     }

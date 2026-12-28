@@ -33,7 +33,7 @@ struct MessageListRowSnapshotTests {
         var confirmed: [MessageHeader.ID] = []
         let view = MessageListDialogsHost(
             dialogState: state, allFolders: [], workflowSourceID: nil,
-            resolveHeader: { $0 == header.id ? header : nil }, isPermanentDelete: { _ in false },
+            resolveHeader: { $0 == header.id ? header : nil },
             bulkDeleteConfirmation: { MailDeleteConfirmation() }, onConfirmDelete: { message in
                 Task { @MainActor in
                     await Task.yield()

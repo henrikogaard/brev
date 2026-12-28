@@ -88,7 +88,7 @@ struct AccountUnsyncedChangesTests {
         let changes = await AccountUnsyncedChanges.load(backend: nil, linkedSources: []) { _ in 0 }
         #expect(changes.mail == nil)
         #expect(AccountsSectionPresentation.signOutMessage(.init(unsyncedChanges: changes)) == Self.signOut
-            + " Brev cannot count this account's unsynced mail right now."
+            + " Brev can't count this account's unsynced mail right now."
             + " Drafts and changes that exist only on this device will be lost.")
     }
 

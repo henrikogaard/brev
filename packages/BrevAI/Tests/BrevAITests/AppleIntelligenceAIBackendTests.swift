@@ -214,7 +214,7 @@ struct AppleIntelligenceAIBackendTests {
             "Ready. Your text stays on this device.",
             "Requires macOS 26 or later.",
             "Requires iOS 26 or later.",
-            "This device does not support Apple Intelligence.",
+            "This device doesn't support Apple Intelligence.",
             "Turn on Apple Intelligence in System Settings first.",
             "Turn on Apple Intelligence in the Settings app first.",
             "Apple Intelligence is still getting ready. Try again in a while.",

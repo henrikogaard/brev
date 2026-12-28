@@ -37,7 +37,7 @@ public enum OutlookOAuthFlowError: Error, Sendable, Equatable, LocalizedError {
         case .userCancelled:
             return String(localized: "Microsoft sign-in was cancelled.", bundle: .module)
         case .missingCodeInCallback:
-            return String(localized: "Microsoft did not return an authorization code.", bundle: .module)
+            return String(localized: "Microsoft didn't finish the sign-in. Try again.", bundle: .module)
         case .authorizationFailed(let error, let description):
             let detail = description.map { ": \($0)" } ?? ""
             return String(localized: "Microsoft rejected sign-in (\(error))\(detail)", bundle: .module)
@@ -52,7 +52,7 @@ public enum OutlookOAuthFlowError: Error, Sendable, Equatable, LocalizedError {
         case .missingEmail:
             return String(localized: "Microsoft didn't say which email address you signed in with.", bundle: .module)
         case .presentationContextUnavailable:
-            return String(localized: "Brev could not open the Microsoft sign-in sheet.", bundle: .module)
+            return String(localized: "Microsoft's sign-in page didn't open. Try again.", bundle: .module)
         }
     }
 }

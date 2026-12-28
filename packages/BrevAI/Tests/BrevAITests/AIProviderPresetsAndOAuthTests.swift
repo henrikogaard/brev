@@ -444,7 +444,7 @@ struct AIProviderPresetsAndOAuthTests {
         #expect(seenAuthHeaders == ["Bearer fresh-access-v2", "Bearer fresh-access-v2"])
     }
 
-    @Test("ChatGPT OAuth backend surfaces 401 error when expired token refresh fails")
+    @Test("A ChatGPT sign-in that can't be renewed asks for a new one")
     func chatGPTOAuthBackendSurfacesRefreshFailure() async throws {
         let suite = "AIProviderChatGPTRefreshFail-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -479,15 +479,47 @@ struct AIProviderPresetsAndOAuthTests {
             now: { fixedNow }
         )
         let backend = try #require(await resolver.backend(for: providerID))
-        do {
+        await #expect(throws: AIBackendError.signInExpired) {
             _ = try await backend.generateReply(to: [AIMessage(role: .user, content: "Hi")], instruction: nil)
-            Issue.record("Expected 401 error for expired OAuth bundle without refresh token")
-        } catch let error as AIBackendError {
-            guard case .serverError(let status, _) = error else {
-                Issue.record("Unexpected AIBackendError: \(error)")
+        }
+    }
+
+    @Test("Without a connection the ChatGPT sign-in is not called expired")
+    func chatGPTRefreshWithoutConnection() async throws {
+        let fixedNow = Date(timeIntervalSince1970: 1_765_530_000)
+        let providerID = AIProviderID("p-chatgpt-offline")
+        let secrets = InMemorySecretStore()
+        let expired = ChatGPTOAuthTokenBundle(
+            accessToken: "expired-tok", refreshToken: "refresh-tok", expiresAt: fixedNow.addingTimeInterval(-30)
+        )
+        try await secrets.setAPIKey(expired.encodeStoredSecret(), for: providerID)
+        func refresh(_ answer: @escaping (URLRequest) throws -> (HTTPURLResponse, Data)) async throws {
+            _ = try await ChatGPTOAuthTokenCoordinator().validAccessToken(
+                providerID: providerID,
+                secretStore: secrets,
+                configuration: ChatGPTOAuthConfiguration(clientID: "oaiapp_offline"),
+                urlSession: makeStubSession(handler: answer),
+                now: { fixedNow }
+            )
+        }
+        do {
+            try await refresh { _ in throw URLError(.notConnectedToInternet) }
+            Issue.record("Expected a connection error")
+        } catch {
+            guard case AIBackendError.networkError = error else {
+                Issue.record("Unexpected error: \(error)")
                 return
             }
-            #expect(status == 401)
+        }
+        await #expect(throws: AIBackendError.serverError(statusCode: 503, message: "")) {
+            try await refresh { request in
+                (HTTPURLResponse(url: request.url!, statusCode: 503, httpVersion: nil, headerFields: nil)!, Data())
+            }
+        }
+        await #expect(throws: AIBackendError.signInExpired) {
+            try await refresh { request in
+                (HTTPURLResponse(url: request.url!, statusCode: 400, httpVersion: nil, headerFields: nil)!, Data())
+            }
         }
     }
 

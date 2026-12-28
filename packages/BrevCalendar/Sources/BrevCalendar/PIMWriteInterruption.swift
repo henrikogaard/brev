@@ -50,7 +50,7 @@ public enum PIMWriteInterruption: Error, Sendable, Hashable, LocalizedError {
         case .rateLimited:
             String(localized: "The server is busy. Try again in a few minutes.", bundle: .module)
         case .notAllowed:
-            String(localized: "The server does not allow this change. The item may be read-only.", bundle: .module)
+            String(localized: "The server doesn't allow this change. The item may be read-only.", bundle: .module)
         case .rejected(let reason):
             String(localized: "The server refused the change (\(reason)).", bundle: .module)
         }

@@ -32,7 +32,7 @@ struct ComposeAIPreviewFlowTests {
             phase: .loading
         ).succeeded(with: "Please ship it today.")
 
-        #expect(preview.title == AIShortcutAction.formal.displayLabel)
+        #expect(preview.title == "Make Formal")
         #expect(preview.originalText == "Ship it today.")
         #expect(preview.generatedText == "Please ship it today.")
         #expect(preview.replaceActionTitle == "Replace Draft")

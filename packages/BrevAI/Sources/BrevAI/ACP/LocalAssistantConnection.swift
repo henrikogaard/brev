@@ -153,7 +153,7 @@ extension AgentConnectorError: LocalizedError {
         case .unavailable:
             String(localized: "There is no connector for this app on this Mac.", bundle: .module)
         case .download(let detail):
-            String(localized: "The connector couldn't be downloaded: \(detail)", bundle: .module)
+            String(localized: "The connector couldn't be downloaded. \(detail)", bundle: .module)
         case .unexpectedFile:
             String(localized: "The downloaded file isn't the one Brev expects, so it was removed.", bundle: .module)
         case .unpack:

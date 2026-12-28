@@ -296,19 +296,11 @@ enum ComposePresentation {
     }
 
     static func sendErrorMessage(for error: any Error) -> String {
-        prefixedErrorMessage(
-            prefix: String(localized: "Couldn't send:", bundle: .module),
-            fallback: String(localized: "Couldn't send your message.", bundle: .module),
-            error: error
-        )
+        String(localized: "Couldn't send your message.", bundle: .module).explained(by: error)
     }
 
     static func saveDraftErrorMessage(for error: any Error) -> String {
-        prefixedErrorMessage(
-            prefix: String(localized: "Couldn't save draft:", bundle: .module),
-            fallback: String(localized: "Couldn't save your draft.", bundle: .module),
-            error: error
-        )
+        String(localized: "Couldn't save your draft.", bundle: .module).explained(by: error)
     }
 
     /// The account's own sentence says why it kept the draft, for example because another app changed it.
@@ -336,19 +328,6 @@ enum ComposePresentation {
     }
 
     static func aiShortcutErrorMessage(for error: any Error) -> String {
-        prefixedErrorMessage(
-            prefix: String(localized: "AI Writer couldn't change the text:", bundle: .module),
-            fallback: String(localized: "couldntUpdateAiWriter.period", bundle: .module),
-            error: error
-        )
-    }
-
-    private static func prefixedErrorMessage(
-        prefix: String,
-        fallback: String,
-        error: any Error
-    ) -> String {
-        let message = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-        return message.isEmpty ? fallback : "\(prefix) \(message)"
+        String(localized: "AI Writer couldn't change the text.", bundle: .module).explained(by: error)
     }
 }

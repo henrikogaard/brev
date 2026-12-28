@@ -52,7 +52,7 @@ public enum ManageSieveClientError: Error, Sendable, Equatable, LocalizedError {
         case .unexpectedDisconnect:
             String(localized: "The server for mail rules closed the connection.", bundle: .module)
         case .transport(let detail):
-            String(localized: "Couldn't reach the server for mail rules: \(detail)", bundle: .module)
+            String(localized: "Couldn't reach the server for mail rules. \(detail)", bundle: .module)
         }
     }
 }

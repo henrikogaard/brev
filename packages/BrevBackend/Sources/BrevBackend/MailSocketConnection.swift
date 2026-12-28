@@ -64,13 +64,11 @@ extension MailSocketError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .connectionFailed(let reason):
-            String(localized: "Connection failed: \(reason)", bundle: .module)
-        case .readFailed(let reason):
-            String(localized: "Read failed: \(reason)", bundle: .module)
-        case .writeFailed(let reason):
-            String(localized: "Write failed: \(reason)", bundle: .module)
+            String(localized: "No connection: \(reason)", bundle: .module)
+        case .readFailed(let reason), .writeFailed(let reason):
+            String(localized: "The connection was lost: \(reason)", bundle: .module)
         case .connectionClosed:
-            String(localized: "Connection closed by server.", bundle: .module)
+            String(localized: "The server closed the connection.", bundle: .module)
         }
     }
 }

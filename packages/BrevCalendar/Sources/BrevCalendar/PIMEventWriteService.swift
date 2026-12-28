@@ -106,13 +106,13 @@ public actor PIMEventWriteService {
             case .moveLosesOccurrences:
                 String(
                     localized:
-                    "Some dates of this repeating event were changed or deleted, and Brev cannot move them to this calendar. The event stays where it is.",
+                    "Some dates of this repeating event were changed or deleted, and Brev can't move them to this calendar. The event stays where it is.",
                     bundle: .module
                 )
             case .moveLosesDetails:
                 String(
                     localized:
-                    "This event has details that Brev cannot move to this calendar, such as guests, files or a video call. The event stays where it is.",
+                    "This event has details that Brev can't move to this calendar, such as guests, files or a video call. The event stays where it is.",
                     bundle: .module
                 )
             case .unsentChanges:
@@ -124,19 +124,19 @@ public actor PIMEventWriteService {
             case .originalKept:
                 String(
                     localized:
-                    "The event was copied, but the original could not be deleted. It is now in both calendars.",
+                    "The event was copied, but the original couldn't be deleted. It is now in both calendars.",
                     bundle: .module
                 )
             case .eventGone:
                 String(
                     localized:
-                    "This event was deleted or never reached the server, so it cannot be changed.",
+                    "This event was deleted or never reached the server, so it can't be changed.",
                     bundle: .module
                 )
             case .occurrenceGone:
                 String(
                     localized:
-                    "This repeating event no longer has the date you changed, so the change cannot be made.",
+                    "This repeating event no longer has the date you changed, so the change can't be made.",
                     bundle: .module
                 )
             }

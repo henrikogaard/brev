@@ -85,7 +85,7 @@ struct PIMDetailEditabilityHintTests {
             collection: collection(isReadOnly: true),
             editActionsAvailable: false
         )
-        #expect(hint?.contains("read-only") == true)
+        #expect(hint?.contains("can only be viewed") == true)
         #expect(hint?.contains("Allow Editing") == false)
     }
 

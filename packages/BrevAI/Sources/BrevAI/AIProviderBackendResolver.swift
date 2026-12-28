@@ -301,10 +301,7 @@ public actor ChatGPTOAuthTokenCoordinator {
             guard let stored = try await secretStore.apiKey(for: providerID),
                   !stored.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             else {
-                throw AIBackendError.serverError(
-                    statusCode: 401,
-                    message: "ChatGPT session is missing. Sign in again in Settings."
-                )
+                throw AIBackendError.signInExpired
             }
             guard let bundle = ChatGPTOAuthTokenBundle.decodeStoredSecret(stored) else {
                 return stored
@@ -314,10 +311,7 @@ public actor ChatGPTOAuthTokenCoordinator {
                 return bundle.accessToken
             }
             guard let refreshToken = bundle.refreshToken, !refreshToken.isEmpty else {
-                throw AIBackendError.serverError(
-                    statusCode: 401,
-                    message: "ChatGPT session expired. Sign in again in Settings."
-                )
+                throw AIBackendError.signInExpired
             }
             do {
                 let refreshed = try await ChatGPTOAuthFlow.refreshAccessToken(
@@ -334,11 +328,13 @@ public actor ChatGPTOAuthTokenCoordinator {
                 let encoded = try merged.encodeStoredSecret()
                 try await secretStore.setAPIKey(encoded, for: providerID)
                 return merged.accessToken
+            } catch let error as URLError {
+                // Without a connection the sign-in is as good as it was.
+                throw AIBackendError.networkError(error.localizedDescription)
+            } catch ChatGPTOAuthFlowError.tokenExchangeFailed(let status) where status >= 500 {
+                throw AIBackendError.serverError(statusCode: status, message: "")
             } catch {
-                throw AIBackendError.serverError(
-                    statusCode: 401,
-                    message: "ChatGPT token refresh failed (\(error.localizedDescription)). Sign in again in Settings."
-                )
+                throw AIBackendError.signInExpired
             }
         }
         inFlightRefreshes[providerID] = refreshTask

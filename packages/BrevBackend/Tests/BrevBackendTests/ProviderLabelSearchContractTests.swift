@@ -94,7 +94,6 @@ struct ProviderLabelSearchContractTests {
         let description = ServerSearchSyntaxDescription(
             identifier: "native-search",
             displayName: "Server search",
-            summary: "Searches the provider mailbox using its native query language.",
             examples: [
                 ServerSearchSyntaxExample(
                     query: "from:alice@example.com",

@@ -28,7 +28,7 @@ enum LocalMessageWorkflowConversationCacheError: LocalizedError {
         case .incompleteCache:
             String(localized: "Brev couldn't check this conversation. Try again when you're online.", bundle: .module)
         case .workflowChanged:
-            String(localized: "Snooze state changed in another window. Try again.", bundle: .module)
+            String(localized: "Another window has just changed this conversation. Try again.", bundle: .module)
         }
     }
 }

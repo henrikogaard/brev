@@ -33,10 +33,8 @@ struct ComposeTextCheckingPolicyTests {
         #expect(configuration.autocorrection == .disabled)
     }
 
-    @Test("settings copy names live spell-checking without implying AI")
-    func settingsCopyNamesNativeChecking() {
-        #expect(ComposeTextCheckingPolicy.settingsTitle == "Check spelling while typing")
-        #expect(ComposeTextCheckingPolicy.settingsSubtitle.contains("system spell-check"))
+    @Test("the setting keeps its key, so an earlier choice still counts")
+    func settingKeepsItsKey() {
         #expect(ComposeTextCheckingPolicy.storageKey == "compose.textChecking.enabled")
     }
 }

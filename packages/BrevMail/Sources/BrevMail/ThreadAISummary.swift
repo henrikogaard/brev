@@ -13,6 +13,7 @@
 import BrevAI
 import BrevBackend
 import BrevCalendar
+import BrevDesign
 import Foundation
 
 struct ThreadAISummaryAvailabilityState: Equatable, Sendable {
@@ -664,9 +665,6 @@ enum ThreadAISummaryState: Equatable, Sendable {
 
 enum ThreadAISummaryErrorPresentation {
     static func message(for error: any Error) -> String {
-        let message = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-        return message.isEmpty
-            ? String(localized: "Brev couldn't summarize this conversation.", bundle: .module)
-            : String(localized: "Brev couldn't summarize this conversation. \(message)", bundle: .module)
+        String(localized: "Brev couldn't summarize this conversation.", bundle: .module).explained(by: error)
     }
 }

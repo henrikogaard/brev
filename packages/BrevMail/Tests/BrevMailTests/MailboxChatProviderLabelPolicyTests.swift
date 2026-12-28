@@ -10,15 +10,16 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevAI
 @testable import BrevMail
 import Testing
 
 @Suite("Mailbox chat provider labels")
 struct MailboxChatProviderLabelPolicyTests {
-    @Test("local turns use mailbox chat label")
-    func localTurnsUseMailboxChatLabel() {
-        #expect(MailboxChatProviderLabelPolicy.localClarification() == "Mailbox chat")
-        #expect(MailboxChatProviderLabelPolicy.localError() == "Mailbox chat")
+    @Test("what Brev says itself names this device, not a service")
+    func ownTurnsNameThisDevice() {
+        #expect(MailboxChatProviderLabelPolicy.localClarification() == OnDeviceAIPlatformLabel.transparencyLabel)
+        #expect(MailboxChatProviderLabelPolicy.localError() == OnDeviceAIPlatformLabel.transparencyLabel)
     }
 
     @Test("action planner turns use local planner label")

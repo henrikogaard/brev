@@ -145,7 +145,7 @@ struct OfflineMutationProcessorTests {
         let third = try await processor.process() // attempt -> 3 == max -> conflict
         #expect(third.conflicts.count == 1)
         #expect(third.conflicts.first?.reason == .retriesExhausted)
-        #expect(third.conflicts.first?.message == "Gave up after 3 attempts: Couldn't connect: x")
+        #expect(third.conflicts.first?.message == "Gave up after 3 attempts: x")
         #expect(try await queue.pending().isEmpty)
     }
 

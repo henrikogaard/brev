@@ -481,9 +481,9 @@ struct SignInCodePanelTests {
             "Copy Code",
             "Sign-in code",
             "Sign-in code · probably expired",
-            "%@ sent a sign-in link",
-            "Click to open it in your browser",
-            "Codes usually stop working after a few minutes.",
+            "Sign-in code from %@",
+            "Sign-in link from %@",
+            "Sent at %@. Codes usually stop working after a few minutes.",
         ]
         for key in requiredKeys {
             let entry = try #require(catalog[key] as? [String: Any], "Missing catalog key \(key)")

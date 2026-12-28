@@ -277,12 +277,19 @@ public enum JMAPError: Error, LocalizedError, Sendable, Equatable {
             String(localized: "This mail server can't send messages later.", bundle: .module)
         case .delayedSendExceedsLimit(let maxSeconds):
             String(
-                localized: "The scheduled send time exceeds this JMAP server's maximum delay (\(maxSeconds) seconds).",
+                localized: "The mail server keeps a message for at most \(Self.duration(maxSeconds)). Choose an earlier time.",
                 bundle: .module
             )
         case .invalidScheduledSendDate:
             String(localized: "Choose another time.", bundle: .module)
         }
+    }
+
+    /// “2 days” or “1 hour, 30 minutes”.
+    private static func duration(_ seconds: Int) -> String {
+        Duration.seconds(seconds).formatted(
+            .units(allowed: [.days, .hours, .minutes], width: .wide, maximumUnitCount: 2)
+        )
     }
 
     /// Converts a JMAP error into the provider-neutral `MailBackendError` contract.

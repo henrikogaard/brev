@@ -70,7 +70,7 @@ struct ContactKindMenu: View {
         #endif
         .accessibilityLabel(Text("Label", bundle: .module))
         .accessibilityValue(kind.isEmpty ? "" : title(kind))
-        .alert(String(localized: "Your own label", bundle: .module), isPresented: $isNaming) {
+        .alert(String(localized: "Your Own Label", bundle: .module), isPresented: $isNaming) {
             TextField(String(localized: "Label", bundle: .module), text: $name)
             Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
             Button(String(localized: "Save", bundle: .module)) {

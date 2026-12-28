@@ -655,7 +655,9 @@ struct LocalModelDownloadAndBackendTests {
             "The model download was cancelled.",
             "The AI service sent an answer Brev can't read.",
             "Brev can't check this model, so it wasn't downloaded.",
-            "Brev couldn't save the download. Check that there is free space, and try again."
+            "The model couldn't be downloaded. %@",
+            "The model couldn't be saved on this device. %@",
+            "Check that there is free space, and try again."
         ] {
             let entry = try #require(strings[key] as? [String: Any], "Missing BrevAI key: \(key)")
             let nb = (entry["localizations"] as? [String: Any])?["nb"] as? [String: Any]

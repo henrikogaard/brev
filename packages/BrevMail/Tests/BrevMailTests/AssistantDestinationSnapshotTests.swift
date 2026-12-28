@@ -173,7 +173,6 @@ struct AssistantDestinationSnapshotTests {
             snippet: "14 issues completed.",
             date: now.addingTimeInterval(-3600),
             section: .updatesAndNewsletters,
-            tags: [],
             citation: MailboxChatCitation(
                 id: "m1",
                 folderID: "inbox",
@@ -198,7 +197,6 @@ struct AssistantDestinationSnapshotTests {
             snippet: "New features shipped.",
             date: now.addingTimeInterval(-7200),
             section: .updatesAndNewsletters,
-            tags: [],
             citation: MailboxChatCitation(
                 id: "m2",
                 folderID: "inbox",

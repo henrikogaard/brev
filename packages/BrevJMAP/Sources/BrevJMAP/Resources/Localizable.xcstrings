@@ -1,23 +1,6 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    "The scheduled send time exceeds this JMAP server's maximum delay (%lld seconds).": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The scheduled send time exceeds this JMAP server's maximum delay (%lld seconds)."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Det planlagte sendetidspunktet overskrider JMAP-tjenerens maksimale forsinkelse (%lld sekunder)."
-          }
-        }
-      }
-    },
     "At least one message was no longer in Trash, so Brev did not delete it.": {
       "extractionState": "manual",
       "localizations": {
@@ -650,6 +633,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "E-postserveren avviste forespørselen (feil %lld)."
+          }
+        }
+      }
+    },
+    "The mail server keeps a message for at most %@. Choose an earlier time.": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-postserveren holder på en melding i høyst %@. Velg et tidligere tidspunkt."
           }
         }
       }

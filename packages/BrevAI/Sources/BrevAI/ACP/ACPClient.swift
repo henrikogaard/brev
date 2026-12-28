@@ -520,7 +520,7 @@ public actor ACPClient {
             guard let continuation = pendingResponses.removeValue(forKey: rawID) else { return }
             if let errorObj = object["error"] as? [String: Any] {
                 let code = (errorObj["code"] as? Int) ?? -32000
-                let message = (errorObj["message"] as? String) ?? "Unknown ACP error"
+                let message = (errorObj["message"] as? String) ?? ""
                 if code == -32001 || Self.isAboutSigningIn(message) {
                     continuation.resume(throwing: ACPError.signInRequired)
                 } else {

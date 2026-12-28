@@ -83,6 +83,8 @@ public enum ACPError: Error, LocalizedError, Equatable, Sendable {
             String(localized: "The assistant app stopped: \(detail)", bundle: .module)
         case .invalidJSONRPC(let detail):
             String(localized: "The assistant app sent an answer Brev can't read: \(detail)", bundle: .module)
+        case .remoteError(let code, ""):
+            String(localized: "The assistant app reported a problem (error \(String(code))).", bundle: .module)
         case .remoteError(_, let message):
             String(localized: "The assistant app reported a problem: \(message)", bundle: .module)
         case .sessionNotInitialized:

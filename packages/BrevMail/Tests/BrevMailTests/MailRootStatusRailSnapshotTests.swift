@@ -45,7 +45,7 @@ struct MailRootStatusRailSnapshotTests {
         window.setFrameOrigin(CGPoint(x: -4000, y: 0))
         window.orderBack(nil)
         defer { window.close() }
-        let label = try await MailHostedControl.element(in: window, containing: "Retry after")
+        let label = try await MailHostedControl.element(in: window, containing: "Next try")
         #expect(label.frame.width <= 164)
         let title = try await MailHostedControl.element(in: window, containing: status.title)
         #expect(title.frame.minX > label.frame.maxX)
