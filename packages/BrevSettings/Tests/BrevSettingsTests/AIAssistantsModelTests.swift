@@ -18,9 +18,9 @@ import Foundation
 import Testing
 
 private typealias EntryID = AIAssistantsModel.Entry.ID
-private let anthropic = MacSettingsFixture.anthropic
-private let work = MacSettingsFixture.work.id
-private let personal = MacSettingsFixture.personal.id
+private let anthropic = SettingsFixture.anthropic
+private let work = SettingsFixture.work.id
+private let personal = SettingsFixture.personal.id
 
 /// A Mac with sample AI apps and services. Nothing on the real one is started or asked.
 @MainActor
@@ -37,13 +37,13 @@ private final class SampleMac {
         let errorDescription: String?
     }
 
-    let fixture: MacSettingsFixture
-    let secrets: MacSettingsFixture.Secrets
+    let fixture: SettingsFixture
+    let secrets: SettingsFixture.Secrets
     let calls = Calls()
 
     init(keys: [AIProviderID: String] = [anthropic.id: "sample"]) throws {
-        fixture = try MacSettingsFixture(isEmpty: true)
-        secrets = MacSettingsFixture.Secrets(keys)
+        fixture = try SettingsFixture(isEmpty: true)
+        secrets = SettingsFixture.Secrets(keys)
     }
 
     /// The AI page's model. Several of them share what is stored, like Settings opened again.
@@ -51,7 +51,7 @@ private final class SampleMac {
     ///   - models: What a model server has. Nil when it doesn't answer.
     ///   - download: Stands in for the download of a connector and gets its progress handler.
     func model(
-        clients: [AgentClientStatus] = MacSettingsFixture.clients,
+        clients: [AgentClientStatus] = SettingsFixture.clients,
         providers: [AIProviderConfiguration]? = nil,
         availability: AppleIntelligenceAvailability = .available,
         canRunDownloadedModels: Bool = true,

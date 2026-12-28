@@ -73,8 +73,26 @@ struct SettingsFormSnapshotTests {
     private func loadedSnapshot(_ name: String, height: CGFloat, _ content: (Fixture) -> some View) async throws {
         let fixture = try Fixture(variant: .light)
         defer { fixture.cleanUp() }
+        try await loadedSnapshot(host(content(fixture), fixture, .light), name, height: height)
+    }
+
+    /// A view with content of its own, once its `.task`s have filled it.
+    func loadedSnapshot(_ view: some View, _ name: String, height: CGFloat) async throws {
+        let theme = BrevTheme.brevPaper
+        try await loadedSnapshot(
+            UIHostingController(rootView: view
+                .brevTheme(theme)
+                .tint(theme.accent.color)
+                .environment(\.colorScheme, .light)
+                .environment(\.dynamicTypeSize, .large)
+                .environment(\.locale, Locale(identifier: "en_US"))
+                .environment(\.timeZone, .gmt)),
+            name, height: height
+        )
+    }
+
+    private func loadedSnapshot(_ host: UIViewController, _ name: String, height: CGFloat) async throws {
         let size = CGSize(width: 375, height: height)
-        let host = host(content(fixture), fixture, .light)
         let window = UIWindow(frame: CGRect(origin: .zero, size: size))
         window.rootViewController = host
         window.makeKeyAndVisible()

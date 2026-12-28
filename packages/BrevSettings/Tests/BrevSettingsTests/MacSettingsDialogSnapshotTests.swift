@@ -69,9 +69,9 @@ struct MacSettingsDialogSnapshotTests {
 
     @Test("a profile is a name and a set of mailboxes")
     func profile() async throws {
-        let work = MailProfile(id: "p1", name: "Work", sourceIDs: [MacSettingsFixture.mailboxes[1].id])
+        let work = MailProfile(id: "p1", name: "Work", sourceIDs: [SettingsFixture.mailboxes[1].id])
         try await snapshot("profile", size: CGSize(width: 440, height: 440), showing: "robin@example.com") {
-            MailProfileEditorSheet(profile: work, mailboxes: MacSettingsFixture.mailboxes, onSave: { _ in })
+            MailProfileEditorSheet(profile: work, mailboxes: SettingsFixture.mailboxes, onSave: { _ in })
         }
     }
 
@@ -119,7 +119,7 @@ struct MacSettingsDialogSnapshotTests {
         settings.selectTheme(theme)
         let picker = ThemePickerSheet(themeSettings: .constant(settings), initialMode: .dark, onSettingsChanged: {})
         let image = try await LoadedSettingsImage.capture(
-            MacSettingsFixture.host(picker, theme: theme), size: CGSize(width: 640, height: 560), showing: theme.name
+            SettingsFixture.host(picker, theme: theme), size: CGSize(width: 640, height: 560), showing: theme.name
         )
         LoadedSettingsImage.assert(image, named: theme.id, testName: #function)
     }
@@ -131,7 +131,7 @@ struct MacSettingsDialogSnapshotTests {
     ) async throws {
         for theme in [BrevTheme.brevMonoLight, .brevMonoDark] {
             let image = try await LoadedSettingsImage.capture(
-                MacSettingsFixture.host(content(), theme: theme), size: size, showing: text
+                SettingsFixture.host(content(), theme: theme), size: size, showing: text
             )
             LoadedSettingsImage.assert(
                 image, named: name + (theme.mode == .dark ? "-dark" : "-light"), testName: testName

@@ -28,7 +28,7 @@ struct AISettingsSnapshotTests {
 
     @Test("the AI page shows who can help, with what and what they may see", arguments: ["light", "dark"])
     func page(_ mode: String) async throws {
-        let fixture = try MacSettingsFixture()
+        let fixture = try SettingsFixture()
         defer { fixture.cleanUp() }
         let model = fixture.assistants()
         await model.refresh()
@@ -40,7 +40,7 @@ struct AISettingsSnapshotTests {
 
     @Test("with nothing to choose from, what an assistant does is off")
     func nothingFound() async throws {
-        let fixture = try MacSettingsFixture(isEmpty: true)
+        let fixture = try SettingsFixture(isEmpty: true)
         defer { fixture.cleanUp() }
         let model = fixture.assistants(clients: [], servers: [], availability: .deviceNotEligible)
         await model.refresh()
@@ -50,7 +50,7 @@ struct AISettingsSnapshotTests {
 
     @Test("what can't be used says why, and the one in use stays", arguments: ["light", "dark"])
     func problems(_ mode: String) async throws {
-        let fixture = try MacSettingsFixture()
+        let fixture = try SettingsFixture()
         defer { fixture.cleanUp() }
         let model = fixture.assistants(
             availability: .appleIntelligenceNotEnabled,
@@ -66,14 +66,14 @@ struct AISettingsSnapshotTests {
 
     @Test("each account can have its own assistant")
     func accounts() async throws {
-        let fixture = try MacSettingsFixture()
+        let fixture = try SettingsFixture()
         defer { fixture.cleanUp() }
         try await snapshot(.init(.aiAccounts), named: "light", height: 210, showing: "If an assistant stops", in: fixture)
     }
 
     @Test("memory shows what Brev remembers", arguments: ["light", "empty"])
     func memory(_ name: String) async throws {
-        let fixture = try MacSettingsFixture(isEmpty: name == "empty")
+        let fixture = try SettingsFixture(isEmpty: name == "empty")
         defer { fixture.cleanUp() }
         let text = fixture.isEmpty ? "Nothing yet" : "Kim Dahl is the contact"
         try await snapshot(.init(.aiMemory), named: name, height: 430, showing: text, in: fixture)
@@ -81,14 +81,14 @@ struct AISettingsSnapshotTests {
 
     @Test("AI apps outside Brev have a page of their own", arguments: ["light", "dark"])
     func otherApps(_ mode: String) async throws {
-        let fixture = try MacSettingsFixture()
+        let fixture = try SettingsFixture()
         defer { fixture.cleanUp() }
         try await snapshot(.init(.agentAccess), named: mode, height: 1060, showing: "archive_messages", in: fixture)
     }
 
     @Test("downloaded models need llama.cpp", arguments: ["light", "missing-program"])
     func details(_ name: String) async throws {
-        let fixture = try MacSettingsFixture()
+        let fixture = try SettingsFixture()
         defer { fixture.cleanUp() }
         let model = fixture.assistants(canRunDownloadedModels: name == "light")
         try await snapshot(
@@ -99,7 +99,7 @@ struct AISettingsSnapshotTests {
     /// Draws a page as wide as it is in the window, without the sidebar.
     private func snapshot(
         _ place: SettingsPlace, named name: String, height: CGFloat, showing text: String,
-        in fixture: MacSettingsFixture, model: AIAssistantsModel? = nil, testName: String = #function
+        in fixture: SettingsFixture, model: AIAssistantsModel? = nil, testName: String = #function
     ) async throws {
         let image = try await fixture.picture(
             of: place, theme: name == "dark" ? .brevMonoDark : .brevMonoLight, model: model, height: height, showing: text
@@ -129,10 +129,10 @@ struct AISettingsSnapshotTests {
 
     @Test("dialogs say where text goes before anything is entered", arguments: Dialog.allCases, ["light", "dark"])
     func dialog(_ dialog: Dialog, _ mode: String) async throws {
-        let fixture = try MacSettingsFixture()
+        let fixture = try SettingsFixture()
         defer { fixture.cleanUp() }
         let image = try await LoadedSettingsImage.capture(
-            MacSettingsFixture.host(
+            SettingsFixture.host(
                 content(of: dialog, model: fixture.assistants()), theme: mode == "dark" ? .brevMonoDark : .brevMonoLight
             ),
             size: CGSize(width: 560, height: 560), showing: dialog.text
@@ -149,7 +149,7 @@ struct AISettingsSnapshotTests {
         case .signIn: editor(.openRouter, model)
         case .ownService: editor(.customOpenAICompatible, model)
         case .modelServer: editor(.ollamaLocal, model)
-        case .edit: AIProviderEditor(id: MacSettingsFixture.anthropic.id, assistants: model, isPushed: false) {}
+        case .edit: AIProviderEditor(id: SettingsFixture.anthropic.id, assistants: model, isPushed: false) {}
         case .fact: AIMemoryFactForm(fact: EditedFact(), isPushed: false, close: {}, save: { _ in })
         }
     }

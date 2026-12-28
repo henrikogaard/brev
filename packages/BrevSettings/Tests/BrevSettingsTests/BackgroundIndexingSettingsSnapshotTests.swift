@@ -75,7 +75,7 @@ struct BackgroundIndexingSettingsSnapshotTests {
             .frame(width: 600, height: height, alignment: .topLeading)
             .defaultAppStorage(defaults)
             let image = try await LoadedSettingsImage.capture(
-                MacSettingsFixture.host(group, theme: theme), size: CGSize(width: 600, height: height), showing: text
+                SettingsFixture.host(group, theme: theme), size: CGSize(width: 600, height: height), showing: text
             )
             LoadedSettingsImage.assert(
                 image, named: name + (theme.mode == .dark ? "-dark" : "-light"), testName: testName

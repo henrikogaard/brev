@@ -11,15 +11,15 @@
  */
 
 #if os(macOS)
-import AppKit
 import BrevAgentKit
+#endif
 import BrevAI
 import BrevBackend
 @testable import BrevSettings
 import Foundation
 
-/// The AI apps, keys and memory the sample pages show. None of it asks this Mac or anyone else.
-extension MacSettingsFixture {
+/// The assistants, keys and memory the sample pages show. None of it asks this device or anyone else.
+extension SettingsFixture {
     /// Keeps keys in memory instead of in the Keychain.
     actor Secrets: AIProviderSecretStore {
         private var keys: [AIProviderID: String]
@@ -31,10 +31,11 @@ extension MacSettingsFixture {
 
     static let anthropic = AIProviderConfiguration(
         id: AIProviderID("anthropic"), kind: .anthropic, displayName: "Anthropic",
-        endpointURL: URL(string: "https://api.anthropic.com/v1"), modelID: "claude-sonnet-4-5",
+        endpointURL: URL(string: "https://api.anthropic.com/v1"), modelID: "claude-sonnet-5-6",
         isEnabled: true, isDefault: false, assignedAccountID: nil
     )!
 
+    #if os(macOS)
     static let clients: [AgentClientStatus] = [
         client("opencode", .ready), client("claude-code", .needsConnector(bytes: 226_018_613)),
         client("codex", .ready, hasDownloadedConnector: true), client("mistral-vibe", .ready),
@@ -50,10 +51,16 @@ extension MacSettingsFixture {
         )
     }
 
+    /// The app the sample accounts use.
+    private static let usual = AIAssistantChoice.Assistant.client("codex")
+    #else
+    private static let usual = AIAssistantChoice.Assistant.provider(anthropic.id)
+    #endif
+
     func fillAssistants() throws {
         try store.saveAIProviderConfigurations([.appleIntelligence(isEnabled: true, isDefault: false), Self.anthropic])
         let choices = AIAssistantChoiceStore(defaults: store.defaults)
-        try choices.use(.client("codex"), accountIDs: Self.accounts.map(\.id))
+        try choices.use(Self.usual, accountIDs: Self.accounts.map(\.id))
         try choices.setException(.provider(AppleIntelligenceAIBackend.providerID), accountID: Self.work.id)
         var settings = store.aiWriterSettings()
         settings.setAvailable(true)
@@ -61,6 +68,7 @@ extension MacSettingsFixture {
         AgentAccessSettings(isEnabled: true, enabledAccountIDs: [Self.personal.id]).save(to: store.defaults)
     }
 
+    #if os(macOS)
     /// What an app says when it doesn't start.
     struct StartProblem: LocalizedError {
         let errorDescription: String?
@@ -69,7 +77,7 @@ extension MacSettingsFixture {
     /// The assistants as the AI page shows them, with everything loaded.
     /// - Parameter startProblem: Why no app can be started, if that is what a test is about.
     func assistants(
-        clients: [AgentClientStatus] = MacSettingsFixture.clients,
+        clients: [AgentClientStatus] = SettingsFixture.clients,
         servers: [AIProviderKind] = [.ollamaLocal],
         availability: AppleIntelligenceAvailability = .available,
         canRunDownloadedModels: Bool = true,
@@ -103,6 +111,21 @@ extension MacSettingsFixture {
             }
         })
     }
+    #else
+    /// The assistants as the AI page shows them, with everything loaded.
+    func assistants() -> AIAssistantsModel {
+        let model = AIAssistantsModel(
+            settingsStore: store,
+            secretStore: Secrets([Self.anthropic.id: "sample"]),
+            system: AIAssistantsModel.System(
+                availability: { .available }, canRunDownloadedModels: { false }, models: { _ in [] }
+            ),
+            accountIDs: { Self.accounts.map(\.id) }
+        )
+        model.load()
+        return model
+    }
+    #endif
 
     var memory: AgentMemorySettingsController {
         let facts: [(String, AgentMemorySettingsCategory, Bool)] = [
@@ -123,4 +146,3 @@ extension MacSettingsFixture {
         )
     }
 }
-#endif

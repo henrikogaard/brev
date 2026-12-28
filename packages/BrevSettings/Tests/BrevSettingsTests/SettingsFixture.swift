@@ -12,7 +12,7 @@
 
 #if os(macOS)
 import AppKit
-import BrevAgentKit
+#endif
 import BrevAI
 import BrevBackend
 import BrevDesign
@@ -21,10 +21,10 @@ import BrevThemes
 import SwiftUI
 import Testing
 
-/// Settings on the Mac with sample accounts and content. Nothing on its pages comes from
-/// the Mac the tests run on.
+/// Settings with sample accounts and content. Nothing on its pages comes from the Mac or
+/// simulator the tests run on.
 @MainActor
-final class MacSettingsFixture {
+final class SettingsFixture {
     static let personal = BrevAccount(id: "personal", displayName: "Personal", emailAddress: "robin@example.org")
     static let work = BrevAccount(id: "work", displayName: "Work", emailAddress: "robin@example.com")
     static let accounts = [personal, work]
@@ -46,8 +46,10 @@ final class MacSettingsFixture {
         Folder(id: "travel", name: "Travel", role: .custom, parentID: "receipts"),
     ]
 
+    #if os(macOS)
     /// How much of the window the sidebar takes.
     private static let sidebarWidth: CGFloat = 236
+    #endif
 
     let store: SettingsPersistenceStore
     private let suite = "MacSettings-" + UUID().uuidString
@@ -107,6 +109,7 @@ final class MacSettingsFixture {
         return view
     }
 
+    #if os(macOS)
     /// One page. Those that ask macOS or read shared files get sample answers.
     /// - Parameters:
     ///   - model: The assistants on the AI pages, when a test needs others than the usual ones.
@@ -181,6 +184,7 @@ final class MacSettingsFixture {
             return NSRect(x: start, y: 0, width: view.bounds.width - start, height: height)
         }
     }
+    #endif
 
     // MARK: - Sample content
 
@@ -260,4 +264,3 @@ final class MacSettingsFixture {
         return log
     }
 }
-#endif
