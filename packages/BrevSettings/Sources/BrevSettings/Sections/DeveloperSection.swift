@@ -14,6 +14,9 @@ import BrevDesign
 import SwiftUI
 
 struct DeveloperSection: View {
+    static let demoTitle = String(localized: "Demo mailbox", bundle: .module)
+    static let exampleTitle = String(localized: "Example extension", bundle: .module)
+
     private let settingsStore: SettingsPersistenceStore
     private let actions: DeveloperSettingsActions
     @State private var settings: DeveloperSettings
@@ -30,50 +33,24 @@ struct DeveloperSection: View {
     var body: some View {
         SectionScaffold(title: String(localized: "Developer", bundle: .module)) {
             SettingsGroupStack {
-                SettingsGroup(
-                    title: String(localized: "Runtime", bundle: .module),
-                    subtitle: String(localized: "Debug-build controls for local development.", bundle: .module),
-                    symbolName: "hammer"
-                ) {
-                    SettingsRowStack(spacing: BrevSpacing.md) {
+                SettingsGroup(title: "", subtitle: "", symbolName: "hammer") {
+                    SettingsRowStack {
                         SettingsToggleRow(
                             symbolName: "shippingbox",
-                            title: String(localized: "Demo mailbox mode", bundle: .module),
+                            title: Self.demoTitle,
                             subtitle: String(
-                                localized: "Restart Brev with the local demo mailbox instead of restored accounts.",
+                                localized: "Shows sample mail instead of your accounts. Brev restarts.",
                                 bundle: .module
                             ),
-                            isOn: demoModeBinding
+                            isOn: demoModeBinding,
+                            alwaysExplains: true
                         )
-
-                        SettingsInfoCallout(
-                            symbolName: "arrow.clockwise",
-                            message: String(
-                                localized: "Changing this setting relaunches Brev so startup uses the selected runtime.",
-                                bundle: .module
-                            ),
-                            tone: .info
-                        )
-                    }
-                }
-
-                SettingsGroup(
-                    title: String(localized: "Extensions", bundle: .module),
-                    subtitle: String(
-                        localized: "Optional built-in plugins for local extension development.",
-                        bundle: .module
-                    ),
-                    symbolName: "puzzlepiece.extension"
-                ) {
-                    SettingsRowStack(spacing: BrevSpacing.md) {
                         SettingsToggleRow(
                             symbolName: "puzzlepiece.extension",
-                            title: String(localized: "Show Example Plugin", bundle: .module),
-                            subtitle: String(
-                                localized: "Include the built-in Example Plugin in Settings and mail surfaces for extension development. Takes effect on the next relaunch of Brev.",
-                                bundle: .module
-                            ),
-                            isOn: showExamplePluginBinding
+                            title: Self.exampleTitle,
+                            subtitle: String(localized: "Appears the next time Brev opens.", bundle: .module),
+                            isOn: showExamplePluginBinding,
+                            alwaysExplains: true
                         )
                     }
                 }

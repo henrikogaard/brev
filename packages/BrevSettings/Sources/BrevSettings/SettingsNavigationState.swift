@@ -25,14 +25,12 @@ public enum SettingsSectionAvailabilityKind: String, Sendable, Equatable {
 /// Which settings section is currently visible. Drives the macOS
 /// sidebar / detail layout and iOS programmatic navigation.
 ///
-/// Case order defines the sidebar display order within each
-/// `SettingsSectionGroup`. See `group` and `SettingsSectionGroup.allCases`.
+/// The sidebar and the iPhone's front page order the pages by category, not by
+/// case. The raw values are saved and used in links, so they never change.
 public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifiable {
-    // Group: app
     case accounts
     case appearance
     case notifications
-    // Group: reading & composing
     case mailboxView
     case compose
     case signature
@@ -56,7 +54,6 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
     /// Calendars, contacts and tasks. They are part of each account now; the
     /// case stays so that links to it keep opening the right page.
     case calendarContacts
-    // Group: sync & storage
     /// How long the mail in a folder stays on this device. It is part of
     /// `mailStorage` now; the case stays for links to it.
     case folderSync
@@ -66,13 +63,11 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
     case importExport
     /// The same settings on every device, through iCloud.
     case preferenceSync
-    // Group: privacy & security
     case privacy
     /// Message encryption, certificates, and key management.
     case security
     /// macOS-only local MCP server access for user-controlled external agents (ADR-0095).
     case agentAccess
-    // Group: advanced
     case developer
     case updates
     case about
@@ -174,21 +169,6 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
         availability == .hiddenRoadmap
     }
 
-    /// Sidebar group this section belongs to. Accounts and Appearance share
-    /// App; Advanced uses the same heading and flat row alignment as other groups.
-    public var group: SettingsSectionGroup {
-        switch self {
-        case .accounts, .calendarContacts, .appearance: return .app
-        case .notifications, .mailboxView, .compose, .signature, .templates, .aiWriter:
-            return .readingComposing
-        case .vipAndReminders, .profiles, .smartViews, .rules, .autoReply:
-            return .organization
-        case .folderSync, .mailStorage, .importExport, .preferenceSync: return .syncStorage
-        case .privacy, .security, .agentAccess: return .privacySecurity
-        case .developer, .updates, .about: return .advanced
-        }
-    }
-
     /// Plain-language terms that make Settings search useful without requiring
     /// users to remember Brev's exact section titles.
     public var searchKeywords: [String] {
@@ -232,11 +212,11 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
         }
     }
 
-    /// Returns whether the section title, group, or plain-language keywords match a Settings query.
+    /// Returns whether the section title, category, or plain-language keywords match a Settings query.
     public func matches(searchQuery query: String) -> Bool {
         let normalizedQuery = Self.normalizedSearchText(query)
         guard !normalizedQuery.isEmpty else { return true }
-        let terms = [title, category.title, group.headerLabel ?? ""] + searchKeywords + searchableControlTitles
+        let terms = [title, category.title] + searchKeywords + searchableControlTitles
         return terms.contains { Self.normalizedSearchText($0).contains(normalizedQuery) }
     }
 
@@ -244,37 +224,6 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
         value
             .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-}
-
-/// Task-oriented sidebar grouping. Every group has a matching header and flat rows.
-public enum SettingsSectionGroup: String, Sendable, Hashable, CaseIterable, Identifiable {
-    case app
-    case readingComposing
-    case organization
-    case syncStorage
-    case privacySecurity
-    case advanced
-
-    public var id: String { rawValue }
-
-    /// Header label shown above the group's rows in the sidebar.
-    /// All built-in groups have a visible heading.
-    public var headerLabel: String? {
-        switch self {
-        case .app: return String(localized: "App", bundle: .module)
-        case .readingComposing: return String(localized: "Reading & Composing", bundle: .module)
-        case .organization: return String(localized: "Organization", bundle: .module)
-        case .syncStorage: return String(localized: "Sync & Storage", bundle: .module)
-        case .privacySecurity: return String(localized: "Privacy & Security", bundle: .module)
-        case .advanced: return String(localized: "Advanced", bundle: .module)
-        }
-    }
-
-    /// Display order. Matches `CaseIterable` order, but explicit so future
-    /// reordering is self-documenting.
-    public var sortOrder: Int {
-        SettingsSectionGroup.allCases.firstIndex(of: self) ?? 0
     }
 }
 
@@ -315,27 +264,6 @@ public struct SettingsSectionAvailability: Sendable, Equatable {
     /// does not have it.
     public func fallback(for section: SettingsSection) -> SettingsSection {
         contains(section.page) ? section.page : visibleSections[0]
-    }
-
-    /// Visible sections grouped by `SettingsSectionGroup`, in group-then-case
-    /// order. Drives the grouped sidebar layout. Empty groups are omitted.
-    public var groupedVisibleSections: [(group: SettingsSectionGroup, sections: [SettingsSection])] {
-        groupedVisibleSections(matching: "")
-    }
-
-    /// Returns visible sections grouped in navigation order after applying a Settings query.
-    public func groupedVisibleSections(
-        matching query: String
-    ) -> [(group: SettingsSectionGroup, sections: [SettingsSection])] {
-        let visible = Set(visibleSections)
-        return SettingsSectionGroup.allCases.compactMap { group in
-            let sections = SettingsSection.allCases.filter {
-                $0.group == group
-                    && visible.contains($0)
-                    && $0.matches(searchQuery: query)
-            }
-            return sections.isEmpty ? nil : (group, sections)
-        }
     }
 }
 

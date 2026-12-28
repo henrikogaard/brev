@@ -548,111 +548,135 @@ struct ThemePickerSheet: View {
 
     private var preview: AppearanceThemeSettings { draft.applying(to: themeSettings) }
 
+    /// The slots a choice in the list below can change.
+    private var previewedModes: [BrevThemeMode] {
+        draft.filter.map { [$0] } ?? [.light, .dark]
+    }
+
     var body: some View {
+        #if os(macOS)
+        BrevDialog(String(localized: "All Themes", bundle: .module), systemImage: "paintpalette", scrolls: false) {
+            VStack(spacing: BrevSpacing.md) {
+                HStack(spacing: BrevSpacing.md) {
+                    modeFilter(expands: false)
+                    Spacer(minLength: 0)
+                    BrevSearchField(text: $draft.query, prompt: String(localized: "Search themes", bundle: .module))
+                        .frame(width: 220)
+                }
+                choices
+            }
+            .padding([.horizontal, .top], BrevSpacing.lg)
+        } footer: {
+            BrevDialogActions(
+                cancelTitle: String(localized: "Cancel", bundle: .module),
+                confirmTitle: String(localized: "Apply", bundle: .module),
+                canConfirm: themeSettings != preview,
+                onCancel: { dismiss() },
+                onConfirm: apply
+            )
+        }
+        .frame(width: 660)
+        .frame(minHeight: 480, idealHeight: 640, maxHeight: 720)
+        #else
         NavigationStack {
             VStack(spacing: BrevSpacing.sm) {
-                #if os(macOS)
-                BrevSearchField(text: $draft.query, prompt: String(localized: "Search themes", bundle: .module))
-                #else
-                HStack(spacing: BrevSpacing.sm) {
-                    Image(systemName: "magnifyingglass").accessibilityHidden(true)
-                    TextField(
-                        String(localized: "Search themes", bundle: .module), text: $draft.query,
-                        prompt: Text("Search themes", bundle: .module).foregroundStyle(theme.textSecondary.color)
-                    )
-                    .foregroundStyle(theme.textPrimary.color)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.search)
-                    if !draft.query.isEmpty {
-                        SettingsIconButton(
-                            systemName: "xmark.circle.fill",
-                            label: String(localized: "Clear search", bundle: .module)
-                        ) {
-                            draft.query = ""
-                        }
-                    }
-                }
-                .foregroundStyle(theme.textSecondary.color)
-                .padding(.leading, BrevSpacing.md)
-                .frame(minHeight: 44)
-                .background(theme.bgSecondary.color, in: RoundedRectangle(cornerRadius: BrevRadius.md))
-                #endif
-                BrevSegmentedControl(
-                    String(localized: "Theme appearance", bundle: .module), selection: $draft.filter,
-                    segments: [
-                        .init(String(localized: "Theme filter: All", bundle: .module), value: BrevThemeMode?.none),
-                        .init(String(localized: "Light", bundle: .module), value: .light),
-                        .init(String(localized: "Dark", bundle: .module), value: .dark)
-                    ],
-                    expands: true
-                )
-
-                GeometryReader { proxy in
-                    // Let both previews scroll away when the keyboard or large text needs the space.
-                    let wide = proxy.size.width >= 540 && !dynamicTypeSize.isAccessibilitySize
-                    let pinned = dynamicTypeSize <= .xLarge && proxy.size.height > (wide ? 240 : 380)
-                    VStack(spacing: BrevSpacing.sm) {
-                        if pinned { comparison(wide: wide) }
-                        ScrollView {
-                            if !pinned, draft.query.isEmpty { comparison(wide: wide) }
-                            themes
-                            if !pinned, !draft.query.isEmpty { comparison(wide: wide) }
-                        }
-                        .id(draft.filter)
-                        .id(draft.query)
-                        #if os(iOS)
-                            .scrollDismissesKeyboard(.interactively)
-                        #endif
-                    }
-                }
-                #if os(macOS)
-                HStack(spacing: BrevSpacing.sm) {
-                    Spacer()
-                    cancelButton
-                    applyButton
-                }
-                #endif
+                phoneSearch
+                modeFilter(expands: true)
+                choices
             }
             .padding(BrevSpacing.lg)
             .background(theme.bgPrimary.color.ignoresSafeArea())
             .tint(theme.semanticAccent.color)
             .navigationTitle(String(localized: "All Themes", bundle: .module))
-            #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { cancelButton }
-                    ToolbarItem(placement: .confirmationAction) { applyButton }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(String(localized: "Cancel", bundle: .module)) { dismiss() }
+                        .keyboardShortcut(.cancelAction)
                 }
-            #endif
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(String(localized: "Apply", bundle: .module), action: apply)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(themeSettings == preview)
+                }
+            }
         }
-        #if os(macOS)
-        .frame(minWidth: 620, minHeight: 520)
-        #else
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         #endif
     }
 
-    private var cancelButton: some View {
-        Button(String(localized: "Cancel", bundle: .module)) { dismiss() }
-            .keyboardShortcut(.cancelAction)
+    #if os(iOS)
+    private var phoneSearch: some View {
+        HStack(spacing: BrevSpacing.sm) {
+            Image(systemName: "magnifyingglass").accessibilityHidden(true)
+            TextField(
+                String(localized: "Search themes", bundle: .module), text: $draft.query,
+                prompt: Text("Search themes", bundle: .module).foregroundStyle(theme.textSecondary.color)
+            )
+            .foregroundStyle(theme.textPrimary.color)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .submitLabel(.search)
+            if !draft.query.isEmpty {
+                SettingsIconButton(
+                    systemName: "xmark.circle.fill",
+                    label: String(localized: "Clear search", bundle: .module)
+                ) {
+                    draft.query = ""
+                }
+            }
+        }
+        .foregroundStyle(theme.textSecondary.color)
+        .padding(.leading, BrevSpacing.md)
+        .frame(minHeight: BrevHitTarget.minimum)
+        .background(theme.bgSecondary.color, in: RoundedRectangle(cornerRadius: BrevRadius.md))
+    }
+    #endif
+
+    private func modeFilter(expands: Bool) -> some View {
+        BrevSegmentedControl(
+            String(localized: "Theme appearance", bundle: .module), selection: $draft.filter,
+            segments: [
+                .init(String(localized: "Theme filter: All", bundle: .module), value: BrevThemeMode?.none),
+                .init(String(localized: "Light", bundle: .module), value: .light),
+                .init(String(localized: "Dark", bundle: .module), value: .dark)
+            ],
+            expands: expands
+        )
     }
 
-    private var applyButton: some View {
-        Button(String(localized: "Apply", bundle: .module)) {
-            themeSettings = preview
-            onSettingsChanged()
-            dismiss()
+    private var choices: some View {
+        GeometryReader { proxy in
+            // Let the previews scroll away when the keyboard or large text needs the space.
+            let wide = proxy.size.width >= 540 && !dynamicTypeSize.isAccessibilitySize
+            let pinned = dynamicTypeSize <= .xLarge && proxy.size.height > (wide || previewedModes.count == 1 ? 240 : 380)
+            VStack(spacing: BrevSpacing.sm) {
+                if pinned { comparison(wide: wide) }
+                ScrollView {
+                    if !pinned, draft.query.isEmpty { comparison(wide: wide) }
+                    themes
+                    if !pinned, !draft.query.isEmpty { comparison(wide: wide) }
+                }
+                .id(draft.filter)
+                .id(draft.query)
+                #if os(iOS)
+                    .scrollDismissesKeyboard(.interactively)
+                #endif
+            }
         }
-        .keyboardShortcut(.defaultAction)
-        .disabled(themeSettings == preview)
+    }
+
+    private func apply() {
+        themeSettings = preview
+        onSettingsChanged()
+        dismiss()
     }
 
     private func comparison(wide: Bool) -> some View {
         let layout = wide ? AnyLayout(HStackLayout(spacing: BrevSpacing.md)) : AnyLayout(VStackLayout(spacing: BrevSpacing.sm))
         return layout {
-            ForEach([BrevThemeMode.light, .dark], id: \.self) { mode in
+            ForEach(previewedModes, id: \.self) { mode in
                 let current = preview.selectedTheme(for: mode)
                 let resetLabel = mode == .dark ? String(localized: "Reset dark theme", bundle: .module)
                     : String(localized: "Reset light theme", bundle: .module)

@@ -256,9 +256,8 @@ extension SettingsSection {
             ]
         case .developer: return [
                 String(localized: "Developer", bundle: .module),
-                String(localized: "Runtime", bundle: .module),
-                String(localized: "Demo mailbox mode", bundle: .module),
-                String(localized: "Show Example Plugin", bundle: .module),
+                DeveloperSection.demoTitle,
+                DeveloperSection.exampleTitle,
             ]
         case .about: return [
                 String(localized: "About", bundle: .module),

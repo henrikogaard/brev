@@ -423,13 +423,14 @@ public struct SettingsView: View {
     }
     #endif
 
-    /// Compact-width links go straight to the pane. Keep the group headings
-    /// for scanning and VoiceOver navigation, even when icons are hidden.
+    /// Compact-width links go straight to the pane, in the sidebar's order.
+    /// Keep the headings for scanning and VoiceOver navigation, even when
+    /// icons are hidden.
     @ViewBuilder
     private var compactRootSections: some View {
-        ForEach(navigation.availability.groupedVisibleSections(matching: ""), id: \.group) { entry in
+        ForEach(navigation.availability.pageGroups) { group in
             Section {
-                ForEach(entry.sections) { section in
+                ForEach(group.sections) { section in
                     NavigationLink {
                         compactPane(for: section)
                     } label: {
@@ -438,8 +439,8 @@ public struct SettingsView: View {
                     .settingsNavigationRow(theme: theme)
                 }
             } header: {
-                if let label = entry.group.headerLabel {
-                    Text(label)
+                if let title = group.title {
+                    Text(title)
                         .textCase(nil)
                         .brevFont(.subheadline)
                         .foregroundStyle(theme.textSecondary.color)
@@ -495,12 +496,7 @@ public struct SettingsView: View {
                 List {
                     Section { sidebarCategoryRows(supplementary: false) }
                     Section { sidebarCategoryRows(supplementary: true) }
-                    if filteredSettingsGroups.isEmpty {
-                        settingsSearchEmptyState
-                    }
-                    if normalizedSearchText.isEmpty {
-                        pluginSettingsGroup
-                    }
+                    pluginSettingsGroup
                 }
             }
         }
@@ -1038,10 +1034,6 @@ public struct SettingsView: View {
 
     private var normalizedSearchText: String {
         searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var filteredSettingsGroups: [(group: SettingsSectionGroup, sections: [SettingsSection])] {
-        navigation.availability.groupedVisibleSections(matching: normalizedSearchText)
     }
 
     private var settingsSearchEmptyState: some View {

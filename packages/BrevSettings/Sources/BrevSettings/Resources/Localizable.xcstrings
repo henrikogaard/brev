@@ -30234,6 +30234,91 @@
           }
         }
       }
+    },
+    "Demo mailbox": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Demo mailbox"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Demopostkasse"
+          }
+        }
+      }
+    },
+    "Shows sample mail instead of your accounts. Brev restarts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shows sample mail instead of your accounts. Brev restarts."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Viser eksempel-e-post i stedet for kontoene dine. Brev starter på nytt."
+          }
+        }
+      }
+    },
+    "Example extension": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Example extension"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eksempelutvidelse"
+          }
+        }
+      }
+    },
+    "Appears the next time Brev opens.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Appears the next time Brev opens."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vises neste gang Brev åpnes."
+          }
+        }
+      }
+    },
+    "Reduce transparency is on in System Settings, so backgrounds stay solid.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reduce transparency is on in System Settings, so backgrounds stay solid."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«Reduser gjennomsiktighet» er på i Systeminnstillinger, så bakgrunnene er helt dekkende."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

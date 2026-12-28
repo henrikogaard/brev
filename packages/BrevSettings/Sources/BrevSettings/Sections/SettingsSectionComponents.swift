@@ -68,20 +68,6 @@ enum SettingsLayout {
     }
 }
 
-enum SettingsCalloutTone {
-    case info
-    case success
-    case warning
-
-    var symbolColor: KeyPath<BrevTheme, BrevColor> {
-        switch self {
-        case .info: return \.info
-        case .success: return \.success
-        case .warning: return \.warning
-        }
-    }
-}
-
 /// Picks between the Mac's wording and the one iPhone and iPad use, for a page
 /// both share.
 func settingsText(mac: @autoclosure () -> String, phone: @autoclosure () -> String) -> String {
@@ -786,34 +772,6 @@ struct SettingsSegmentedRow<Selection: Hashable>: View {
 
     private var control: some View {
         BrevSegmentedControl(title, selection: $selection, segments: segments, expands: controlWidth != nil)
-    }
-}
-
-/// A note under the rows it explains: a tinted symbol and small text on the
-/// row grid. It has no surface of its own, which would be a card in a card.
-struct SettingsInfoCallout: View {
-    @Environment(\.brevTheme) private var theme
-    let symbolName: String
-    let message: String
-    let tone: SettingsCalloutTone
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: SettingsLayout.symbolSpacing) {
-            SettingsSymbol(symbolName: symbolName, color: theme[keyPath: tone.symbolColor])
-            Text(message)
-                .brevFont(.caption, desktopSize: 12)
-                .foregroundStyle(textColor)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var textColor: Color {
-        #if os(macOS)
-        (tone == .warning ? theme.textPrimary : theme.textSecondary).color
-        #else
-        theme.textSecondary.color
-        #endif
     }
 }
 

@@ -110,11 +110,13 @@ struct WindowAppearanceControls: View {
                 #endif
 
                 if reduceTransparency {
-                    SettingsInfoCallout(symbolName: "accessibility",
-                                        message: String(
-                                            localized: "macOS Reduce Transparency is enabled. Backgrounds stay solid until it is turned off in System Settings.",
-                                            bundle: .module
-                                        ), tone: .warning)
+                    BrevInlineStatus(
+                        message: String(
+                            localized: "Reduce transparency is on in System Settings, so backgrounds stay solid.",
+                            bundle: .module
+                        ),
+                        tone: .info
+                    )
                 }
             }
         }

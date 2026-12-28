@@ -14,8 +14,11 @@ import BrevThemes
 import Foundation
 
 /// Task destinations group stable leaf IDs without migrating saved preferences or deep links.
+///
+/// The order is the order on every device: the sidebar on Mac and iPad, and
+/// the front page on iPhone. What applies to the whole app comes first.
 enum SettingsCategory: String, CaseIterable, Identifiable {
-    case accountsConnections, appearance, mailboxesReading, writing, notifications
+    case accountsConnections, appearance, notifications, mailboxesReading, writing
     case rulesOrganization, privacySecurity, syncStorage, aboutUpdates, developer
 
     var id: String { rawValue }
@@ -115,8 +118,34 @@ extension SettingsSection {
     }
 }
 
+/// One group of links on the iPhone's front page of Settings.
+struct SettingsPageGroup: Identifiable, Equatable {
+    /// The category's full name, or nothing when the pages say it themselves.
+    let title: String?
+    let sections: [SettingsSection]
+
+    var id: String { sections.map(\.rawValue).joined(separator: "+") }
+}
+
 extension SettingsSectionAvailability {
     var visibleCategories: [SettingsCategory] {
         SettingsCategory.allCases.filter { !$0.sections(in: self).isEmpty }
+    }
+
+    /// The categories with every page one tap away. A category that is a
+    /// single page needs no heading, so neighbours of that kind share a group.
+    var pageGroups: [SettingsPageGroup] {
+        var groups: [SettingsPageGroup] = []
+        for category in visibleCategories {
+            let sections = category.sections(in: self)
+            if sections.count > 1 {
+                groups.append(SettingsPageGroup(title: category.title, sections: sections))
+            } else if let last = groups.last, last.title == nil {
+                groups[groups.count - 1] = SettingsPageGroup(title: nil, sections: last.sections + sections)
+            } else {
+                groups.append(SettingsPageGroup(title: nil, sections: sections))
+            }
+        }
+        return groups
     }
 }
