@@ -55,4 +55,9 @@ struct VacationResponderTests {
         #expect(draft.validationErrors.contains(.endsBeforeStart))
         #expect(draft.validationErrors.contains(.invalidExcludedRecipient("not-an-email")))
     }
+
+    @Test("a reply without text can still be turned off")
+    func turningOffNeedsNoMessage() {
+        #expect(VacationResponderDraft(name: "OOO", isEnabled: false, message: "").validationErrors.isEmpty)
+    }
 }
