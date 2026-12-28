@@ -99,8 +99,7 @@ public struct DetachedReaderWindowView: View {
                     .brevFontSection(.reader)
                     .brevMailPaneSurface(.content)
                 } else if isResolving {
-                    ProgressView()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    BrevLoadingState(String(localized: "Opening the message…", bundle: .module))
                 } else {
                     messageUnavailablePlaceholder
                 }

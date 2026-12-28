@@ -107,6 +107,9 @@ struct ThreadMessageCard: View {
     let showsPerCardDisplayMenu: Bool
     let isWorkBlocked: Bool
     let dateTextOverride: String?
+    /// Your own note on this message, and what opens it for editing.
+    let note: LocalMessageNote?
+    let onEditNote: (() -> Void)?
     /// Whether the reader still shows the conversation of this card.
     let isInReader: @MainActor () -> Bool
     let onBodyLoaded: ((MessageHeader.ID, RenderedBody) -> Void)?
@@ -184,6 +187,8 @@ struct ThreadMessageCard: View {
         renderPool: ThreadConversationRenderPool? = nil,
         webViewStoreRecycler: ThreadWebViewStoreRecycler? = nil,
         inviteReconciler: CalendarInviteReconciler? = nil,
+        note: LocalMessageNote? = nil,
+        onEditNote: (() -> Void)? = nil,
         isInReader: @escaping @MainActor () -> Bool = { true },
         onBodyLoaded: ((MessageHeader.ID, RenderedBody) -> Void)? = nil,
         onToggle: @escaping () -> Void
@@ -197,6 +202,8 @@ struct ThreadMessageCard: View {
         self.showsPerCardDisplayMenu = showsPerCardDisplayMenu
         self.isWorkBlocked = isWorkBlocked
         self.dateTextOverride = dateTextOverride
+        self.note = note
+        self.onEditNote = onEditNote
         self.isInReader = isInReader
         self.onBodyLoaded = onBodyLoaded
         self.onToggle = onToggle
@@ -593,6 +600,7 @@ struct ThreadMessageCard: View {
         VStack(alignment: .leading, spacing: BrevSpacing.md) {
             securitySummary
             SenderWarningBanner(header: header, authenticationResults: renderedBody?.authenticationResults)
+            if let note, let onEditNote { MessageNoteCard(note: note, onEdit: onEditNote) }
             inviteContent
             if #available(macOS 15, iOS 18, *), let translation, let renderedBody,
                translation.target == .init(header, sourceID: sourceID, accountID: backend.account.id) {

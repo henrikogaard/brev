@@ -70,7 +70,7 @@ final class ShareViewController: UIViewController {
             handoffDirectory = try prepareHandoffDirectory()
         } catch {
             handoffDirectory = nil
-            extractionErrorMessage = String(localized: "Brev could not prepare shared storage for attachments.")
+            extractionErrorMessage = String(localized: "Brev couldn’t read the files, so only text and links are included.")
         }
         var collectedText: [String] = []
         var collectedURLs: [URL] = []

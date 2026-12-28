@@ -609,6 +609,7 @@ struct UnifiedInboxListView: View {
                                 }
                                 if isLoadingMore {
                                     ProgressView()
+                                        .controlSize(.small)
                                         .padding(BrevSpacing.md)
                                         .listRowSeparator(.hidden)
                                         .messageListThemedRowBackground()

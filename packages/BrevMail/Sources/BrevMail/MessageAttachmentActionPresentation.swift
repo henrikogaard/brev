@@ -86,10 +86,7 @@ struct MessageAttachmentActionPresentation: Equatable, Sendable, Identifiable {
             actions.append(
                 MessageAttachmentActionPresentation(
                     kind: .saveToDrive,
-                    title: String(
-                        localized: "Save to Drive…",
-                        bundle: .module
-                    ),
+                    title: String(localized: "Save to Google Drive", bundle: .module).askingFirst,
                     systemImage: "externaldrive",
                     isDisabled: isDisabled
                 )

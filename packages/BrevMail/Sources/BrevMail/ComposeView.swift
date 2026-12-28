@@ -4057,11 +4057,12 @@ public struct ComposeView: View {
     // MARK: - Templates
 
     private var templatePickerSheet: some View {
-        TemplatePickerView(
-            templateSettings: $templateSettings,
+        let written = currentDismissalContent.userBody
+        let answersMessage = replyingTo != nil || forwardingFrom != nil
+        return TemplatePickerView(
+            templateSettings: templateSettings,
             accountID: selectedComposeBackend.account.id,
-            currentSubject: subject,
-            currentBody: bodyText,
+            canSaveMessage: !written.allSatisfy(\.isWhitespace),
             onInsert: { template in
                 let newBody = ComposeTemplateBodyPolicy.body(
                     applying: template,
@@ -4080,12 +4081,9 @@ public struct ComposeView: View {
             },
             onSaveAsTemplate: { name in
                 var settings = templateSettings
-                let template = MessageTemplate(
-                    name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-                    body: bodyText,
-                    subject: subject.isEmpty ? nil : subject
-                )
-                settings.add(template)
+                settings.add(TemplatePickerPresentation.template(
+                    named: name, writtenText: written, subject: subject, answersMessage: answersMessage
+                ))
                 settings.save(to: .standard)
                 templateSettings = settings
             }

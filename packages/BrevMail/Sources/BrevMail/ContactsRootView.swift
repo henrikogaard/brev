@@ -192,11 +192,7 @@ public struct ContactsRootView: View {
     private var content: some View {
         let sections = model.sections
         if model.isLoading, model.contacts.isEmpty {
-            ProgressView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityLabel(
-                    String(localized: "Loading contacts", bundle: .module)
-                )
+            BrevLoadingState(String(localized: "loading.contacts", defaultValue: "Loading contacts…", bundle: .module))
         } else if !model.hasSources {
             PIMNoSourcesView(
                 kind: .contacts,

@@ -14,14 +14,18 @@ import UIKit
 import UserNotifications
 import UserNotificationsUI
 
+/// The expanded new-mail notification: who wrote, what about, how the message
+/// starts and, with several accounts, which one it came to. Uses the system's
+/// colours, because the extension links no Brev packages.
 final class NotificationViewController: UIViewController, UNNotificationContentExtension {
-    private let avatarView = UIView()
+    private static let avatarSize: CGFloat = 40
+
     private let avatarLabel = UILabel()
     private let senderLabel = UILabel()
+    private let dateLabel = UILabel()
     private let subjectLabel = UILabel()
     private let snippetLabel = UILabel()
-    private let dateLabel = UILabel()
-    private let separatorView = UIView()
+    private let accountLabel = UILabel()
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -29,107 +33,99 @@ final class NotificationViewController: UIViewController, UNNotificationContentE
     }
 
     func didReceive(_ notification: UNNotification) {
-        let content = notification.request.content
-        configure(with: content, fallbackDate: notification.date)
+        configure(with: notification.request.content, fallbackDate: notification.date)
     }
 
     private func setupUI() {
         view.backgroundColor = .systemBackground
 
-        // Neutral system fill: the extension is dependency-free (no BrevThemes), and a
-        // hard-coded accent hue would ignore the user's theme and appearance.
-        avatarView.backgroundColor = .systemGray5
-        avatarView.layer.cornerRadius = 20
-        avatarView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(avatarView)
-
-        avatarLabel.font = Self.scaledFont(.headline, weight: .semibold, maximumPointSize: 24)
-        avatarLabel.adjustsFontForContentSizeCategory = true
-        avatarLabel.textColor = .label
+        style(avatarLabel, .headline, weight: .semibold, color: .label, maximumPointSize: 24)
         avatarLabel.textAlignment = .center
-        avatarLabel.translatesAutoresizingMaskIntoConstraints = false
-        avatarView.addSubview(avatarLabel)
+        avatarLabel.backgroundColor = .systemGray5
+        avatarLabel.layer.cornerRadius = Self.avatarSize / 2
+        avatarLabel.clipsToBounds = true
+        avatarLabel.isAccessibilityElement = false
 
-        senderLabel.font = Self.scaledFont(.subheadline, weight: .semibold)
-        senderLabel.adjustsFontForContentSizeCategory = true
-        senderLabel.textColor = .label
-        senderLabel.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(senderLabel)
+        style(senderLabel, .subheadline, weight: .semibold, color: .label)
+        style(dateLabel, .caption1, color: .secondaryLabel)
+        dateLabel.setContentHuggingPriority(.required, for: .horizontal)
+        dateLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        style(subjectLabel, .subheadline, color: .label, lines: 2)
+        style(snippetLabel, .footnote, color: .secondaryLabel, lines: 6)
+        style(accountLabel, .caption1, color: .secondaryLabel)
 
-        dateLabel.font = Self.scaledFont(.caption1)
-        dateLabel.adjustsFontForContentSizeCategory = true
-        dateLabel.textColor = .secondaryLabel
-        dateLabel.textAlignment = .right
-        dateLabel.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(dateLabel)
-
-        subjectLabel.font = Self.scaledFont(.subheadline, weight: .medium)
-        subjectLabel.adjustsFontForContentSizeCategory = true
-        subjectLabel.textColor = .label
-        subjectLabel.numberOfLines = 2
-        subjectLabel.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(subjectLabel)
-
-        snippetLabel.font = Self.scaledFont(.footnote)
-        snippetLabel.adjustsFontForContentSizeCategory = true
-        snippetLabel.textColor = .secondaryLabel
-        snippetLabel.numberOfLines = 3
-        snippetLabel.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(snippetLabel)
-
-        separatorView.backgroundColor = .separator
-        separatorView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(separatorView)
+        let headline = UIStackView(arrangedSubviews: [senderLabel, dateLabel])
+        headline.alignment = .firstBaseline
+        headline.spacing = 8
+        let text = UIStackView(arrangedSubviews: [headline, subjectLabel, snippetLabel, accountLabel])
+        text.axis = .vertical
+        text.spacing = 4
+        text.setCustomSpacing(8, after: subjectLabel)
+        text.setCustomSpacing(10, after: snippetLabel)
+        let page = UIStackView(arrangedSubviews: [avatarLabel, text])
+        page.alignment = .top
+        page.spacing = 12
+        page.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(page)
 
         NSLayoutConstraint.activate([
-            avatarView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            avatarView.topAnchor.constraint(equalTo: view.topAnchor, constant: 16),
-            avatarView.widthAnchor.constraint(equalToConstant: 40),
-            avatarView.heightAnchor.constraint(equalToConstant: 40),
-
-            avatarLabel.centerXAnchor.constraint(equalTo: avatarView.centerXAnchor),
-            avatarLabel.centerYAnchor.constraint(equalTo: avatarView.centerYAnchor),
-
-            senderLabel.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 12),
-            senderLabel.topAnchor.constraint(equalTo: avatarView.topAnchor),
-            senderLabel.trailingAnchor.constraint(lessThanOrEqualTo: dateLabel.leadingAnchor, constant: -8),
-
-            dateLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            dateLabel.topAnchor.constraint(equalTo: senderLabel.topAnchor),
-            dateLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 80),
-
-            subjectLabel.leadingAnchor.constraint(equalTo: senderLabel.leadingAnchor),
-            subjectLabel.topAnchor.constraint(equalTo: senderLabel.bottomAnchor, constant: 4),
-            subjectLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-
-            separatorView.leadingAnchor.constraint(equalTo: subjectLabel.leadingAnchor),
-            separatorView.topAnchor.constraint(equalTo: subjectLabel.bottomAnchor, constant: 8),
-            separatorView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            separatorView.heightAnchor.constraint(equalToConstant: 0.5),
-
-            snippetLabel.leadingAnchor.constraint(equalTo: separatorView.leadingAnchor),
-            snippetLabel.topAnchor.constraint(equalTo: separatorView.bottomAnchor, constant: 8),
-            snippetLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            snippetLabel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -16)
+            avatarLabel.widthAnchor.constraint(equalToConstant: Self.avatarSize),
+            avatarLabel.heightAnchor.constraint(equalToConstant: Self.avatarSize),
+            page.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            page.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            page.topAnchor.constraint(equalTo: view.topAnchor, constant: 16),
+            page.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -16)
         ])
     }
 
     private func configure(with content: UNNotificationContent, fallbackDate: Date) {
-        let sender = content.userInfo["senderName"] as? String
-            ?? content.title
-        let subject = content.userInfo["subject"] as? String
-            ?? content.subtitle
-        let snippet = content.userInfo["snippet"] as? String
-            ?? content.body
-        let dateString = content.userInfo["date"] as? String
-
+        let info = content.userInfo
+        let sender = info["senderName"] as? String ?? content.title
         senderLabel.text = sender
-        subjectLabel.text = subject
-        snippetLabel.text = snippet
-        dateLabel.text = relativeDate(from: dateString, fallbackDate: fallbackDate)
+        avatarLabel.text = senderInitials(from: sender)
+        subjectLabel.text = info["subject"] as? String ?? content.subtitle
+        // The body repeats the subject, so a message without a text shows none.
+        snippetLabel.text = info["snippet"] as? String ?? (info["subject"] == nil ? content.body : nil)
+        snippetLabel.isHidden = snippetLabel.text?.isEmpty ?? true
+        dateLabel.text = relativeDate(from: info["date"] as? String, fallbackDate: fallbackDate)
+        showAccount(named: info["accountName"] as? String, color: accountColor(from: info))
+    }
 
-        let initials = senderInitials(from: sender)
-        avatarLabel.text = initials
+    /// The account's name after a dot in its colour. Left out with one account.
+    private func showAccount(named name: String?, color: UIColor?) {
+        accountLabel.isHidden = name == nil
+        guard let name else { return }
+        let text = NSMutableAttributedString()
+        if let color, let dot = UIImage(
+            systemName: "circle.fill",
+            withConfiguration: UIImage.SymbolConfiguration(font: accountLabel.font, scale: .small)
+        ) {
+            text.append(NSAttributedString(attachment: NSTextAttachment(
+                image: dot.withTintColor(color, renderingMode: .alwaysOriginal)
+            )))
+            text.append(NSAttributedString(string: " "))
+        }
+        text.append(NSAttributedString(string: name))
+        accountLabel.attributedText = text
+        accountLabel.accessibilityLabel = name
+    }
+
+    private func accountColor(from info: [AnyHashable: Any]) -> UIColor? {
+        guard let light = (info["accountColorLight"] as? String).flatMap(Self.color(hex:)),
+              let dark = (info["accountColorDark"] as? String).flatMap(Self.color(hex:))
+        else { return nil }
+        return UIColor { $0.userInterfaceStyle == .dark ? dark : light }
+    }
+
+    private static func color(hex: String) -> UIColor? {
+        let digits = hex.drop { $0 == "#" }.prefix(6)
+        guard digits.count == 6, let value = UInt32(digits, radix: 16) else { return nil }
+        return UIColor(
+            red: CGFloat(value >> 16 & 0xFF) / 255,
+            green: CGFloat(value >> 8 & 0xFF) / 255,
+            blue: CGFloat(value & 0xFF) / 255,
+            alpha: 1
+        )
     }
 
     private func senderInitials(from name: String) -> String {
@@ -137,7 +133,7 @@ final class NotificationViewController: UIViewController, UNNotificationContentE
         if components.count >= 2 {
             return String(components[0].prefix(1) + components[1].prefix(1)).uppercased()
         }
-        return String(name.prefix(2)).uppercased()
+        return String(name.prefix(1)).uppercased()
     }
 
     private func relativeDate(from dateString: String?, fallbackDate: Date) -> String {
@@ -150,18 +146,21 @@ final class NotificationViewController: UIViewController, UNNotificationContentE
 
     private static let iso8601Formatter = ISO8601DateFormatter()
 
-    /// A system font that follows Dynamic Type for `style`.
-    private static func scaledFont(
+    /// Gives a label a system font that follows Dynamic Type.
+    private func style(
+        _ label: UILabel,
         _ style: UIFont.TextStyle,
         weight: UIFont.Weight = .regular,
+        color: UIColor,
+        lines: Int = 1,
         maximumPointSize: CGFloat? = nil
-    ) -> UIFont {
-        let base = UIFont.preferredFont(forTextStyle: style)
-        let font = UIFont.systemFont(ofSize: base.pointSize, weight: weight)
+    ) {
+        let font = UIFont.systemFont(ofSize: UIFont.preferredFont(forTextStyle: style).pointSize, weight: weight)
         let metrics = UIFontMetrics(forTextStyle: style)
-        if let maximumPointSize {
-            return metrics.scaledFont(for: font, maximumPointSize: maximumPointSize)
-        }
-        return metrics.scaledFont(for: font)
+        label.font = maximumPointSize.map { metrics.scaledFont(for: font, maximumPointSize: $0) }
+            ?? metrics.scaledFont(for: font)
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = color
+        label.numberOfLines = lines
     }
 }

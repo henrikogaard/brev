@@ -97,7 +97,7 @@ struct GoogleDriveSaveSteps: View {
         case .optIn:
             GoogleDriveOptInPrompt(isEnabling: feature.isEnabling) { model.enable() }
         case .working:
-            GoogleDriveProgress()
+            BrevLoadingState(String(localized: "Opening Google Drive…", bundle: .module))
         case .payloadUnavailable:
             BrevEmptyState(
                 title: String(localized: "The file is no longer here", bundle: .module),
@@ -136,11 +136,9 @@ struct GoogleDriveSaveSteps: View {
             )
             .id(pickerToken)
         case .uploading, .conflict, .finished:
-            GoogleDriveProgress(
-                title: model.payload.filename.map { String(localized: "Saving “\($0)”…", bundle: .module) }
-                    ?? String(localized: "Saving…", bundle: .module),
-                value: model.progress
-            )
+            BrevLoadingState(model.payload.filename.map { String(localized: "Saving “\($0)”…", bundle: .module) }
+                ?? String(localized: "Saving…", bundle: .module),
+                value: model.progress)
         }
     }
 

@@ -179,33 +179,22 @@ struct MessageRawSourceText: View {
 
 /// Shown in place of the raw source while it loads, or when it can't be loaded.
 struct MessageRawSourceStatus: View {
-    @Environment(\.brevTheme) private var theme
     /// Why the source is missing, or `nil` while it loads.
     let problem: String?
     var onRetry: () -> Void = {}
 
     var body: some View {
-        VStack(spacing: BrevSpacing.md) {
-            if let problem {
-                Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: 28))
-                    .foregroundStyle(theme.textSecondary.color)
-                    .accessibilityHidden(true)
-                Text(problem)
-                    .brevFont(.subheadline)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .multilineTextAlignment(.center)
-                BrevButton("Try Again", style: .secondary, bundle: .module, action: onRetry)
-            } else {
-                ProgressView()
-                    .accessibilityHidden(true)
-                Text("Loading message source…", bundle: .module)
-                    .brevFont(.subheadline)
-                    .foregroundStyle(theme.textSecondary.color)
-            }
+        if let problem {
+            BrevEmptyState(
+                title: String(localized: "Couldn’t load the message source", bundle: .module),
+                message: problem,
+                systemImage: "exclamationmark.triangle",
+                actionTitle: String(localized: "Try Again", bundle: .module),
+                onAction: onRetry
+            )
+        } else {
+            BrevLoadingState(String(localized: "Loading message source…", bundle: .module))
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(BrevSpacing.lg)
     }
 }
 
@@ -214,6 +203,6 @@ enum MessageRawSourceErrorText {
         if let backendError = error as? MailBackendError {
             return MessageCommandPresentation.mutationErrorStatus(for: backendError).message
         }
-        return String(localized: "Couldn't load the message source.", bundle: .module)
+        return String(localized: "Check your internet connection and try again.", bundle: .module)
     }
 }

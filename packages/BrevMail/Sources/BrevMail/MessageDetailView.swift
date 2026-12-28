@@ -1002,6 +1002,10 @@ public struct MessageDetailView: View {
 
                     SenderWarningBanner(header: header, authenticationResults: messageBody?.authenticationResults)
 
+                    if let note = note(on: header) {
+                        MessageNoteCard(note: note) { performReaderMenuAction(.addNote, for: header) }
+                    }
+
                     if let signInCodeMatch = memoizedSignInCodeMatch(for: header) {
                         SignInCodeReaderCard(match: signInCodeMatch)
                         BrevDivider()
@@ -1214,6 +1218,11 @@ public struct MessageDetailView: View {
             extendedCapabilities: backend.extendedCapabilities,
             canExportEML: true
         )
+    }
+
+    private func note(on header: MessageHeader) -> LocalMessageNote? {
+        (injectedWorkflowState ?? memoizedLocalWorkflowState())
+            .note(for: SourceMessageID(sourceID: readerWorkflowSourceID, messageID: header.id))
     }
 
     private func memoizedLocalWorkflowState() -> LocalMessageWorkflowState {

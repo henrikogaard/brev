@@ -174,7 +174,8 @@ enum NewMailNotificationPolicy {
         folderName: String?,
         showPreviews: Bool,
         playSound: Bool,
-        allowsInlineReply: Bool = false
+        allowsInlineReply: Bool = false,
+        accountMark: AccountMarks.Mark? = nil
     ) -> NewMailNotificationContentPayload {
         var userInfo = NotificationRoutingPolicy.userInfo(
             accountID: accountID,
@@ -202,6 +203,12 @@ enum NewMailNotificationPolicy {
                 userInfo["snippet"] = trimmedSnippet
             }
             userInfo["date"] = iso8601Formatter.string(from: receivedAt)
+            // Read by the expanded notification on iPhone and iPad.
+            if let accountMark {
+                userInfo["accountName"] = accountMark.name
+                userInfo["accountColorLight"] = accountMark.color?.light
+                userInfo["accountColorDark"] = accountMark.color?.dark
+            }
 
             return NewMailNotificationContentPayload(
                 title: senderName,

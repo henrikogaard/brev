@@ -299,7 +299,8 @@ public final class BrevLocalNotificationCenter {
             folderName: folderName,
             showPreviews: showPreviews,
             playSound: playSound,
-            allowsInlineReply: allowsInlineReply
+            allowsInlineReply: allowsInlineReply,
+            accountMark: AccountMarks.mark(for: accountID)
         )
 
         let content = UNMutableNotificationContent()

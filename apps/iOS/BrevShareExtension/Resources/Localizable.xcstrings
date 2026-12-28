@@ -1,7 +1,7 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    "%lld attachments": {
+    "%lld items can’t be attached and are left out.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -10,13 +10,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld attachment"
+                  "value": "%lld item can’t be attached and is left out."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld attachments"
+                  "value": "%lld items can’t be attached and are left out."
                 }
               }
             }
@@ -28,13 +28,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld vedlegg"
+                  "value": "%lld element kan ikke legges ved og er utelatt."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld vedlegg"
+                  "value": "%lld elementer kan ikke legges ved og er utelatt."
                 }
               }
             }
@@ -42,87 +42,70 @@
         }
       }
     },
-    "%lld unsupported": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld støttes ikke"
-          }
-        }
-      }
-    },
-    "%lld URL(s)": {
+    "Attachments": {
       "extractionState": "manual",
       "localizations": {
         "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld URL"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld URLs"
-                }
-              }
-            }
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attachments"
           }
         },
         "nb": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld URL"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld URL-er"
-                }
-              }
-            }
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vedlegg"
           }
         }
       }
     },
-    "1 attachment": {
+    "Brev can’t attach what you shared.": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev can’t attach what you shared."
+          }
+        },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "1 vedlegg"
+            "value": "Brev kan ikke legge ved det du delte."
           }
         }
       }
     },
-    "Brev could not open this shared draft. Please try again.": {
+    "Brev couldn’t read the files, so only text and links are included.": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev couldn’t read the files, so only text and links are included."
+          }
+        },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Brev kunne ikke åpne dette delte utkastet. Prøv igjen."
+            "value": "Brev kunne ikke lese filene, så bare tekst og lenker er med."
           }
         }
       }
     },
-    "Brev could not prepare shared storage for attachments.": {
+    "Brev didn’t open. Try again.": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev didn’t open. Try again."
+          }
+        },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Brev kunne ikke klargjøre delt lagring for vedlegg."
+            "value": "Brev åpnet seg ikke. Prøv igjen."
           }
         }
       }
@@ -138,35 +121,70 @@
         }
       }
     },
-    "Compose in Brev": {
+    "Getting what you shared…": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Getting what you shared…"
+          }
+        },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Skriv i Brev"
+            "value": "Henter det du delte …"
           }
         }
       }
     },
-    "Loading shared content...": {
+    "In Brev you choose who gets it and add your own words.": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In Brev you choose who gets it and add your own words."
+          }
+        },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Laster delt innhold …"
+            "value": "I Brev velger du hvem som skal få den, og skriver din egen tekst."
           }
         }
       }
     },
-    "No content to share": {
+    "In the message": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In the message"
+          }
+        },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ikke noe innhold å dele"
+            "value": "I meldingen"
+          }
+        }
+      }
+    },
+    "New Message in Brev": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Message in Brev"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ny melding i Brev"
           }
         }
       }
@@ -182,24 +200,36 @@
         }
       }
     },
-    "Shared text is too large to include and was left out.": {
+    "The text was too long and is left out.": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The text was too long and is left out."
+          }
+        },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Den delte teksten er for stor til å tas med og ble utelatt."
+            "value": "Teksten var for lang og er utelatt."
           }
         }
       }
     },
-    "This content type is not supported yet.": {
+    "There is nothing to share here.": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There is nothing to share here."
+          }
+        },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Denne innholdstypen støttes ikke ennå."
+            "value": "Det er ingenting å dele her."
           }
         }
       }

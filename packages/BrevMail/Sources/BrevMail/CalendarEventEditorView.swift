@@ -623,9 +623,12 @@ public struct CalendarEventEditorView: View {
             Button {
                 isShowingDriveAttach = true
             } label: {
-                Label(String(localized: "Attach from Google Drive", bundle: .module), systemImage: "plus.circle")
-                    .brevFont(.body)
-                    .foregroundStyle(theme.accent.color)
+                Label(
+                    String(localized: "Attach from Google Drive", bundle: .module).askingFirst,
+                    systemImage: "plus.circle"
+                )
+                .brevFont(.body)
+                .foregroundStyle(theme.accent.color)
             }
             .buttonStyle(.plain)
             .sheet(isPresented: $isShowingDriveAttach) {

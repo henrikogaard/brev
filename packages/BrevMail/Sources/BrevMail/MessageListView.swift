@@ -1282,6 +1282,7 @@ public struct MessageListView: View {
                    navigation.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     if isLoadingMore {
                         ProgressView()
+                            .controlSize(.small)
                             .padding(.bottom, BrevSpacing.md)
                     } else {
                         Button(String(localized: "Load Older Messages", bundle: .module)) {
@@ -1320,6 +1321,7 @@ public struct MessageListView: View {
                         }
                         if isLoadingMore {
                             ProgressView()
+                                .controlSize(.small)
                                 .padding(BrevSpacing.md)
                                 .listRowSeparator(.hidden)
                                 .messageListThemedRowBackground()

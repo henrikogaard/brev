@@ -62,7 +62,7 @@ struct SenderContactDetailSheet: View {
                 .navigationTitle(String(localized: "Contact", bundle: .module))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
+                    ToolbarItem(placement: .confirmationAction) {
                         Button(String(localized: "Done", bundle: .module), action: onClose)
                     }
                 }
@@ -70,18 +70,18 @@ struct SenderContactDetailSheet: View {
     }
     #else
     private var card: some View {
-        VStack(spacing: 0) {
-            page
-            BrevDivider()
-            HStack(spacing: BrevSpacing.md) {
-                failure
-                Spacer(minLength: 0)
-                BrevButton("Done", style: .secondary, bundle: .module, action: onClose)
-                    .keyboardShortcut(.cancelAction)
+        BrevDialog(
+            String(localized: "Contact", bundle: .module),
+            systemImage: "person.crop.circle",
+            scrolls: false,
+            onClose: onClose
+        ) {
+            VStack(spacing: 0) {
+                failure.padding([.horizontal, .top], BrevSpacing.lg)
+                page
             }
-            .padding(BrevSpacing.lg)
         }
-        .frame(width: 480, height: 520)
+        .frame(width: 460, height: 500)
     }
     #endif
 

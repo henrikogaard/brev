@@ -32,6 +32,15 @@ enum FolderSidebarDestinationActivation {
     }
 }
 
+/// Menu items that open an editor or a page of Settings.
+private enum SidebarMenuTitle {
+    static let manageProfiles = String(localized: "Manage Profiles", bundle: .module).askingFirst
+    static let editFavorites = String(localized: "Edit Favorites", bundle: .module).askingFirst
+    static let addAccount = String(localized: "Add Account", bundle: .module).askingFirst
+    static let newSmartView = String(localized: "New Smart View", bundle: .module).askingFirst
+    static let manageSmartViews = String(localized: "Manage Smart Views", bundle: .module).askingFirst
+}
+
 /// Folder sidebar — drives folder selection in `MailNavigationState`.
 ///
 /// Renders each `Folder` as a compact themed sidebar row with role
@@ -981,10 +990,10 @@ public struct FolderSidebar: View {
                 trailing: FolderSidebarIOSPresentation.sectionHeaderLeadingInset
             ))
             .contextMenu {
-                Button(String(localized: "New Smart View", bundle: .module)) {
+                Button(SidebarMenuTitle.newSmartView) {
                     savedSearchEditorTarget = .create
                 }
-                Button(String(localized: "Manage Smart Views", bundle: .module)) {
+                Button(SidebarMenuTitle.manageSmartViews) {
                     showsSmartViewSettings = true
                 }
             }
@@ -1390,7 +1399,7 @@ public struct FolderSidebar: View {
                     Divider()
                 }
                 Button(action: onManageProfiles) {
-                    Label(String(localized: "Manage Profiles", bundle: .module), systemImage: "person.crop.rectangle.stack")
+                    Label(SidebarMenuTitle.manageProfiles, systemImage: "person.crop.rectangle.stack")
                 }
             }
         } label: {
@@ -1550,14 +1559,11 @@ public struct FolderSidebar: View {
                 .contentShape(Rectangle())
             }
             .contextMenu {
-                Button(String(localized: "Edit Favorites", bundle: .module)) { showsFavoritesEditor = true }
+                Button(SidebarMenuTitle.editFavorites) { showsFavoritesEditor = true }
                 if let onManageProfiles {
                     Divider()
                     Button(action: onManageProfiles) {
-                        Label(
-                            String(localized: "Manage Profiles", bundle: .module),
-                            systemImage: "person.crop.rectangle.stack"
-                        )
+                        Label(SidebarMenuTitle.manageProfiles, systemImage: "person.crop.rectangle.stack")
                     }
                 }
             }
@@ -1599,13 +1605,10 @@ public struct FolderSidebar: View {
                     return handleDrop(representations, on: destination.folder, sourceID: destination.sourceID)
                 }
                 .contextMenu {
-                    Button(String(localized: "Edit Favorites", bundle: .module)) { showsFavoritesEditor = true }
+                    Button(SidebarMenuTitle.editFavorites) { showsFavoritesEditor = true }
                     if let onManageProfiles {
                         Button(action: onManageProfiles) {
-                            Label(
-                                String(localized: "Manage Profiles", bundle: .module),
-                                systemImage: "person.crop.rectangle.stack"
-                            )
+                            Label(SidebarMenuTitle.manageProfiles, systemImage: "person.crop.rectangle.stack")
                         }
                     }
                     if let destination = favoriteFolder(favorite.id) {
@@ -1813,15 +1816,12 @@ public struct FolderSidebar: View {
             accountNewFolderButton(accountID: section.account.id, sourceID: section.id)
             if let onAddAccount {
                 Button(action: onAddAccount) {
-                    Label(String(localized: "Add Account", bundle: .module), systemImage: "plus")
+                    Label(SidebarMenuTitle.addAccount, systemImage: "plus")
                 }
             }
             if let onManageProfiles {
                 Button(action: onManageProfiles) {
-                    Label(
-                        String(localized: "Manage Profiles", bundle: .module),
-                        systemImage: "person.crop.rectangle.stack"
-                    )
+                    Label(SidebarMenuTitle.manageProfiles, systemImage: "person.crop.rectangle.stack")
                 }
             }
             if let openAccountSettings = FolderSidebarAccountSettingsAction.resolve(
@@ -1939,10 +1939,10 @@ public struct FolderSidebar: View {
                 .accessibilityAddTraits(.isHeader)
 
                 Menu {
-                    Button(String(localized: "New Smart View", bundle: .module)) {
+                    Button(SidebarMenuTitle.newSmartView) {
                         savedSearchEditorTarget = .create
                     }
-                    Button(String(localized: "Manage Smart Views", bundle: .module)) {
+                    Button(SidebarMenuTitle.manageSmartViews) {
                         showsSmartViewSettings = true
                     }
                 } label: {
@@ -1968,15 +1968,15 @@ public struct FolderSidebar: View {
             .contentShape(Rectangle())
         }
         .contextMenu {
-            Button(String(localized: "New Smart View", bundle: .module)) {
+            Button(SidebarMenuTitle.newSmartView) {
                 savedSearchEditorTarget = .create
             }
-            Button(String(localized: "Manage Smart Views", bundle: .module)) {
+            Button(SidebarMenuTitle.manageSmartViews) {
                 showsSmartViewSettings = true
             }
             if !showsDesktopFavoritesSection {
                 Divider()
-                Button(String(localized: "Edit Favorites", bundle: .module)) {
+                Button(SidebarMenuTitle.editFavorites) {
                     showsFavoritesEditor = true
                 }
             }
@@ -2328,16 +2328,14 @@ public struct FolderSidebar: View {
 
     #if os(macOS)
     private var favoritesActions: some View {
-        Menu {
-            Button(String(localized: "Edit Favorites", bundle: .module)) {
-                showsFavoritesEditor = true
-            }
-        } label: {
-            sidebarActionsLabel
+        Button { showsFavoritesEditor = true } label: {
+            Image(systemName: "slider.horizontal.3")
+                .brevFont(.body, desktopSize: sidebarType.symbol)
+                .foregroundStyle(theme.textSecondary.color)
+                .frame(minWidth: sidebarMetrics.disclosureHitSize, minHeight: sidebarMetrics.disclosureHitSize)
+                .contentShape(Rectangle())
         }
-        .menuStyle(.button)
         .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .accessibilityLabel(String(localized: "Edit Favorites", bundle: .module))
         .help(String(localized: "Edit Favorites", bundle: .module))
     }

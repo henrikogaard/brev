@@ -716,6 +716,8 @@ public struct ThreadConversationView: View {
                     renderPool: renderPool,
                     webViewStoreRecycler: activeWebViewStoreRecycler,
                     inviteReconciler: inviteReconciler,
+                    note: expandedMessageIDs.contains(header.id) ? note(on: header) : nil,
+                    onEditNote: { performCardMenuAction(.addNote, for: header) },
                     isInReader: isInReader,
                     onBodyLoaded: { messageID, rendered in
                         if let plain = rendered.plainText?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -780,10 +782,7 @@ public struct ThreadConversationView: View {
         for header: MessageHeader,
         includePrintExportAndWindow: Bool = true
     ) -> MessageContextMenuPresentation {
-        let workflowSourceID = sourceID ?? MailSourceID(
-            accountID: backend.account.id,
-            mailboxID: backend.account.id
-        )
+        let workflowSourceID = workflowSourceID
         let workflowID = SourceMessageID(sourceID: workflowSourceID, messageID: header.id)
         let state = injectedWorkflowState ?? memoizedLocalWorkflowState()
         let lookup = LocalMessageWorkflowLookup(state: state)
@@ -834,6 +833,15 @@ public struct ThreadConversationView: View {
             extendedCapabilities: backend.extendedCapabilities,
             canExportEML: true
         )
+    }
+
+    private var workflowSourceID: MailSourceID {
+        sourceID ?? MailSourceID(accountID: backend.account.id, mailboxID: backend.account.id)
+    }
+
+    private func note(on header: MessageHeader) -> LocalMessageNote? {
+        (injectedWorkflowState ?? memoizedLocalWorkflowState())
+            .note(for: SourceMessageID(sourceID: workflowSourceID, messageID: header.id))
     }
 
     private func memoizedLocalWorkflowState() -> LocalMessageWorkflowState {

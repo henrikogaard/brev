@@ -5829,6 +5829,12 @@
             "state": "translated",
             "value": "Slett notat"
           }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Note"
+          }
         }
       }
     },
@@ -8246,28 +8252,6 @@
         }
       }
     },
-    "Loading contacts": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Laster kontakter"
-          }
-        }
-      }
-    },
-    "Loading events": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Laster hendelser"
-          }
-        }
-      }
-    },
     "Loading image": {
       "extractionState": "manual",
       "localizations": {
@@ -8330,17 +8314,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Laster relatert e-post …"
-          }
-        }
-      }
-    },
-    "Loading tasks": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Laster oppgaver"
           }
         }
       }
@@ -8474,17 +8447,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Postkasser"
-          }
-        }
-      }
-    },
-    "Make %@ the default": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gjør %@ til standard"
           }
         }
       }
@@ -9502,17 +9464,6 @@
         }
       }
     },
-    "No Templates": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ingen maler"
-          }
-        }
-      }
-    },
     "No attachments": {
       "extractionState": "manual",
       "localizations": {
@@ -9861,17 +9812,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ikke sjekket ennå"
-          }
-        }
-      }
-    },
-    "Note body": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Notat­tekst"
           }
         }
       }
@@ -11138,17 +11078,6 @@
         }
       }
     },
-    "Removes the local note from this message": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fjerner det lokale notatet fra denne meldingen"
-          }
-        }
-      }
-    },
     "Rename": {
       "extractionState": "manual",
       "localizations": {
@@ -11738,17 +11667,6 @@
         }
       }
     },
-    "Saves the note body to local message workflow state": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lagrer notat­teksten i lokal meldings­arbeidsflyt"
-          }
-        }
-      }
-    },
     "Say yes": {
       "extractionState": "manual",
       "localizations": {
@@ -12240,17 +12158,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Velg minst én postkasse."
-          }
-        }
-      }
-    },
-    "Select the mailboxes Brev should show, then choose the default mailbox for compose and first launch.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Velg postkassene Brev skal vise, og velg deretter standardpostkasse for nye meldinger og første oppstart."
           }
         }
       }
@@ -13448,16 +13355,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Emne"
-          }
-        }
-      }
-    },
-    "Subject: %@": {
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Emne: %@"
           }
         }
       }
@@ -18319,17 +18216,6 @@
         }
       }
     },
-    "Couldn't load the message source.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kunne ikke laste inn meldingskilden."
-          }
-        }
-      }
-    },
     "messageHandoff.due": {
       "extractionState": "manual",
       "localizations": {
@@ -18470,17 +18356,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Endringene blir ikke gjort på serveren. Planlagte meldinger påvirkes ikke."
-          }
-        }
-      }
-    },
-    "Show in Brev": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vis i Brev"
           }
         }
       }
@@ -26981,6 +26856,329 @@
           "stringUnit": {
             "state": "translated",
             "value": "Lagrer …"
+          }
+        }
+      }
+    },
+    "Delete this note?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete this note?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slette dette notatet?"
+          }
+        }
+      }
+    },
+    "Only you can see this note. It is not sent with the message.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only you can see this note. It is not sent with the message."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bare du ser dette notatet. Det blir ikke sendt med meldingen."
+          }
+        }
+      }
+    },
+    "Note": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Note"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notat"
+          }
+        }
+      }
+    },
+    "Your note": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your note"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notatet ditt"
+          }
+        }
+      }
+    },
+    "Choose the mailboxes to show in Brev. You can change this later in Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose the mailboxes to show in Brev. You can change this later in Settings."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velg postkassene som skal vises i Brev. Du kan endre dette senere i innstillingene."
+          }
+        }
+      }
+    },
+    "Brev opens this one first and sends new messages from it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev opens this one first and sends new messages from it."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev åpner denne først og sender nye meldinger fra den."
+          }
+        }
+      }
+    },
+    "No templates yet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No templates yet"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen maler ennå"
+          }
+        }
+      }
+    },
+    "A template is a text you can insert again and again. Write it once and save it here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A template is a text you can insert again and again. Write it once and save it here."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En mal er en tekst du kan sette inn igjen og igjen. Skriv den én gang og lagre den her."
+          }
+        }
+      }
+    },
+    "Save as template": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save as template"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lagre som mal"
+          }
+        }
+      }
+    },
+    "Saves what you have written, without your signature.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saves what you have written, without your signature."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lagrer det du har skrevet, uten signaturen din."
+          }
+        }
+      }
+    },
+    "Subject: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Subject: %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Emne: %@"
+          }
+        }
+      }
+    },
+    "Couldn’t load the message source": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t load the message source"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke laste inn meldingskilden"
+          }
+        }
+      }
+    },
+    "loading.events": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading events…"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Laster hendelser …"
+          }
+        }
+      }
+    },
+    "loading.contacts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading contacts…"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Laster kontakter …"
+          }
+        }
+      }
+    },
+    "loading.tasks": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading tasks…"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Laster oppgaver …"
+          }
+        }
+      }
+    },
+    "Opening the message…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opening the message…"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpner meldingen …"
+          }
+        }
+      }
+    },
+    "Opening your calendars…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opening your calendars…"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpner kalenderne dine …"
+          }
+        }
+      }
+    },
+    "Loading the Outbox…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading the Outbox…"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Laster Utboksen …"
+          }
+        }
+      }
+    },
+    "Check your internet connection and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check your internet connection and try again."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sjekk internettilkoblingen og prøv igjen."
           }
         }
       }

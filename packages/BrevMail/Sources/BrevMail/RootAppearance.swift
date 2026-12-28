@@ -83,6 +83,7 @@ private struct BrevRootAppearanceModifier: ViewModifier {
                 followsSystem = ThemePreferences.followsSystemAppearance(defaults: defaults)
                 hasAppearanceSettings = AppearanceThemeSettings.hasSavedValue(in: defaults)
                 applyAppearanceTheme()
+                Task { await WidgetSnapshotPublisher.shared.appearanceChanged() }
             }
             .onChange(of: colorSchemeContrast) { _, _ in applyAppearanceTheme() }
         #if os(macOS)

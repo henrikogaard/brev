@@ -51,7 +51,7 @@ struct GoogleDriveEventAttachSheet: View {
     @ViewBuilder
     private var content: some View {
         if model.step == .starting {
-            GoogleDriveProgress()
+            BrevLoadingState(String(localized: "Opening Google Drive…", bundle: .module))
         } else if model.step == .optIn {
             GoogleDriveOptInPrompt(isEnabling: feature.isEnabling) {
                 Task { await model.enable() }

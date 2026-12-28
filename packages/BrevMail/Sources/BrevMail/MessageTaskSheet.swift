@@ -286,17 +286,13 @@ struct MessageHandoffUnavailableSheet: View {
     var body: some View {
         #if os(iOS)
         NavigationStack {
-            ContentUnavailableView {
-                Label(title, systemImage: systemImage)
-            } description: {
-                Text(verbatim: message)
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(String(localized: "Done", bundle: .module), action: onClose)
+            BrevEmptyState(title: title, message: message, systemImage: systemImage)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(String(localized: "Done", bundle: .module), action: onClose)
+                    }
                 }
-            }
         }
         .presentationDetents([.medium])
         .presentationDragIndicator(.visible)

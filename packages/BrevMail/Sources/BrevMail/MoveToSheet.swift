@@ -316,21 +316,12 @@ public struct MoveToSheet: View {
     // MARK: - Shared
 
     private var emptyState: some View {
-        VStack(spacing: BrevSpacing.xs) {
-            Image(systemName: "folder.badge.questionmark")
-                .font(.system(size: 28))
-                .foregroundStyle(theme.textTertiary.color)
-                .accessibilityHidden(true)
-            Text(
-                searchText.isEmpty
-                    ? String(localized: "No folders available", bundle: .module)
-                    : String(localized: "No matching folders", bundle: .module)
-            )
-            .brevFont(.subheadline)
-            .foregroundStyle(theme.textSecondary.color)
-        }
-        .padding(.vertical, BrevSpacing.lg)
-        .frame(maxWidth: .infinity)
+        BrevEmptyState(
+            title: searchText.isEmpty
+                ? String(localized: "No folders available", bundle: .module)
+                : String(localized: "No matching folders", bundle: .module),
+            systemImage: searchText.isEmpty ? "folder" : "magnifyingglass"
+        )
     }
 
     private var trimmedNewFolderName: String {

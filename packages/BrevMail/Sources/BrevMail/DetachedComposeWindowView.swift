@@ -81,8 +81,7 @@ public struct DetachedComposeWindowView: View {
             // all resolved. Building it earlier would let `ComposeView` capture
             // an empty sender list or a missing reply header at init.
             if isResolving {
-                ProgressView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                BrevLoadingState(String(localized: "Opening the message…", bundle: .module))
             } else if let backend = resolvedBackend {
                 composeView(backend: backend)
             } else {

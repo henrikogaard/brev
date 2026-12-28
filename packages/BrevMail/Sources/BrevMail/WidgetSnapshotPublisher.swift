@@ -12,6 +12,7 @@
 
 import BrevBackend
 import BrevSettings
+import BrevThemes
 import BrevWidgets
 import Foundation
 #if canImport(WidgetKit)
@@ -87,6 +88,7 @@ public final class WidgetSnapshotPublisher {
     ) async {
         let input = Input(folders: folders, sourceSections: sourceSections, backends: backends, settings: settings)
         lastInput = input
+        AccountMarks.update(from: sourceSections)
         await enqueue(input)
     }
 
@@ -101,6 +103,12 @@ public final class WidgetSnapshotPublisher {
     /// Lets an account that is signed in again back into the widget.
     public func accountAdded(_ accountID: BrevAccount.ID) {
         removedAccountIDs.remove(accountID)
+    }
+
+    /// Draws the widget again in the theme chosen now.
+    public func appearanceChanged() async {
+        guard let lastInput, lastPublished?.palette != Self.palette() else { return }
+        await enqueue(lastInput)
     }
 
     /// Empties the widget.
@@ -133,7 +141,7 @@ public final class WidgetSnapshotPublisher {
             : []
         // An account may have been removed while its headers were loading.
         guard removed == removedAccountIDs else { return await commit(input) }
-        let snapshot = WidgetSnapshot(totalUnread: unread, previews: previews)
+        let snapshot = WidgetSnapshot(totalUnread: unread, previews: previews, palette: Self.palette())
         if lastPublished.map({ snapshot.sameContent(as: $0) }) == true { return }
         lastPublished = snapshot
         store.save(snapshot)
@@ -154,6 +162,7 @@ public final class WidgetSnapshotPublisher {
         backends: [any MailBackend]
     ) async -> [WidgetMessagePreview] {
         let multiAccount = Set(sourceSections.map(\.account.id)).count > 1
+        let orderedSourceIDs = sourceSections.map(\.id)
         var headers: [(section: MailSourceSection, header: MessageHeader)] = []
         for section in sourceSections {
             guard let inbox = section.folders.first(where: { $0.role == .inbox }),
@@ -182,10 +191,32 @@ public final class WidgetSnapshotPublisher {
             .map { pair in
                 WidgetMessagePreview(
                     senderName: pair.header.from.displayName,
-                    subject: pair.header.subject,
+                    subject: pair.header.subject.isEmpty
+                        ? String(localized: "noSubject.plain", bundle: .module)
+                        : pair.header.subject,
                     receivedAt: pair.header.date,
-                    accountName: multiAccount ? pair.section.title : nil
+                    accountName: multiAccount ? pair.section.title : nil,
+                    accountColor: AccountMarks.color(of: pair.section.id, in: orderedSourceIDs),
+                    isUnread: !pair.header.isRead,
+                    link: MessageTaskDeepLinkBuilder.url(
+                        for: pair.header,
+                        accountID: pair.section.account.id,
+                        sourceID: pair.section.id
+                    )
                 )
             }
+    }
+
+    private static func palette() -> WidgetPalette {
+        let themes = AccountMarks.themes()
+        func color(_ token: KeyPath<BrevTheme, BrevColor>) -> WidgetColor {
+            WidgetColor(light: themes.light[keyPath: token].hex, dark: themes.dark[keyPath: token].hex)
+        }
+        return WidgetPalette(
+            background: color(\.bgPrimary),
+            text: color(\.textPrimary),
+            secondaryText: color(\.textSecondary),
+            accent: color(\.semanticAccent)
+        )
     }
 }

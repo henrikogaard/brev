@@ -62,7 +62,7 @@ struct GoogleDriveAttachSheet: View {
     private var content: some View {
         switch model.step {
         case .starting:
-            GoogleDriveProgress()
+            BrevLoadingState(String(localized: "Opening Google Drive…", bundle: .module))
         case .optIn:
             GoogleDriveOptInPrompt(isEnabling: feature.isEnabling) {
                 Task { await model.enable() }
@@ -85,7 +85,7 @@ struct GoogleDriveAttachSheet: View {
             if attaching == nil {
                 GoogleDriveChosenFile(pick: pick, onChoose: attach) { model.pickAgain() }
             } else {
-                GoogleDriveProgress(title: String(localized: "Getting “\(pick.name)”…", bundle: .module))
+                BrevLoadingState(String(localized: "Getting “\(pick.name)”…", bundle: .module))
             }
         }
     }

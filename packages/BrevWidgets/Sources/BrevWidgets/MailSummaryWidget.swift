@@ -28,7 +28,9 @@ public struct MailSummaryEntry: TimelineEntry {
 
 /// Reloads on demand only — the app calls `WidgetCenter.reloadTimelines`
 /// whenever it writes a fresh snapshot, so the provider never schedules
-/// its own refresh cadence (ADR-0083; widgets do no sync work).
+/// its own refresh cadence (ADR-0083; widgets do no sync work). The entries
+/// for the coming midnights show the same mail with the day written right:
+/// "14:32" turns into "Yesterday".
 public struct MailSummaryProvider: TimelineProvider {
     private let store: WidgetSnapshotStore
 
@@ -44,7 +46,14 @@ public struct MailSummaryProvider: TimelineProvider {
                 WidgetMessagePreview(
                     senderName: String(localized: "Ina Berg", bundle: .module),
                     subject: String(localized: "Quarterly report", bundle: .module),
-                    receivedAt: .now
+                    receivedAt: .now,
+                    isUnread: true
+                ),
+                WidgetMessagePreview(
+                    senderName: String(localized: "Jonas Lie", bundle: .module),
+                    subject: String(localized: "Lunch tomorrow?", bundle: .module),
+                    receivedAt: .now.addingTimeInterval(-900),
+                    isUnread: true
                 )
             ]
         ))
@@ -59,13 +68,21 @@ public struct MailSummaryProvider: TimelineProvider {
     }
 
     public func getTimeline(in context: Context, completion: @escaping (Timeline<MailSummaryEntry>) -> Void) {
-        completion(Timeline(entries: [MailSummaryEntry(snapshot: store.load())], policy: .never))
+        let snapshot = store.load()
+        let entries = Self.entryDates(from: .now, calendar: .current).map { MailSummaryEntry(date: $0, snapshot: snapshot) }
+        completion(Timeline(entries: entries, policy: .never))
+    }
+
+    /// Now and the next six midnights, when the day of each message changes.
+    static func entryDates(from now: Date, calendar: Calendar) -> [Date] {
+        let today = calendar.startOfDay(for: now)
+        return [now] + (1 ... 6).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
     }
 }
 
-/// "Mail" widget: unified-inbox unread count plus the newest previews.
-/// Small shows the count and the newest sender; medium adds up to
-/// three preview rows (ADR-0083 narrow first scope).
+/// "Inbox" widget: how much is unread, and the newest messages. The small one
+/// has room for two, the medium one for three that each open from the widget.
+/// On iPhone and iPad it also fits the Lock Screen.
 public struct MailSummaryWidget: Widget {
     public init() {}
 
@@ -76,9 +93,17 @@ public struct MailSummaryWidget: Widget {
         ) { entry in
             MailSummaryWidgetView(entry: entry)
         }
-        .configurationDisplayName(String(localized: "Mail", bundle: .module))
-        .description(String(localized: "Unread count and latest messages from your unified inbox.", bundle: .module))
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .configurationDisplayName(String(localized: "Inbox", bundle: .module))
+        .description(String(localized: "Your newest messages and how many you haven’t read.", bundle: .module))
+        .supportedFamilies(Self.families)
+    }
+
+    private static var families: [WidgetFamily] {
+        #if os(iOS)
+        [.systemSmall, .systemMedium, .accessoryRectangular, .accessoryCircular, .accessoryInline]
+        #else
+        [.systemSmall, .systemMedium]
+        #endif
     }
 }
 #endif

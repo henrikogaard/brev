@@ -51,21 +51,21 @@ struct ShareSheetContentTests {
     @Test("attachments list their file names")
     func attachmentsListNames() {
         let content = resolve(attachments: [URL(fileURLWithPath: "/tmp/ShareHandoff/x/report.pdf")])
-        #expect(content.attachmentNames == ["report.pdf"])
+        #expect(content.attachments.map(\.name) == ["report.pdf"])
         #expect(content.canOpen)
     }
 
     @Test("nothing shared explains there is no content and stays disabled")
     func emptyShareIsDisabled() {
         let content = resolve()
-        #expect(content.message == "No content to share")
+        #expect(content.message == "There is nothing to share here.")
         #expect(!content.canOpen)
     }
 
     @Test("only unsupported items explain the type is not supported")
     func unsupportedOnly() {
         let content = resolve(unsupported: 2)
-        #expect(content.message == "This content type is not supported yet.")
+        #expect(content.message == "Brev can’t attach what you shared.")
         #expect(!content.canOpen)
     }
 
@@ -78,13 +78,13 @@ struct ShareSheetContentTests {
         )
         #expect(content.text == nil)
         #expect(content.canOpen)
-        #expect(content.notes == ["Shared text is too large to include and was left out."])
+        #expect(content.notes == ["The text was too long and is left out."])
     }
 
     @Test("oversized text alone leaves nothing to open and says why")
     func oversizedTextAlone() {
         let content = resolve(text: "very long", fits: false)
-        #expect(content.message == "Shared text is too large to include and was left out.")
+        #expect(content.message == "The text was too long and is left out.")
         #expect(!content.canOpen)
     }
 

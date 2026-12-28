@@ -272,11 +272,7 @@ public struct CalendarRootView: View {
     @ViewBuilder
     private var content: some View {
         if model.isLoading, model.events.isEmpty {
-            ProgressView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityLabel(
-                    String(localized: "Loading events", bundle: .module)
-                )
+            BrevLoadingState(String(localized: "loading.events", defaultValue: "Loading events…", bundle: .module))
         } else if !model.hasSources {
             PIMNoSourcesView(
                 kind: .calendar,

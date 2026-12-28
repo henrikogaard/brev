@@ -199,11 +199,7 @@ public struct TasksRootView: View {
     private func content(at now: Date) -> some View {
         let sections = model.sections(at: now, calendar: calendar)
         if model.isLoading, model.tasks.isEmpty {
-            ProgressView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityLabel(
-                    String(localized: "Loading tasks", bundle: .module)
-                )
+            BrevLoadingState(String(localized: "loading.tasks", defaultValue: "Loading tasks…", bundle: .module))
         } else if !model.hasSources {
             PIMNoSourcesView(
                 kind: .tasks,

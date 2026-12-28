@@ -165,7 +165,7 @@ public struct OutboxView: View {
             .refreshable { await loadMutations(context: requestedContext, generation: contextGeneration) }
             #endif
         } else {
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            BrevLoadingState(String(localized: "Loading the Outbox…", bundle: .module))
         }
     }
 

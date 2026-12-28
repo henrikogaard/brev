@@ -91,8 +91,7 @@ struct AllAttachmentsView: View {
         VStack(spacing: 0) {
             AttachmentSearchFilterBar(filter: $filter, focusRequestID: navigation.searchFocusRequestID)
             if !hasResults || (!isLoaded && months.isEmpty) {
-                ProgressView(String(localized: "Loading attachments…", bundle: .module))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                BrevLoadingState(String(localized: "Loading attachments…", bundle: .module))
             } else if months.isEmpty && !records.isEmpty {
                 MessageListEmptyStateView(status: MessageListStatus(
                     title: String(localized: "No matching attachments", bundle: .module),

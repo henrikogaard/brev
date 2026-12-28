@@ -69,7 +69,7 @@ struct GoogleDriveEventSaveSheet: View {
         case .optIn:
             GoogleDriveOptInPrompt(isEnabling: model.feature.isEnabling) { model.enable() }
         case .working:
-            GoogleDriveProgress()
+            BrevLoadingState(String(localized: "Opening Google Drive…", bundle: .module))
         case .picking(let accessToken):
             let pickerToken = model.pickerOperationToken
             GoogleDrivePickerView(
@@ -117,7 +117,7 @@ struct GoogleDriveEventSaveSheet: View {
                 isValid: model.isValid
             )
         case .finished:
-            GoogleDriveProgress()
+            BrevLoadingState(String(localized: "Opening Google Drive…", bundle: .module))
         }
     }
 

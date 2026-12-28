@@ -148,7 +148,7 @@ struct OutboxList: View {
                         HStack {
                             Text(verbatim: syncTitle)
                             Spacer()
-                            if isBusy { ProgressView() }
+                            if isBusy { ProgressView().controlSize(.small) }
                         }
                     }
                     .foregroundStyle(theme.semanticAccent.color)

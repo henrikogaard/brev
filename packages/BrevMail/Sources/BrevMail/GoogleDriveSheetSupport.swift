@@ -27,7 +27,7 @@ struct GoogleDriveOptInPrompt: View {
 
     var body: some View {
         if isEnabling {
-            GoogleDriveProgress(title: String(localized: "Waiting for Google…", bundle: .module))
+            BrevLoadingState(String(localized: "Waiting for Google…", bundle: .module))
         } else {
             BrevEmptyState(
                 title: String(localized: "Use your Google Drive files", bundle: .module),
@@ -40,32 +40,6 @@ struct GoogleDriveOptInPrompt: View {
                 onAction: onEnable
             )
         }
-    }
-}
-
-/// What a Drive sheet is waiting for.
-struct GoogleDriveProgress: View {
-    @Environment(\.brevTheme) private var theme
-    /// Already localized.
-    var title = String(localized: "Opening Google Drive…", bundle: .module)
-    /// How much is done, from 0 to 1, when that is known.
-    var value: Double?
-
-    var body: some View {
-        VStack(spacing: BrevSpacing.md) {
-            if let value {
-                ProgressView(value: value).frame(maxWidth: 240)
-            } else {
-                ProgressView()
-            }
-            Text(verbatim: title)
-                .brevFont(.callout)
-                .foregroundStyle(theme.textSecondary.color)
-                .multilineTextAlignment(.center)
-        }
-        .accessibilityElement(children: .combine)
-        .padding(BrevSpacing.xl)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
