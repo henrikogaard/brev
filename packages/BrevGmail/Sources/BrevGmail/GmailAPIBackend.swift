@@ -484,40 +484,42 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             let waiterID = UUID()
             return try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<MessageBody, Error>) in
-                    let immediateOutcome: Result<MessageBody, Error>? = lock.withLock {
-                        if let result {
-                            activeWaiterCount = max(0, activeWaiterCount - 1)
-                            return result
-                        }
-                        if Task.isCancelled {
-                            activeWaiterCount = max(0, activeWaiterCount - 1)
-                            return .failure(CancellationError())
-                        }
+                    let (immediateOutcome, wasLast): (Result<MessageBody, Error>?, Bool) = lock.withLock {
+                        if let result { return (result, leave()) }
+                        // It left before it was waiting, so `onCancel` found nobody to take away.
+                        if Task.isCancelled { return (.failure(CancellationError()), leave()) }
                         waiters[waiterID] = continuation
-                        return nil
+                        return (nil, false)
+                    }
+                    if wasLast {
+                        onLastWaiterCancelled()
                     }
                     if let immediateOutcome {
                         continuation.resume(with: immediateOutcome)
                     }
                 }
             } onCancel: {
-                let (continuation, shouldCancelTask): (CheckedContinuation<MessageBody, Error>?, Bool) = lock.withLock {
+                let (continuation, wasLast): (CheckedContinuation<MessageBody, Error>?, Bool) = lock.withLock {
                     guard let continuation = waiters.removeValue(forKey: waiterID) else {
                         return (nil, false)
                     }
-                    activeWaiterCount = max(0, activeWaiterCount - 1)
-                    let cancelTask = activeWaiterCount == 0 && result == nil
-                    if cancelTask {
-                        isStopped = true
-                        task?.cancel()
-                    }
-                    return (continuation, cancelTask)
+                    return (continuation, leave())
                 }
                 continuation?.resume(throwing: CancellationError())
-                if shouldCancelTask {
+                if wasLast {
                     onLastWaiterCancelled()
                 }
             }
+        }
+
+        /// Takes one caller away, with the lock held. True when it was the last one of a download
+        /// that was still running, which then stops.
+        private func leave() -> Bool {
+            activeWaiterCount = max(0, activeWaiterCount - 1)
+            guard activeWaiterCount == 0, result == nil else { return false }
+            isStopped = true
+            task?.cancel()
+            return true
         }
 
         func cancelAll() {
