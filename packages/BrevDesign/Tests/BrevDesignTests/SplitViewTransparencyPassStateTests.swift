@@ -85,8 +85,12 @@ struct SplitViewTransparencyPassStateTests {
         coordinator.requestPass(for: splitView)
 
         // Immediate + settled + one self-armed verification pass that finds
-        // nothing and stops the chain.
-        try await Task.sleep(for: .milliseconds(200))
+        // nothing and stops the chain. A loaded executor can be late with
+        // them, so wait for the passes, then see that no more follow.
+        for _ in 0 ..< 200 where applyCount < 3 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try await Task.sleep(for: .milliseconds(60))
         #expect(applyCount == 3)
     }
 
