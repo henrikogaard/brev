@@ -141,6 +141,8 @@ struct AllAttachmentsViewSnapshotTests {
         let window = NSWindow(contentRect: CGRect(x: -4000, y: 0, width: 390, height: 700),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        // The colours don't depend on the screen that is connected.
+        window.colorSpace = .sRGB
         window.contentView = viewport
         window.orderBack(nil)
         defer { window.close() }

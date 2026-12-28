@@ -155,6 +155,8 @@ struct ProactiveTriageSnapshotTests {
             defer: false
         )
         window.isReleasedWhenClosed = false
+        // The colours don't depend on the screen that is connected.
+        window.colorSpace = .sRGB
         window.contentViewController = host
         window.layoutIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))

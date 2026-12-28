@@ -167,6 +167,8 @@ struct ReaderToolbarSnapshotTests {
         let window = UnconstrainedToolbarTestWindow(contentViewController: host)
         window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        // The colours don't depend on the screen that is connected.
+        window.colorSpace = .sRGB
         window.setContentSize(NSSize(width: windowWidth, height: 720))
         window.setFrameOrigin(NSPoint(x: -4000, y: -4000))
         window.orderBack(nil)
