@@ -65,7 +65,10 @@ public struct LocalRulesSettings: Codable, Equatable, Sendable {
         defaults.set(isAutomaticExecutionEnabled, forKey: Key.isAutomaticExecutionEnabled)
     }
 
+    /// Adds a rule. The first one switches rules on: a rule that silently
+    /// never runs is not what someone who writes one expects.
     public mutating func add(_ rule: ServerRule) {
+        if rules.isEmpty { isAutomaticExecutionEnabled = true }
         rules.append(rule)
     }
 
@@ -76,18 +79,6 @@ public struct LocalRulesSettings: Codable, Equatable, Sendable {
 
     public mutating func remove(id: ServerRule.ID) {
         rules.removeAll { $0.id == id }
-    }
-
-    public mutating func moveUp(id: ServerRule.ID) {
-        guard let index = rules.firstIndex(where: { $0.id == id }),
-              index > 0 else { return }
-        rules.swapAt(index - 1, index)
-    }
-
-    public mutating func moveDown(id: ServerRule.ID) {
-        guard let index = rules.firstIndex(where: { $0.id == id }),
-              index < rules.index(before: rules.endIndex) else { return }
-        rules.swapAt(index, index + 1)
     }
 
     public mutating func setEnabled(_ isEnabled: Bool, id: ServerRule.ID) {

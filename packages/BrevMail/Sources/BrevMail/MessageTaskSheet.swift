@@ -118,7 +118,7 @@ struct MessageTaskSheet: View {
                     .brevSheetRow()
 
                     Section { TaskDueField(due: $due, keepsTime: keepsDueTime) }
-                    .brevSheetRow()
+                        .brevSheetRow()
 
                     Section {
                         TextField(

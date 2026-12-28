@@ -10,7 +10,6 @@
 
 #if os(macOS)
 import BrevBackend
-import BrevBackend
 import BrevDesign
 @testable import BrevMail
 import BrevThemes

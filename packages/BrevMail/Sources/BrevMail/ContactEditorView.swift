@@ -211,7 +211,7 @@ public struct ContactEditorView: View {
     ) -> some View {
         Section {
             ForEach(Array(fields.wrappedValue.enumerated()), id: \.offset) { index, _ in
-                RemovableFormRow(removeLabel: removeLabel(title)) {
+                BrevRemovableRow(removeLabel: removeLabel(title)) {
                     fields.wrappedValue.remove(at: index)
                 } content: {
                     HStack(spacing: BrevSpacing.sm) {
@@ -350,7 +350,7 @@ public struct ContactEditorView: View {
         let title = String(localized: "Dates", bundle: .module)
         return Section {
             ForEach(Array(draft.dates.enumerated()), id: \.offset) { index, _ in
-                RemovableFormRow(removeLabel: removeLabel(String(localized: "Date", bundle: .module))) {
+                BrevRemovableRow(removeLabel: removeLabel(String(localized: "Date", bundle: .module))) {
                     draft.dates.remove(at: index)
                 } content: {
                     VStack(alignment: .leading, spacing: BrevSpacing.sm) {
@@ -480,7 +480,7 @@ public struct ContactEditorView: View {
     private var addressesSection: some View {
         Section {
             ForEach(Array(draft.addresses.enumerated()), id: \.offset) { index, _ in
-                RemovableFormRow(removeLabel: removeLabel(String(localized: "Address", bundle: .module))) {
+                BrevRemovableRow(removeLabel: removeLabel(String(localized: "Address", bundle: .module))) {
                     draft.addresses.remove(at: index)
                 } content: {
                     ContactKindMenu(kinds: ContactKind.address, kind: addressLabelBinding(at: index))

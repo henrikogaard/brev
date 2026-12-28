@@ -191,6 +191,7 @@ struct BrevApp: App {
                 session.cancelSignInCodeArrival(accountID: accountID)
             },
             backgroundIndexingModel: session.backgroundIndexing.statusModel,
+            onLocalFoldersChanged: { session.refreshLocalFolders() },
             onClose: { showSettings = false }
         )
         .environment(\.openURL, browserOpenURLAction)

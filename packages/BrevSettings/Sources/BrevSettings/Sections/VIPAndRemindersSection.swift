@@ -10,285 +10,219 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevBackend
 import BrevDesign
 import BrevThemes
 import SwiftUI
 
+/// The senders that matter most, the ones that are kept out, and the messages
+/// the user wants to come back to.
 struct VIPAndRemindersSection: View {
-    @Environment(\.brevTheme) private var theme
     private let settingsStore: SettingsPersistenceStore
-    @State private var vipSettings: VIPSenderSettings
-    @State private var followUpSettings: FollowUpSettings
-    @State private var newVIPEmail = ""
+    private let backendProvider: @MainActor (BrevAccount.ID) -> (any MailBackend)?
+    @State private var senders: VIPSenderSettings
+    @State private var blocked: BlockedSendersSettings
+    @State private var followUps: FollowUpSettings
+    /// The messages behind the reminders, read from the mail on this device.
+    @State private var messages: [FollowUpReminder.ID: MessageHeader] = [:]
     @State private var isAddingVIP = false
-    @State private var vipErrorMessage: String?
 
-    init(settingsStore: SettingsPersistenceStore = .standard) {
+    init(
+        settingsStore: SettingsPersistenceStore = .standard,
+        backendProvider: @escaping @MainActor (BrevAccount.ID) -> (any MailBackend)? = { _ in nil }
+    ) {
         self.settingsStore = settingsStore
-        _vipSettings = State(initialValue: settingsStore.vipSenderSettings())
-        _followUpSettings = State(initialValue: settingsStore.followUpSettings())
+        self.backendProvider = backendProvider
+        _senders = State(initialValue: settingsStore.vipSenderSettings())
+        _blocked = State(initialValue: BlockedSendersSettings.load(from: settingsStore.defaults))
+        _followUps = State(initialValue: settingsStore.followUpSettings())
     }
 
+    static let title = String(localized: "Senders & Reminders", bundle: .module)
+    static let vipTitle = String(localized: "VIP senders", bundle: .module)
+    static let blockedTitle = String(localized: "Blocked senders", bundle: .module)
+    static let remindersTitle = String(localized: "Follow-up reminders", bundle: .module)
+
     var body: some View {
-        SectionScaffold(
-            title: String(localized: "VIP & Reminders", bundle: .module),
-            subtitle: String(
-                localized: "Mark senders as VIP to find their messages quickly. Set follow-up reminders on individual messages.",
-                bundle: .module
-            )
-        ) {
+        SectionScaffold(title: Self.title) {
             SettingsGroupStack {
-                vipSendersGroup
-                #if os(iOS)
-                BlockedSendersSettingsGroup(settingsStore: settingsStore)
-                #endif
-                followUpGroup
+                vipGroup
+                blockedGroup
+                remindersGroup
             }
+        }
+        .task(id: followUps.activeReminders.map(\.id)) { await loadMessages() }
+        .sheet(isPresented: $isAddingVIP) {
+            VIPSenderEditor(onCancel: { isAddingVIP = false }, onSave: { sender in
+                senders.add(sender)
+                settingsStore.save(senders)
+                isAddingVIP = false
+            })
         }
     }
 
-    // MARK: - VIP senders
-
-    private var vipSendersGroup: some View {
+    private var vipGroup: some View {
         SettingsGroup(
-            title: String(localized: "VIP senders", bundle: .module),
-            subtitle: String(localized: "Messages from VIP senders appear in the VIP smart view.", bundle: .module),
+            title: Self.vipTitle,
+            subtitle: String(localized: "Mail from them is gathered in the VIP Smart View.", bundle: .module),
             symbolName: "star"
         ) {
             SettingsRowStack(spacing: BrevSpacing.md) {
-                if vipSettings.senders.isEmpty {
-                    Text("No VIP senders yet.", bundle: .module)
-                        .brevFont(.body)
-                        .foregroundStyle(theme.textSecondary.color)
-                } else {
-                    SettingsList(vipSettings.senders) { sender in
-                        VIPSenderRow(sender: sender) {
-                            removeVIP(email: sender.email)
-                        }
+                if !senders.senders.isEmpty {
+                    SettingsList(senders.senders) { sender in
+                        let name = sender.displayName ?? ""
+                        SettingsItemRow(
+                            title: name.isEmpty ? sender.email : name,
+                            detail: name.isEmpty ? "" : sender.email,
+                            deleteTitle: String(localized: "Remove", bundle: .module),
+                            onDelete: {
+                                senders.remove(email: sender.email)
+                                settingsStore.save(senders)
+                            }
+                        )
                     }
                 }
-
-                HStack(spacing: BrevSpacing.sm) {
-                    if isAddingVIP {
-                        TextField("email@example.com", text: $newVIPEmail)
-                            .textFieldStyle(.roundedBorder)
-                            .onSubmit { confirmAddVIP() }
-                        SettingsButton(String(localized: "Add", bundle: .module), style: .secondary) { confirmAddVIP() }
-                        SettingsButton(String(localized: "Cancel", bundle: .module), style: .tertiary) {
-                            isAddingVIP = false
-                            newVIPEmail = ""
-                            vipErrorMessage = nil
-                        }
-                    } else {
-                        SettingsButton(
-                            String(localized: "Add VIP sender", bundle: .module),
-                            systemImage: SettingsButton.addSymbol,
-                            style: .secondary
-                        ) {
-                            isAddingVIP = true
-                        }
-                        Spacer(minLength: 0)
-                    }
+                SettingsButtonRow {
+                    SettingsButton(
+                        String(localized: "addVIPSender.action", defaultValue: "Add VIP Sender…", bundle: .module),
+                        systemImage: SettingsButton.addSymbol
+                    ) { isAddingVIP = true }
                 }
-
-                if let vipErrorMessage {
-                    Text(vipErrorMessage)
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.danger.color)
-                }
-
-                SettingsInfoCallout(
-                    symbolName: "info.circle",
-                    message: String(
-                        localized: "VIP senders are saved on this device, and in iCloud if you sync preferences. You can also mark a sender as VIP from the message header.",
-                        bundle: .module
-                    ),
-                    tone: .info
-                )
             }
         }
     }
 
-    // MARK: - Follow-up reminders
-
-    private var followUpGroup: some View {
+    private var blockedGroup: some View {
         SettingsGroup(
-            title: String(localized: "Follow-up reminders", bundle: .module),
-            subtitle: String(localized: "Set reminders directly from the message reading pane or context menu.", bundle: .module),
-            symbolName: "clock.badge.exclamationmark"
+            title: Self.blockedTitle,
+            subtitle: String(
+                localized: "Mail from them is kept out of your lists. Block a sender from a message.",
+                bundle: .module
+            ),
+            symbolName: "nosign"
         ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
-                let active = followUpSettings.activeReminders
-                if active.isEmpty {
-                    Text("No active follow-up reminders.", bundle: .module)
-                        .brevFont(.body)
-                        .foregroundStyle(theme.textSecondary.color)
-                } else {
-                    SettingsList(active) { reminder in
-                        FollowUpReminderRow(reminder: reminder) {
-                            completeReminder(id: reminder.id)
-                        } onDismiss: {
-                            dismissReminder(id: reminder.id)
+            if blocked.blockedEmails.isEmpty {
+                SettingsEmptyNote(String(localized: "No blocked senders.", bundle: .module))
+            } else {
+                SettingsList(blocked.blockedEmails, id: \.self) { email in
+                    SettingsItemRow(
+                        title: email,
+                        trailing: {
+                            SettingsButton(String(localized: "Unblock", bundle: .module), style: .tertiary) {
+                                blocked.unblock(email)
+                                blocked.save(to: settingsStore.defaults)
+                            }
+                            .fixedSize()
                         }
-                    }
-                }
-
-                SettingsInfoCallout(
-                    symbolName: "info.circle",
-                    message: String(
-                        localized: "Follow-up reminders are saved on this device, and in iCloud if you sync preferences. They are never sent to the mail server.",
-                        bundle: .module
-                    ),
-                    tone: .info
-                )
-            }
-        }
-    }
-
-    // MARK: - Actions
-
-    private func confirmAddVIP() {
-        let trimmed = newVIPEmail.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            vipErrorMessage = String(localized: "Email address cannot be empty.", bundle: .module)
-            return
-        }
-        guard trimmed.contains("@") else {
-            vipErrorMessage = String(localized: "Enter a valid email address.", bundle: .module)
-            return
-        }
-        vipSettings.add(VIPSender(email: trimmed))
-        settingsStore.save(vipSettings)
-        newVIPEmail = ""
-        isAddingVIP = false
-        vipErrorMessage = nil
-    }
-
-    private func removeVIP(email: String) {
-        vipSettings.remove(email: email)
-        settingsStore.save(vipSettings)
-    }
-
-    private func completeReminder(id: FollowUpReminder.ID) {
-        followUpSettings.complete(id: id)
-        settingsStore.save(followUpSettings)
-        NotificationCenter.default.post(name: .brevFollowUpDidChange, object: nil)
-    }
-
-    private func dismissReminder(id: FollowUpReminder.ID) {
-        followUpSettings.dismiss(id: id)
-        settingsStore.save(followUpSettings)
-        NotificationCenter.default.post(name: .brevFollowUpDidChange, object: nil)
-    }
-}
-
-// MARK: - Row components
-
-private struct VIPSenderRow: View {
-    @Environment(\.brevTheme) private var theme
-    let sender: VIPSender
-    let onRemove: () -> Void
-
-    var body: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            Image(systemName: "star.fill")
-                .foregroundStyle(theme.warning.color)
-                .font(.system(size: 12))
-                .settingsListSymbol()
-
-            VStack(alignment: .leading, spacing: 2) {
-                if let displayName = sender.displayName, !displayName.isEmpty {
-                    Text(displayName)
-                        .settingsListTitle()
-                        .foregroundStyle(theme.textPrimary.color)
-                    Text(sender.email)
-                        .settingsListDetail()
-                        .foregroundStyle(theme.textTertiary.color)
-                } else {
-                    Text(sender.email)
-                        .settingsListTitle()
-                        .foregroundStyle(theme.textPrimary.color)
+                    )
                 }
             }
-
-            Spacer()
-
-            #if os(iOS)
-            SettingsButton(String(localized: "Remove", bundle: .module), style: .tertiary) { onRemove() }
-            #else
-            SettingsDeleteButton(
-                label: String(localized: "Remove \(sender.email)", bundle: .module),
-                action: onRemove
-            )
-            #endif
         }
-        #if os(iOS)
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.sm)
-        .background(theme.bgSecondary.color)
-        .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
-        #endif
     }
-}
 
-private struct FollowUpReminderRow: View {
-    @Environment(\.brevTheme) private var theme
-    let reminder: FollowUpReminder
-    let onComplete: () -> Void
-    let onDismiss: () -> Void
+    private var remindersGroup: some View {
+        SettingsGroup(
+            title: Self.remindersTitle,
+            subtitle: String(localized: "Set one from a message you want to come back to.", bundle: .module),
+            symbolName: "clock"
+        ) {
+            if followUps.activeReminders.isEmpty {
+                SettingsEmptyNote(String(localized: "No reminders.", bundle: .module))
+            } else {
+                SettingsList(followUps.activeReminders) { reminder in
+                    SettingsItemRow(
+                        title: title(of: reminder),
+                        detail: detail(of: reminder),
+                        trailing: {
+                            SettingsButton(String(localized: "Done", bundle: .module), style: .tertiary) {
+                                followUps.complete(id: reminder.id)
+                                settingsStore.save(followUps)
+                                NotificationCenter.default.post(name: .brevFollowUpDidChange, object: nil)
+                            }
+                            .fixedSize()
+                        }
+                    )
+                }
+            }
+        }
+    }
 
-    private static let dateFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateStyle = .medium
-        f.timeStyle = .short
-        return f
-    }()
+    // MARK: Reminders
 
-    #if os(macOS)
-    private var detail: String {
-        let created = (reminder.noReplyMetadata?.sentAt ?? reminder.createdAt).formatted(date: .abbreviated, time: .omitted)
+    /// The message's subject, or what kind of reminder it is when the message
+    /// is not on this device.
+    private func title(of reminder: FollowUpReminder) -> String {
+        if let subject = messages[reminder.id]?.subject, !subject.isEmpty { return subject }
         return reminder.isAutomaticNoReply
-            ? String(localized: "No reply yet to a message you sent \(created)", bundle: .module)
-            : String(localized: "Reminder set \(created)", bundle: .module)
+            ? String(localized: "No reply yet", bundle: .module)
+            : String(localized: "Message to follow up", bundle: .module)
     }
-    #endif
+
+    private func detail(of reminder: FollowUpReminder) -> String {
+        let due = reminder.dueAt.formatted(date: .abbreviated, time: .shortened)
+        let person: String? = messages[reminder.id].flatMap { header in
+            if reminder.isAutomaticNoReply { return nil }
+            return header.from.name?.isEmpty == false ? header.from.name : header.from.email
+        }
+        let kind = reminder.isAutomaticNoReply && messages[reminder.id] != nil
+            ? String(localized: "No reply yet", bundle: .module)
+            : nil
+        return [due, person ?? kind].compactMap(\.self).joined(separator: " · ")
+    }
+
+    /// Reads only what is already on this device. A reminder does not store the
+    /// subject, because it can be synced through iCloud.
+    private func loadMessages() async {
+        for reminder in followUps.activeReminders where messages[reminder.id] == nil {
+            guard let accountID = reminder.accountID, let folderID = reminder.folderID,
+                  let provider = backendProvider(accountID)?.extensionService(CachedMessageHeaderProviding.self)
+            else { continue }
+            messages[reminder.id] = await provider.cachedMessageHeader(messageID: reminder.messageID, folderID: folderID)
+        }
+    }
+}
+
+/// The dialog or sheet that adds one VIP sender.
+private struct VIPSenderEditor: View {
+    @State private var email = ""
+    @State private var name = ""
+    let onCancel: () -> Void
+    let onSave: (VIPSender) -> Void
+
+    private var address: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var isAddress: Bool {
+        let parts = address.split(separator: "@", omittingEmptySubsequences: false)
+        return parts.count == 2 && parts.allSatisfy { !$0.isEmpty } && !address.contains(where: \.isWhitespace)
+    }
 
     var body: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            Image(systemName: reminder.isDue() ? "clock.badge.exclamationmark" : "clock")
-                .foregroundStyle(reminder.isDue() ? theme.warning.color : theme.textTertiary.color)
-                .font(.system(size: 12))
-                .settingsListSymbol()
-
-            VStack(alignment: .leading, spacing: 2) {
-                #if os(macOS)
-                // A reminder stores no subject, so the dates tell them apart.
-                Text(verbatim: Self.dateFormatter.string(from: reminder.dueAt))
-                    .settingsListTitle()
-                    .foregroundStyle(reminder.isDue() ? theme.warning.color : theme.textPrimary.color)
-                Text(detail)
-                    .settingsListDetail()
-                    .foregroundStyle(theme.textSecondary.color)
-                #else
-                Text("Message \(String(reminder.messageID.prefix(8)))…", bundle: .module)
-                    .settingsListTitle()
-                    .foregroundStyle(theme.textPrimary.color)
-                Text("Due: \(Self.dateFormatter.string(from: reminder.dueAt))", bundle: .module)
-                    .settingsListDetail()
-                    .foregroundStyle(reminder.isDue() ? theme.warning.color : theme.textSecondary.color)
+        SettingsEditorFrame(
+            title: String(localized: "Add VIP sender", bundle: .module),
+            systemImage: "star",
+            width: 420,
+            canSave: isAddress,
+            onCancel: onCancel,
+            onSave: {
+                let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                onSave(VIPSender(email: address, displayName: name.isEmpty ? nil : name))
+            }
+        ) {
+            SettingsEditorField(String(localized: "Email address", bundle: .module)) {
+                SettingsEditorTextField(
+                    label: String(localized: "Email address", bundle: .module),
+                    text: $email,
+                    prompt: "name@example.com"
+                )
+                #if os(iOS)
+                .keyboardType(.emailAddress)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
                 #endif
             }
-
-            Spacer()
-
-            SettingsButton(String(localized: "Done", bundle: .module), style: .secondary) { onComplete() }
-            SettingsButton(String(localized: "Dismiss", bundle: .module), style: .tertiary) { onDismiss() }
+            SettingsEditorField(String(localized: "Name (optional)", bundle: .module)) {
+                SettingsEditorTextField(label: String(localized: "Name", bundle: .module), text: $name)
+            }
         }
-        #if os(iOS)
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.sm)
-        .background(theme.bgSecondary.color)
-        .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
-        #endif
     }
 }

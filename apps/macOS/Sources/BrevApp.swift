@@ -547,7 +547,8 @@ struct BrevApp: App {
                 onSignInCodeConsentChanged: { accountID in
                     session.cancelSignInCodeArrival(accountID: accountID)
                 },
-                backgroundIndexingModel: session.backgroundIndexing.statusModel
+                backgroundIndexingModel: session.backgroundIndexing.statusModel,
+                onLocalFoldersChanged: { session.refreshLocalFolders() }
             )
             .brevWindowTranslucency(windowRole: .settings)
             .brevTransparentWindowToolbarBackground(theme: session.theme)

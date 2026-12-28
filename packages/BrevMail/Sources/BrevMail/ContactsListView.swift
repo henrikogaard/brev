@@ -51,30 +51,30 @@ public struct ContactsListView: View {
             }
             .listStyle(.plain)
             #if os(iOS)
-            .contentMargins(.top, 0, for: .scrollContent)
-            .listSectionSpacing(.compact)
+                .contentMargins(.top, 0, for: .scrollContent)
+                .listSectionSpacing(.compact)
             #endif
-            .letterIndex(isShown: isLong)
-            .scrollContentBackground(.hidden)
-            .accessibilityLabel(String(localized: "Contacts", bundle: .module))
-            .modifier(DirectorySelection(selection: $selectedContactID, proxy: proxy) {
-                sections.flatMap { $0.contacts.map(\.id) }
-            })
-            .toolbar {
-                if isLong, !Self.systemHasLetterIndex {
-                    ToolbarItem(placement: .secondaryAction) {
-                        Menu {
-                            ForEach(sections) { section in
-                                if let first = section.contacts.first {
-                                    Button(section.letter) { proxy.scrollTo(first.id, anchor: .top) }
+                .letterIndex(isShown: isLong)
+                .scrollContentBackground(.hidden)
+                .accessibilityLabel(String(localized: "Contacts", bundle: .module))
+                .modifier(DirectorySelection(selection: $selectedContactID, proxy: proxy) {
+                    sections.flatMap { $0.contacts.map(\.id) }
+                })
+                .toolbar {
+                    if isLong, !Self.systemHasLetterIndex {
+                        ToolbarItem(placement: .secondaryAction) {
+                            Menu {
+                                ForEach(sections) { section in
+                                    if let first = section.contacts.first {
+                                        Button(section.letter) { proxy.scrollTo(first.id, anchor: .top) }
+                                    }
                                 }
+                            } label: {
+                                Label(String(localized: "Jump to letter", bundle: .module), systemImage: "textformat.abc")
                             }
-                        } label: {
-                            Label(String(localized: "Jump to letter", bundle: .module), systemImage: "textformat.abc")
                         }
                     }
                 }
-            }
         }
     }
 

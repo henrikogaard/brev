@@ -57,13 +57,14 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
     /// case stays so that links to it keep opening the right page.
     case calendarContacts
     // Group: sync & storage
-    /// Per-folder retention and auto-sync overrides.
+    /// How long the mail in a folder stays on this device. It is part of
+    /// `mailStorage` now; the case stays for links to it.
     case folderSync
-    /// Local mail cache, durable search index, and full-mail download controls.
+    /// Offline Mail: what is kept on this device, search, and the room it takes.
     case mailStorage
-    /// Local mail import/export tools.
+    /// Mail from and to files, and a backup of Brev itself.
     case importExport
-    /// Global preference sync, separate from account storage.
+    /// The same settings on every device, through iCloud.
     case preferenceSync
     // Group: privacy & security
     case privacy
@@ -86,21 +87,19 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
         case .signature: return String(localized: "Signature", bundle: .module)
         case .compose: return String(localized: "Compose", bundle: .module)
         case .templates: return String(localized: "Templates", bundle: .module)
-        case .vipAndReminders: return String(localized: "VIP & Reminders", bundle: .module)
+        case .vipAndReminders: return VIPAndRemindersSection.title
         case .profiles: return String(localized: "Profiles", bundle: .module)
         case .smartViews: return String(localized: "Smart Views", bundle: .module)
         case .rules: return String(localized: "Rules", bundle: .module)
         case .autoReply: return String(localized: "Auto-Reply", bundle: .module)
-        case .folderSync: return String(localized: "Folder Sync", bundle: .module)
-        case .mailStorage: return String(localized: "Mail Storage", bundle: .module)
+        case .folderSync, .mailStorage: return OfflineMailSection.title
         case .calendarContacts: return String(localized: "Calendar, Contacts & Tasks", bundle: .module)
-        case .preferenceSync:
-            #if os(macOS)
-            return String(localized: "iCloud & Backup", bundle: .module)
-            #else
-            return String(localized: "Preferences", bundle: .module)
-            #endif
-        case .importExport: return String(localized: "Import / Export", bundle: .module)
+        case .preferenceSync: return String(localized: "iCloud Sync", bundle: .module)
+        case .importExport:
+            return settingsText(
+                mac: String(localized: "Import & Backup", bundle: .module),
+                phone: String(localized: "Export & Backup", bundle: .module)
+            )
         case .security: return String(localized: "Security", bundle: .module)
         case .privacy: return String(localized: "Privacy", bundle: .module)
         case .agentAccess: return String(localized: "Agent access", bundle: .module)
@@ -114,7 +113,11 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
 
     /// The page this section's settings are on.
     public var page: SettingsSection {
-        self == .calendarContacts ? .accounts : self
+        switch self {
+        case .calendarContacts: .accounts
+        case .folderSync: .mailStorage
+        default: self
+        }
     }
 
     public var symbolName: String {
@@ -130,8 +133,7 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
         case .smartViews: return "rectangle.stack"
         case .rules: return "line.3.horizontal.decrease.circle"
         case .autoReply: return "airplane.departure"
-        case .folderSync: return "folder.badge.gearshape"
-        case .mailStorage: return "internaldrive"
+        case .folderSync, .mailStorage: return "arrow.down.circle"
         case .calendarContacts: return "calendar"
         case .preferenceSync: return "icloud"
         case .importExport: return "square.and.arrow.up.on.square"
@@ -160,10 +162,10 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
             return .shipped
         case .accounts, .appearance, .mailboxView, .signature, .compose,
              .templates, .vipAndReminders, .smartViews, .rules, .autoReply,
-             .folderSync, .mailStorage, .importExport, .preferenceSync, .privacy,
+             .mailStorage, .importExport, .preferenceSync, .privacy,
              .notifications, .aiWriter, .about:
             return .shipped
-        case .calendarContacts:
+        case .calendarContacts, .folderSync:
             return .moved
         }
     }
@@ -217,20 +219,10 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
         case .smartViews: return ["saved search", "conditions", "filter", "display order", "hide", "sidebar"]
         case .rules: return ["filters", "automation", "sieve"]
         case .autoReply: return ["vacation", "out of office"]
-        case .folderSync: return ["folders", "download", "offline", "retention"]
-        case .mailStorage: return ["cache", "disk", "index", "download", "reset"]
-        case .importExport:
-            #if os(macOS)
-            return ["archive", "move mail", "mbox", "eml"]
-            #else
-            return ["backup", "archive", "move mail"]
-            #endif
-        case .preferenceSync:
-            #if os(macOS)
-            return ["icloud", "sync preferences", "settings sync", "backup", "restore"]
-            #else
-            return ["icloud", "sync preferences", "settings sync"]
-            #endif
+        case .folderSync, .mailStorage:
+            return ["folders", "download", "offline", "retention", "storage", "cache", "disk", "index", "reset"]
+        case .importExport: return ["archive", "move mail", "mbox", "eml", "maildir", "restore"]
+        case .preferenceSync: return ["icloud", "sync preferences", "settings sync", "devices"]
         case .privacy: return ["remote images", "tracking", "avatars", "sender images"]
         case .security: return ["encryption", "certificates", "keys", "smime"]
         case .agentAccess: return ["mcp", "agent", "claude", "codex", "cursor", "audit log", "socket"]

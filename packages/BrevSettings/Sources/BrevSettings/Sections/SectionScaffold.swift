@@ -22,8 +22,6 @@ struct SectionScaffold<Content: View>: View {
     private var interfaceDensity: MailboxListDensity { MailboxListDensity(rawValue: interfaceDensityRaw) ?? .comfortable }
     @Environment(\.brevTheme) private var theme
     @Environment(\.settingsSearchTarget) private var searchTarget
-    @Environment(\.settingsScopeCaption) private var scopeCaption
-    @Environment(\.settingsScopeAccessory) private var scopeAccessory
     @Environment(\.settingsTabNamesPane) private var tabNamesPane
     let title: String
     let subtitle: String?
@@ -57,24 +55,12 @@ struct SectionScaffold<Content: View>: View {
     private var formBody: some View {
         ScrollViewReader { proxy in
             Form {
-                if hasPaneHeader {
-                    Section {
-                        if let scopeAccessory {
-                            scopeAccessory
-                        }
-                    } footer: {
-                        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                            if let subtitle {
-                                Text(subtitle)
-                            }
-                            if let scopeCaption {
-                                Text(scopeCaption)
-                            }
-                        }
-                        .brevFont(.footnote)
-                        .foregroundStyle(theme.textSecondary.color)
+                if let subtitle {
+                    Section {} footer: {
+                        Text(verbatim: subtitle)
+                            .brevFont(.footnote)
+                            .foregroundStyle(theme.textSecondary.color)
                     }
-                    .listRowBackground(theme.bgPrimary.color)
                 }
                 content
             }
@@ -89,9 +75,6 @@ struct SectionScaffold<Content: View>: View {
         }
     }
 
-    private var hasPaneHeader: Bool {
-        subtitle != nil || scopeCaption != nil || scopeAccessory != nil
-    }
     #endif
 
     private var scrollBody: some View {
@@ -101,7 +84,7 @@ struct SectionScaffold<Content: View>: View {
                 // than the gap between groups so the pane reads as titled
                 // content rather than as one more group in the stack.
                 VStack(alignment: .leading, spacing: interfaceDensity.desktopSpacing(BrevSpacing.xl)) {
-                    if !tabNamesPane || subtitle != nil || scopeCaption != nil {
+                    if !tabNamesPane || subtitle != nil {
                         VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                             if !tabNamesPane {
                                 HStack(alignment: .center, spacing: BrevSpacing.md) {
@@ -112,16 +95,13 @@ struct SectionScaffold<Content: View>: View {
                                     }
                                 }
                             }
-                            if let introduction {
-                                Text(verbatim: introduction)
+                            if let subtitle {
+                                Text(verbatim: subtitle)
                                     .brevFont(.callout)
                                     .foregroundStyle(theme.textSecondary.color)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
-                    }
-                    if let scopeAccessory {
-                        scopeAccessory
                     }
                     content
                 }
@@ -144,13 +124,6 @@ struct SectionScaffold<Content: View>: View {
             }
         }
         .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
-    }
-
-    /// What the page is for and which mailboxes it applies to, as one text.
-    private var introduction: String? {
-        let sentences = [subtitle, scopeCaption].compactMap(\.self).filter { !$0.isEmpty }
-        guard !sentences.isEmpty else { return nil }
-        return sentences.map { $0.hasSuffix(".") ? $0 : $0 + "." }.joined(separator: " ")
     }
 
     private var horizontalPadding: CGFloat {

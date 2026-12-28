@@ -1604,7 +1604,7 @@ public struct BrevMailRootView: View {
                     } label: {
                         Text(
                             String(
-                                localized: "New local folder “\(importBaseName(for: request))”",
+                                localized: "New local folder “\(request.folderName(avoiding: []))”",
                                 bundle: .module
                             )
                         )
@@ -6161,14 +6161,6 @@ public struct BrevMailRootView: View {
         )
     }
 
-    private func importBaseName(for request: MailImportRequest) -> String {
-        let rawName = request.format == .maildir
-            ? request.url.lastPathComponent
-            : request.url.deletingPathExtension().lastPathComponent
-        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "Mail" : trimmed
-    }
-
     private var folderConfirmationTitle: String {
         folderConfirmation?.title ?? "Folder"
     }
@@ -6895,14 +6887,17 @@ public struct BrevMailRootView: View {
     @State private var pendingImportRequest: MailImportRequest?
 
     private func importMail(_ importRequest: MailImportRequest) async {
-        // ADR-0077 decision: when a local backend exists the destination
-        // picker defaults to a new local folder; the server-folder choice
-        // stays available.
-        if localBackend != nil {
-            pendingImportRequest = importRequest
+        // ADR-0077: mail goes to a new local folder by default. Ask only when
+        // the account can take it too, which most cannot.
+        guard localBackend != nil else {
+            await runImport(importRequest, destination: .account)
             return
         }
-        await runImport(importRequest, destination: .account)
+        guard selectedBackend.extensionService(MailImporting.self) != nil else {
+            await runImport(importRequest, destination: .local)
+            return
+        }
+        pendingImportRequest = importRequest
     }
 
     private func runImport(
@@ -6923,11 +6918,9 @@ public struct BrevMailRootView: View {
                       let localImporter = localBackend.extensionService(MailImporting.self) else {
                     throw MailRootImportError.importingUnsupported
                 }
-                let localFolderNames = await Set(
-                    ((try? localBackend.folders()) ?? []).map { $0.name.lowercased() }
-                )
+                let localFolders = await (try? localBackend.folders()) ?? []
                 destination = try await localBackend.createFolder(
-                    name: uniqueImportFolderName(for: importRequest, existingNames: localFolderNames),
+                    name: importRequest.folderName(avoiding: localFolders.map(\.name)),
                     parentID: nil
                 )
                 importer = localImporter
@@ -6942,18 +6935,14 @@ public struct BrevMailRootView: View {
                     throw MailRootImportError.importingUnsupported
                 }
                 destination = try await createFolder(
-                    name: uniqueImportFolderName(for: importRequest),
+                    name: importRequest.folderName(avoiding: folders.map(\.name)),
                     parentID: nil,
                     sourceID: sourceID
                 )
                 importer = accountImporter
                 destinationSourceID = navigation.selectedSourceID
             }
-            let summary = try await importMessages(
-                from: importRequest,
-                into: destination,
-                using: importer
-            )
+            let summary = try await importRequest.importMessages(into: destination, using: importer)
             guard activeCommandMutationRequest == mutationRequest else {
                 finishCommandMutation(mutationRequest)
                 return
@@ -6990,75 +6979,6 @@ public struct BrevMailRootView: View {
             shouldRetryFolderLoad = false
             finishCommandMutation(mutationRequest)
         }
-    }
-
-    private func importMessages(
-        from request: MailImportRequest,
-        into folder: Folder,
-        using importer: any MailImporting
-    ) async throws -> MailImportStreamSummary {
-        switch request.format {
-        case .mbox:
-            var importedCount = 0
-            var importErrors: [String] = []
-            let parseSummary = try await MBOXParser().parseBatches(contentsOf: request.url) { batch in
-                let summary = try await importer.importMessages(batch, into: folder)
-                importedCount += summary.importedCount
-                importErrors.append(contentsOf: summary.errors)
-            }
-            return MailImportStreamSummary(
-                messageCount: importedCount,
-                parseErrors: parseSummary.parseErrors + importErrors,
-                sourceURL: request.url
-            )
-        case .eml:
-            let result = EMLReader().read(contentsOf: request.url)
-            guard !result.messages.isEmpty else {
-                return MailImportStreamSummary(
-                    messageCount: 0,
-                    parseErrors: result.parseErrors,
-                    sourceURL: request.url
-                )
-            }
-            let summary = try await importer.importMessages(result.messages, into: folder)
-            return MailImportStreamSummary(
-                messageCount: summary.importedCount,
-                parseErrors: result.parseErrors + summary.errors,
-                sourceURL: request.url
-            )
-        case .maildir:
-            var importedCount = 0
-            var importErrors: [String] = []
-            let parseSummary = try await MaildirReader().readBatches(contentsOf: request.url) { batch in
-                let summary = try await importer.importMessages(batch, into: folder)
-                importedCount += summary.importedCount
-                importErrors.append(contentsOf: summary.errors)
-            }
-            return MailImportStreamSummary(
-                messageCount: importedCount,
-                parseErrors: parseSummary.parseErrors + importErrors,
-                sourceURL: request.url
-            )
-        }
-    }
-
-    private func uniqueImportFolderName(
-        for request: MailImportRequest,
-        existingNames: Set<String>? = nil
-    ) -> String {
-        let rawName = request.format == .maildir
-            ? request.url.lastPathComponent
-            : request.url.deletingPathExtension().lastPathComponent
-        let sourceName = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let baseName = "Imported \(sourceName.isEmpty ? "Mail" : sourceName)"
-        let existingNames = existingNames ?? Set(folders.map { $0.name.lowercased() })
-        var candidate = baseName
-        var suffix = 2
-        while existingNames.contains(candidate.lowercased()) {
-            candidate = "\(baseName) \(suffix)"
-            suffix += 1
-        }
-        return candidate
     }
 
     private func importStatusMessage(

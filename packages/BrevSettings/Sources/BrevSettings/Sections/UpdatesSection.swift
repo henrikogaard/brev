@@ -161,7 +161,7 @@ struct UpdatesSection: View {
         SettingsButtonRow {
             SettingsButton(
                 githubUpdateState == .checking ? String(localized: "Checking…", bundle: .module) : String(
-                    localized: "Check now",
+                    localized: "Check Now",
                     bundle: .module
                 ),
                 systemImage: "arrow.triangle.2.circlepath"

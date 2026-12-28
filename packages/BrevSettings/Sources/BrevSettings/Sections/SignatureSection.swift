@@ -15,9 +15,10 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
+/// The signatures a person has written and which one each account uses.
 struct SignatureSection: View {
-    @Environment(\.brevTheme) private var theme
     @State private var settings: SignatureSettings
+    @State private var editing: SignatureDraft?
 
     private let settingsStore: SettingsPersistenceStore
     private let accounts: [BrevAccount]
@@ -31,221 +32,82 @@ struct SignatureSection: View {
         _settings = State(initialValue: settingsStore.signatureSettings())
     }
 
+    static let defaultsTitle = String(localized: "Default per account", bundle: .module)
+    static let newTitle = String(localized: "newSignature.action", defaultValue: "New Signature…", bundle: .module)
+
     var body: some View {
         SectionScaffold(
             title: String(localized: "Signature", bundle: .module),
-            subtitle: settingsText(
-                mac: String(
-                    localized: "A signature is added below the text of messages you write. Each account can use its own.",
-                    bundle: .module
-                ),
-                phone: String(
-                    localized: "Save multiple signatures and choose which one each account uses by default.",
-                    bundle: .module
-                )
-            )
+            subtitle: String(localized: "Added below the text of messages you write.", bundle: .module)
         ) {
             SettingsGroupStack {
-                libraryGroup
-                accountDefaultsGroup
+                SettingsGroup(title: "", subtitle: "", symbolName: "signature") {
+                    SettingsRowStack(spacing: BrevSpacing.md) {
+                        if !settings.signatures.isEmpty { signatureList }
+                        SettingsButtonRow {
+                            SettingsButton(Self.newTitle, systemImage: SettingsButton.addSymbol) {
+                                editing = SignatureDraft()
+                            }
+                        }
+                    }
+                }
+                if !choices.isEmpty, !accounts.isEmpty { defaultsGroup }
             }
         }
-    }
-
-    private var libraryGroup: some View {
-        SettingsGroup(
-            title: String(localized: "Signature library", bundle: .module),
-            subtitle: "",
-            symbolName: "signature"
-        ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
-                #if os(macOS)
-                if settings.signatures.isEmpty {
-                    Text("No signatures yet. Add one with your name, title or phone number.", bundle: .module)
-                        .brevFont(.body)
-                        .foregroundStyle(theme.textSecondary.color)
-                } else {
-                    signatureList
-                }
-                #else
-                signatureList
-                #endif
-
-                SettingsButton(String(localized: "Add Signature", bundle: .module), systemImage: "plus") {
-                    addSignature()
-                }
-            }
+        .sheet(item: $editing) { draft in
+            SignatureEditor(draft: draft) { editing = nil } onSave: { save($0) }
         }
     }
 
     private var signatureList: some View {
-        SettingsList(settings.signatures) { signature in
-            signatureCard(signature)
-        }
-    }
-
-    @ViewBuilder
-    private func signatureCard(_ signature: SignatureSettings.Signature) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.md) {
-            Group {
-                #if os(iOS)
-                VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                    signatureNameField(signature)
-                    HStack(spacing: BrevSpacing.sm) {
-                        signatureEnabledToggle(signature)
-                        Spacer(minLength: 0)
-                        Menu {
-                            Button(String(localized: "Move Signature Up", bundle: .module)) {
-                                moveSignature(signature.id, direction: .up)
-                            }
-                            .disabled(!settings.canMoveSignature(id: signature.id, direction: .up))
-                            Button(String(localized: "Move Signature Down", bundle: .module)) {
-                                moveSignature(signature.id, direction: .down)
-                            }
-                            .disabled(!settings.canMoveSignature(id: signature.id, direction: .down))
-                            Button(String(localized: "Delete Signature", bundle: .module), role: .destructive) {
-                                removeSignature(signature.id)
-                            }
-                        } label: {
-                            Image(systemName: "ellipsis")
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
+        SettingsList(settings.signatures, onMove: { source, destination in
+            change { $0.signatures.move(fromOffsets: source, toOffset: destination) }
+        }) { signature in
+            SettingsItemRow(
+                title: signature.shownName,
+                detail: signature.isEnabled
+                    ? signature.firstLines
+                    : String(localized: "Not shown when you write.", bundle: .module),
+                onEdit: { editing = SignatureDraft(signature) },
+                deleteQuestion: String(localized: "Delete the signature “\(signature.shownName)”?", bundle: .module),
+                onDelete: { change { $0.removeSignature(id: signature.id) } },
+                leading: { EmptyView() },
+                trailing: { EmptyView() },
+                menuItems: {
+                    Button(
+                        signature.isEnabled
+                            ? String(localized: "Hide When Writing", bundle: .module)
+                            : String(localized: "Show When Writing", bundle: .module),
+                        systemImage: signature.isEnabled ? "eye.slash" : "eye"
+                    ) {
+                        change {
+                            $0.updateSignature(
+                                id: signature.id, name: signature.name, body: signature.body, isEnabled: !signature.isEnabled
+                            )
                         }
-                        .foregroundStyle(theme.textPrimary.color)
-                        .accessibilityLabel(String(localized: "Signature actions", bundle: .module))
                     }
                 }
-                #else
-                HStack(alignment: .center, spacing: BrevSpacing.md) {
-                    signatureNameField(signature)
-                    signatureEnabledToggle(signature)
-                    SettingsIconButton(
-                        systemName: "chevron.up",
-                        label: String(localized: "Move Signature Up", bundle: .module)
-                    ) {
-                        moveSignature(signature.id, direction: .up)
-                    }
-                    .disabled(!settings.canMoveSignature(id: signature.id, direction: .up))
-
-                    SettingsIconButton(
-                        systemName: "chevron.down",
-                        label: String(localized: "Move Signature Down", bundle: .module)
-                    ) {
-                        moveSignature(signature.id, direction: .down)
-                    }
-                    .disabled(!settings.canMoveSignature(id: signature.id, direction: .down))
-
-                    SettingsDeleteButton(
-                        label: String(localized: "Delete Signature", bundle: .module),
-                        confirmationTitle: String(localized: "Delete \"\(signature.name)\"?", bundle: .module)
-                    ) {
-                        removeSignature(signature.id)
-                    }
-                }
-                #endif
-            }
-
-            TextEditor(text: bodyBinding(for: signature.id))
-                .brevFont(.body)
-                .foregroundStyle(theme.textPrimary.color)
-            #if os(macOS)
-                .frame(minHeight: 96)
-                .settingsEditorSurface()
-                .accessibilityLabel(String(localized: "Signature text", bundle: .module))
-            #else
-                .scrollContentBackground(.hidden)
-                .padding(BrevSpacing.sm)
-                .frame(minHeight: 120)
-            #endif
-
-            #if os(macOS)
-            Text(note(for: signature))
-                .brevFont(.callout)
-                .foregroundStyle(theme.textSecondary.color)
-                .fixedSize(horizontal: false, vertical: true)
-            #else
-            if !signature.isEnabled {
-                SettingsInfoCallout(
-                    symbolName: "eye.slash",
-                    message: String(
-                        localized: "Disabled signatures stay saved here but do not appear in the composer.",
-                        bundle: .module
-                    ),
-                    tone: .warning
-                )
-            }
-            #endif
-        }
-        #if os(iOS)
-        .padding(BrevSpacing.md)
-        #endif
-    }
-
-    #if os(macOS)
-    /// Says where the signature is used, or why it is not.
-    private func note(for signature: SignatureSettings.Signature) -> String {
-        if signature.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return String(localized: "Write the text to use this signature.", bundle: .module)
-        }
-        guard signature.isEnabled else {
-            return String(
-                localized: "Disabled signatures stay saved here but do not appear in the composer.",
-                bundle: .module
             )
         }
-        let users = accounts.filter { settings.defaultSignatureID(forAccountID: $0.id) == signature.id }
-        return users.isEmpty
-            ? String(localized: "Available in the composer. No account uses it by default.", bundle: .module)
-            : String(
-                localized: "Added to new messages from \(users.map(\.emailAddress).formatted(.list(type: .and))).",
-                bundle: .module
-            )
-    }
-    #endif
-
-    private func signatureNameField(_ signature: SignatureSettings.Signature) -> some View {
-        TextField(
-            String(localized: "Signature name", bundle: .module),
-            text: nameBinding(for: signature.id),
-            prompt: Text("Signature name", bundle: .module)
-        )
-        .textFieldStyle(.roundedBorder)
-        .brevFont(.body)
-        .foregroundStyle(theme.textPrimary.color)
     }
 
-    private func signatureEnabledToggle(_ signature: SignatureSettings.Signature) -> some View {
-        Toggle(String(localized: "Enabled", bundle: .module), isOn: enabledBinding(for: signature.id))
-            .settingsSwitchStyle()
-    }
-
-    private var accountDefaultsGroup: some View {
-        SettingsGroup(
-            title: String(localized: "Default per account", bundle: .module),
-            subtitle: "",
-            symbolName: "person.crop.circle.badge.checkmark"
-        ) {
+    private var defaultsGroup: some View {
+        SettingsGroup(title: Self.defaultsTitle, subtitle: "", symbolName: "person.crop.circle.badge.checkmark") {
             SettingsRowStack(spacing: BrevSpacing.md) {
-                if accounts.isEmpty {
-                    SettingsInfoCallout(
-                        symbolName: "person.crop.circle.badge.questionmark",
-                        message: String(localized: "Connect an account to pick per-account default signatures.", bundle: .module),
-                        tone: .info
-                    )
-                } else {
-                    ForEach(accounts) { account in
-                        SettingsPickerRow(
-                            symbolName: "envelope",
-                            title: account.displayName,
-                            subtitle: account.emailAddress,
-                            selection: defaultSignatureBinding(for: account.id),
-                            account: account
-                        ) {
-                            Text("No signature", bundle: .module).tag(String?.none)
-                            ForEach(enabledSignatures) { signature in
-                                Text(signature.name.isEmpty ? String(localized: "Signature", bundle: .module) : signature.name)
-                                    .tag(Optional(signature.id))
-                            }
+                ForEach(accounts) { account in
+                    SettingsPickerRow(
+                        symbolName: "envelope",
+                        title: account.displayName,
+                        subtitle: account.emailAddress,
+                        selection: Binding(
+                            get: { settings.defaultSignatureID(forAccountID: account.id) },
+                            set: { id in change { $0.setDefaultSignature(signatureID: id, forAccountID: account.id) } }
+                        ),
+                        account: account
+                    ) {
+                        Text("No signature", bundle: .module).tag(String?.none)
+                        ForEach(choices) { signature in
+                            Text(verbatim: signature.shownName).tag(Optional(signature.id))
                         }
                     }
                 }
@@ -253,103 +115,95 @@ struct SignatureSection: View {
         }
     }
 
-    private var enabledSignatures: [SignatureSettings.Signature] {
+    private var choices: [SignatureSettings.Signature] {
         settings.signatures.filter(\.isEnabled)
     }
 
-    private func addSignature() {
-        _ = settings.addSignature(
-            name: String(localized: "Signature \(settings.signatures.count + 1)", bundle: .module),
-            body: "",
-            isEnabled: false
-        )
-        settingsStore.save(settings)
-    }
-
-    private func removeSignature(_ id: String) {
-        settings.removeSignature(id: id)
-        settingsStore.save(settings)
-    }
-
-    private func moveSignature(
-        _ id: String,
-        direction: SignatureSettings.MoveDirection
-    ) {
-        settings.moveSignature(id: id, direction: direction)
-        settingsStore.save(settings)
-    }
-
-    private func nameBinding(for signatureID: String) -> Binding<String> {
-        Binding(
-            get: {
-                settings.signatures.first { $0.id == signatureID }?.name ?? ""
-            },
-            set: { newValue in
-                updateSignature(signatureID: signatureID) { signature in
-                    signature.name = newValue
-                }
+    private func save(_ draft: SignatureDraft) {
+        change { settings in
+            if let id = draft.signatureID {
+                let wasEnabled = settings.signatures.first { $0.id == id }?.isEnabled ?? true
+                settings.updateSignature(id: id, name: draft.name, body: draft.body, isEnabled: wasEnabled)
+            } else {
+                _ = settings.addSignature(name: draft.name, body: draft.body, isEnabled: true)
             }
-        )
-    }
-
-    private func bodyBinding(for signatureID: String) -> Binding<String> {
-        Binding(
-            get: {
-                settings.signatures.first { $0.id == signatureID }?.body ?? ""
-            },
-            set: { newValue in
-                updateSignature(signatureID: signatureID) { signature in
-                    #if os(macOS)
-                    // The first text switches a new signature on.
-                    if signature.body.isEmpty { signature.isEnabled = true }
-                    #endif
-                    signature.body = newValue
-                    signature.isEnabled = signature.isEnabled
-                        && !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                }
-            }
-        )
-    }
-
-    private func enabledBinding(for signatureID: String) -> Binding<Bool> {
-        Binding(
-            get: {
-                settings.signatures.first { $0.id == signatureID }?.isEnabled ?? false
-            },
-            set: { newValue in
-                updateSignature(signatureID: signatureID) { signature in
-                    let hasBody = !signature.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    signature.isEnabled = newValue && hasBody
-                }
-            }
-        )
-    }
-
-    private func defaultSignatureBinding(for accountID: String) -> Binding<String?> {
-        Binding(
-            get: { settings.defaultSignatureID(forAccountID: accountID) },
-            set: { newValue in
-                settings.setDefaultSignature(signatureID: newValue, forAccountID: accountID)
-                settingsStore.save(settings)
-            }
-        )
-    }
-
-    private func updateSignature(
-        signatureID: String,
-        transform: (inout SignatureSettings.Signature) -> Void
-    ) {
-        guard let index = settings.signatures.firstIndex(where: { $0.id == signatureID }) else {
-            return
         }
-        var signature = settings.signatures[index]
-        transform(&signature)
-        settings.updateSignature(
-            id: signature.id,
-            name: signature.name,
-            body: signature.body,
-            isEnabled: signature.isEnabled
-        )
+        editing = nil
+    }
+
+    private func change(_ update: (inout SignatureSettings) -> Void) {
+        update(&settings)
         settingsStore.save(settings)
+    }
+}
+
+private extension SignatureSettings.Signature {
+    /// The signature's name, or its first line when it has none.
+    var shownName: String {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? lines.first ?? String(localized: "Signature", bundle: .module) : name
+    }
+
+    var firstLines: String { lines.joined(separator: " · ") }
+
+    private var lines: [String] {
+        body.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
+}
+
+/// A signature while it is being written.
+struct SignatureDraft: Identifiable, Equatable {
+    let id = UUID()
+    /// The stored signature, or nothing for a new one.
+    var signatureID: String?
+    var name = ""
+    var body = ""
+
+    init() {}
+
+    init(_ signature: SignatureSettings.Signature) {
+        signatureID = signature.id
+        name = signature.name
+        body = signature.body
+    }
+
+    var canSave: Bool { !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+}
+
+/// The dialog or sheet that writes one signature.
+struct SignatureEditor: View {
+    @State private var draft: SignatureDraft
+    private let onCancel: () -> Void
+    private let onSave: (SignatureDraft) -> Void
+
+    init(draft: SignatureDraft, onCancel: @escaping () -> Void, onSave: @escaping (SignatureDraft) -> Void) {
+        _draft = State(initialValue: draft)
+        self.onCancel = onCancel
+        self.onSave = onSave
+    }
+
+    var body: some View {
+        SettingsEditorFrame(
+            title: draft.signatureID == nil
+                ? String(localized: "New signature", bundle: .module)
+                : String(localized: "Edit signature", bundle: .module),
+            systemImage: "signature",
+            canSave: draft.canSave,
+            onCancel: onCancel,
+            onSave: { onSave(draft) }
+        ) {
+            SettingsEditorField(String(localized: "Name (optional)", bundle: .module)) {
+                SettingsEditorTextField(
+                    label: String(localized: "Signature name", bundle: .module),
+                    text: $draft.name,
+                    prompt: String(localized: "Work, for example", bundle: .module)
+                )
+            }
+            SettingsEditorField(String(localized: "Text", bundle: .module)) {
+                SettingsEditorTextArea(label: String(localized: "Signature text", bundle: .module), text: $draft.body)
+            }
+        }
     }
 }

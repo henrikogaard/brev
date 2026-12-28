@@ -80,6 +80,7 @@ public struct SettingsView: View {
     #endif
     private let onSignInCodeConsentChanged: (BrevAccount.ID) -> Void
     private let backgroundIndexingModel: BackgroundIndexingStatusModel?
+    private let onLocalFoldersChanged: () -> Void
     private let onClose: (() -> Void)?
     private let allFolders: [Folder]
     private let currentFolderSourceID: MailSourceID?
@@ -122,6 +123,7 @@ public struct SettingsView: View {
         localCLIAgentsController: Any? = nil,
         onSignInCodeConsentChanged: @escaping (BrevAccount.ID) -> Void = { _ in },
         backgroundIndexingModel: BackgroundIndexingStatusModel? = nil,
+        onLocalFoldersChanged: @escaping () -> Void = {},
         onClose: (() -> Void)? = nil
     ) {
         self.accountStore = accountStore
@@ -188,6 +190,7 @@ public struct SettingsView: View {
         #endif
         self.onSignInCodeConsentChanged = onSignInCodeConsentChanged
         self.backgroundIndexingModel = backgroundIndexingModel
+        self.onLocalFoldersChanged = onLocalFoldersChanged
         self.onSignInRestoredAccount = onSignInRestoredAccount
         self.onClose = onClose
     }
@@ -447,7 +450,10 @@ public struct SettingsView: View {
     }
 
     private func compactPane(for section: SettingsSection) -> some View {
-        scopedDetail(for: section)
+        detail(for: section)
+        #if os(iOS)
+            .background(theme.bgSecondary.color.ignoresSafeArea())
+        #endif
             .navigationTitle(section.title)
             .onAppear { navigation.select(section) }
         #if os(iOS)
@@ -792,7 +798,7 @@ public struct SettingsView: View {
         case .templates:
             TemplatesSection(settingsStore: settingsStore, accounts: accounts)
         case .vipAndReminders:
-            VIPAndRemindersSection(settingsStore: settingsStore)
+            VIPAndRemindersSection(settingsStore: settingsStore, backendProvider: backendProvider)
         case .profiles:
             #if os(macOS)
             MailProfilesSection(mailboxes: mailboxContext.mailboxes, settingsStore: settingsStore)
@@ -815,34 +821,25 @@ public struct SettingsView: View {
                 accounts: accounts,
                 backendProvider: backendProvider
             )
-        case .folderSync:
-            FolderSyncSettingsSection(
-                folders: selectedMailbox?.folders ?? allFolders,
-                sourceID: selectedMailbox?.id ?? currentFolderSourceID,
-                backend: currentBackend,
-                settingsStore: settingsStore
-            )
-            .id(selectedSourceID)
-        case .mailStorage:
-            MailStorageSection(
-                account: currentAccount,
-                backend: currentBackend,
+        case .folderSync, .mailStorage:
+            OfflineMailSection(
+                scope: mailboxScope,
+                mailboxes: mailboxContext.mailboxes,
+                selection: scopeSelection,
                 settingsStore: settingsStore,
-                localBackend: backendProvider(LocalMailBackend.accountID) as? LocalMailBackend,
-                backgroundIndexingModel: backgroundIndexingModel
+                localBackend: localBackend,
+                backgroundIndexing: backgroundIndexingModel
             )
-            .id(selectedSourceID?.accountID)
         case .importExport:
             ImportExportSection(
-                backendProvider: backendProvider,
+                scope: mailboxScope,
+                mailboxes: mailboxContext.mailboxes,
+                selection: scopeSelection,
                 accounts: accounts,
-                currentAccountID: selectedSourceID?.accountID ?? currentAccountID,
                 exportController: folderExportController,
-                allFolders: allFolders,
                 settingsStore: settingsStore,
-                localBackendProvider: {
-                    backendProvider(LocalMailBackend.accountID) as? LocalMailBackend
-                }
+                localBackend: localBackend,
+                onLocalFoldersChanged: onLocalFoldersChanged
             )
         case .security:
             SecuritySection(settingsStore: settingsStore)
@@ -852,15 +849,7 @@ public struct SettingsView: View {
                 accounts: accounts
             )
         case .preferenceSync:
-            #if os(macOS)
-            PreferenceSyncSection(
-                settingsStore: settingsStore,
-                accounts: accounts,
-                localBackendProvider: { backendProvider(LocalMailBackend.accountID) as? LocalMailBackend }
-            )
-            #else
             PreferenceSyncSection(settingsStore: settingsStore)
-            #endif
         case .privacy:
             PrivacySection(
                 settingsStore: settingsStore,
@@ -958,7 +947,7 @@ public struct SettingsView: View {
                         .padding(.horizontal, SettingsLayout.paneHorizontalInset(interfaceDensity))
                     #endif
                 }
-                scopedDetail(for: navigation.selected)
+                detail(for: navigation.selected)
                     .environment(\.settingsSearchTarget, searchTarget)
                 #if os(macOS)
                     .environment(\.settingsTabNamesPane, sections.count > 1)
@@ -997,185 +986,26 @@ public struct SettingsView: View {
         .labelsHidden()
     }
 
-    private func scopedDetail(for section: SettingsSection) -> some View {
-        #if os(iOS)
-        // iPhone panes scroll the scope with their content so the large
-        // navigation title flows straight into the pane, as in iOS Settings.
-        detail(for: section)
-            .environment(\.settingsScopeCaption, settingsScopeCaption(for: section))
-            .environment(\.settingsScopeAccessory, inlineSettingsScope(for: section))
-            .background(theme.bgSecondary.color.ignoresSafeArea())
-        #else
-        VStack(spacing: 0) {
-            settingsScope(for: section)
-                .background(BrevWindowSurfaceBackground(role: .content))
-            detail(for: section)
-        }
-        .environment(\.settingsScopeCaption, settingsScopeCaption(for: section))
-        #endif
+    /// The mailbox that the pages about one mailbox show: the one opened in
+    /// Mail or chosen here, or the first.
+    private var mailboxScope: SettingsMailboxScope {
+        let mailbox = mailboxContext.mailboxes.first { $0.id == selectedSourceID } ?? mailboxContext.mailboxes.first
+        let account = mailbox.flatMap { mailbox in accounts.first { $0.id == mailbox.id.accountID } } ?? currentAccount
+        return SettingsMailboxScope(
+            account: account,
+            backend: account.flatMap { backendProvider($0.id) },
+            sourceID: mailbox?.id ?? currentFolderSourceID,
+            folders: mailbox?.folders ?? allFolders
+        )
     }
 
-    #if os(iOS)
-    private func inlineSettingsScope(for section: SettingsSection) -> AnyView? {
-        switch section {
-        case .mailStorage:
-            AnyView(
-                SettingsRowLabel(
-                    symbolName: "person.crop.circle",
-                    title: currentAccount?.emailAddress ?? String(localized: "No account selected", bundle: .module),
-                    subtitle: String(localized: "Storage and repair actions apply to this entire account.", bundle: .module)
-                )
-            )
-        case .folderSync:
-            AnyView(inlineMailboxPicker)
-        default:
-            nil
-        }
+    private var scopeSelection: Binding<MailSourceID?> {
+        Binding(get: { mailboxScope.sourceID }, set: { selectedSourceID = $0 })
     }
 
-    @ViewBuilder
-    private var inlineMailboxPicker: some View {
-        if mailboxContext.mailboxes.isEmpty {
-            SettingsRowLabel(
-                symbolName: "tray",
-                title: String(localized: "Mailbox", bundle: .module),
-                subtitle: String(localized: "Open a mailbox in Mail to choose its settings.", bundle: .module)
-            )
-        } else {
-            ViewThatFits(in: .horizontal) {
-                if !dynamicTypeSize.isAccessibilitySize {
-                    HStack(spacing: BrevSpacing.md) {
-                        mailboxRowTitle
-                        Spacer(minLength: BrevSpacing.sm)
-                        mailboxMenu.fixedSize()
-                            .padding(.trailing, -SettingsLayout.menuButtonInset)
-                    }
-                }
-                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                    mailboxRowTitle
-                    wrappingMailboxMenu
-                        .settingsStackedControl()
-                }
-            }
-            .frame(minHeight: 44)
-        }
-    }
-
-    private var mailboxRowTitle: some View {
-        HStack(spacing: SettingsLayout.symbolSpacing) {
-            SettingsSymbol(symbolName: "tray")
-            Text("Mailbox", bundle: .module)
-                .brevFont(.body)
-                .foregroundStyle(theme.textPrimary.color)
-        }
-    }
-
-    /// The system menu button clips a wrapped label, so accessibility sizes
-    /// use a plain menu whose label can grow onto a second line.
-    private var wrappingMailboxMenu: some View {
-        Menu {
-            mailboxPicker.pickerStyle(.inline)
-        } label: {
-            HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.xxs) {
-                Text(selectedMailbox.map(mailboxPickerTitle) ?? String(localized: "Choose mailbox", bundle: .module))
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                Image(systemName: "chevron.up.chevron.down")
-                    .imageScale(.small)
-            }
-            .brevFont(.body)
-            .foregroundStyle(theme.textSecondary.color)
-        }
-        .accessibilityLabel(String(localized: "Settings mailbox", bundle: .module))
-    }
-
-    private var mailboxMenu: some View {
-        mailboxPicker
-            .pickerStyle(.menu)
-            .accessibilityLabel(String(localized: "Settings mailbox", bundle: .module))
-    }
-
-    private var mailboxPicker: some View {
-        Picker(String(localized: "Mailbox", bundle: .module), selection: $selectedSourceID) {
-            if selectedMailbox == nil {
-                Text("Choose mailbox", bundle: .module).tag(MailSourceID?.none)
-            }
-            ForEach(mailboxContext.mailboxes) { item in
-                Text(verbatim: mailboxPickerTitle(item)).tag(Optional(item.id))
-            }
-        }
-        .labelsHidden()
-    }
-    #endif
-
-    private func settingsScopeCaption(for section: SettingsSection) -> String? {
-        [.mailboxView, .compose, .vipAndReminders, .privacy, .preferenceSync].contains(section)
-            ? String(localized: "Applies to all mailboxes", bundle: .module)
-            : nil
-    }
-
-    private var selectedMailbox: SettingsMailbox? {
-        mailboxContext.mailboxes.first { $0.id == selectedSourceID }
-    }
-
-    @ViewBuilder
-    private func settingsScope(for section: SettingsSection) -> some View {
-        if section == .mailStorage || section == .folderSync {
-            Group {
-                if mailboxContext.mailboxes.isEmpty {
-                    SettingsRowLabel(
-                        symbolName: "tray",
-                        title: section == .mailStorage
-                            ? currentAccount?.emailAddress ?? String(localized: "No account selected", bundle: .module)
-                            : String(localized: "Mailbox", bundle: .module),
-                        subtitle: section == .mailStorage
-                            ? String(localized: "Storage and repair actions apply to this entire account.", bundle: .module)
-                            : String(localized: "Open a mailbox in Mail to choose its settings.", bundle: .module)
-                    )
-                } else {
-                    SettingsPickerRow(
-                        symbolName: "tray",
-                        title: String(localized: "Mailbox", bundle: .module),
-                        subtitle: section == .mailStorage
-                            ? String(localized: "Storage and repair actions apply to this entire account.", bundle: .module)
-                            : String(localized: "These settings apply only to the selected mailbox.", bundle: .module),
-                        selection: $selectedSourceID,
-                        mailbox: selectedMailbox
-                    ) {
-                        if selectedMailbox == nil {
-                            Text("Choose mailbox", bundle: .module).tag(MailSourceID?.none)
-                        }
-                        ForEach(mailboxContext.mailboxes) { item in
-                            Text(verbatim: mailboxPickerTitle(item))
-                                .tag(Optional(item.id))
-                        }
-                    }
-                    .accessibilityLabel(String(localized: "Settings mailbox", bundle: .module))
-                }
-            }
-            // The same content column as the pane below it.
-            .frame(maxWidth: SettingsLayout.contentMaxWidth, alignment: .leading)
-            .padding(.horizontal, SettingsLayout.paneHorizontalInset(interfaceDensity))
-            .padding(.vertical, BrevSpacing.md)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(theme.separator.color).frame(height: 1)
-            }
-        }
-    }
-
-    /// Display names stay short in the scope menu; the address is only added
-    /// when two mailboxes would otherwise read the same.
-    private func mailboxPickerTitle(_ item: SettingsMailbox) -> String {
-        let name = item.mailbox.displayName
-        let isAmbiguous = name.isEmpty
-            || mailboxContext.mailboxes.filter { $0.mailbox.displayName == name }.count > 1
-        return isAmbiguous ? item.mailbox.email : name
-    }
-
-    private var currentBackend: (any MailBackend)? {
-        guard let accountID = currentAccount?.id else { return nil }
-        return backendProvider(accountID)
+    /// The mail that only exists on this device (ADR-0077).
+    private var localBackend: LocalMailBackend? {
+        backendProvider(LocalMailBackend.accountID) as? LocalMailBackend
     }
 
     private var currentAccount: BrevAccount? {

@@ -8427,7 +8427,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tøm søppel"
+            "value": "Tøm papirkurven"
           }
         }
       }
@@ -10379,7 +10379,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Inkluder søppelpost og søppel"
+            "value": "Ta med Søppelpost og Papirkurv"
           }
         }
       }
@@ -20745,7 +20745,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tøm søppel"
+            "value": "Tømme papirkurven?"
           }
         }
       }
@@ -21523,7 +21523,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Meldinger som allerede ligger i Søppel, slettes for godt. Dette kan ikke angres."
+            "value": "Meldinger som allerede ligger i Papirkurv, slettes for godt. Dette kan ikke angres."
           }
         }
       }
@@ -22559,13 +22559,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Slett %lld melding for godt? Den ligger allerede i Søppel, så dette kan ikke angres."
+                  "value": "Slett %lld melding for godt? Den ligger allerede i Papirkurv, så dette kan ikke angres."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Slett %lld meldinger for godt? De ligger allerede i Søppel, så dette kan ikke angres."
+                  "value": "Slett %lld meldinger for godt? De ligger allerede i Papirkurv, så dette kan ikke angres."
                 }
               }
             }
@@ -22600,13 +22600,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Slett %lld melding for godt? Det finnes ingen Søppel for denne mappen, så dette kan ikke angres."
+                  "value": "Slett %lld melding for godt? Det finnes ingen papirkurv for denne mappen, så dette kan ikke angres."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Slett %lld meldinger for godt? Det finnes ingen Søppel for denne mappen, så dette kan ikke angres."
+                  "value": "Slett %lld meldinger for godt? Det finnes ingen papirkurv for denne mappen, så dette kan ikke angres."
                 }
               }
             }
@@ -25182,7 +25182,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Flyttet til Søppel"
+            "value": "Flyttet til Papirkurv"
           }
         }
       }
@@ -25760,13 +25760,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Slett %lld utkast for godt? Det finnes bare på denne enheten og flyttes ikke til Søppel."
+                  "value": "Slett %lld utkast for godt? Det finnes bare på denne enheten og flyttes ikke til Papirkurv."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Slett %lld utkast for godt? De finnes bare på denne enheten og flyttes ikke til Søppel."
+                  "value": "Slett %lld utkast for godt? De finnes bare på denne enheten og flyttes ikke til Papirkurv."
                 }
               }
             }
@@ -25924,13 +25924,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld melding flyttes til Søppel."
+                  "value": "%lld melding flyttes til Papirkurv."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld meldinger flyttes til Søppel."
+                  "value": "%lld meldinger flyttes til Papirkurv."
                 }
               }
             }

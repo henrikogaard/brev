@@ -61,14 +61,6 @@ public extension SmartMailboxSettings {
         }
     }
 
-    /// Moves a view one row while preserving hidden entries and mixed built-in/custom order.
-    mutating func moveEntry(id: String, by offset: Int) {
-        var ids = orderedEntries.map(\.id)
-        guard let index = ids.firstIndex(of: id), ids.indices.contains(index + offset) else { return }
-        ids.swapAt(index, index + offset)
-        displayOrder = ids
-    }
-
     /// Applies a drag reorder as `List.onMove` reports it, keeping hidden entries in place.
     mutating func moveEntries(from source: IndexSet, to destination: Int) {
         var ids = orderedEntries.map(\.id)

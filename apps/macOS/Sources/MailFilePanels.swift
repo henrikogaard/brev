@@ -56,23 +56,7 @@ func presentImportMailPanel(onPick: @escaping @MainActor (MailImportRequest) -> 
     panel.canChooseFiles = true
 
     guard panel.runModal() == .OK, let url = panel.url else { return }
-    onPick(mailImportRequest(for: url))
-}
-
-private func mailImportRequest(for url: URL) -> MailImportRequest {
-    if isDirectory(url) {
-        return MailImportRequest(url: url, format: .maildir)
-    }
-    switch url.pathExtension.lowercased() {
-    case "eml":
-        return MailImportRequest(url: url, format: .eml)
-    default:
-        return MailImportRequest(url: url, format: .mbox)
-    }
-}
-
-private func isDirectory(_ url: URL) -> Bool {
-    (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+    onPick(MailImportRequest(picked: url))
 }
 
 // MARK: - UTType extensions

@@ -24,7 +24,7 @@ import Foundation
 struct MessageEventDraft: Equatable, Sendable {
     var title: String
     /// What the person writes. What the message adds is in `source`.
-    var notes: String = ""
+    var notes = ""
     var startDate: Date
     var endDate: Date
     /// Email addresses of the sender and the recipients. They are saved in the

@@ -191,58 +191,101 @@ struct SettingsRowStack<Content: View>: View {
     }
 }
 
-/// The rows of an editable list, such as rules, templates and VIP senders.
-/// macOS draws flat rows with a hairline between them, as in Accounts (#405);
-/// on iOS each row is its own `Form` row.
+/// The rows of a list. macOS draws a hairline between them; iOS already has the
+/// `Form`'s own separators.
+///
+/// With `onMove` the user orders the list: by dragging a row, or with Move Up
+/// and Move Down in the menu of a ``SettingsItemRow``.
 struct SettingsList<Element, ID: Hashable, Row: View>: View {
     private let elements: [Element]
     private let id: KeyPath<Element, ID>
+    private let onMove: ((IndexSet, Int) -> Void)?
     private let row: (Element) -> Row
 
     /// Creates a list that identifies its elements by `id`.
-    init(_ elements: [Element], id: KeyPath<Element, ID>, @ViewBuilder row: @escaping (Element) -> Row) {
+    /// - Parameters:
+    ///   - elements: The rows' data, in order.
+    ///   - id: What tells the elements apart.
+    ///   - onMove: Changes the order, called like `ForEach.onMove`.
+    ///   - row: Draws one element.
+    init(
+        _ elements: [Element],
+        id: KeyPath<Element, ID>,
+        onMove: ((IndexSet, Int) -> Void)? = nil,
+        @ViewBuilder row: @escaping (Element) -> Row
+    ) {
         self.elements = elements
         self.id = id
+        self.onMove = onMove
         self.row = row
     }
 
     var body: some View {
         #if os(iOS)
-        ForEach(elements, id: id) { row($0) }
+        ForEach(elements, id: id) { element in
+            row(element)
+                .environment(\.settingsRowMoves, moves(of: element))
+        }
+        .onMove(perform: onMove)
         #else
         VStack(alignment: .leading, spacing: 0) {
             ForEach(elements, id: id) { element in
                 if element[keyPath: id] != elements.first?[keyPath: id] {
                     BrevDivider()
                 }
-                row(element)
-                    .padding(.vertical, BrevSpacing.sm)
+                orderedRow(element)
             }
         }
+        // The rows' own room and the card's together would be too much.
+        .padding(.vertical, -BrevSpacing.xs)
         #endif
+    }
+
+    #if os(macOS)
+    @ViewBuilder
+    private func orderedRow(_ element: Element) -> some View {
+        let content = row(element)
+            .environment(\.settingsRowMoves, moves(of: element))
+            .padding(.vertical, BrevSpacing.sm)
+        if let onMove, elements.count > 1 {
+            content.modifier(SettingsReorderableRow(id: Self.dragID(of: element, id)) { moved in
+                guard let from = elements.firstIndex(where: { Self.dragID(of: $0, id) == moved }),
+                      let to = index(of: element) else { return }
+                onMove(IndexSet(integer: from), from < to ? to + 1 : to)
+            })
+        } else {
+            content
+        }
+    }
+
+    private static func dragID(of element: Element, _ id: KeyPath<Element, ID>) -> String {
+        String(describing: element[keyPath: id])
+    }
+    #endif
+
+    private func moves(of element: Element) -> SettingsRowMoves? {
+        guard let onMove, let index = index(of: element) else { return nil }
+        return SettingsRowMoves(index: index, count: elements.count, onMove: onMove)
+    }
+
+    private func index(of element: Element) -> Int? {
+        elements.firstIndex { $0[keyPath: id] == element[keyPath: id] }
     }
 }
 
 extension SettingsList where Element: Identifiable, ID == Element.ID {
     /// Creates a list of identifiable elements.
-    init(_ elements: [Element], @ViewBuilder row: @escaping (Element) -> Row) {
-        self.init(elements, id: \.id, row: row)
+    init(
+        _ elements: [Element],
+        onMove: ((IndexSet, Int) -> Void)? = nil,
+        @ViewBuilder row: @escaping (Element) -> Row
+    ) {
+        self.init(elements, id: \.id, onMove: onMove, row: row)
     }
 }
 
 #if os(macOS)
-extension View {
-    /// Lets a row be dragged onto another row of the same `SettingsList` to
-    /// take its place. Keep the row's move buttons: they are what the keyboard
-    /// and VoiceOver use.
-    /// - Parameters:
-    ///   - id: This row.
-    ///   - onDrop: Receives the row that was dropped on this one.
-    func settingsReorderableRow(id: String, onDrop: @escaping (_ movedID: String) -> Void) -> some View {
-        modifier(SettingsReorderableRow(id: id, onDrop: onDrop))
-    }
-}
-
+/// Lets a row be dragged onto another row of the same list to take its place.
 private struct SettingsReorderableRow: ViewModifier {
     /// Tells a settings row apart from other text that can be dropped.
     private static let prefix = "brev.settings-row.v1:"
@@ -997,6 +1040,39 @@ struct SettingsChoiceRow<Accessory: View>: View {
     }
 }
 
+/// A row that tells something, such as a size or a version, with the value at
+/// the trailing end where the other rows have their control.
+struct SettingsValueRow<Accessory: View>: View {
+    @Environment(\.brevTheme) private var theme
+    let symbolName: String
+    let title: String
+    var subtitle = ""
+    let value: String
+    /// What can be done with it, after the value.
+    @ViewBuilder let accessory: Accessory
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
+            SettingsRowLabel(symbolName: symbolName, title: title, subtitle: subtitle)
+            Spacer(minLength: BrevSpacing.sm)
+            Text(verbatim: value)
+                .brevFont(.body, desktopSize: 13)
+                .foregroundStyle(theme.textSecondary.color)
+                .monospacedDigit()
+                .multilineTextAlignment(.trailing)
+                .textSelection(.enabled)
+            accessory
+        }
+    }
+}
+
+extension SettingsValueRow where Accessory == EmptyView {
+    /// A row with a value and nothing to do about it.
+    init(symbolName: String, title: String, subtitle: String = "", value: String) {
+        self.init(symbolName: symbolName, title: title, subtitle: subtitle, value: value) { EmptyView() }
+    }
+}
+
 /// A row that opens a page or dialog, with what it holds at the trailing end.
 struct SettingsPageRow: View {
     @Environment(\.brevTheme) private var theme
@@ -1112,8 +1188,10 @@ struct SettingsSymbol: View {
 
 extension View {
     /// Asks `question` before `action` runs; does nothing without a question.
+    /// - Parameter message: What is lost and what is not, when the question alone does not say it.
     func settingsConfirmation(
         _ question: String?,
+        message: String? = nil,
         confirm: String,
         isPresented: Binding<Bool>,
         action: @escaping () -> Void
@@ -1121,6 +1199,8 @@ extension View {
         confirmationDialog(question ?? "", isPresented: isPresented, titleVisibility: .visible) {
             Button(confirm, role: .destructive, action: action)
             Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+        } message: {
+            if let message { Text(verbatim: message) }
         }
     }
 

@@ -303,44 +303,6 @@ public struct BrevFormField<Content: View>: View {
     }
 }
 
-/// One entry in an editable list inside a dialog: the entry's own controls and
-/// a remove button at the trailing edge.
-public struct BrevRemovableRow<Content: View>: View {
-    @Environment(\.brevTheme) private var theme
-
-    private let removeLabel: String
-    private let onRemove: () -> Void
-    private let content: Content
-
-    /// Creates a row.
-    /// - Parameters:
-    ///   - removeLabel: Already-localized name of the remove button, for example
-    ///     “Remove reminder”.
-    ///   - onRemove: Runs when the remove button is pressed.
-    ///   - content: The entry.
-    public init(removeLabel: String, onRemove: @escaping () -> Void, @ViewBuilder content: () -> Content) {
-        self.removeLabel = removeLabel
-        self.onRemove = onRemove
-        self.content = content()
-    }
-
-    public var body: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            content
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button(action: onRemove) {
-                Image(systemName: "minus.circle")
-                    .foregroundStyle(theme.textSecondary.color)
-                    .frame(width: 24, height: 24)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help(removeLabel)
-            .accessibilityLabel(Text(verbatim: removeLabel))
-        }
-    }
-}
-
 /// Adds one more entry to an editable list inside a dialog.
 public struct BrevAddRowButton: View {
     @Environment(\.brevTheme) private var theme

@@ -67,34 +67,10 @@ public enum PrivacyOnboardingMode: Equatable, Sendable {
 
 /// Plain-language localized copy helpers for the Privacy & Convenience Choices walkthrough.
 public enum PrivacyOnboardingCopy {
-    /// Accurate explanation for the trusted-sender remote images toggle given the active
-    /// rich-HTML reader and tracking-pixel stripping settings.
-    public static func trustedSendersSubtitle(
-        useRichRenderer: Bool,
-        stripTrackingPixels: Bool
-    ) -> String {
-        guard useRichRenderer else {
-            return String(
-                localized: "Requires the rich HTML reader in Settings → Reading → Mailbox View before remote images can load automatically.",
-                bundle: .module
-            )
-        }
-        if stripTrackingPixels {
-            return String(
-                localized: "Loads remote images automatically only for Contacts and senders you have replied to. Unknown senders stay blocked and tracking-pixel removal stays on.",
-                bundle: .module
-            )
-        }
-        return String(
-            localized: "Loads remote images automatically only for Contacts and senders you have replied to. Tracking-pixel removal is currently off in Settings → Privacy, so trusted senders may load tracking images.",
-            bundle: .module
-        )
-    }
-
     /// Explanation shown when turning on global AI consent from the walkthrough is blocked
     /// because an external per-account AI override is configured while AI Writer is disabled.
     public static let externalAccountAIRouteBlockedMessage = String(
-        localized: "An external AI provider is assigned to an account. Review per-account routing in Settings → Writing → AI Writer before turning AI on.",
+        localized: "One of your accounts is set to use an AI service on the internet. Go through AI Writer in Settings first.",
         bundle: .module
     )
 
@@ -103,7 +79,7 @@ public enum PrivacyOnboardingCopy {
     /// provider, so opting out would either leave a dead override or silently reroute that
     /// account to the other default.
     public static let customPerAccountAIRoutingMessage = String(
-        localized: "Apple Intelligence is assigned to a specific account alongside another default provider. Manage per-account routing in Settings → Writing → AI Writer.",
+        localized: "One account uses Apple Intelligence and the others use something else. Change it under AI Writer in Settings.",
         bundle: .module
     )
 }
@@ -335,11 +311,8 @@ public struct PrivacyOnboardingChoices: Equatable, Sendable {
 
         if allowRemoteContentForTrustedSenders != initial.allowRemoteContentForTrustedSenders {
             var mailboxView = settingsStore.mailboxViewSettings()
-            // Never persist or silently enable remote images when the rich HTML reader is off.
-            if mailboxView.useRichRenderer {
-                mailboxView.allowRemoteContentForTrustedSenders = allowRemoteContentForTrustedSenders
-                settingsStore.save(mailboxView)
-            }
+            mailboxView.allowRemoteContentForTrustedSenders = allowRemoteContentForTrustedSenders
+            settingsStore.save(mailboxView)
         }
 
         if iCloudPreferenceSyncEnabled != initial.iCloudPreferenceSyncEnabled {

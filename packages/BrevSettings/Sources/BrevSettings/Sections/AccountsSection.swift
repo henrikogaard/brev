@@ -395,37 +395,37 @@ struct AccountsSection: View {
 
     var body: some View {
         scaffold
-        .confirmationDialog(
-            String(localized: "Remove account?", bundle: .module),
-            isPresented: removeConfirmationBinding,
-            presenting: accountPendingRemoval
-        ) { account in
-            if linkedSourcesForRemoval.isEmpty {
-                Button(String(localized: "Remove \(account.emailAddress)", bundle: .module), role: .destructive) {
-                    startRemove(account, deleteLinkedSourceCache: false)
+            .confirmationDialog(
+                String(localized: "Remove account?", bundle: .module),
+                isPresented: removeConfirmationBinding,
+                presenting: accountPendingRemoval
+            ) { account in
+                if linkedSourcesForRemoval.isEmpty {
+                    Button(String(localized: "Remove \(account.emailAddress)", bundle: .module), role: .destructive) {
+                        startRemove(account, deleteLinkedSourceCache: false)
+                    }
+                } else {
+                    Button(String(localized: "Remove, keep cached copies", bundle: .module)) {
+                        startRemove(account, deleteLinkedSourceCache: false)
+                    }
+                    Button(String(localized: "Remove and delete cached data", bundle: .module), role: .destructive) {
+                        startRemove(account, deleteLinkedSourceCache: true)
+                    }
                 }
-            } else {
-                Button(String(localized: "Remove, keep cached copies", bundle: .module)) {
-                    startRemove(account, deleteLinkedSourceCache: false)
-                }
-                Button(String(localized: "Remove and delete cached data", bundle: .module), role: .destructive) {
-                    startRemove(account, deleteLinkedSourceCache: true)
-                }
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+            } message: { _ in
+                // No accessibility label: VoiceOver must read what will be lost.
+                Text(AccountsSectionPresentation.removalMessage(
+                    linkedSources: linkedSourcesForRemoval,
+                    affectsOtherDevices: affectsOtherDevices,
+                    unsyncedChanges: unsyncedChanges
+                ))
             }
-            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-        } message: { _ in
-            // No accessibility label: VoiceOver must read what will be lost.
-            Text(AccountsSectionPresentation.removalMessage(
-                linkedSources: linkedSourcesForRemoval,
-                affectsOtherDevices: affectsOtherDevices,
-                unsyncedChanges: unsyncedChanges
-            ))
-        }
         #if os(macOS)
-        .modifier(signOutConfirmation)
+            .modifier(signOutConfirmation)
         #endif
         #if os(iOS)
-        .confirmationDialog(
+            .confirmationDialog(
             String(localized: "Remove restored account?", bundle: .module),
             isPresented: restoredRemovalBinding,
             presenting: restoredEntryPendingRemoval

@@ -43,9 +43,6 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .mailboxesReading: String(localized: "Mailboxes", bundle: .module)
         case .rulesOrganization: SettingsSection.rules.title
         case .privacySecurity: SettingsSection.privacy.title
-        #if os(iOS)
-        case .syncStorage: String(localized: "Sync", bundle: .module)
-        #endif
         default: title
         }
     }
@@ -93,7 +90,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .notifications: [.notifications]
         case .rulesOrganization: [.rules, .vipAndReminders, .autoReply]
         case .privacySecurity: [.privacy, .security, .agentAccess]
-        case .syncStorage: [.folderSync, .mailStorage, .preferenceSync, .importExport]
+        case .syncStorage: [.mailStorage, .preferenceSync, .importExport]
         case .aboutUpdates: [.about, .updates]
         case .developer: [.developer]
         }

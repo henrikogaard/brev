@@ -73,7 +73,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Arkiver"
+            "value": "Arkiv"
           }
         }
       }
@@ -1571,7 +1571,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Søppel"
+            "value": "Papirkurv"
           }
         }
       }
@@ -2585,6 +2585,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Fikk ikke kontakt med e-postserveren. Sjekk internettforbindelsen og prøv igjen. (%@)"
+          }
+        }
+      }
+    },
+    "Imported %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Imported %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Importert %@"
           }
         }
       }

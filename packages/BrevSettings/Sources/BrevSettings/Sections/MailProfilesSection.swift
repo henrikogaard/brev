@@ -29,46 +29,47 @@ struct MailProfilesSection: View {
         _storedProfiles = AppStorage(wrappedValue: "", MailProfileStorage.storageKey, store: settingsStore.defaults)
     }
 
+    static let newTitle = String(localized: "newProfile.action", defaultValue: "New Profile…", bundle: .module)
+
     var body: some View {
         SectionScaffold(
             title: String(localized: "Profiles", bundle: .module),
             subtitle: String(
-                localized: "A profile shows a chosen set of mailboxes in the sidebar and Unified Inbox. Your other mailboxes stay connected.",
+                localized: "A profile shows only some of your mailboxes, such as those for work.",
                 bundle: .module
             )
         ) {
-            SettingsGroup(
-                title: String(localized: "Your profiles", bundle: .module),
-                subtitle: "",
-                symbolName: "person.crop.rectangle.stack"
-            ) {
+            SettingsGroup(title: "", subtitle: "", symbolName: "person.crop.rectangle.stack") {
                 let profiles = MailProfileStorage.decode(storedProfiles)
-                if profiles.isEmpty {
-                    SettingsRowLabel(
-                        symbolName: "person.crop.rectangle.stack",
-                        title: String(localized: "No profiles yet", bundle: .module),
-                        subtitle: String(
-                            localized: "Make one for work and one for home, for example, and switch between them at the top of the sidebar.",
-                            bundle: .module
+                if !profiles.isEmpty {
+                    SettingsList(profiles, onMove: { source, destination in
+                        var moved = profiles
+                        moved.move(fromOffsets: source, toOffset: destination)
+                        save(moved)
+                    }) { profile in
+                        SettingsItemRow(
+                            title: profile.name,
+                            detail: mailboxNames(of: profile),
+                            onEdit: { editing = profile },
+                            deleteQuestion: String(
+                                localized: "Delete the profile “\(profile.name)”? No mailboxes or messages are removed.",
+                                bundle: .module
+                            ),
+                            onDelete: { save(profiles.filter { $0.id != profile.id }) }
                         )
-                    )
-                } else {
-                    SettingsList(profiles) { profile in
-                        row(profile, in: profiles)
                     }
                 }
                 SettingsButtonRow {
-                    SettingsButton(String(localized: "New Profile", bundle: .module), systemImage: "plus") {
+                    SettingsButton(Self.newTitle, systemImage: SettingsButton.addSymbol) {
                         editing = MailProfile(name: "", sourceIDs: mailboxes.map(\.id))
                     }
                     .disabled(mailboxes.isEmpty)
                 }
                 if mailboxes.isEmpty {
-                    SettingsInfoCallout(
-                        symbolName: "tray",
-                        message: String(localized: "Open the mail window to choose mailboxes for a profile.", bundle: .module),
-                        tone: .info
-                    )
+                    SettingsEmptyNote(String(
+                        localized: "Open the mail window to choose mailboxes for a profile.",
+                        bundle: .module
+                    ))
                 }
             }
         }
@@ -85,46 +86,6 @@ struct MailProfilesSection: View {
         }
     }
 
-    private func row(_ profile: MailProfile, in profiles: [MailProfile]) -> some View {
-        HStack(spacing: BrevSpacing.sm) {
-            SettingsRowLabel(
-                symbolName: "person.crop.rectangle.stack",
-                title: profile.name,
-                subtitle: mailboxNames(of: profile)
-            )
-            .frame(maxWidth: .infinity, alignment: .leading)
-            SettingsIconButton(
-                systemName: "chevron.up",
-                label: String(localized: "Move \(profile.name) up", bundle: .module)
-            ) { move(profile.id, .up) }
-                .disabled(profile.id == profiles.first?.id)
-            SettingsIconButton(
-                systemName: "chevron.down",
-                label: String(localized: "Move \(profile.name) down", bundle: .module)
-            ) { move(profile.id, .down) }
-                .disabled(profile.id == profiles.last?.id)
-            SettingsButton(String(localized: "Edit", bundle: .module), style: .tertiary) { editing = profile }
-                .accessibilityLabel(String(localized: "Edit \(profile.name)", bundle: .module))
-            SettingsDeleteButton(
-                label: String(localized: "deleteProfile.label", defaultValue: "Delete \(profile.name)", bundle: .module),
-                confirmationTitle: String(
-                    localized: "Delete the profile “\(profile.name)”? No mailboxes or messages are removed.",
-                    bundle: .module
-                )
-            ) {
-                save(MailProfileStorage.decode(storedProfiles).filter { $0.id != profile.id })
-            }
-        }
-        .settingsReorderableRow(id: profile.id) { moved in
-            var ids = profiles
-            guard let from = ids.firstIndex(where: { $0.id == moved }),
-                  let to = ids.firstIndex(where: { $0.id == profile.id })
-            else { return }
-            ids.insert(ids.remove(at: from), at: to)
-            save(ids)
-        }
-    }
-
     /// The profile's mailboxes by name, with the ones that are not connected
     /// right now counted at the end.
     private func mailboxNames(of profile: MailProfile) -> String {
@@ -135,12 +96,6 @@ struct MailProfilesSection: View {
             names.append(String(localized: "\(missing) unavailable", bundle: .module))
         }
         return names.formatted(.list(type: .and, width: .narrow))
-    }
-
-    private func move(_ id: MailProfile.ID, _ direction: MailProfileMoveDirection) {
-        save(MailProfileSelectionPolicy.moveCustomProfile(
-            id: id, direction: direction, in: MailProfileStorage.decode(storedProfiles)
-        ))
     }
 
     private func save(_ profiles: [MailProfile]) {

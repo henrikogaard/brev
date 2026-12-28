@@ -23,19 +23,19 @@ struct MailActionPluralLocalizationTests {
     private static let plurals: [(key: String, one: String, other: String)] = [
         (
             "Permanently delete %lld messages? They are already in Trash, so this cannot be undone.",
-            "Slett %lld melding for godt? Den ligger allerede i Søppel, så dette kan ikke angres.",
-            "Slett %lld meldinger for godt? De ligger allerede i Søppel, så dette kan ikke angres."
+            "Slett %lld melding for godt? Den ligger allerede i Papirkurv, så dette kan ikke angres.",
+            "Slett %lld meldinger for godt? De ligger allerede i Papirkurv, så dette kan ikke angres."
         ),
         (
             "Permanently delete %lld messages? There is no Trash for this folder, so this cannot be undone.",
-            "Slett %lld melding for godt? Det finnes ingen Søppel for denne mappen, så dette kan ikke angres.",
-            "Slett %lld meldinger for godt? Det finnes ingen Søppel for denne mappen, så dette kan ikke angres."
+            "Slett %lld melding for godt? Det finnes ingen papirkurv for denne mappen, så dette kan ikke angres.",
+            "Slett %lld meldinger for godt? Det finnes ingen papirkurv for denne mappen, så dette kan ikke angres."
         ),
         // Deletes and moves that include drafts without a server copy.
         (
             "Permanently delete %lld drafts? They exist only on this device and will not be moved to Trash.",
-            "Slett %lld utkast for godt? Det finnes bare på denne enheten og flyttes ikke til Søppel.",
-            "Slett %lld utkast for godt? De finnes bare på denne enheten og flyttes ikke til Søppel."
+            "Slett %lld utkast for godt? Det finnes bare på denne enheten og flyttes ikke til Papirkurv.",
+            "Slett %lld utkast for godt? De finnes bare på denne enheten og flyttes ikke til Papirkurv."
         ),
         (
             "%lld drafts exist only on this device and will be deleted permanently.",
@@ -52,7 +52,7 @@ struct MailActionPluralLocalizationTests {
             "%lld av dem er et utkast som bare finnes på denne enheten.",
             "%lld av dem er utkast som bare finnes på denne enheten."
         ),
-        ("%lld messages will be moved to Trash.", "%lld melding flyttes til Søppel.", "%lld meldinger flyttes til Søppel."),
+        ("%lld messages will be moved to Trash.", "%lld melding flyttes til Papirkurv.", "%lld meldinger flyttes til Papirkurv."),
         (
             "%lld drafts exist only on this device. Open them and save them to the server before you move or archive them.",
             "%lld utkast finnes bare på denne enheten. Åpne det og lagre det på serveren før du flytter eller arkiverer det.",

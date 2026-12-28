@@ -15,13 +15,11 @@ import SwiftUI
 /// Keeps settings search honest on iPhone: rows that only exist on Mac are
 /// not offered, and the badge rows are found under their iPhone names.
 enum SettingsSearchPlatformAdjustment {
-    /// Titles with no iPhone counterpart: the sandbox cache path, the Mac-only
-    /// import tools and Mac-only groups.
+    /// Titles with no iPhone counterpart: mail import and Mac-only groups.
     private static var macOnlyTitles: Set<String> {
         [
             String(localized: "Command-line agents", bundle: .module),
             String(localized: "Reading pane", bundle: .module),
-            String(localized: "Cache location", bundle: .module),
             String(localized: "Import mail", bundle: .module),
             String(localized: "Single-key shortcuts", bundle: .module),
             String(localized: "Keyboard", bundle: .module),
@@ -76,15 +74,6 @@ extension SettingsSection {
                 $0 != String(localized: "Text size", bundle: .module)
                     && $0 != String(localized: "List density", bundle: .module)
             }
-        // The Mac keeps these two on other pages than iPhone and iPad do.
-        case .vipAndReminders:
-            return baseSearchableControlTitles.filter { $0 != String(localized: "Blocked senders", bundle: .module) }
-        case .privacy:
-            return baseSearchableControlTitles + [String(localized: "Blocked senders", bundle: .module)]
-        case .importExport:
-            return baseSearchableControlTitles.filter { $0 != String(localized: "Brev backup", bundle: .module) }
-        case .preferenceSync:
-            return baseSearchableControlTitles + [String(localized: "Brev backup", bundle: .module)]
         default: return baseSearchableControlTitles
         }
         #else
@@ -130,7 +119,7 @@ extension SettingsSection {
                 String(localized: "All mail", bundle: .module),
                 String(localized: "Spam", bundle: .module),
                 String(localized: "Trash", bundle: .module),
-                String(localized: "Archive", bundle: .module),
+                String(localized: "archiveFolder.title", defaultValue: "Archive", bundle: .module),
                 String(localized: "Sidebar icons", bundle: .module),
                 String(localized: "Reading", bundle: .module),
                 String(localized: "Show message formatting", bundle: .module),
@@ -167,40 +156,33 @@ extension SettingsSection {
             ]
         case .signature: return [
                 String(localized: "Signature", bundle: .module),
-                String(localized: "Signature library", bundle: .module),
-                String(localized: "Default per account", bundle: .module),
+                SignatureSection.newTitle,
+                SignatureSection.defaultsTitle,
             ]
         case .templates: return [
                 String(localized: "Templates", bundle: .module),
-                String(localized: "Saved templates", bundle: .module),
-                String(localized: "Name", bundle: .module),
-                String(localized: "Scope", bundle: .module),
-                String(localized: "Subject (optional)", bundle: .module),
-                String(localized: "Body", bundle: .module),
+                TemplatesSection.newTitle,
             ]
         case .vipAndReminders: return [
-                String(localized: "VIP & Reminders", bundle: .module),
-                String(localized: "VIP senders", bundle: .module),
-                String(localized: "Blocked senders", bundle: .module),
-                String(localized: "Follow-up reminders", bundle: .module),
+                VIPAndRemindersSection.title,
+                VIPAndRemindersSection.vipTitle,
+                VIPAndRemindersSection.blockedTitle,
+                VIPAndRemindersSection.remindersTitle,
             ]
         case .profiles: return [
-                String(localized: "Your profiles", bundle: .module),
-                String(localized: "New Profile", bundle: .module),
+                String(localized: "Profiles", bundle: .module),
+                String(localized: "newProfile.action", defaultValue: "New Profile…", bundle: .module),
             ]
         case .smartViews: return [
-                String(localized: "Show Smart Views in sidebar", bundle: .module),
-                String(localized: "Display order", bundle: .module),
-                String(localized: "New Smart View", bundle: .module),
+                SmartViewsSection.inSidebarTitle,
+                SmartViewsSection.viewsTitle,
+                SmartViewsSection.newTitle,
             ]
         case .rules: return [
                 String(localized: "Rules", bundle: .module),
-                String(localized: "Server rules", bundle: .module),
-                String(localized: "Account support", bundle: .module),
-                String(localized: "Automatic filtering", bundle: .module),
-                String(localized: "Configured rules", bundle: .module),
-                String(localized: "Local rules", bundle: .module),
-                String(localized: "Run local rules automatically", bundle: .module),
+                RulesSection.localTitle,
+                RulesSection.automaticTitle,
+                RulesSection.serverTitle,
             ]
         case .autoReply: return [
                 String(localized: "Auto-Reply", bundle: .module),
@@ -208,45 +190,24 @@ extension SettingsSection {
                 String(localized: "Send automatic reply", bundle: .module),
                 String(localized: "Repeats on weekdays", bundle: .module),
             ]
-        case .folderSync: return [
-                String(localized: "Folder Sync", bundle: .module),
-                String(localized: "Per-folder overrides", bundle: .module),
-                String(localized: "Show in mailbox list", bundle: .module),
-                String(localized: "Retention", bundle: .module),
-                String(localized: "Related mail", bundle: .module),
-                String(localized: "Automatically load related mail", bundle: .module),
-                String(localized: "Search inside attachments", bundle: .module),
-            ]
-        case .mailStorage: return [
-                String(localized: "Reset & re-download local mail?", bundle: .module),
-                String(localized: "Mail cache", bundle: .module),
-                String(localized: "Draft staging", bundle: .module),
-                String(localized: "Offline sync metadata", bundle: .module),
-                String(localized: "Search index database", bundle: .module),
-                String(localized: "Mail Storage", bundle: .module),
-                String(localized: "Local data", bundle: .module),
-                String(localized: "Size on disk", bundle: .module),
-                String(localized: "Cache location", bundle: .module),
-                String(localized: "Breakdown", bundle: .module),
-                String(localized: "Details", bundle: .module),
-                String(localized: "Search index", bundle: .module),
-                String(localized: "Search", bundle: .module),
-                String(localized: "Local search", bundle: .module),
-                String(localized: "Background indexing", bundle: .module),
-                String(localized: "Index recent mail & attachments in background", bundle: .module),
-                String(localized: "Indexing window", bundle: .module),
-                String(localized: "Index attachment text", bundle: .module),
-                String(localized: "Wi-Fi & power friendly", bundle: .module),
-                String(localized: "Local retention", bundle: .module),
-                String(localized: "Cache lookback", bundle: .module),
-                String(localized: "Download", bundle: .module),
-                String(localized: "Reset", bundle: .module),
-            ]
+        case .folderSync, .mailStorage: return [
+                OfflineMailSection.title,
+                OfflineMailSection.keepTitle,
+                RecentMailSearchGroup.switchTitle,
+                RecentMailSearchGroup.windowTitle,
+                RecentMailSearchGroup.attachmentsTitle,
+                RecentMailSearchGroup.savingTitle,
+                OfflineMailSection.foldersTitle,
+                OfflineMailSection.relatedTitle,
+                OfflineMailSection.attachmentsTitle,
+                OfflineMailSection.storageTitle,
+                OfflineMailSection.downloadTitle,
+                OfflineMailSection.resetTitle,
+            ] + MailStoragePart.allCases.map(\.title)
         case .importExport: return [
-                String(localized: "Import / Export", bundle: .module),
                 String(localized: "Import mail", bundle: .module),
-                String(localized: "Export mail", bundle: .module),
-                String(localized: "Brev backup", bundle: .module),
+                MailExportGroup.title,
+                BackupSettingsGroup.title,
             ]
         case .security: return [
                 String(localized: "Security", bundle: .module),
@@ -265,29 +226,21 @@ extension SettingsSection {
                 SecuritySection.replaceTitle,
             ]
         case .preferenceSync: return [
-                String(localized: "iCloud sync", bundle: .module),
-                String(localized: "Sync preferences with iCloud", bundle: .module),
+                PreferenceSyncSection.switchTitle,
             ]
         case .privacy: return [
-                String(localized: "Remote content", bundle: .module),
-                String(localized: "Remove tracking pixels", bundle: .module),
-                String(localized: "Always load remote images", bundle: .module),
-                String(localized: "Load remote images for trusted senders", bundle: .module),
-                String(localized: "Sender image sources", bundle: .module),
-                String(localized: "Use Contacts photos", bundle: .module),
-                String(localized: "Use Gravatar", bundle: .module),
-                String(localized: "Use BIMI logos", bundle: .module),
-                String(localized: "Use domain favicons", bundle: .module),
-
                 String(localized: "Privacy", bundle: .module),
-                String(localized: "Defaults", bundle: .module),
-                String(localized: "Remote content starts blocked", bundle: .module),
-                String(localized: "Sender icons are explicit", bundle: .module),
-                String(localized: "AI Writer requires consent", bundle: .module),
-                String(localized: "Remote content allowlist", bundle: .module),
-                String(localized: "Spotlight search", bundle: .module),
-                String(localized: "Index cached mail in Spotlight", bundle: .module),
-                String(localized: "Review Privacy & Convenience Choices…", bundle: .module),
+                PrivacySection.imagesTitle,
+                PrivacySection.loadImagesTitle,
+                PrivacySection.trackingTitle,
+                PrivacySection.allowedTitle,
+                PrivacySection.picturesTitle,
+                PrivacySection.contactsTitle,
+                PrivacySection.gravatarTitle,
+                PrivacySection.logosTitle,
+                PrivacySection.websiteTitle,
+                PrivacySection.spotlightTitle,
+                PrivacySection.reviewTitle,
             ]
         case .agentAccess: return [
                 String(localized: "Agent access", bundle: .module),
@@ -407,16 +360,8 @@ private struct SettingsSearchTargetKey: EnvironmentKey {
     static let defaultValue: String? = nil
 }
 
-private struct SettingsScopeCaptionKey: EnvironmentKey {
-    static let defaultValue: String? = nil
-}
-
 private struct SettingsTabNamesPaneKey: EnvironmentKey {
     static let defaultValue = false
-}
-
-private struct SettingsScopeAccessoryKey: EnvironmentKey {
-    static let defaultValue: AnyView? = nil
 }
 
 extension EnvironmentValues {
@@ -425,24 +370,10 @@ extension EnvironmentValues {
         set { self[SettingsSearchTargetKey.self] = newValue }
     }
 
-    /// Optional scope note (e.g. "Applies to all mailboxes") rendered by
-    /// SectionScaffold directly beneath the pane subtitle.
-    var settingsScopeCaption: String? {
-        get { self[SettingsScopeCaptionKey.self] }
-        set { self[SettingsScopeCaptionKey.self] = newValue }
-    }
-
     /// Whether a selected tab right above the pane already says its name, so
     /// the pane does not repeat it as a title.
     var settingsTabNamesPane: Bool {
         get { self[SettingsTabNamesPaneKey.self] }
         set { self[SettingsTabNamesPaneKey.self] = newValue }
-    }
-
-    /// Optional scope control (e.g. the mailbox picker) that SectionScaffold
-    /// scrolls with the pane instead of pinning above it.
-    var settingsScopeAccessory: AnyView? {
-        get { self[SettingsScopeAccessoryKey.self] }
-        set { self[SettingsScopeAccessoryKey.self] = newValue }
     }
 }

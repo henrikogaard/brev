@@ -102,7 +102,7 @@ struct MailboxViewSection: View {
                 )
                 folderRow(
                     .archive, symbolName: "archivebox",
-                    title: String(localized: "Archive", bundle: .module),
+                    title: String(localized: "archiveFolder.title", defaultValue: "Archive", bundle: .module),
                     hint: String(localized: "Show the archive folder.", bundle: .module),
                     isOn: folderBinding(for: \.showArchive)
                 )

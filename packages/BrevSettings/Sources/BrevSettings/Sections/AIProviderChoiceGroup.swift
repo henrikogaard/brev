@@ -105,13 +105,17 @@ struct AIProviderChoiceGroup: View {
             EmptyView()
         case .provider(let id):
             AIProviderEditButton(name: choice.title) { open(.provider(id)) }
+        #if os(macOS)
         case .agent(let id):
-            #if os(macOS)
             SettingsButton(String(localized: "signInToCLI.action", defaultValue: "Sign in…", bundle: .module)) {
                 Task { await model.agents?.signIn(to: id) }
             }
             .accessibilityLabel(String(localized: "Sign in to \(choice.title)", bundle: .module))
-            #endif
+        #else
+        case .agent:
+            // Command-line agents only run on the Mac.
+            EmptyView()
+        #endif
         }
     }
 

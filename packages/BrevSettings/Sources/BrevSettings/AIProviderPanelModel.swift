@@ -236,7 +236,7 @@ final class AIProviderPanelModel {
     }
 
     func refreshInstalledModels() async {
-        installedModelIDs = Set(await downloadManager.installedModels().map(\.id))
+        installedModelIDs = await Set(downloadManager.installedModels().map(\.id))
     }
 
     private func reload() {
@@ -397,8 +397,8 @@ final class AIProviderPanelModel {
     }
 
     func beginEditing(_ providerID: AIProviderID) async {
-        open(
-            await AIProviderSettingsPersistence.loadDraft(
+        await open(
+            AIProviderSettingsPersistence.loadDraft(
                 providerID: providerID, settingsStore: settingsStore, secretStore: secretStore
             ),
             isNew: false

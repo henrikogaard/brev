@@ -1,0 +1,182 @@
+/*
+ Brev - Mail Client for macOS and iOS
+ Copyright (c) 2026 Brev contributors
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the conditions in the LICENSE file.
+ */
+
+import BrevDesign
+import BrevThemes
+import SwiftUI
+
+/// The frame around an editor that is left with Cancel or Save: a dialog on
+/// macOS, and a sheet with both in its bar on iPhone and iPad. Fill it with
+/// ``SettingsEditorField``s; they fit both.
+struct SettingsEditorFrame<Content: View>: View {
+    let title: String
+    /// What the item belongs to, shown under the title on macOS.
+    var subtitle: String?
+    let systemImage: String
+    var width: CGFloat = 480
+    /// Names what happens when it is not saving.
+    var confirmTitle: String?
+    /// Something the user has is lost by confirming.
+    var isDestructive = false
+    let canSave: Bool
+    var isSaving = false
+    /// Why the last save failed.
+    var problem: String?
+    let onCancel: () -> Void
+    let onSave: () -> Void
+    @ViewBuilder let content: Content
+    #if os(iOS)
+    @Environment(\.brevTheme) private var theme
+    #endif
+
+    private var saveTitle: String {
+        confirmTitle
+            ?? (isSaving ? String(localized: "Saving…", bundle: .module) : String(localized: "Save", bundle: .module))
+    }
+
+    #if os(macOS)
+    var body: some View {
+        BrevDialog(title, subtitle: subtitle, systemImage: systemImage) {
+            VStack(alignment: .leading, spacing: BrevSpacing.lg) {
+                if let problem { BrevInlineStatus(message: problem, tone: .danger, lineLimit: nil) }
+                content
+            }
+        } footer: {
+            BrevDialogActions(
+                cancelTitle: String(localized: "Cancel", bundle: .module),
+                confirmTitle: saveTitle,
+                isDestructive: isDestructive,
+                canConfirm: canSave && !isSaving,
+                onCancel: onCancel,
+                onConfirm: onSave
+            )
+        }
+        .brevDialogSize(width: width)
+    }
+    #else
+    var body: some View {
+        NavigationStack {
+            Form {
+                Group {
+                    if let problem {
+                        Section {
+                            BrevInlineStatus(message: problem, tone: .danger, lineLimit: nil)
+                                .brevInlineStatusPlacement(.row)
+                        }
+                    }
+                    content
+                }
+                .listRowBackground(theme.bgPrimary.color)
+            }
+            .settingsFormChrome()
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(String(localized: "Cancel", bundle: .module), action: onCancel)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(saveTitle, action: onSave)
+                        .disabled(!canSave || isSaving)
+                }
+            }
+        }
+    }
+    #endif
+}
+
+/// One heading in an editor, with the rows under it.
+struct SettingsEditorField<Content: View>: View {
+    let title: String
+    let note: String?
+    let content: Content
+
+    /// Creates a field from an already-localized heading.
+    /// - Parameters:
+    ///   - title: Names the control.
+    ///   - note: One short line under the control, when it is not clear by itself.
+    ///   - content: The control, or several rows.
+    init(_ title: String, note: String? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.note = note
+        self.content = content()
+    }
+
+    var body: some View {
+        #if os(macOS)
+        BrevFormField(title, note: note) {
+            VStack(alignment: .leading, spacing: BrevSpacing.sm) { content }
+        }
+        #else
+        Section {
+            content
+        } header: {
+            Text(verbatim: title).textCase(nil)
+        } footer: {
+            if let note { Text(verbatim: note) }
+        }
+        #endif
+    }
+}
+
+/// A one-line field in an editor.
+struct SettingsEditorTextField: View {
+    /// The field's name for VoiceOver.
+    let label: String
+    @Binding var text: String
+    var prompt: String?
+
+    var body: some View {
+        #if os(macOS)
+        BrevTextField(label, text: $text, prompt: prompt)
+        #else
+        TextField(label, text: $text, prompt: Text(verbatim: prompt ?? label))
+            .accessibilityLabel(Text(verbatim: label))
+        #endif
+    }
+}
+
+/// A text with several lines in an editor.
+struct SettingsEditorTextArea: View {
+    @Environment(\.brevTheme) private var theme
+    /// The field's name for VoiceOver.
+    let label: String
+    @Binding var text: String
+    var minHeight: CGFloat = 140
+
+    var body: some View {
+        TextEditor(text: $text)
+            .brevFont(.body)
+            .foregroundStyle(theme.textPrimary.color)
+        #if os(macOS)
+            .brevTextArea(label, minHeight: minHeight)
+        #else
+            .scrollContentBackground(.hidden)
+            .frame(minHeight: minHeight)
+            .accessibilityLabel(Text(verbatim: label))
+        #endif
+    }
+}
+
+/// Adds one more row to a list in an editor.
+struct SettingsEditorAddButton: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        #if os(macOS)
+        BrevAddRowButton(title, action: action)
+        #else
+        Button(title, systemImage: "plus", action: action)
+        #endif
+    }
+}

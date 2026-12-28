@@ -487,7 +487,10 @@ struct PIMQuickAction: View {
             .foregroundStyle(theme.textPrimary.color)
             .padding(.horizontal, BrevSpacing.md)
             .frame(minHeight: 28)
-            .background(theme.textPrimary.color.opacity(0.06), in: RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
+            .background(
+                theme.textPrimary.color.opacity(0.06),
+                in: RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
+            )
             .contentShape(Rectangle())
         #endif
     }
@@ -532,10 +535,16 @@ enum PIMDetailText {
     /// link keeps its address after the name.
     static func plain(_ text: String) -> String {
         guard text.range(
-            of: #"</?(a|b|i|u|p|br|div|span|ul|ol|li|strong|em|html|body)\b[^>]*>"#, options: [.regularExpression, .caseInsensitive]
+            of: #"</?(a|b|i|u|p|br|div|span|ul|ol|li|strong|em|html|body)\b[^>]*>"#, options: [
+                .regularExpression,
+                .caseInsensitive
+            ]
         ) != nil else { return text }
         let addressed = text.replacingOccurrences(
-            of: #"<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>"#, with: "$2 $1 ", options: [.regularExpression, .caseInsensitive]
+            of: #"<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>"#, with: "$2 $1 ", options: [
+                .regularExpression,
+                .caseInsensitive
+            ]
         )
         let stripped = HTMLTextStripper.plainText(from: addressed)
             .replacingOccurrences(of: #"(\S+://\S+)\s+\1(?=\s|$)"#, with: "$1", options: .regularExpression)
@@ -581,7 +590,8 @@ enum PIMDetailText {
 
     /// Calls a number. Extensions and other words after it are left out.
     static func callURL(_ number: String) -> URL? {
-        let dialed = number.prefix { !$0.isLetter && $0 != "," && $0 != ";" }.filter { $0.isASCII && ($0.isNumber || "+*#".contains($0)) }
+        let dialed = number.prefix { !$0.isLetter && $0 != "," && $0 != ";" }
+            .filter { $0.isASCII && ($0.isNumber || "+*#".contains($0)) }
         guard dialed.contains(where: \.isNumber) else { return nil }
         return URL(string: "tel:\(dialed.replacingOccurrences(of: "#", with: "%23"))")
     }

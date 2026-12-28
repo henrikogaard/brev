@@ -67,7 +67,7 @@ struct MessageTaskTarget: Hashable, Sendable, Identifiable {
 struct MessageTaskDraft: Equatable, Sendable {
     var title: String
     /// What the person writes. What the message adds is in `source`.
-    var notes: String = ""
+    var notes = ""
     var dueDate: Date?
     /// Whether the hour of `dueDate` counts, or only its day.
     var dueHasTime = false

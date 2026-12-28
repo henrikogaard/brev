@@ -363,125 +363,53 @@ public struct BackgroundIndexingProgressStore: @unchecked Sendable {
     }
 }
 
-/// Pure formatting and control-availability policy for the Background indexing Settings UI.
+/// The state of the download for search in one line, for a user who has turned it on.
 enum BackgroundIndexingStatusPresentation {
-    /// Human-readable status line for the Settings info callout.
-    static func summary(
-        settings: BackgroundIndexingSettings,
-        status: BackgroundIndexingStatus,
-        now: Date = Date()
-    ) -> String {
-        guard settings.isEnabled else {
-            return String(
-                localized: "Off. Brev does not download message bodies or attachments in the background.",
-                bundle: .module
-            )
-        }
+    static func summary(status: BackgroundIndexingStatus, now: Date = Date()) -> String {
         switch status.state {
         case .idle:
-            if let last = status.lastIndexedAt {
-                let formatted = formatTimestamp(last, relativeTo: now)
-                return String(
-                    localized: "Idle. Last indexed \(formatted).",
-                    bundle: .module
-                )
+            guard let last = status.lastIndexedAt else {
+                return String(localized: "Starts in a moment.", bundle: .module)
             }
-            return String(
-                localized: "Idle. Ready to index recent mail from the last \(settings.windowDays.days) days.",
-                bundle: .module
-            )
+            return String(localized: "Last checked \(relative(last, to: now)).", bundle: .module)
         case .running(let completed, let total):
-            if total > 0 {
-                return String(
-                    localized: "Indexing \(completed) of \(total) recent messages…",
-                    bundle: .module
-                )
-            }
-            return String(localized: "Indexing recent messages…", bundle: .module)
+            return total > 0
+                ? String(localized: "Downloading \(completed) of \(total) messages…", bundle: .module)
+                : String(localized: "Looking for mail to download…", bundle: .module)
         case .paused(let reason):
-            switch reason {
-            case .userPaused:
-                return String(localized: "Paused. Resume to continue background indexing.", bundle: .module)
-            case .offline:
-                return String(localized: "Paused while offline. Resumes automatically when reconnected.", bundle: .module)
-            case .meteredNetwork:
-                return String(
-                    localized: "Paused on cellular or Low Data Mode. Resumes automatically on Wi-Fi.",
-                    bundle: .module
-                )
-            case .lowPowerMode:
-                return String(
-                    localized: "Paused in Low Power Mode. Resumes automatically when battery saver turns off.",
-                    bundle: .module
-                )
+            return switch reason {
+            case .userPaused: String(localized: "recentMailPaused.status", defaultValue: "Paused.", bundle: .module)
+            case .offline: String(localized: "Waiting for a connection.", bundle: .module)
+            case .meteredNetwork: String(localized: "Waiting for Wi-Fi.", bundle: .module)
+            case .lowPowerMode: String(localized: "Waiting for Low Power Mode to be turned off.", bundle: .module)
             }
         case .completed:
-            let countPart = String(
-                localized: "Indexed \(status.indexedMessagesCount) messages and \(status.indexedAttachmentsCount) attachments.",
+            return String(
+                localized: "Up to date: \(status.indexedMessagesCount) messages, \(status.indexedAttachmentsCount) attachments.",
                 bundle: .module
             )
-            if let last = status.lastIndexedAt {
-                let formatted = formatTimestamp(last, relativeTo: now)
-                return String(localized: "\(countPart) Last indexed \(formatted).", bundle: .module)
-            }
-            return countPart
         case .failed(let message):
-            return String(localized: "Background indexing stopped: \(message)", bundle: .module)
+            return String(localized: "The download stopped: \(message)", bundle: .module)
         }
     }
 
-    /// Semantic tone for the status callout.
-    static func tone(
-        settings: BackgroundIndexingSettings,
-        status: BackgroundIndexingStatus
-    ) -> SettingsCalloutTone {
-        guard settings.isEnabled else { return .info }
+    static func symbolName(status: BackgroundIndexingStatus) -> String {
         switch status.state {
-        case .completed:
-            return .success
-        case .paused, .failed:
-            return .warning
-        case .idle, .running:
-            return .info
+        case .idle: "clock"
+        case .running: "arrow.triangle.2.circlepath"
+        case .paused(.lowPowerMode): "battery.25percent"
+        case .paused(.meteredNetwork), .paused(.offline): "wifi.slash"
+        case .paused(.userPaused): "pause.circle"
+        case .completed: "checkmark.circle"
+        case .failed: "exclamationmark.triangle"
         }
     }
 
-    /// SF Symbol name reflecting the current state.
-    static func symbolName(
-        settings: BackgroundIndexingSettings,
-        status: BackgroundIndexingStatus
-    ) -> String {
-        guard settings.isEnabled else { return "pause.circle" }
-        switch status.state {
-        case .idle:
-            return "clock"
-        case .running:
-            return "arrow.triangle.2.circlepath"
-        case .paused(let reason):
-            switch reason {
-            case .lowPowerMode: return "battery.25percent"
-            case .meteredNetwork, .offline: return "wifi.slash"
-            case .userPaused: return "pause.circle"
-            }
-        case .completed:
-            return "checkmark.circle"
-        case .failed:
-            return "exclamationmark.triangle"
-        }
+    static func isProblem(_ state: BackgroundIndexingState) -> Bool {
+        if case .failed = state { true } else { false }
     }
 
-    /// Whether the status is currently running a pass.
-    static func isRunning(_ state: BackgroundIndexingState) -> Bool {
-        if case .running = state { return true }
-        return false
-    }
-
-    /// Whether the status is manually paused by the user.
-    static func isUserPaused(_ state: BackgroundIndexingState) -> Bool {
-        state == .paused(.userPaused)
-    }
-
-    private static func formatTimestamp(_ date: Date, relativeTo now: Date) -> String {
+    private static func relative(_ date: Date, to now: Date) -> String {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .short
         return formatter.localizedString(for: date, relativeTo: now)

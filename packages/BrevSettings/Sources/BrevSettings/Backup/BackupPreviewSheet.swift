@@ -18,149 +18,132 @@ extension BackupPreview: Identifiable {
     var id: URL { url }
 }
 
-/// Restore confirmation sheet: what the backup contains, a Merge/Replace
-/// choice, and the credentials-never-included notice (ADR-0076 decision 4).
+/// Asks how a backup is restored: what is in it, and what happens to the
+/// settings that are already here (ADR-0076 decision 4).
 struct BackupPreviewSheet: View {
     @Environment(\.brevTheme) private var theme
+    @State private var mode: BackupRestoreMode
+    @State private var includesMail = true
+    @State private var isRestoring = false
 
-    let preview: BackupPreview
-    let onCancel: () -> Void
-    let onRestore: (BackupRestoreMode, _ includeMail: Bool) -> Void
+    private let preview: BackupPreview
+    private let onCancel: () -> Void
+    private let onRestore: (BackupRestoreMode, _ includesMail: Bool) async -> Void
 
-    @State private var mode: BackupRestoreMode = .merge
-    @State private var includeMail = true
+    /// Creates the dialog.
+    /// - Parameters:
+    ///   - preview: The backup that was opened.
+    ///   - mode: The choice that is made at first.
+    ///   - onCancel: Closes the dialog without a change.
+    ///   - onRestore: Restores the backup; the dialog waits for it.
+    init(
+        preview: BackupPreview,
+        mode: BackupRestoreMode = .merge,
+        onCancel: @escaping () -> Void,
+        onRestore: @escaping (BackupRestoreMode, _ includesMail: Bool) async -> Void
+    ) {
+        self.preview = preview
+        _mode = State(initialValue: mode)
+        self.onCancel = onCancel
+        self.onRestore = onRestore
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-            Text("Restore Brev backup", bundle: .module)
-                .brevFont(.headline)
-            Text(preview.url.lastPathComponent)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
-
-            countsTable
-
-            if preview.skippedUnknownKeys > 0 {
-                Text(
-                    "^[\(preview.skippedUnknownKeys) setting](inflect: true) from a newer Brev version will be left untouched.",
-                    bundle: .module
+        SettingsEditorFrame(
+            title: String(localized: "Restore Backup", bundle: .module),
+            subtitle: preview.url.lastPathComponent,
+            systemImage: "archivebox",
+            confirmTitle: isRestoring
+                ? String(localized: "Restoring…", bundle: .module) : String(localized: "Restore", bundle: .module),
+            isDestructive: mode == .replace,
+            canSave: true,
+            isSaving: isRestoring,
+            onCancel: onCancel,
+            onSave: restore
+        ) {
+            SettingsEditorField(String(localized: "In this backup", bundle: .module), note: note) {
+                Text(verbatim: BackupContents.summary(of: preview))
+                    .brevFont(.body)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                if preview.mailFolderCount > 0 {
+                    Toggle(isOn: $includesMail) {
+                        Text(
+                            "Restore local folders too (\(MailStorageInfo.formattedSize(preview.mailBytes)))", bundle: .module
+                        )
+                        .foregroundStyle(theme.textPrimary.color)
+                    }
+                    #if os(macOS)
+                    .toggleStyle(.checkbox)
+                    #else
+                    .tint(theme.accent.color)
+                    #endif
+                }
+            }
+            SettingsEditorField(String(localized: "Settings you already have", bundle: .module)) {
+                choice(
+                    .merge,
+                    title: String(localized: "Keep them and add what’s missing", bundle: .module),
+                    detail: ""
                 )
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
-            }
-            if preview.alreadySignedInAccounts > 0 {
-                Text(
-                    "\(preview.alreadySignedInAccounts) accounts are already signed in and will be skipped.",
-                    bundle: .module
-                )
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
-            }
-
-            BrevSegmentedControl(
-                String(localized: "Restore mode", bundle: .module), selection: $mode,
-                segments: [
-                    .init(String(localized: "Merge", bundle: .module), value: BackupRestoreMode.merge),
-                    .init(String(localized: "Replace", bundle: .module), value: .replace)
-                ]
-            )
-
-            Text(modeExplanation)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
-
-            if preview.mailFolderCount > 0 {
-                Toggle(
-                    String(
-                        localized: "Include local folders (\(ByteCountFormatter.string(fromByteCount: preview.mailBytes, countStyle: .file)))",
-                        bundle: .module
-                    ),
-                    isOn: $includeMail
-                )
-            }
-
-            SettingsInfoCallout(
-                symbolName: "lock.shield",
-                message: String(
-                    localized: "Backups never include passwords or tokens. Restored accounts ask you to sign in.",
-                    bundle: .module
-                ),
-                tone: .info
-            )
-
-            HStack {
-                Spacer()
-                Button(String(localized: "Cancel", bundle: .module), role: .cancel) { onCancel() }
-                    .keyboardShortcut(.cancelAction)
-                Button(String(localized: "Restore", bundle: .module)) { onRestore(mode, includeMail) }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(BrevSpacing.xl)
-        .frame(minWidth: minimumSheetWidth)
-    }
-
-    /// iPhone sheets are already narrower than 420pt — a minimum width would
-    /// clip; only macOS needs it.
-    private var minimumSheetWidth: CGFloat? {
-        #if os(macOS)
-        420
-        #else
-        nil
-        #endif
-    }
-
-    private var modeExplanation: String {
-        switch mode {
-        case .merge:
-            String(
-                localized: "Keeps your current rules, signatures, and lists, and adds anything missing from the backup.",
-                bundle: .module
-            )
-        case .replace:
-            String(
-                localized: "Overwrites the settings included in this backup with the backup's values.",
-                bundle: .module
-            )
-        }
-    }
-
-    private var countsTable: some View {
-        Grid(alignment: .leading, horizontalSpacing: BrevSpacing.lg, verticalSpacing: BrevSpacing.xs) {
-            GridRow {
-                Text("Contents", bundle: .module)
-                    .brevFont(.headline)
-                Text("Created with Brev \(preview.sourceAppVersion)", bundle: .module)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
-            }
-            countRow(String(localized: "Accounts", bundle: .module), preview.accountCount)
-            countRow(String(localized: "Rules", bundle: .module), preview.rulesCount)
-            countRow(String(localized: "Smart Views", bundle: .module), preview.smartViewCount)
-            countRow(String(localized: "Signatures", bundle: .module), preview.signatureCount)
-            countRow(String(localized: "Templates", bundle: .module), preview.templateCount)
-            countRow(String(localized: "VIP senders", bundle: .module), preview.vipSenderCount)
-            countRow(
-                String(localized: "Other preference groups", bundle: .module),
-                preview.otherFamiliesCount
-            )
-            if preview.mailFolderCount > 0 {
-                countRow(
-                    String(localized: "Local folders", bundle: .module),
-                    preview.mailFolderCount
+                choice(
+                    .replace,
+                    title: String(localized: "Replace them", bundle: .module),
+                    detail: String(localized: "Rules, signatures and lists that aren’t in the backup are lost.", bundle: .module)
                 )
             }
         }
+        .interactiveDismissDisabled(isRestoring)
     }
 
-    private func countRow(_ label: String, _ count: Int) -> some View {
-        GridRow {
-            Text(label)
-                .brevFont(.body)
-            Text("\(count)")
-                .brevFont(.body)
-                .foregroundStyle(theme.textSecondary.color)
+    private func choice(_ choice: BackupRestoreMode, title: String, detail: String) -> some View {
+        SettingsChoiceRow(title: title, detail: detail, isSelected: mode == choice, canSelect: !isRestoring) {
+            mode = choice
+        } accessory: {}
+    }
+
+    private var note: String? {
+        var parts: [String] = []
+        let missing = preview.accountCount - preview.alreadySignedInAccounts
+        if missing > 0 {
+            parts.append(String(
+                localized: "Passwords aren’t in a backup, so you sign in to \(missing) accounts afterwards.", bundle: .module
+            ))
         }
+        if preview.skippedUnknownKeys > 0 {
+            parts.append(String(
+                localized: "It was made with a newer Brev. What this version doesn’t know is left out.", bundle: .module
+            ))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
+    private func restore() {
+        isRestoring = true
+        Task {
+            await onRestore(mode, includesMail)
+            isRestoring = false
+        }
+    }
+}
+
+/// Says what a backup holds in one sentence.
+enum BackupContents {
+    static func summary(of preview: BackupPreview) -> String {
+        let counted: [(Int, String)] = [
+            (preview.accountCount, String(localized: "\(preview.accountCount) accounts", bundle: .module)),
+            (preview.rulesCount, String(localized: "\(preview.rulesCount) rules", bundle: .module)),
+            (preview.signatureCount, String(localized: "\(preview.signatureCount) signatures", bundle: .module)),
+            (preview.templateCount, String(localized: "\(preview.templateCount) templates", bundle: .module)),
+            (preview.smartViewCount, String(localized: "\(preview.smartViewCount) Smart Views", bundle: .module)),
+            (preview.vipSenderCount, String(localized: "\(preview.vipSenderCount) VIP senders", bundle: .module)),
+            (preview.mailFolderCount, String(localized: "\(preview.mailFolderCount) local folders", bundle: .module)),
+            (preview.otherFamiliesCount, String(localized: "your other settings", bundle: .module)),
+        ]
+        let parts = counted.filter { $0.0 > 0 }.map(\.1)
+        guard let first = parts.first else { return String(localized: "The backup is empty.", bundle: .module) }
+        // The sentence starts with a number, or with the only part there is.
+        let sentence = parts.formatted(.list(type: .and))
+        return first.first?.isNumber == true ? sentence : sentence.prefix(1).localizedUppercase + sentence.dropFirst()
     }
 }

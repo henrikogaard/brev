@@ -476,7 +476,7 @@ public struct CalendarEventEditorView: View {
     private var attendeesSection: some View {
         Section {
             ForEach(Array(draft.attendeeEmails.enumerated()), id: \.offset) { index, email in
-                RemovableFormRow(removeLabel: String(localized: "Remove \(email)", bundle: .module)) {
+                BrevRemovableRow(removeLabel: String(localized: "Remove \(email)", bundle: .module)) {
                     draft.attendeeEmails.remove(at: index)
                 } content: {
                     Text(verbatim: email)
@@ -537,7 +537,7 @@ public struct CalendarEventEditorView: View {
     private var remindersSection: some View {
         Section {
             ForEach(Array(draft.reminderMinutes.enumerated()), id: \.offset) { index, minutes in
-                RemovableFormRow(removeLabel: String(localized: "Remove reminder", bundle: .module)) {
+                BrevRemovableRow(removeLabel: String(localized: "Remove reminder", bundle: .module)) {
                     draft.reminderMinutes.remove(at: index)
                 } content: {
                     Text(verbatim: reminderLabel(minutes))
@@ -644,11 +644,7 @@ public struct CalendarEventEditorView: View {
         onRemove: @escaping () -> Void,
         @ViewBuilder content: () -> some View
     ) -> some View {
-        #if os(macOS)
         BrevRemovableRow(removeLabel: removeLabel, onRemove: onRemove, content: content)
-        #else
-        RemovableFormRow(removeLabel: removeLabel, onRemove: onRemove, content: content)
-        #endif
     }
 
     #if os(iOS)

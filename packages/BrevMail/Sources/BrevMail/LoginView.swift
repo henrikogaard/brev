@@ -236,17 +236,17 @@ public struct LoginView: View {
             if isAuthenticationActionBlocked {
                 connectingStatusLabel
                 cancelSignInButton
-            } else if let closePicker {
-                // iOS has Cancel in the navigation bar.
-                #if os(macOS)
-                AccountSetupLink(String(localized: "Cancel", bundle: .module), action: closePicker)
-                    .keyboardShortcut(.cancelAction)
-                #else
-                let _ = closePicker
-                #endif
-            } else {
+            } else if closePicker == nil {
                 secondaryActions
                 privacyNote
+            } else {
+                // iOS has Cancel in the navigation bar.
+                #if os(macOS)
+                if let closePicker {
+                    AccountSetupLink(String(localized: "Cancel", bundle: .module), action: closePicker)
+                        .keyboardShortcut(.cancelAction)
+                }
+                #endif
             }
         }
         #if os(iOS)

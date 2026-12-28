@@ -10,14 +10,13 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
-#if os(iOS)
-import BrevDesign
 import BrevThemes
 import SwiftUI
 
-/// One entry in an editable list of a form: a remove button in front, as in
-/// Contacts, and the entry's own controls. The Mac dialogs use `BrevRemovableRow`.
-struct RemovableFormRow<Content: View>: View {
+/// One entry in an editable list of a form: the entry's own controls and a
+/// remove button, at the trailing edge in a Mac dialog and in front on iPhone
+/// and iPad, as in Contacts.
+public struct BrevRemovableRow<Content: View>: View {
     @Environment(\.brevTheme) private var theme
 
     private let removeLabel: String
@@ -26,16 +25,18 @@ struct RemovableFormRow<Content: View>: View {
 
     /// Creates a row.
     /// - Parameters:
-    ///   - removeLabel: Already-localized name of the remove button.
+    ///   - removeLabel: Already-localized name of the remove button, for example
+    ///     “Remove reminder”.
     ///   - onRemove: Runs when the remove button is pressed.
     ///   - content: The entry.
-    init(removeLabel: String, onRemove: @escaping () -> Void, @ViewBuilder content: () -> Content) {
+    public init(removeLabel: String, onRemove: @escaping () -> Void, @ViewBuilder content: () -> Content) {
         self.removeLabel = removeLabel
         self.onRemove = onRemove
         self.content = content()
     }
 
-    var body: some View {
+    #if os(iOS)
+    public var body: some View {
         HStack(spacing: BrevSpacing.xs) {
             Button(role: .destructive) {
                 withAnimation { onRemove() }
@@ -51,5 +52,21 @@ struct RemovableFormRow<Content: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
+    #else
+    public var body: some View {
+        HStack(spacing: BrevSpacing.sm) {
+            content
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: onRemove) {
+                Image(systemName: "minus.circle")
+                    .foregroundStyle(theme.textSecondary.color)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(removeLabel)
+            .accessibilityLabel(Text(verbatim: removeLabel))
+        }
+    }
+    #endif
 }
-#endif

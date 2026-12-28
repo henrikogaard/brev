@@ -328,7 +328,6 @@ struct AppearanceSection: View {
                 )
                 .fixedSize(horizontal: false, vertical: true)
             }
-
         }
     }
 
