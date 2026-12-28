@@ -46,6 +46,26 @@ struct MailSearchStatusSnapshotTests {
         )
     }
 
+    @Test("a wide message column has both mailbox scopes side by side")
+    func wideOptions() {
+        let view = MailSearchOptionsBar(execution: .constant(.cacheThenServer),
+                                        availableExecutions: [.cacheOnly, .cacheThenServer, .serverOnly],
+                                        folderScope: .constant(false), fieldScope: .constant(.all),
+                                        resultCount: 12)
+            .brevTheme(.brevMonoLight)
+            .frame(width: 520, height: 48)
+            .background(BrevTheme.brevMonoLight.bgPrimary.color)
+        let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: .aqua)
+        host.view.frame = CGRect(x: 0, y: 0, width: 520, height: 48)
+        assertSnapshot(
+            of: host,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 520, height: 48)),
+            named: "wide-options",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
+
     @Test("search progress and coverage stay compact in both themes", arguments: [false, true])
     func states(dark: Bool) {
         let theme = dark ? BrevTheme.brevMonoDark : .brevMonoLight

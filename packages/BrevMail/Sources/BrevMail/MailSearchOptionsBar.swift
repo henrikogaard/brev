@@ -109,8 +109,7 @@ struct MailSearchOptionsBar: View {
                 segments: [
                     .init(String(localized: "This folder", bundle: .module), value: false),
                     .init(String(localized: "All mailboxes", bundle: .module), value: true)
-                ],
-                expands: true
+                ]
             )
             #else
             scopeMenu(folderScope)
