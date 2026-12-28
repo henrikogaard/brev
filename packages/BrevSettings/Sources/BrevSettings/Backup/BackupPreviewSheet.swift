@@ -70,26 +70,20 @@ struct BackupPreviewSheet: View {
             onCancel: onCancel,
             onSave: restore
         ) {
-            SettingsEditorField(String(localized: "In this backup", bundle: .module), note: note) {
+            SettingsEditorField(String(localized: "In this backup", bundle: .module), note: note, isGroup: true) {
                 Text(verbatim: BackupContents.summary(of: preview))
                     .brevFont(.body)
                     .foregroundStyle(theme.textPrimary.color)
                     .fixedSize(horizontal: false, vertical: true)
-                if preview.mailFolderCount > 0 {
-                    Toggle(isOn: $includesMail) {
-                        Text(
-                            "Restore local folders too (\(MailStorageInfo.formattedSize(preview.mailBytes)))", bundle: .module
-                        )
-                        .foregroundStyle(theme.textPrimary.color)
-                    }
-                    #if os(macOS)
-                    .toggleStyle(.checkbox)
-                    #else
-                    .tint(theme.accent.color)
-                    #endif
-                }
             }
-            SettingsEditorField(String(localized: "Settings you already have", bundle: .module)) {
+            if preview.mailFolderCount > 0 {
+                #if os(macOS)
+                mailToggle.toggleStyle(.checkbox)
+                #else
+                Section { mailToggle.tint(theme.accent.color) }
+                #endif
+            }
+            SettingsEditorField(String(localized: "Settings you already have", bundle: .module), isGroup: true) {
                 choice(
                     .merge,
                     title: String(localized: "Keep them and add what's missing", bundle: .module),
@@ -103,6 +97,13 @@ struct BackupPreviewSheet: View {
             }
         }
         .interactiveDismissDisabled(isRestoring)
+    }
+
+    private var mailToggle: some View {
+        Toggle(isOn: $includesMail) {
+            Text("Restore local folders too (\(MailStorageInfo.formattedSize(preview.mailBytes)))", bundle: .module)
+                .foregroundStyle(theme.textPrimary.color)
+        }
     }
 
     private func choice(_ choice: BackupRestoreMode, title: String, detail: String) -> some View {

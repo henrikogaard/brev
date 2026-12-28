@@ -111,7 +111,8 @@ struct MacSettingsDialogSnapshotTests {
         try await snapshot("wrong-password", showing: "doesn't open the file") { CertificateAddSheet(model: model) }
         await model.unlock(password: SampleCertificates.password)
         let record = try #require(model.records.first)
-        try await snapshot("details", showing: record.fingerprint) { CertificateDetails(model: model, record: record) {} }
+        let content = await CertificateDetails.Content(record: record, certificate: model.certificate(of: record))
+        try await snapshot("details", showing: record.fingerprint) { CertificateDetails(model: model, content: content) {} }
     }
 
     @Test("licences stay readable")
@@ -137,7 +138,10 @@ struct MacSettingsDialogSnapshotTests {
     ) async throws {
         for theme in [BrevTheme.brevMonoLight, .brevMonoDark] {
             let image = try await LoadedSettingsImage.capture(
-                MacSettingsFixture.host(content(), theme: theme), size: CGSize(width: 560, height: 480), showing: text
+                MacSettingsFixture.host(
+                    content().environment(\.settingsAccountSources, MacSettingsFixture.mailboxes.map(\.id)), theme: theme
+                ),
+                size: CGSize(width: 560, height: 480), showing: text
             )
             LoadedSettingsImage.assert(
                 image, named: name + (theme.mode == .dark ? "-dark" : "-light"), testName: testName

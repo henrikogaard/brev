@@ -35,7 +35,7 @@ public enum SecurityKeyMaterialStoreError: Error, LocalizedError, Sendable {
     case keychain(status: OSStatus)
 
     public var errorDescription: String? {
-        String(localized: "Couldn't access local key material in Keychain.", bundle: .module)
+        String(localized: "Brev can't use the keychain right now. Try again.", bundle: .module)
     }
 }
 

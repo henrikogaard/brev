@@ -158,7 +158,7 @@ struct MailProfileEditorSheet: View {
                     prompt: String(localized: "Work, for example", bundle: .module)
                 )
             }
-            SettingsEditorField(String(localized: "Mailboxes", bundle: .module), note: mailboxesNote) {
+            SettingsEditorField(String(localized: "Mailboxes", bundle: .module), note: mailboxesNote, isGroup: true) {
                 ForEach(mailboxes) { mailbox in
                     Toggle(isOn: membership(of: mailbox.id)) { label(of: mailbox) }
                     #if os(macOS)

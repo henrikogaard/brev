@@ -54,4 +54,30 @@ struct AboutSectionPresentationTests {
         )
         #expect(appVersion == "1.2.3 (45)")
     }
+
+    @Test("the licence has no line breaks inside its paragraphs")
+    func unwrappedLicense() {
+        #expect(AboutSectionPresentation.unwrapped("""
+        Copyright (c) 2014 C.W. Betts.
+        All rights reserved.
+
+        Permission is hereby granted, free of charge, to any person
+        obtaining a copy.
+
+        Redistribution is permitted provided that the following conditions
+        are met:
+        1. Redistributions of source code must retain the above copyright
+           notice, this list of conditions and the following disclaimer.
+        2. Redistributions in binary form are fine.
+        """) == """
+        Copyright (c) 2014 C.W. Betts.
+        All rights reserved.
+
+        Permission is hereby granted, free of charge, to any person obtaining a copy.
+
+        Redistribution is permitted provided that the following conditions are met:
+        1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+        2. Redistributions in binary form are fine.
+        """)
+    }
 }

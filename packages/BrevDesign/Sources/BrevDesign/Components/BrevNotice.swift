@@ -23,6 +23,7 @@ public struct BrevNotice<Actions: View>: View {
     private let detail: String?
     private let systemImage: String?
     private let tone: BrevInlineStatusTone
+    private let isBusy: Bool
     private let actions: Actions
 
     /// Creates a notice with buttons.
@@ -31,28 +32,28 @@ public struct BrevNotice<Actions: View>: View {
     ///   - detail: Already-localized second line that says what it means.
     ///   - systemImage: A symbol that says what the notice is about. The tone brings one otherwise.
     ///   - tone: Information stays neutral. Only something that went right or wrong gets a colour.
+    ///   - isBusy: Shows a spinner instead of the symbol while something is still going on.
     ///   - actions: Compact buttons. They stand after the text when there is room, and under it otherwise.
     public init(
         _ title: String,
         detail: String? = nil,
         systemImage: String? = nil,
         tone: BrevInlineStatusTone = .info,
+        isBusy: Bool = false,
         @ViewBuilder actions: () -> Actions
     ) {
         self.title = title
         self.detail = detail
         self.systemImage = systemImage
         self.tone = tone
+        self.isBusy = isBusy
         self.actions = actions()
     }
 
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
         HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
-            BrevStatusSymbol(
-                name: systemImage ?? tone.symbolName,
-                color: tone == .info ? theme.textSecondary.color : tone.color(in: theme)
-            )
+            symbol
             if Actions.self == EmptyView.self {
                 texts
             } else {
@@ -77,6 +78,20 @@ public struct BrevNotice<Actions: View>: View {
             }
         }
         .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder
+    private var symbol: some View {
+        if isBusy {
+            // As wide as a symbol, and in the middle of the first line of text.
+            BrevStatusSymbol(name: tone.symbolName, color: .clear)
+                .overlay { ProgressView().controlSize(.small) }
+        } else {
+            BrevStatusSymbol(
+                name: systemImage ?? tone.symbolName,
+                color: tone == .info ? theme.textSecondary.color : tone.color(in: theme)
+            )
+        }
     }
 
     private var texts: some View {

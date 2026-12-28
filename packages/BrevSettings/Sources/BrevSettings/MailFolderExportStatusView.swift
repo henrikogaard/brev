@@ -17,9 +17,8 @@ import SwiftUI
 import AppKit
 #endif
 
-/// Compact export feedback shared by the mailbox workspace and Settings.
+/// Says how an export of a folder is going, and how it went.
 public struct MailFolderExportStatusView: View {
-    @Environment(\.brevTheme) private var theme
     private let state: MailFolderExportState
     private let sourceTitle: String
     private let onCancel: () -> Void
@@ -36,43 +35,35 @@ public struct MailFolderExportStatusView: View {
 
     public var body: some View {
         if state != .idle {
-            HStack(spacing: BrevSpacing.sm) {
-                if isRunning {
-                    ProgressView().controlSize(.small).tint(theme.accent.color)
-                } else {
-                    Image(systemName: symbolName).foregroundStyle(theme.textSecondary.color)
-                }
-                VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                    Text(sourceTitle).id(sourceTitle).brevFont(.caption, desktopSize: 13).fontWeight(.medium)
-                        .foregroundStyle(theme.textPrimary.color).lineLimit(1).help(sourceTitle)
-                    Text(message).brevFont(.caption, desktopSize: 12).foregroundStyle(theme.textSecondary.color)
-                        .lineLimit(3).help(message)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: BrevSpacing.sm)
-                if case .exporting = state {
-                    Button(action: onCancel) {
-                        Text("Cancel", bundle: .module).modifier(ExportControlHitTarget())
-                    }
-                    .accessibilityLabel(String(localized: "Cancel folder export", bundle: .module))
-                } else if !isRunning {
-                    #if os(macOS)
-                    if case .completed(let url, _) = state {
-                        Button(String(localized: "Show in Finder", bundle: .module)) {
-                            NSWorkspace.shared.activateFileViewerSelecting([url])
-                        }
-                    }
-                    #endif
-                    Button(action: onDismiss) {
-                        Image(systemName: "xmark").modifier(ExportControlHitTarget())
-                    }
-                    .buttonStyle(.plain)
-                    .help(String(localized: "Dismiss", bundle: .module))
-                    .accessibilityLabel(String(localized: "Dismiss export status", bundle: .module))
+            BrevNotice(title, detail: detail, systemImage: symbolName, tone: tone, isBusy: isRunning) { buttons }
+        }
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        switch state {
+        case .exporting:
+            BrevButton("Cancel", style: .secondary, size: .compact, bundle: .module, action: onCancel)
+                .accessibilityLabel(String(localized: "Cancel folder export", bundle: .module))
+        case .idle, .cancelling:
+            EmptyView()
+        case .completed, .cancelled, .failed:
+            #if os(macOS)
+            if case .completed(let url, _) = state {
+                BrevButton("Show in Finder", style: .secondary, size: .compact, bundle: .module) {
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
                 }
             }
-            .controlSize(.small).padding(BrevSpacing.sm)
-            .brevQuietSurface(cornerRadius: BrevRadius.sm)
+            #endif
+            BrevIconButton(
+                systemName: "xmark",
+                accessibilityLabel: "Dismiss export status",
+                bundle: .module,
+                help: "Dismiss",
+                iconSize: 11,
+                macHitSize: 24,
+                action: onDismiss
+            )
         }
     }
 
@@ -83,36 +74,31 @@ public struct MailFolderExportStatusView: View {
         }
     }
 
-    private var symbolName: String {
+    private var tone: BrevInlineStatusTone {
         switch state {
-        case .completed: "checkmark.circle"
-        case .failed: "exclamationmark.triangle"
-        default: "tray.and.arrow.up"
+        case .completed: .success
+        case .failed: .danger
+        default: .info
         }
     }
 
-    private var message: String {
+    private var symbolName: String? {
+        state == .cancelled ? "tray.and.arrow.up" : nil
+    }
+
+    private var title: String {
         switch state {
-        case .idle: return ""
-        case .exporting(let count):
-            return count == 1 ? String(localized: "Exporting… 1 message", bundle: .module)
-                : String(localized: "Exporting… \(count) messages", bundle: .module)
-        case .cancelling: return String(localized: "Canceling export…", bundle: .module)
-        case .completed(_, let count):
-            return count == 1 ? String(localized: "Exported 1 message.", bundle: .module)
-                : String(localized: "Exported \(count) messages.", bundle: .module)
-        case .cancelled: return String(localized: "Export canceled.", bundle: .module)
-        case .failed(let reason): return String(localized: "Export failed: \(reason)", bundle: .module)
+        case .idle: ""
+        case .exporting(let count): String(localized: "Exporting… \(count) messages", bundle: .module)
+        case .cancelling: String(localized: "Canceling export…", bundle: .module)
+        case .completed(_, let count): String(localized: "Exported \(count) messages", bundle: .module)
+        case .cancelled: String(localized: "Export canceled", bundle: .module)
+        case .failed: String(localized: "Couldn't export “\(sourceTitle)”", bundle: .module)
         }
     }
-}
 
-struct ExportControlHitTarget: ViewModifier {
-    func body(content: Content) -> some View {
-        #if os(iOS)
-        content.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-        #else
-        content
-        #endif
+    /// Which folder it is about, or why it didn't work.
+    private var detail: String {
+        if case .failed(let reason) = state { reason } else { sourceTitle }
     }
 }

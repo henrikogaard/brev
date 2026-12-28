@@ -62,7 +62,8 @@ final class MacSettingsFixture {
         .appendingPathComponent("mac-settings-\(UUID().uuidString)", isDirectory: true)
     private lazy var backends: [any MailBackend] = Self.accounts.map {
         MockBackend(
-            account: $0, extendedCapabilities: $0.id == "personal" ? [.localAttachmentIndex, .trustedSignInAssessment] : [],
+            account: $0, extendedCapabilities: $0.id == "personal"
+                ? [.localAttachmentIndex, .rawMessageBytes, .trustedSignInAssessment] : [],
             automaticDeliveryEnabled: false
         )
     } + [LocalMailBackend(store: LocalMaildirStore(rootURL: localRoot))]
@@ -119,6 +120,9 @@ final class MacSettingsFixture {
             backendProvider: { [backends] id in backends.first { $0.account.id == id } },
             pimSourceCoordinator: isEmpty ? nil : sources.coordinator,
             pimCollectionService: isEmpty ? nil : sources.collections,
+            pimEventSyncService: isEmpty ? nil : sources.events,
+            pimContactSyncService: isEmpty ? nil : sources.contacts,
+            pimTaskSyncService: isEmpty ? nil : sources.tasks,
             onEnableGooglePIMFeature: { _, _, _ in },
             onEnableGooglePIMWrite: { _, _ in },
             onReauthorizeGooglePIMSource: { _, _ in },
@@ -202,17 +206,31 @@ final class MacSettingsFixture {
         return host
     }
 
-    /// A picture of one page, without the sidebar next to it, once it shows `text`.
+    /// A picture of one page from top to bottom, without the sidebar next to it, once it shows `text`.
     func picture(
-        of place: SettingsPlace, theme: BrevTheme, model: AIAssistantsModel? = nil, height: CGFloat, showing text: String
+        of place: SettingsPlace, theme: BrevTheme, model: AIAssistantsModel? = nil, showing text: String
     ) async throws -> NSImage {
-        // Settings is at least 600 points high. The picture of a shorter page leaves out the room below it.
+        // Higher than any page, so everything on it is in the picture.
         try await LoadedSettingsImage.capture(
-            page(place, theme: theme, model: model), size: CGSize(width: 1000, height: max(600, height)), showing: text
+            page(place, theme: theme, model: model), size: CGSize(width: 1000, height: 2400), showing: text
         ) { view in
             let start = Self.sidebarWidth + 1
-            return NSRect(x: start, y: 0, width: view.bounds.width - start, height: height)
+            return NSRect(x: start, y: 0, width: view.bounds.width - start, height: Self.end(of: view))
         }
+    }
+
+    /// Where the page to the right of the sidebar ends.
+    private static func end(of view: NSView) -> CGFloat {
+        var views = [view]
+        var end: CGFloat = 0
+        while let next = views.popLast() {
+            views += next.subviews
+            guard let page = next as? NSScrollView, let content = page.documentView else { continue }
+            let frame = page.convert(page.bounds, to: view)
+            // The list in the sidebar ends where the page begins. The page itself may reach under the sidebar.
+            if frame.maxX > sidebarWidth { end = max(end, frame.minY + content.frame.height) }
+        }
+        return min(end, view.bounds.height)
     }
 
     // MARK: - Sample content

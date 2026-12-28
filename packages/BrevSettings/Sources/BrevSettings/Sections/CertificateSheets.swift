@@ -203,27 +203,41 @@ struct CertificateAddSheet: View {
 
 /// Everything a kept certificate says, with ways to save it as a file.
 struct CertificateDetails: View {
-    @State private var certificate: SecurityCertificate?
-    @State private var isLoaded = false
+    /// What there is to show about one certificate.
+    struct Content: Hashable, Identifiable {
+        let record: CertificatesModel.Record
+        /// Nothing when the keychain has no usable certificate for the entry.
+        let certificate: SecurityCertificate?
+
+        var id: CertificatesModel.Record.ID { record.id }
+
+        static func == (one: Content, other: Content) -> Bool { one.id == other.id }
+
+        func hash(into hasher: inout Hasher) { hasher.combine(id) }
+    }
+
     @State private var exported: CertificateDocument?
     @State private var isExporting = false
     @State private var isConfirmingPrivateExport = false
     @State private var problem: String?
 
     let model: CertificatesModel
-    let record: CertificatesModel.Record
+    private let record: CertificatesModel.Record
+    private let certificate: SecurityCertificate?
     #if os(macOS)
     let onClose: () -> Void
 
-    init(model: CertificatesModel, record: CertificatesModel.Record, onClose: @escaping () -> Void) {
+    init(model: CertificatesModel, content: Content, onClose: @escaping () -> Void) {
         self.model = model
-        self.record = record
+        record = content.record
+        certificate = content.certificate
         self.onClose = onClose
     }
     #else
-    init(model: CertificatesModel, record: CertificatesModel.Record) {
+    init(model: CertificatesModel, content: Content) {
         self.model = model
-        self.record = record
+        record = content.record
+        certificate = content.certificate
     }
     #endif
 
@@ -243,10 +257,6 @@ struct CertificateDetails: View {
 
     var body: some View {
         page
-            .task {
-                certificate = await model.certificate(of: record)
-                isLoaded = true
-            }
             .fileExporter(
                 isPresented: $isExporting,
                 document: exported,
@@ -300,7 +310,7 @@ struct CertificateDetails: View {
         }
         if let reason = CertificateText.reason(for: status, expiresAt: record.expiresAt) {
             BrevInlineStatus(message: reason, tone: .warning, lineLimit: nil).settingsStatusPlacement()
-        } else if isLoaded, certificate == nil {
+        } else if certificate == nil {
             BrevInlineStatus(
                 message: String(
                     localized: "Brev couldn't read this certificate. Remove it and add its file again.",

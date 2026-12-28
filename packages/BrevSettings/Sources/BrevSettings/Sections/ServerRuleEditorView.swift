@@ -102,7 +102,8 @@ private struct RuleEditor: View {
                 String(localized: "When a message matches all of these", bundle: .module),
                 note: draft.conditions.isEmpty
                     ? String(localized: "Without a condition, the rule applies to every message.", bundle: .module)
-                    : nil
+                    : nil,
+                isGroup: true
             ) {
                 conditionRows
                 SettingsEditorAddButton(title: String(localized: "Add Condition", bundle: .module)) {
@@ -111,7 +112,8 @@ private struct RuleEditor: View {
             }
             SettingsEditorField(
                 String(localized: "Do this", bundle: .module),
-                note: draft.actions.isEmpty ? String(localized: "Add at least one action.", bundle: .module) : nil
+                note: draft.actions.isEmpty ? String(localized: "Add at least one action.", bundle: .module) : nil,
+                isGroup: true
             ) {
                 actionRows
                 SettingsEditorAddButton(title: String(localized: "Add Action", bundle: .module)) {

@@ -22,7 +22,7 @@ struct EncryptionSection: View {
     @State private var settings: EncryptionSettings
     @State private var certificates: CertificatesModel
     @State private var isChoosingFile = false
-    @State private var shown: Record?
+    @State private var details: CertificateDetails.Content?
 
     private let settingsStore: SettingsPersistenceStore
 
@@ -57,11 +57,11 @@ struct EncryptionSection: View {
         .task { await certificates.load() }
         .settingsForm(isPresented: isAdding) { CertificateAddSheet(model: certificates, isPushed: $0) }
         #if os(macOS)
-            .sheet(item: $shown) { record in
-                CertificateDetails(model: certificates, record: record) { shown = nil }
+            .sheet(item: $details) { content in
+                CertificateDetails(model: certificates, content: content) { details = nil }
             }
         #else
-            .navigationDestination(item: $shown) { CertificateDetails(model: certificates, record: $0) }
+            .navigationDestination(item: $details) { CertificateDetails(model: certificates, content: $0) }
         #endif
     }
 
@@ -148,7 +148,8 @@ struct EncryptionSection: View {
             needsAttention: certificates.status(of: record) != .ready,
             editTitle: String(localized: "Show Details", bundle: .module),
             editSymbol: "info.circle",
-            onEdit: { shown = record },
+            // Read first, so the details open at their full height.
+            onEdit: { Task { details = await .init(record: record, certificate: certificates.certificate(of: record)) } },
             deleteTitle: String(localized: "Remove", bundle: .module),
             deleteQuestion: CertificateText.removeQuestion(for: record),
             onDelete: { Task { await certificates.remove(record) } },

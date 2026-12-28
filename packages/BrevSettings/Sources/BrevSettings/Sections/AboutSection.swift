@@ -32,7 +32,25 @@ enum AboutSectionPresentation {
     /// to travel with the binary.
     static var sparkleLicense: String? {
         guard let url = Bundle.module.url(forResource: "Sparkle-LICENSE", withExtension: "txt") else { return nil }
-        return try? String(contentsOf: url, encoding: .utf8)
+        return (try? String(contentsOf: url, encoding: .utf8)).map(unwrapped)
+    }
+
+    /// The same text without the line breaks inside paragraphs, which the file has for a fixed width.
+    /// Short lines, such as names and headings, keep theirs.
+    static func unwrapped(_ text: String) -> String {
+        var paragraphs: [String] = []
+        var isOpen = false
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let words = line.trimmingCharacters(in: .whitespaces)
+            let startsParagraph = words.first.map { $0.isNumber || $0 == "=" } ?? true
+            if isOpen, !startsParagraph {
+                paragraphs[paragraphs.count - 1] += " " + words
+            } else {
+                paragraphs.append(words)
+            }
+            isOpen = words.count >= 55 && !words.hasSuffix(":")
+        }
+        return paragraphs.joined(separator: "\n")
     }
 
     static func displayVersion(

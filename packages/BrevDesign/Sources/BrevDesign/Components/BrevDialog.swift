@@ -261,13 +261,14 @@ public extension BrevDialogActions where Leading == EmptyView {
 /// it, both starting at the same leading edge.
 ///
 /// The control keeps its own accessibility label. The visible heading is hidden
-/// from VoiceOver, so it is not read twice.
+/// from VoiceOver, so it is not read twice, unless the field holds several rows.
 public struct BrevFormField<Content: View>: View {
     @Environment(\.brevTheme) private var theme
 
     private let title: String
     private let note: String?
     private let problem: String?
+    private let isGroup: Bool
     private let content: Content
 
     /// Creates a field from an already-localized heading.
@@ -276,16 +277,20 @@ public struct BrevFormField<Content: View>: View {
     ///   - note: One short line under the control that explains it.
     ///   - problem: What is wrong with the value. Replaces the note, so the
     ///     field that needs a change is the one that says so.
+    ///   - isGroup: Whether the field holds several rows with names of their own.
+    ///     VoiceOver then reads the heading too.
     ///   - content: The control.
     public init(
         _ title: String,
         note: String? = nil,
         problem: String? = nil,
+        isGroup: Bool = false,
         @ViewBuilder content: () -> Content
     ) {
         self.title = title
         self.note = note
         self.problem = problem
+        self.isGroup = isGroup
         self.content = content()
     }
 
@@ -295,7 +300,8 @@ public struct BrevFormField<Content: View>: View {
                 .brevFont(.caption)
                 .fontWeight(.semibold)
                 .foregroundStyle(theme.textSecondary.color)
-                .accessibilityHidden(true)
+                .accessibilityHidden(!isGroup)
+                .accessibilityAddTraits(isGroup ? .isHeader : [])
             content
             if let line = problem ?? note {
                 Text(verbatim: line)

@@ -124,7 +124,7 @@ struct PIMSourceConnectSheet: View {
 
     private var savingNote: String {
         PIMSourceSetupCopy.syncConsent + " "
-            + String(localized: "Your password is kept in Keychain.", bundle: .module)
+            + String(localized: "Your password is kept in the keychain.", bundle: .module)
     }
 
     private var failure: String? { hasSubmitted && !isSubmitting ? connectError : nil }

@@ -111,22 +111,25 @@ struct SettingsEditorFrame<Content: View>: View {
 struct SettingsEditorField<Content: View>: View {
     let title: String
     let note: String?
+    let isGroup: Bool
     let content: Content
 
     /// Creates a field from an already-localized heading.
     /// - Parameters:
     ///   - title: Names the control.
     ///   - note: One short line under the control, when it is not clear by itself.
+    ///   - isGroup: Whether the field holds several rows with names of their own.
     ///   - content: The control, or several rows.
-    init(_ title: String, note: String? = nil, @ViewBuilder content: () -> Content) {
+    init(_ title: String, note: String? = nil, isGroup: Bool = false, @ViewBuilder content: () -> Content) {
         self.title = title
         self.note = note
+        self.isGroup = isGroup
         self.content = content()
     }
 
     var body: some View {
         #if os(macOS)
-        BrevFormField(title, note: note) {
+        BrevFormField(title, note: note, isGroup: isGroup) {
             VStack(alignment: .leading, spacing: BrevSpacing.sm) { content }
         }
         #else

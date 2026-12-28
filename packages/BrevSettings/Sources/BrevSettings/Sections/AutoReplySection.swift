@@ -109,16 +109,19 @@ struct AutoReplyRow: View {
                 #endif
             },
             trailing: {
-                SettingsSwitch(
-                    label: String(localized: "Automatic reply from \(model.account.emailAddress)", bundle: .module),
-                    isOn: Binding(
-                        get: { model.reply?.isActive(at: now()) ?? false },
-                        set: { isOn in
-                            if isOn { edited = model } else { Task { await model.turnOff() } }
-                        }
+                // Until the provider has answered, a switch would claim that no reply is sent.
+                if model.isLoaded {
+                    SettingsSwitch(
+                        label: String(localized: "Automatic reply from \(model.account.emailAddress)", bundle: .module),
+                        isOn: Binding(
+                            get: { model.reply?.isActive(at: now()) ?? false },
+                            set: { isOn in
+                                if isOn { edited = model } else { Task { await model.turnOff() } }
+                            }
+                        )
                     )
-                )
-                .disabled(!model.isLoaded || model.isBusy)
+                    .disabled(model.isBusy)
+                }
             },
             menuItems: { EmptyView() }
         )
@@ -203,7 +206,7 @@ struct AutoReplyEditor: View {
                 }
             }
             if model.features.contains(.schedule) {
-                SettingsEditorField(String(localized: "When", bundle: .module)) { dates }
+                SettingsEditorField(String(localized: "When", bundle: .module), isGroup: true) { dates }
             }
         }
         .accountPermissionPrompt($model.permission) { if await model.retry() { onClose() } }

@@ -24,97 +24,95 @@ import Testing
 @Suite("Mac settings page snapshots", .serialized)
 @MainActor
 struct MacSettingsPagesSnapshotTests {
-    /// A page and how much room its content needs.
+    /// A page and what it shows once it is ready.
     struct Page: Sendable, CustomTestStringConvertible {
         let name: String
         let place: SettingsPlace
-        let height: CGFloat
         /// Something on the page that is only there once it has loaded.
         let text: String
 
         var testDescription: String { name }
 
-        init(_ name: String, _ page: SettingsPage, _ height: CGFloat, _ text: String) {
+        init(_ name: String, _ page: SettingsPage, _ text: String) {
             self.name = name
             place = SettingsPlace(page)
-            self.height = height
             self.text = text
         }
 
-        init(_ name: String, _ subpage: SettingsSubpage, _ height: CGFloat, _ text: String) {
+        init(_ name: String, _ subpage: SettingsSubpage, _ text: String) {
             self.name = name
             place = SettingsPlace(subpage)
-            self.height = height
             self.text = text
         }
     }
 
     @Test("the pages in the sidebar", arguments: [
-        Page("accounts", .accounts, 1400, "robin@example.com"),
-        Page("appearance", .appearance, 1400, "Reading pane"),
-        Page("mailboxes", .mailboxes, 1400, "Inbox tabs"),
-        Page("writing", .writing, 1400, "Undo send"),
-        Page("notifications", .notifications, 1400, "Quiet hours"),
-        Page("rules", .rules, 1400, "Blocked senders"),
-        Page("privacy", .privacy, 1400, "Remove tracking pixels"),
-        Page("storage", .storage, 1400, "Keep mail on this Mac"),
-        Page("general", .general, 1400, "Time format"),
-        Page("developer", .developer, 1400, "Demo mailbox"),
+        Page("accounts", .accounts, "dav.example.com"),
+        Page("appearance", .appearance, "Reading pane"),
+        Page("mailboxes", .mailboxes, "Inbox tabs"),
+        Page("writing", .writing, "Undo send"),
+        Page("notifications", .notifications, "Quiet hours"),
+        Page("rules", .rules, "Blocked senders"),
+        Page("privacy", .privacy, "Remove tracking pixels"),
+        Page("storage", .storage, "Keep mail on this Mac"),
+        Page("general", .general, "Time format"),
+        Page("developer", .developer, "Demo mailbox"),
     ])
     func pages(_ page: Page) async throws {
         try await snapshot(page, theme: .brevMonoLight)
     }
 
     @Test("the pages behind them", arguments: [
-        Page("account", .account("personal"), 1400, "Auto-Reply"),
-        Page("service", .service("g-cal"), 1400, "QA Calendar"),
-        Page("autoReply", .autoReply, 1400, "On until June 9"),
-        Page("folders", .folders("personal"), 1400, "Travel"),
-        Page("appearanceDetails", .appearanceDetails, 1400, "Font"),
-        Page("sidebarFolders", .sidebarFolders, 1400, "Travel"),
-        Page("smartViews", .smartViews, 1400, "New Smart View…"),
-        Page("profiles", .profiles, 1400, "Home"),
-        Page("signatures", .signatures, 1400, "Robin Berg"),
-        Page("templates", .templates, 1400, "Meeting"),
-        Page("writingDetails", .writingDetails, 1400, "Quoted text"),
-        Page("recentRecipients", .recentRecipients, 1400, "Nora Lind"),
-        Page("notificationAccounts", .notificationAccounts, 1400, "Work"),
-        Page("signInCodes", .signInCodes, 1400, "Work"),
-        Page("mailRules", .mailRules, 1400, "Newsletters"),
-        Page("followUps", .followUps, 1400, "Follow-up reminders"),
-        Page("vipSenders", .vipSenders, 1400, "Kim Dahl"),
-        Page("trustedSenders", .trustedSenders, 1400, "Trusted senders"),
-        Page("blockedSenders", .blockedSenders, 1400, "offers@example.net"),
-        Page("senderImages", .senderImages, 1400, "Gravatar"),
-        Page("encryption", .encryption, 1400, "Ola Vik"),
-        Page("importMail", .importMail, 1400, "Import mail"),
-        Page("exportMail", .exportMail, 1400, "Export mail"),
-        Page("backup", .backup, 1400, "Restore Backup…"),
-        Page("storageDetails", .storageDetails, 1400, "Download All Mail Now"),
-        Page("about", .about, 1400, "Third-party licenses"),
+        Page("account", .account("personal"), "Auto-Reply"),
+        Page("service", .service("g-cal"), "Allow editing"),
+        Page("calendarServer", .service("dav"), "QA Calendar"),
+        Page("autoReply", .autoReply, "On until June 9"),
+        Page("folders", .folders("personal"), "Travel"),
+        Page("appearanceDetails", .appearanceDetails, "Font"),
+        Page("sidebarFolders", .sidebarFolders, "Snoozed"),
+        Page("smartViews", .smartViews, "New Smart View…"),
+        Page("profiles", .profiles, "Home"),
+        Page("signatures", .signatures, "Robin Berg"),
+        Page("templates", .templates, "Meeting"),
+        Page("writingDetails", .writingDetails, "Quoted text"),
+        Page("recentRecipients", .recentRecipients, "Nora Lind"),
+        Page("notificationAccounts", .notificationAccounts, "Work"),
+        Page("signInCodes", .signInCodes, "Work"),
+        Page("mailRules", .mailRules, "Newsletters"),
+        Page("followUps", .followUps, "Follow-up reminders"),
+        Page("vipSenders", .vipSenders, "Kim Dahl"),
+        Page("trustedSenders", .trustedSenders, "Trusted senders"),
+        Page("blockedSenders", .blockedSenders, "offers@example.net"),
+        Page("senderImages", .senderImages, "Gravatar"),
+        Page("encryption", .encryption, "Ola Vik"),
+        Page("importMail", .importMail, "Import mail"),
+        Page("exportMail", .exportMail, "Folder"),
+        Page("backup", .backup, "Restore Backup…"),
+        Page("storageDetails", .storageDetails, "Download All Mail Now"),
+        Page("about", .about, "Third-party licenses"),
     ])
     func subpages(_ page: Page) async throws {
         try await snapshot(page, theme: .brevMonoLight)
     }
 
     @Test("pages stay readable in a dark theme", arguments: [
-        Page("accounts", .accounts, 1400, "robin@example.com"),
-        Page("appearance", .appearance, 1400, "Reading pane"),
-        Page("mailRules", .mailRules, 1400, "Newsletters"),
-        Page("privacy", .privacy, 1400, "Remove tracking pixels"),
-        Page("encryption", .encryption, 1400, "Ola Vik"),
+        Page("accounts", .accounts, "dav.example.com"),
+        Page("appearance", .appearance, "Reading pane"),
+        Page("mailRules", .mailRules, "Newsletters"),
+        Page("privacy", .privacy, "Remove tracking pixels"),
+        Page("encryption", .encryption, "Ola Vik"),
     ])
     func dark(_ page: Page) async throws {
         try await snapshot(page, theme: .brevMonoDark)
     }
 
     @Test("pages without content say what they are for", arguments: [
-        Page("smartViews", .smartViews, 1400, "New Smart View…"),
-        Page("profiles", .profiles, 1400, "New Profile…"),
-        Page("signatures", .signatures, 1400, "New Signature…"),
-        Page("mailRules", .mailRules, 1400, "Rules in Brev"),
-        Page("vipSenders", .vipSenders, 1400, "VIP senders"),
-        Page("autoReply", .autoReply, 1400, "Auto-Reply"),
+        Page("smartViews", .smartViews, "New Smart View…"),
+        Page("profiles", .profiles, "New Profile…"),
+        Page("signatures", .signatures, "New Signature…"),
+        Page("mailRules", .mailRules, "Rules in Brev"),
+        Page("vipSenders", .vipSenders, "VIP senders"),
+        Page("autoReply", .autoReply, "Auto-Reply"),
     ])
     func empty(_ page: Page) async throws {
         try await snapshot(page, theme: .brevMonoLight, isEmpty: true)
@@ -127,7 +125,7 @@ struct MacSettingsPagesSnapshotTests {
         try await fixture.refuseChanges()
         let image = try await fixture.picture(
             of: SettingsPlace(.failedChanges("work")), theme: mode == "dark" ? .brevMonoDark : .brevMonoLight,
-            height: 1400, showing: "It may have been delivered"
+            showing: "It may have been delivered"
         )
         LoadedSettingsImage.assert(image, named: mode, testName: #function)
     }
@@ -192,7 +190,7 @@ struct MacSettingsPagesSnapshotTests {
     ) async throws {
         let fixture = try MacSettingsFixture(isEmpty: isEmpty)
         defer { fixture.cleanUp() }
-        let image = try await fixture.picture(of: page.place, theme: theme, height: page.height, showing: page.text)
+        let image = try await fixture.picture(of: page.place, theme: theme, showing: page.text)
         LoadedSettingsImage.assert(image, named: page.name, testName: testName)
     }
 }

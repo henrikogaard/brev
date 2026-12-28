@@ -4075,17 +4075,6 @@
         }
       }
     },
-    "Couldn't access local key material in Keychain." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fikk ikke tilgang til lokalt nøkkelmateriale i Nøkkelringen."
-          }
-        }
-      }
-    },
     "Couldn't delete rule: %@" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5503,28 +5492,6 @@
         }
       }
     },
-    "Export canceled." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Eksport avbrutt."
-          }
-        }
-      }
-    },
-    "Export failed: %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Eksport mislyktes: %@"
-          }
-        }
-      }
-    },
     "Export mail" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5566,50 +5533,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Eksporter med privat nøkkel …"
-          }
-        }
-      }
-    },
-    "Exported %lld messages." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Eksporterte %lld meldinger."
-          }
-        }
-      }
-    },
-    "Exported 1 message." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Eksporterte 1 melding."
-          }
-        }
-      }
-    },
-    "Exporting… %lld messages" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Eksporterer %lld meldinger …"
-          }
-        }
-      }
-    },
-    "Exporting… 1 message" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Eksporterer 1 melding …"
           }
         }
       }
@@ -6908,7 +6831,13 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nøkkelen slettes fra nøkkelringen. Kontoer som bruker den, blir stående uten AI."
+            "value" : "Nøkkelen slettes fra Nøkkelringen. Kontoer som bruker den, blir stående uten AI."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Its key is deleted from the keychain. Accounts that use it are left without AI."
           }
         }
       }
@@ -7015,7 +6944,13 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ligger bare i nøkkelringen på denne enheten."
+            "value" : "Ligger bare i Nøkkelringen på denne enheten."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kept in the keychain on this device only."
           }
         }
       }
@@ -14962,23 +14897,6 @@
         }
       }
     },
-    "Your password is kept in Keychain." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Your password is kept in Keychain."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Passordet lagres i Nøkkelringen."
-          }
-        }
-      }
-    },
     "Your provider lets Brev see only part of this." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -17961,6 +17879,156 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Vindu"
+          }
+        }
+      }
+    },
+    "Export canceled" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export canceled"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eksporten ble avbrutt"
+          }
+        }
+      }
+    },
+    "Couldn't export “%@”" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't export “%@”"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke eksportere «%@»"
+          }
+        }
+      }
+    },
+    "Your password is kept in the keychain." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your password is kept in the keychain."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passordet lagres i Nøkkelringen."
+          }
+        }
+      }
+    },
+    "Exported %lld messages" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Exported %lld message"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Exported %lld messages"
+                }
+              }
+            }
+          }
+        },
+        "nb" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Eksporterte %lld melding"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Eksporterte %lld meldinger"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Exporting… %lld messages" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Exporting… %lld message"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Exporting… %lld messages"
+                }
+              }
+            }
+          }
+        },
+        "nb" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Eksporterer %lld melding …"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Eksporterer %lld meldinger …"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Brev can't use the keychain right now. Try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev can't use the keychain right now. Try again."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev får ikke brukt Nøkkelringen akkurat nå. Prøv igjen."
           }
         }
       }
