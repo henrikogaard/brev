@@ -151,17 +151,6 @@
         }
       }
     },
-    "Failed": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mislyktes"
-          }
-        }
-      }
-    },
     "Google Calendar could not be reached. Check the connection and try again.": {
       "extractionState": "manual",
       "localizations": {
@@ -272,17 +261,6 @@
         }
       }
     },
-    "Limited permissions": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Begrensede tillatelser"
-          }
-        }
-      }
-    },
     "No calendar or contacts service was found at this address. Enter the server URL manually.": {
       "extractionState": "manual",
       "localizations": {
@@ -323,17 +301,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Koble til kilden på nytt før du synkroniserer."
-          }
-        }
-      }
-    },
-    "Sign-in required": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Innlogging kreves"
           }
         }
       }
@@ -882,6 +849,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "Serveren avviste endringen (%@)."
+          }
+        }
+      }
+    },
+    "Limited access": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Limited access"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Begrenset tilgang"
+          }
+        }
+      }
+    },
+    "Sign in again": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in again"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logg inn på nytt"
+          }
+        }
+      }
+    },
+    "Couldn’t sync": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t sync"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke synkronisere"
           }
         }
       }

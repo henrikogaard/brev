@@ -628,7 +628,7 @@ enum AIProviderSetupGroup: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .account: String(localized: "Sign in", bundle: .module)
+        case .account: String(localized: "Sign In", bundle: .module)
         case .apiKey: String(localized: "With an API key", bundle: .module)
         case .ownServer: String(localized: "Your own computer or server", bundle: .module)
         }

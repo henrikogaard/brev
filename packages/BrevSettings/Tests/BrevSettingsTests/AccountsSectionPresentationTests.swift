@@ -22,7 +22,7 @@ struct AccountsSectionPresentationTests {
         #expect(AccountsSectionPresentation.addAccountAction(
             isAddingAccount: false,
             signingOutAccountIDs: []
-        ) == AccountsSectionActionPresentation(title: "Add account", isDisabled: false))
+        ) == AccountsSectionActionPresentation(title: "Add Account…", isDisabled: false))
 
         #expect(AccountsSectionPresentation.addAccountAction(
             isAddingAccount: true,
@@ -35,7 +35,7 @@ struct AccountsSectionPresentationTests {
         #expect(AccountsSectionPresentation.addAccountAction(
             isAddingAccount: false,
             signingOutAccountIDs: ["a"]
-        ) == AccountsSectionActionPresentation(title: "Add account", isDisabled: true))
+        ) == AccountsSectionActionPresentation(title: "Add Account…", isDisabled: true))
     }
 
     @Test("add account action hides when account setup is unavailable")
@@ -59,13 +59,13 @@ struct AccountsSectionPresentationTests {
             accountID: "a",
             isAddingAccount: true,
             signingOutAccountIDs: []
-        ) == AccountsSectionActionPresentation(title: "Sign out", isDisabled: true))
+        ) == AccountsSectionActionPresentation(title: "Sign Out…", isDisabled: true))
 
         #expect(AccountsSectionPresentation.signOutAction(
             accountID: "a",
             isAddingAccount: false,
             signingOutAccountIDs: ["b"]
-        ) == AccountsSectionActionPresentation(title: "Sign out", isDisabled: true))
+        ) == AccountsSectionActionPresentation(title: "Sign Out…", isDisabled: true))
     }
 
     @Test("set-default action reflects the current account")
@@ -82,7 +82,7 @@ struct AccountsSectionPresentationTests {
             currentAccountID: "a",
             isAddingAccount: false,
             signingOutAccountIDs: []
-        ) == AccountsSectionActionPresentation(title: "Set default", isDisabled: false))
+        ) == AccountsSectionActionPresentation(title: "Make Default", isDisabled: false))
     }
 
     @Test("account mutation actions are disabled while another operation is pending")
@@ -92,7 +92,7 @@ struct AccountsSectionPresentationTests {
             currentAccountID: "b",
             isAddingAccount: true,
             signingOutAccountIDs: []
-        ) == AccountsSectionActionPresentation(title: "Set default", isDisabled: true))
+        ) == AccountsSectionActionPresentation(title: "Make Default", isDisabled: true))
 
         #expect(AccountsSectionPresentation.removeAction(
             isAddingAccount: false,

@@ -62,6 +62,11 @@ enum AccountsSectionPresentation {
         isLoading || hasError || mailboxCount > 1
     }
 
+    /// Why an account’s mailboxes are missing.
+    static func mailboxProblem(_ reason: String) -> String {
+        String(localized: "Couldn’t load the mailboxes. \(reason)", bundle: .module)
+    }
+
     static func showsAddAccountAction(isAddAccountAvailable: Bool) -> Bool {
         isAddAccountAvailable
     }
@@ -72,7 +77,7 @@ enum AccountsSectionPresentation {
     ) -> AccountsSectionActionPresentation {
         AccountsSectionActionPresentation(
             title: isAddingAccount ? String(localized: "Adding…", bundle: .module) : String(
-                localized: "Add account",
+                localized: "Add Account…",
                 bundle: .module
             ),
             isDisabled: isAddingAccount || !signingOutAccountIDs.isEmpty
@@ -86,7 +91,7 @@ enum AccountsSectionPresentation {
     ) -> AccountsSectionActionPresentation {
         AccountsSectionActionPresentation(
             title: signingOutAccountIDs.contains(accountID) ? String(localized: "Signing out…", bundle: .module) : String(
-                localized: "Sign out",
+                localized: "signOut.action", defaultValue: "Sign Out…",
                 bundle: .module
             ),
             isDisabled: isAddingAccount || !signingOutAccountIDs.isEmpty
@@ -101,7 +106,7 @@ enum AccountsSectionPresentation {
     ) -> AccountsSectionActionPresentation {
         let isCurrent = accountID == currentAccountID
         return AccountsSectionActionPresentation(
-            title: isCurrent ? String(localized: "Default", bundle: .module) : String(localized: "Set default", bundle: .module),
+            title: isCurrent ? String(localized: "Default", bundle: .module) : String(localized: "Make Default", bundle: .module),
             isDisabled: isCurrent || isAddingAccount || !signingOutAccountIDs.isEmpty
         )
     }
@@ -111,7 +116,7 @@ enum AccountsSectionPresentation {
         signingOutAccountIDs: Set<BrevAccount.ID>
     ) -> AccountsSectionActionPresentation {
         AccountsSectionActionPresentation(
-            title: String(localized: "Remove", bundle: .module),
+            title: String(localized: "Remove Account…", bundle: .module),
             isDisabled: isAddingAccount || !signingOutAccountIDs.isEmpty
         )
     }
@@ -136,7 +141,7 @@ enum AccountsSectionPresentation {
         }
         let names = linkedSources.map(\.kind.serviceTitle).formatted(.list(type: .and))
         let message = String(
-            localized: "Brev removes this account and its mail from this device, together with these calendars, contacts and tasks: \(names). Nothing is deleted from the server.",
+            localized: "Brev removes this account and its mail from this device. Nothing is deleted from the server. The account also has \(names). A copy you keep on this device stays readable but is no longer updated.",
             bundle: .module
         )
         return dialogMessage(message, affectsOtherDevices: affectsOtherDevices, unsyncedChanges: unsyncedChanges)
@@ -224,13 +229,12 @@ private struct AccountSignOutConfirmation: ViewModifier {
 
     func body(content: Content) -> some View {
         content.confirmationDialog(
-            String(localized: "Sign out of this account?", bundle: .module),
+            String(localized: "Sign out of \(account?.emailAddress ?? "")?", bundle: .module),
             isPresented: Binding(get: { account != nil }, set: { if !$0 { account = nil } }),
+            titleVisibility: .visible,
             presenting: account
         ) { account in
-            Button(String(localized: "Sign out of \(account.emailAddress)", bundle: .module), role: .destructive) {
-                onConfirm(account)
-            }
+            Button(String(localized: "Sign Out", bundle: .module), role: .destructive) { onConfirm(account) }
             Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
         } message: { _ in
             Text(AccountsSectionPresentation.signOutMessage(
@@ -290,7 +294,7 @@ enum AccountMailboxSelectionPresentation {
             canToggle: !isEnabled || enabledSourceIDs.count > 1,
             isDefault: isDefault,
             defaultActionTitle: isDefault ? String(localized: "Default", bundle: .module) : String(
-                localized: "Make default",
+                localized: "Make Default",
                 bundle: .module
             ),
             isDefaultActionDisabled: !isEnabled || isDefault
@@ -339,9 +343,6 @@ struct AccountsSection: View {
     @State private var signingOutAccountIDs: Set<BrevAccount.ID> = []
     @State private var accountPendingRemoval: BrevAccount?
     @State private var accountPendingSignOut: BrevAccount?
-    #if os(iOS)
-    @State private var restoredEntryPendingRemoval: AccountBackupEntry?
-    #endif
     /// Sources linked to `accountPendingRemoval`, loaded before the
     /// removal dialog opens so the dialog can name them.
     @State private var linkedSourcesForRemoval: [PIMSource] = []
@@ -349,10 +350,12 @@ struct AccountsSection: View {
     @State private var unsyncedChanges = AccountUnsyncedChanges()
     /// Whether the account in the open dialog may be signed out on other devices too.
     @State private var affectsOtherDevices = false
-    /// Per-account undismissed replay conflicts. Keyed by `BrevAccount.ID`.
-    @State private var conflictsByAccountID: [BrevAccount.ID: [ReplayConflict]] = [:]
-    /// The account whose conflict review sheet is currently open.
-    @State private var conflictReviewAccountID: BrevAccount.ID?
+    /// Changes the server refused, for each account that has some.
+    @State private var failedChanges: [BrevAccount.ID: [ReplayConflict]] = [:]
+    #if os(macOS)
+    /// The account whose failed changes are open.
+    @State private var accountWithOpenChanges: BrevAccount?
+    #endif
 
     init(
         accounts: [BrevAccount],
@@ -396,19 +399,20 @@ struct AccountsSection: View {
     var body: some View {
         scaffold
             .confirmationDialog(
-                String(localized: "Remove account?", bundle: .module),
+                String(localized: "Remove \(accountPendingRemoval?.emailAddress ?? "") from Brev?", bundle: .module),
                 isPresented: removeConfirmationBinding,
+                titleVisibility: .visible,
                 presenting: accountPendingRemoval
             ) { account in
                 if linkedSourcesForRemoval.isEmpty {
-                    Button(String(localized: "Remove \(account.emailAddress)", bundle: .module), role: .destructive) {
+                    Button(String(localized: "Remove", bundle: .module), role: .destructive) {
                         startRemove(account, deleteLinkedSourceCache: false)
                     }
                 } else {
-                    Button(String(localized: "Remove, keep cached copies", bundle: .module)) {
+                    Button(String(localized: "Remove and Keep a Copy", bundle: .module)) {
                         startRemove(account, deleteLinkedSourceCache: false)
                     }
-                    Button(String(localized: "Remove and delete cached data", bundle: .module), role: .destructive) {
+                    Button(String(localized: "Remove and Delete the Copy", bundle: .module), role: .destructive) {
                         startRemove(account, deleteLinkedSourceCache: true)
                     }
                 }
@@ -423,52 +427,23 @@ struct AccountsSection: View {
             }
         #if os(macOS)
             .modifier(signOutConfirmation)
+            .sheet(item: $accountWithOpenChanges) { account in
+                failedChangesPage(of: account) { accountWithOpenChanges = nil }
+            }
         #endif
-        #if os(iOS)
-            .confirmationDialog(
-            String(localized: "Remove restored account?", bundle: .module),
-            isPresented: restoredRemovalBinding,
-            presenting: restoredEntryPendingRemoval
-        ) { entry in
-            Button(String(localized: "Remove \(entry.account.emailAddress)", bundle: .module), role: .destructive) {
-                pendingRestoredStore.remove(accountID: entry.account.id)
+            .task(id: mailboxLoadTaskID) {
+                await loadMailboxesForAccounts()
+            }
+            .task { reloadPendingRestoredAccounts() }
+            .task { await pimSourceModel?.load() }
+            .task { await pimSourceModel?.observeSourceChanges() }
+            // Dedicated store notification — a blanket UserDefaults observer
+            // would re-decode the pending list on every unrelated defaults write.
+            .onReceive(
+                NotificationCenter.default.publisher(for: .brevPendingRestoredAccountsDidChange)
+            ) { _ in
                 reloadPendingRestoredAccounts()
             }
-            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-        } message: { _ in
-            Text("Brev forgets this restored account. You can add it again later.", bundle: .module)
-        }
-        #endif
-        .sheet(item: conflictReviewBinding) { account in
-            ConflictReviewSheet(
-                conflicts: conflictListBinding(for: account.id),
-                onDismissConflict: { conflict in
-                    await dismissConflict(conflict, account: account)
-                },
-                onDismissAll: {
-                    await dismissAllConflicts(account: account)
-                },
-                onRetryConflict: { conflict in
-                    await retryConflict(conflict, account: account)
-                },
-                onRetryAll: {
-                    await retrySync(account: account)
-                }
-            )
-        }
-        .task(id: mailboxLoadTaskID) {
-            await loadMailboxesForAccounts()
-        }
-        .task { reloadPendingRestoredAccounts() }
-        .task { await pimSourceModel?.load() }
-        .task { await pimSourceModel?.observeSourceChanges() }
-        // Dedicated store notification — a blanket UserDefaults observer
-        // would re-decode the pending list on every unrelated defaults write.
-        .onReceive(
-            NotificationCenter.default.publisher(for: .brevPendingRestoredAccountsDidChange)
-        ) { _ in
-            reloadPendingRestoredAccounts()
-        }
     }
 
     // MARK: - Sub-views
@@ -565,9 +540,7 @@ struct AccountsSection: View {
     @ViewBuilder
     private var accountRows: some View {
         if accounts.isEmpty {
-            Text("No accounts signed in.", bundle: .module)
-                .brevFont(.body)
-                .foregroundStyle(theme.textSecondary.color)
+            SettingsEmptyNote(String(localized: "Add an account to read your mail here.", bundle: .module))
                 .settingsGroupedSurface()
         } else {
             #if os(iOS)
@@ -588,7 +561,7 @@ struct AccountsSection: View {
                     mailboxPreferences: mailboxPreferences,
                     isLoadingMailboxes: loadingMailboxAccountIDs.contains(account.id),
                     mailboxLoadError: mailboxLoadErrorsByAccountID[account.id],
-                    replayConflictCount: conflictsByAccountID[account.id]?.count ?? 0,
+                    failedChangeCount: failedChanges[account.id]?.count ?? 0,
                     setDefaultPresentation: setDefaultPresentation(for: account),
                     signOutPresentation: signOutPresentation(for: account),
                     removePresentation: removePresentation,
@@ -596,7 +569,8 @@ struct AccountsSection: View {
                     onSetDefault: { startSetDefault(account) },
                     onSignOut: { prepareSignOut(account) },
                     onRemove: { prepareRemoval(account) },
-                    onReviewConflicts: { conflictReviewAccountID = account.id },
+                    onReviewChanges: { accountWithOpenChanges = account },
+                    onReloadMailboxes: { Task { await loadMailboxes(of: account) } },
                     onToggleMailbox: { mailbox, isEnabled in
                         setMailbox(mailbox, for: account, isEnabled: isEnabled)
                     },
@@ -623,76 +597,39 @@ struct AccountsSection: View {
         }
         if !visibleEntries.isEmpty {
             SettingsGroup(
-                title: String(localized: "Restored accounts — sign in to finish", bundle: .module),
+                title: String(localized: "Restored from a backup", bundle: .module),
                 subtitle: String(
-                    localized: "Backups never include passwords. Sign in to reconnect each account.",
+                    localized: "A backup never holds passwords. Sign in to use these accounts again.",
                     bundle: .module
                 ),
                 symbolName: "person.badge.clock"
             ) {
-                #if os(iOS)
-                ForEach(visibleEntries) { entry in
-                    restoredAccountRows(entry)
-                }
-                #else
-                SettingsRowStack(spacing: BrevSpacing.xs) {
-                    ForEach(visibleEntries) { entry in
-                        restoredAccountRow(entry)
-                    }
-                }
-                #endif
+                SettingsList(visibleEntries, row: restoredAccountRow)
             }
         }
     }
 
     private func restoredAccountRow(_ entry: AccountBackupEntry) -> some View {
-        HStack(spacing: BrevSpacing.md) {
-            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                Text(entry.account.displayName.isEmpty
-                    ? entry.account.emailAddress
-                    : entry.account.displayName)
-                    .brevFont(.body)
-                Text(entry.account.emailAddress)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
-                Text(entry.account.backendDisplayName)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
-            }
-            Spacer()
-            SettingsButton(String(localized: "Sign in", bundle: .module)) {
-                onSignInRestoredAccount(entry)
-            }
-            SettingsButton(String(localized: "Remove", bundle: .module), style: .destructive) {
+        let address = entry.account.emailAddress
+        let name = entry.account.displayName
+        return SettingsItemRow(
+            title: name.isEmpty ? address : name,
+            detail: name.isEmpty ? "" : address,
+            deleteTitle: String(localized: "Remove", bundle: .module),
+            deleteQuestion: String(localized: "Remove \(address) from the list?", bundle: .module),
+            onDelete: {
                 pendingRestoredStore.remove(accountID: entry.account.id)
                 reloadPendingRestoredAccounts()
-            }
-        }
-        .padding(.vertical, BrevSpacing.xxs)
+            },
+            leading: { SettingsAccountBadge(account: entry.account) },
+            trailing: {
+                SettingsButton(String(localized: "Sign In", bundle: .module)) { onSignInRestoredAccount(entry) }
+            },
+            menuItems: { EmptyView() }
+        )
     }
 
     #if os(iOS)
-    /// Restored accounts as plain rows: identity, then Sign in and a confirmed Remove.
-    @ViewBuilder
-    private func restoredAccountRows(_ entry: AccountBackupEntry) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-            Text(entry.account.displayName.isEmpty ? entry.account.emailAddress : entry.account.displayName)
-                .brevFont(.body)
-                .foregroundStyle(theme.textPrimary.color)
-            Text(entry.account.emailAddress)
-                .brevFont(.footnote)
-                .foregroundStyle(theme.textSecondary.color)
-        }
-        .accessibilityElement(children: .combine)
-        Button(String(localized: "Sign in", bundle: .module)) {
-            onSignInRestoredAccount(entry)
-        }
-        .foregroundStyle(theme.accent.color)
-        Button(String(localized: "Remove", bundle: .module), role: .destructive) {
-            restoredEntryPendingRemoval = entry
-        }
-    }
-
     /// Summary row in the account list: name first, address beneath, a plain
     /// "Default" tag instead of a chip.
     @ViewBuilder
@@ -752,7 +689,7 @@ struct AccountsSection: View {
                 .brevFont(.body)
                 if !isCurrent {
                     let presentation = setDefaultPresentation(for: account)
-                    Button(String(localized: "Make default account", bundle: .module)) {
+                    Button(String(localized: "Make Default Account", bundle: .module)) {
                         startSetDefault(account)
                     }
                     .foregroundStyle((presentation.isDisabled ? theme.textSecondary : theme.accent).color)
@@ -761,17 +698,14 @@ struct AccountsSection: View {
             }
             .listRowBackground(theme.bgPrimary.color)
 
-            if let conflictTitle = ConflictReviewPresentation.reviewButtonTitle(
-                conflictCount: conflictsByAccountID[account.id]?.count ?? 0
-            ) {
+            if let summary = FailedChangesPage.summary(count: failedChanges[account.id]?.count ?? 0) {
                 Section {
-                    Button {
-                        conflictReviewAccountID = account.id
+                    NavigationLink {
+                        FailedChangesDestination { close in failedChangesPage(of: account, onClose: close) }
                     } label: {
-                        Label(conflictTitle, systemImage: "exclamationmark.triangle.fill")
+                        Label(summary, systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(theme.warning.color)
                     }
-                    .accessibilityHint(String(localized: "Opens the list of sync conflicts.", bundle: .module))
                 }
                 .listRowBackground(theme.bgPrimary.color)
             }
@@ -849,8 +783,14 @@ struct AccountsSection: View {
                 .listRowBackground(theme.bgPrimary.color)
             } else if let loadError {
                 Section {
-                    Label(loadError, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(theme.textSecondary.color)
+                    BrevInlineStatus(
+                        message: AccountsSectionPresentation.mailboxProblem(loadError),
+                        tone: .warning,
+                        actionTitle: String(localized: "Try Again", bundle: .module),
+                        onAction: { Task { await loadMailboxes(of: account) } },
+                        lineLimit: nil
+                    )
+                    .brevInlineStatusPlacement(.row)
                 }
                 .listRowBackground(theme.bgPrimary.color)
             } else {
@@ -936,12 +876,6 @@ struct AccountsSection: View {
         }
     }
 
-    private var restoredRemovalBinding: Binding<Bool> {
-        Binding(
-            get: { restoredEntryPendingRemoval != nil },
-            set: { if !$0 { restoredEntryPendingRemoval = nil } }
-        )
-    }
     #endif
 
     private func reloadPendingRestoredAccounts() {
@@ -1138,104 +1072,80 @@ struct AccountsSection: View {
 
     private func loadMailboxesForAccounts() async {
         for account in accounts {
-            guard let backend = backendProvider(account.id) else { continue }
-            loadingMailboxAccountIDs.insert(account.id)
-            do {
-                let mailboxes = try await backend.mailboxes()
-                mailboxesByAccountID[account.id] = mailboxes
-                mailboxLoadErrorsByAccountID[account.id] = nil
-            } catch {
-                mailboxLoadErrorsByAccountID[account.id] = error.localizedDescription
-            }
-            loadingMailboxAccountIDs.remove(account.id)
-
-            // Load conflicts from SyncConflictManaging if the backend supports it.
-            await loadConflicts(for: account)
+            await loadMailboxes(of: account)
         }
     }
 
-    private func loadConflicts(for account: BrevAccount) async {
-        guard let backend = backendProvider(account.id),
-              let manager = backend.extensionService(SyncConflictManaging.self)
-        else { return }
-        let mailboxes = mailboxesByAccountID[account.id] ?? []
-        let primaryMailbox = mailboxes.first(where: \.isPrimary) ?? mailboxes.first
-        guard let primaryMailbox else { return }
-        let sid = MailSourceID(accountID: account.id, mailboxID: primaryMailbox.id)
-        let conflicts = await manager.replayConflicts(for: sid)
-        conflictsByAccountID[account.id] = conflicts
-    }
-
-    private func dismissConflict(_ conflict: ReplayConflict, account: BrevAccount) async {
-        guard let backend = backendProvider(account.id),
-              let manager = backend.extensionService(SyncConflictManaging.self)
-        else { return }
-        let mailboxes = mailboxesByAccountID[account.id] ?? []
-        let primaryMailbox = mailboxes.first(where: \.isPrimary) ?? mailboxes.first
-        guard let primaryMailbox else { return }
-        let sid = MailSourceID(accountID: account.id, mailboxID: primaryMailbox.id)
-        await manager.dismissConflict(id: conflict.id, sourceID: sid)
-        await loadConflicts(for: account)
-    }
-
-    private func dismissAllConflicts(account: BrevAccount) async {
-        guard let backend = backendProvider(account.id),
-              let manager = backend.extensionService(SyncConflictManaging.self)
-        else { return }
-        let mailboxes = mailboxesByAccountID[account.id] ?? []
-        let primaryMailbox = mailboxes.first(where: \.isPrimary) ?? mailboxes.first
-        guard let primaryMailbox else { return }
-        let sid = MailSourceID(accountID: account.id, mailboxID: primaryMailbox.id)
-        await manager.dismissAllConflicts(for: sid)
-        await loadConflicts(for: account)
-    }
-
-    private func retryConflict(_ conflict: ReplayConflict, account: BrevAccount) async {
-        guard let backend = backendProvider(account.id),
-              let repairer = backend.extensionService(SyncHealthRepairing.self)
-        else { return }
-        let mailboxes = mailboxesByAccountID[account.id] ?? []
-        let primaryMailbox = mailboxes.first(where: \.isPrimary) ?? mailboxes.first
-        guard let primaryMailbox else { return }
-        let sid = MailSourceID(accountID: account.id, mailboxID: primaryMailbox.id)
-        // A changed draft may no longer be eligible. Only the backend can confirm removal.
+    private func loadMailboxes(of account: BrevAccount) async {
+        guard let backend = backendProvider(account.id) else { return }
+        loadingMailboxAccountIDs.insert(account.id)
         do {
-            try await repairer.retryConflict(id: conflict.id, sourceID: sid)
-            await loadConflicts(for: account)
-        } catch { return }
+            mailboxesByAccountID[account.id] = try await backend.mailboxes()
+            mailboxLoadErrorsByAccountID[account.id] = nil
+        } catch {
+            mailboxLoadErrorsByAccountID[account.id] = error.localizedDescription
+        }
+        loadingMailboxAccountIDs.remove(account.id)
+        await loadFailedChanges(of: account)
     }
 
-    private func retrySync(account: BrevAccount) async {
-        guard let backend = backendProvider(account.id),
-              let repairer = backend.extensionService(SyncHealthRepairing.self)
-        else { return }
+    // MARK: - Failed changes
+
+    /// The backend that keeps the account's failed changes, and the mailbox they are filed under.
+    private func changesOwner(_ account: BrevAccount) -> (backend: any MailBackend, sourceID: MailSourceID)? {
         let mailboxes = mailboxesByAccountID[account.id] ?? []
-        let primaryMailbox = mailboxes.first(where: \.isPrimary) ?? mailboxes.first
-        guard let primaryMailbox else { return }
-        let sid = MailSourceID(accountID: account.id, mailboxID: primaryMailbox.id)
-        try? await repairer.retrySync(for: sid)
-        await loadConflicts(for: account)
+        guard let backend = backendProvider(account.id), let mailbox = mailboxes.first(where: \.isPrimary) ?? mailboxes.first
+        else { return nil }
+        return (backend, sourceID(for: mailbox, account: account))
     }
 
-    /// Binding used by the `.sheet(item:)` modifier. Maps `conflictReviewAccountID`
-    /// to the matching `BrevAccount` so the sheet receives a full account value.
-    private var conflictReviewBinding: Binding<BrevAccount?> {
-        Binding(
-            get: {
-                guard let id = conflictReviewAccountID else { return nil }
-                return accounts.first { $0.id == id }
-            },
-            set: { account in
-                conflictReviewAccountID = account?.id
+    private func loadFailedChanges(of account: BrevAccount) async {
+        guard let owner = changesOwner(account),
+              let manager = owner.backend.extensionService(SyncConflictManaging.self)
+        else { return }
+        failedChanges[account.id] = await manager.replayConflicts(for: owner.sourceID)
+    }
+
+    /// Takes one change off the list, or all of them.
+    private func removeFailedChanges(_ change: ReplayConflict?, of account: BrevAccount) async {
+        guard let owner = changesOwner(account),
+              let manager = owner.backend.extensionService(SyncConflictManaging.self)
+        else { return }
+        if let change {
+            await manager.dismissConflict(id: change.id, sourceID: owner.sourceID)
+        } else {
+            await manager.dismissAllConflicts(for: owner.sourceID)
+        }
+        await loadFailedChanges(of: account)
+    }
+
+    /// Tries one change again, or all of them. Returns why that was not possible.
+    private func retryFailedChanges(_ change: ReplayConflict?, of account: BrevAccount) async -> String? {
+        guard let owner = changesOwner(account),
+              let repairer = owner.backend.extensionService(SyncHealthRepairing.self)
+        else { return nil }
+        var problem: String?
+        do {
+            if let change {
+                try await repairer.retryConflict(id: change.id, sourceID: owner.sourceID)
+            } else {
+                try await repairer.retrySync(for: owner.sourceID)
             }
-        )
+        } catch {
+            problem = String(localized: "Couldn’t try again. \(error.localizedDescription)", bundle: .module)
+        }
+        await loadFailedChanges(of: account)
+        return problem
     }
 
-    /// Binding for the live conflict list used inside `ConflictReviewSheet`.
-    private func conflictListBinding(for accountID: BrevAccount.ID) -> Binding<[ReplayConflict]> {
-        Binding(
-            get: { conflictsByAccountID[accountID] ?? [] },
-            set: { conflictsByAccountID[accountID] = $0 }
+    private func failedChangesPage(of account: BrevAccount, onClose: @escaping () -> Void) -> FailedChangesPage {
+        FailedChangesPage(
+            account: account,
+            changes: failedChanges[account.id] ?? [],
+            locale: settingsStore.clockLocale(for: .current),
+            onRetry: { await retryFailedChanges($0, of: account) },
+            onRemove: { await removeFailedChanges($0, of: account) },
+            onClose: onClose
         )
     }
 
@@ -1320,8 +1230,8 @@ struct AccountRow: View {
     let mailboxPreferences: MailboxSourcePreferences
     let isLoadingMailboxes: Bool
     let mailboxLoadError: String?
-    /// Number of undismissed replay conflicts for this account.
-    let replayConflictCount: Int
+    /// How many changes the server refused.
+    let failedChangeCount: Int
     let setDefaultPresentation: AccountsSectionActionPresentation
     let signOutPresentation: AccountsSectionActionPresentation
     let removePresentation: AccountsSectionActionPresentation
@@ -1329,8 +1239,8 @@ struct AccountRow: View {
     let onSetDefault: () -> Void
     let onSignOut: () -> Void
     let onRemove: () -> Void
-    /// Called when the user taps "Review N conflicts".
-    let onReviewConflicts: () -> Void
+    let onReviewChanges: () -> Void
+    let onReloadMailboxes: () -> Void
     let onToggleMailbox: (Mailbox, Bool) -> Void
     let onSetDefaultMailbox: (Mailbox) -> Void
 
@@ -1338,14 +1248,17 @@ struct AccountRow: View {
         VStack(alignment: .leading, spacing: BrevSpacing.md) {
             identity
 
-            if let conflictButtonTitle = ConflictReviewPresentation.reviewButtonTitle(
-                conflictCount: replayConflictCount
-            ) {
-                conflictBanner(title: conflictButtonTitle)
-            }
-
             // Everything about the account lines up with its name.
             Group {
+                if let summary = FailedChangesPage.summary(count: failedChangeCount) {
+                    BrevInlineStatus(
+                        message: summary,
+                        tone: .warning,
+                        actionTitle: String(localized: "Review…", bundle: .module),
+                        onAction: onReviewChanges
+                    )
+                    .brevInlineStatusPlacement(.form)
+                }
                 if shouldShowMailboxControls { mailboxControls }
                 serviceList
             }
@@ -1370,24 +1283,6 @@ struct AccountRow: View {
     }
 
     private static let badgeDiameter: CGFloat = 36
-
-    private func conflictBanner(title: String) -> some View {
-        HStack(spacing: BrevSpacing.sm) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(theme.warning.color)
-                .frame(width: 18)
-            Text(title)
-                .brevFont(.caption)
-                .foregroundStyle(theme.warning.color)
-            Spacer(minLength: BrevSpacing.sm)
-            SettingsButton(String(localized: "Review…", bundle: .module)) {
-                onReviewConflicts()
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(String(localized: "\(title). Tap to review.", bundle: .module))
-    }
 
     private var identity: some View {
         HStack(spacing: BrevSpacing.md) {
@@ -1447,32 +1342,13 @@ struct AccountRow: View {
     }
 
     private var actionsMenu: some View {
-        Menu {
+        SettingsOverflowMenu(label: String(localized: "Account actions for \(account.emailAddress)", bundle: .module)) {
             if !isCurrent {
-                Button(setDefaultPresentation.title) { onSetDefault() }
-                    .disabled(setDefaultPresentation.isDisabled)
+                Button(setDefaultPresentation.title, action: onSetDefault).disabled(setDefaultPresentation.isDisabled)
             }
-
-            Button(signOutPresentation.title) {
-                onSignOut()
-            }
-            .disabled(signOutPresentation.isDisabled)
-
-            Button(removePresentation.title, role: .destructive) {
-                onRemove()
-            }
-            .disabled(removePresentation.isDisabled)
-        } label: {
-            Image(systemName: "ellipsis.circle")
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(theme.textSecondary.color)
-                .frame(width: 24, height: 24)
-                .contentShape(Rectangle())
+            Button(signOutPresentation.title, action: onSignOut).disabled(signOutPresentation.isDisabled)
+            Button(removePresentation.title, role: .destructive, action: onRemove).disabled(removePresentation.isDisabled)
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .accessibilityLabel(String(localized: "Account actions for \(account.emailAddress)", bundle: .module))
     }
 
     private var shouldShowMailboxControls: Bool {
@@ -1491,14 +1367,14 @@ struct AccountRow: View {
                     .foregroundStyle(theme.textSecondary.color)
             }
         } else if let mailboxLoadError {
-            HStack(alignment: .top, spacing: BrevSpacing.sm) {
-                Image(systemName: "exclamationmark.triangle")
-                    .foregroundStyle(theme.warning.color)
-                Text(mailboxLoadError)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            BrevInlineStatus(
+                message: AccountsSectionPresentation.mailboxProblem(mailboxLoadError),
+                tone: .warning,
+                actionTitle: String(localized: "Try Again", bundle: .module),
+                onAction: onReloadMailboxes,
+                lineLimit: nil
+            )
+            .brevInlineStatusPlacement(.form)
         } else {
             VStack(alignment: .leading, spacing: BrevSpacing.xs) {
                 Text("Mailboxes", bundle: .module)
@@ -1538,16 +1414,12 @@ struct AccountRow: View {
 
     private func mailboxIdentity(_ mailbox: Mailbox) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
-            // The sidebar lists each of these mailboxes as its own account.
-            if let category = MailIdentityColorPolicy.sourceCategory(
-                sourceID: MailSourceID(accountID: account.id, mailboxID: mailbox.id),
-                orderedSourceIDs: orderedSourceIDs
-            ) {
-                Circle()
-                    .fill(theme.categoryColor(category).color)
-                    .frame(width: 8, height: 8)
-                    .accessibilityHidden(true)
-            }
+            // The colour the sidebar gives this mailbox. One that isn’t shown there has none,
+            // but keeps the room so that the names line up.
+            Circle()
+                .fill(sidebarColor(of: mailbox) ?? Color.clear)
+                .frame(width: 8, height: 8)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 Text(mailbox.displayName.isEmpty ? mailbox.email : mailbox.displayName)
                     .brevFont(.subheadline, desktopSize: 14)
@@ -1563,6 +1435,12 @@ struct AccountRow: View {
                 }
             }
         }
+    }
+
+    private func sidebarColor(of mailbox: Mailbox) -> Color? {
+        MailIdentityColorPolicy.sourceCategory(
+            sourceID: MailSourceID(accountID: account.id, mailboxID: mailbox.id), orderedSourceIDs: orderedSourceIDs
+        ).map { theme.categoryColor($0).color }
     }
 
     private func mailboxToggle(
@@ -1591,11 +1469,11 @@ struct AccountRow: View {
                 .padding(.trailing, BrevSpacing.md)
                 .foregroundStyle(theme.textSecondary.color)
                 .shown(presentation.isDefault)
-            SettingsButton(String(localized: "Make default", bundle: .module), style: .tertiary) {
+            SettingsButton(String(localized: "Make Default", bundle: .module), style: .tertiary) {
                 onSetDefaultMailbox(mailbox)
             }
             .disabled(presentation.isDefaultActionDisabled)
-            .accessibilityLabel(String(localized: "Make default mailbox \(mailbox.email)", bundle: .module))
+            .accessibilityLabel(String(localized: "Make \(mailbox.email) the default mailbox", bundle: .module))
             .shown(!presentation.isDefault)
         }
         .brevFont(.footnote, desktopSize: 12)
@@ -1614,6 +1492,14 @@ private extension View {
 #endif
 
 #if os(iOS)
+/// Hands a pushed page the way back, for when it has nothing left to show.
+private struct FailedChangesDestination: View {
+    @Environment(\.dismiss) private var dismiss
+    @ViewBuilder let page: (@escaping () -> Void) -> FailedChangesPage
+
+    var body: some View { page { dismiss() } }
+}
+
 private extension View {
     /// Pops the pushed page when the thing it describes disappears (an account
     /// removed from the detail page), instead of leaving a stale form behind.

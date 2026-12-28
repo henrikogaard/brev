@@ -339,7 +339,7 @@ struct AIProviderForm: View {
                 BrevTextField(keyTitle, text: $model.apiKey, prompt: keyPrompt, isSecure: true)
             }
             if let page = kind.consoleURL {
-                Button(String(localized: "Get a key…", bundle: .module)) { openURL(page) }
+                Button(String(localized: "Get a Key…", bundle: .module)) { openURL(page) }
                     .brevPlainButtonStyle()
                     .brevFont(.footnote)
                     .foregroundStyle(theme.semanticAccent.color)
@@ -376,7 +376,7 @@ struct AIProviderForm: View {
             ProgressView().controlSize(.small)
         } else if model.discoveredModels.isEmpty {
             BrevButton(
-                verbatim: String(localized: "Show models", bundle: .module), style: .secondary, action: loadModels
+                verbatim: String(localized: "Show Models", bundle: .module), style: .secondary, action: loadModels
             )
             .disabled(!model.hasCredential)
         } else {
@@ -464,7 +464,7 @@ struct AIProviderForm: View {
         Section {
             keyInput
             if let page = kind.consoleURL {
-                Button(String(localized: "Get a key…", bundle: .module)) { openURL(page) }
+                Button(String(localized: "Get a Key…", bundle: .module)) { openURL(page) }
                     .foregroundStyle(theme.semanticAccent.color)
             }
         } header: {
@@ -509,7 +509,7 @@ struct AIProviderForm: View {
                 if model.isLoadingModels {
                     ProgressView()
                 } else if model.discoveredModels.isEmpty {
-                    Button(String(localized: "Show models", bundle: .module), action: loadModels)
+                    Button(String(localized: "Show Models", bundle: .module), action: loadModels)
                         .foregroundStyle((model.hasCredential ? theme.semanticAccent : theme.textSecondary).color)
                         .disabled(!model.hasCredential)
                 } else {

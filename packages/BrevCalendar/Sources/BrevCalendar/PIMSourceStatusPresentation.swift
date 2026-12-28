@@ -77,21 +77,21 @@ public enum PIMSourceStatusPresenter {
             )
         case .permissionLimited:
             return PIMSourceStatusPresentation(
-                title: String(localized: "Limited permissions", bundle: .module),
+                title: String(localized: "Limited access", bundle: .module),
                 symbolName: "exclamationmark.shield",
                 isActionable: true,
                 cacheMayRemainReadable: true
             )
         case .authenticationRequired:
             return PIMSourceStatusPresentation(
-                title: String(localized: "Sign-in required", bundle: .module),
+                title: String(localized: "Sign in again", bundle: .module),
                 symbolName: "person.badge.key",
                 isActionable: true,
                 cacheMayRemainReadable: true
             )
         case .failed:
             return PIMSourceStatusPresentation(
-                title: String(localized: "Failed", bundle: .module),
+                title: String(localized: "Couldn’t sync", bundle: .module),
                 symbolName: "exclamationmark.triangle",
                 isActionable: true,
                 cacheMayRemainReadable: false

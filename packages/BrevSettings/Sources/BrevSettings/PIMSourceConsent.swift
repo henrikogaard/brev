@@ -36,9 +36,9 @@ struct PIMGoogleConnectionButton<Content: View>: View {
     var body: some View {
         button { choosingAccess = true }
             .alert(title, isPresented: $choosingAccess) {
-                Button(String(localized: "Connect with editing", bundle: .module)) { connect(true) }
+                Button(String(localized: "Connect with Editing", bundle: .module)) { connect(true) }
                     .keyboardShortcut(.defaultAction)
-                Button(String(localized: "Connect read-only", bundle: .module)) { connect(false) }
+                Button(String(localized: "Connect Read-Only", bundle: .module)) { connect(false) }
                 Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
             } message: {
                 Text(verbatim: PIMSourceSetupCopy.editingConsent)

@@ -124,7 +124,7 @@ public struct SavedSearchEditorView: View {
             Button {
                 presentation.conditions.append(.init())
             } label: {
-                Label(String(localized: "Add condition", bundle: .module), systemImage: "plus")
+                Label(String(localized: "Add Condition", bundle: .module), systemImage: "plus")
             }
         } header: {
             Text("Match all or any of these conditions", bundle: .module)
@@ -229,7 +229,7 @@ public struct SavedSearchEditorView: View {
                         presentation.conditions.removeAll { $0.id == condition.id }
                     }
                 }
-                BrevAddRowButton(String(localized: "Add condition", bundle: .module)) {
+                BrevAddRowButton(String(localized: "Add Condition", bundle: .module)) {
                     presentation.conditions.append(.init())
                 }
             }

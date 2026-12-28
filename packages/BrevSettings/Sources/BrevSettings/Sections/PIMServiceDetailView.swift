@@ -297,7 +297,7 @@ struct PIMServiceDetailView: View {
         if asksForPassword {
             BrevDialogActions(
                 cancelTitle: String(localized: "Cancel", bundle: .module),
-                confirmTitle: String(localized: "Sign in", bundle: .module),
+                confirmTitle: String(localized: "Sign In", bundle: .module),
                 canConfirm: credentials.resolvedCredential() != nil && !isBusy,
                 onCancel: { dismiss() },
                 onConfirm: submitCredentials
@@ -342,7 +342,7 @@ struct PIMServiceDetailView: View {
                 if asksForPassword {
                     Section {
                         PIMCredentialFields(form: $credentials)
-                        Button(String(localized: "Sign in", bundle: .module), action: submitCredentials)
+                        Button(String(localized: "Sign In", bundle: .module), action: submitCredentials)
                             .foregroundStyle(theme.semanticAccent.color)
                             .disabled(credentials.resolvedCredential() == nil || isBusy)
                     } footer: {
@@ -472,8 +472,8 @@ private struct PIMServiceRemovalQuestion: ViewModifier {
             isPresented: $isPresented,
             titleVisibility: .visible
         ) {
-            Button(String(localized: "Remove and keep a copy", bundle: .module)) { onRemove(false) }
-            Button(String(localized: "Remove and delete the copy", bundle: .module), role: .destructive) { onRemove(true) }
+            Button(String(localized: "Remove and Keep a Copy", bundle: .module)) { onRemove(false) }
+            Button(String(localized: "Remove and Delete the Copy", bundle: .module), role: .destructive) { onRemove(true) }
             Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
         } message: {
             Text(verbatim: message)

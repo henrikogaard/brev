@@ -237,7 +237,7 @@ struct PIMSourceConnectSheet: View {
                 Section {
                     PIMCredentialFields(form: $form)
                 } header: {
-                    heading(String(localized: "Sign in", bundle: .module))
+                    heading(String(localized: "Sign In", bundle: .module))
                 } footer: {
                     footnote(PIMCredentialFields.note)
                 }

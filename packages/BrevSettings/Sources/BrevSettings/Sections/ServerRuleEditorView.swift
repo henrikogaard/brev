@@ -95,7 +95,7 @@ private struct RuleEditor: View {
                     : nil
             ) {
                 conditionRows
-                SettingsEditorAddButton(title: String(localized: "Add condition", bundle: .module)) {
+                SettingsEditorAddButton(title: String(localized: "Add Condition", bundle: .module)) {
                     draft.conditions.append(.subjectContains(""))
                 }
             }
@@ -104,7 +104,7 @@ private struct RuleEditor: View {
                 note: draft.actions.isEmpty ? String(localized: "Add at least one action.", bundle: .module) : nil
             ) {
                 actionRows
-                SettingsEditorAddButton(title: String(localized: "Add action", bundle: .module)) {
+                SettingsEditorAddButton(title: String(localized: "Add Action", bundle: .module)) {
                     draft.actions.append(.markRead)
                 }
             }

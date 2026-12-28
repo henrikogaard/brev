@@ -35,23 +35,6 @@
         }
       }
     },
-    "Stop moving": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stop moving"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Slutt å flytte"
-          }
-        }
-      }
-    },
     "Brev saves a copy on this device and syncs now and in the background.": {
       "extractionState": "manual",
       "localizations": {
@@ -99,40 +82,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Velg redigering eller bare lesetilgang for hver tjeneste før du logger på med Google."
-          }
-        }
-      }
-    },
-    "Connect with editing": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connect with editing"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Koble til med redigering"
-          }
-        }
-      }
-    },
-    "Connect read-only": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connect read-only"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Koble til med bare lesetilgang"
           }
         }
       }
@@ -982,28 +931,6 @@
         }
       }
     },
-    "Add account": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Legg til konto"
-          }
-        }
-      }
-    },
-    "Add action": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Legg til handling"
-          }
-        }
-      }
-    },
     "Add at least one action.": {
       "extractionState": "manual",
       "localizations": {
@@ -1022,17 +949,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Legg til minst én betingelse, eller la stå tomt for å treffe alle meldinger."
-          }
-        }
-      }
-    },
-    "Add condition": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Legg til betingelse"
           }
         }
       }
@@ -8080,39 +7996,6 @@
         }
       }
     },
-    "Make default": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sett som standard"
-          }
-        }
-      }
-    },
-    "Make default account": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sett som standardkonto"
-          }
-        }
-      }
-    },
-    "Make default mailbox %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gjør postkasse %@ til standard"
-          }
-        }
-      }
-    },
     "Manage key material": {
       "extractionState": "manual",
       "localizations": {
@@ -11017,6 +10900,12 @@
             "state": "translated",
             "value": "Fjern alle"
           }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove All"
+          }
         }
       }
     },
@@ -11027,28 +10916,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Fjern all S/MIME"
-          }
-        }
-      }
-    },
-    "Remove Everything": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fjern alt"
-          }
-        }
-      }
-    },
-    "Remove account?": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fjern konto?"
           }
         }
       }
@@ -11093,17 +10960,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Fjern tillatelseslisteoppføring"
-          }
-        }
-      }
-    },
-    "Remove and delete cached data": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fjern og slett bufrede data"
           }
         }
       }
@@ -11203,17 +11059,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Fjern sporingspiksler"
-          }
-        }
-      }
-    },
-    "Remove, keep cached copies": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fjern, behold bufrede kopier"
           }
         }
       }
@@ -12796,17 +12641,6 @@
         }
       }
     },
-    "Set default": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sett som standard"
-          }
-        }
-      }
-    },
     "Set reminders directly from the message reading pane or context menu.": {
       "extractionState": "manual",
       "localizations": {
@@ -13314,17 +13148,6 @@
         }
       }
     },
-    "Sign in": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Logg inn"
-          }
-        }
-      }
-    },
     "Sign in to an account to export mail.": {
       "extractionState": "manual",
       "localizations": {
@@ -13376,39 +13199,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Logg inn med"
-          }
-        }
-      }
-    },
-    "Sign out": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Logg ut"
-          }
-        }
-      }
-    },
-    "Sign out of %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Logg ut av %@"
-          }
-        }
-      }
-    },
-    "Sign out of this account?": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Logge ut av denne kontoen?"
           }
         }
       }
@@ -19571,7 +19361,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Connect a server…"
+            "value": "Connect a Server…"
           }
         },
         "nb": {
@@ -19765,23 +19555,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Brev fjerner denne kontoen og e-posten fra denne enheten. Ingenting slettes fra serveren."
-          }
-        }
-      }
-    },
-    "Brev removes this account and its mail from this device, together with these calendars, contacts and tasks: %@. Nothing is deleted from the server.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev removes this account and its mail from this device, together with these calendars, contacts and tasks: %@. Nothing is deleted from the server."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev fjerner denne kontoen og e-posten fra denne enheten, sammen med disse kalenderne, kontaktene og oppgavene: %@. Ingenting slettes fra serveren."
           }
         }
       }
@@ -20330,40 +20103,6 @@
         }
       }
     },
-    "Remove and keep a copy": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Remove and keep a copy"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fjern og behold en kopi"
-          }
-        }
-      }
-    },
-    "Remove and delete the copy": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Remove and delete the copy"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fjern og slett kopien"
-          }
-        }
-      }
-    },
     "Remove %@ from Brev?": {
       "extractionState": "manual",
       "localizations": {
@@ -20540,7 +20279,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Add a provider…"
+            "value": "Add a Provider…"
           }
         },
         "nb": {
@@ -21159,40 +20898,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bruk standard adresse og modell"
-          }
-        }
-      }
-    },
-    "Get a key…": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Get a key…"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skaff en nøkkel …"
-          }
-        }
-      }
-    },
-    "Show models": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show models"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vis modeller"
           }
         }
       }
@@ -29977,6 +29682,555 @@
           "stringUnit": {
             "state": "translated",
             "value": "En egen app, med en ny testversjon hver natt. Regn med noen skjønnhetsfeil."
+          }
+        }
+      }
+    },
+    "Add Account…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Legg til konto …"
+          }
+        }
+      }
+    },
+    "Make Default": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sett som standard"
+          }
+        }
+      }
+    },
+    "Make Default Account": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sett som standardkonto"
+          }
+        }
+      }
+    },
+    "Make %@ the default mailbox": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gjør postkasse %@ til standard"
+          }
+        }
+      }
+    },
+    "Remove and Keep a Copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove and Keep a Copy"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fjern og behold en kopi"
+          }
+        }
+      }
+    },
+    "Remove and Delete the Copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove and Delete the Copy"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fjern og slett kopien"
+          }
+        }
+      }
+    },
+    "Add Condition": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Legg til betingelse"
+          }
+        }
+      }
+    },
+    "Connect Read-Only": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect Read-Only"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koble til med bare lesetilgang"
+          }
+        }
+      }
+    },
+    "Connect with Editing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect with Editing"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koble til med redigering"
+          }
+        }
+      }
+    },
+    "Get a Key…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Get a Key…"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skaff en nøkkel …"
+          }
+        }
+      }
+    },
+    "Show Models": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Models"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis modeller"
+          }
+        }
+      }
+    },
+    "Sign In": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logg inn"
+          }
+        }
+      }
+    },
+    "Stop Moving": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop Moving"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slutt å flytte"
+          }
+        }
+      }
+    },
+    "Add Action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Action"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Legg til handling"
+          }
+        }
+      }
+    },
+    "signOut.action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign Out…"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logg ut …"
+          }
+        }
+      }
+    },
+    "Sign Out": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign Out"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logg ut"
+          }
+        }
+      }
+    },
+    "Sign out of %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign out of %@?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logge ut av %@?"
+          }
+        }
+      }
+    },
+    "Brev removes this account and its mail from this device. Nothing is deleted from the server. The account also has %@. A copy you keep on this device stays readable but is no longer updated.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev removes this account and its mail from this device. Nothing is deleted from the server. The account also has %@. A copy you keep on this device stays readable but is no longer updated."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev fjerner denne kontoen og e-posten fra denne enheten. Ingenting slettes fra serveren. Kontoen har også %@. En kopi du beholder på denne enheten, kan fortsatt leses, men oppdateres ikke lenger."
+          }
+        }
+      }
+    },
+    "Remove Account…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove Account…"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fjern konto …"
+          }
+        }
+      }
+    },
+    "Changes that didn’t go through": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changes that didn’t go through"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Endringer som ikke gikk gjennom"
+          }
+        }
+      }
+    },
+    "Remove from the List": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove from the List"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fjern fra listen"
+          }
+        }
+      }
+    },
+    "Brev couldn’t make these changes on the server. If one is a message you sent, look in Sent before you try again, so it isn’t sent twice.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev couldn’t make these changes on the server. If one is a message you sent, look in Sent before you try again, so it isn’t sent twice."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev fikk ikke gjort disse endringene på serveren. Hvis en av dem er en melding du har sendt, bør du se i Sendt før du prøver igjen, så den ikke blir sendt to ganger."
+          }
+        }
+      }
+    },
+    "Try All Again": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try All Again"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prøv alle igjen"
+          }
+        }
+      }
+    },
+    "Trying…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trying…"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prøver …"
+          }
+        }
+      }
+    },
+    "Remove all of them from the list?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove all of them from the list?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fjerne alle fra listen?"
+          }
+        }
+      }
+    },
+    "Brev doesn’t try these changes again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev doesn’t try these changes again."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev prøver ikke disse endringene igjen."
+          }
+        }
+      }
+    },
+    "Couldn’t try again. %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t try again. %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke prøve igjen. %@"
+          }
+        }
+      }
+    },
+    "Couldn’t load the mailboxes. %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t load the mailboxes. %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke hente postkassene. %@"
+          }
+        }
+      }
+    },
+    "Add an account to read your mail here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add an account to read your mail here."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Legg til en konto for å lese e-posten din her."
+          }
+        }
+      }
+    },
+    "Restored from a backup": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restored from a backup"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gjenopprettet fra en sikkerhetskopi"
+          }
+        }
+      }
+    },
+    "A backup never holds passwords. Sign in to use these accounts again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A backup never holds passwords. Sign in to use these accounts again."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En sikkerhetskopi inneholder aldri passord. Logg inn for å bruke disse kontoene igjen."
+          }
+        }
+      }
+    },
+    "Remove %@ from the list?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove %@ from the list?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fjerne %@ fra listen?"
+          }
+        }
+      }
+    },
+    "%lld changes didn’t go through": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld change didn’t go through"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld changes didn’t go through"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld endring gikk ikke gjennom"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld endringer gikk ikke gjennom"
+                }
+              }
+            }
           }
         }
       }

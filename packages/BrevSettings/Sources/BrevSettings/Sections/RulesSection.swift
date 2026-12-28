@@ -127,7 +127,7 @@ public struct RulesSection: View {
                 SettingsItemRow(
                     title: rule.sender,
                     detail: rule.folderName,
-                    deleteTitle: String(localized: "Stop moving", bundle: .module),
+                    deleteTitle: String(localized: "Stop Moving", bundle: .module),
                     onDelete: { localRules.stop(rule) }
                 )
             }

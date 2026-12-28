@@ -187,22 +187,47 @@ public struct BrevInlineStatus: View {
             }
     }
 
-    /// The whole message, with its button under it. A message in a form is read
-    /// before the next step, so it is never cut short.
+    /// The whole message, with its button after it, or under it when the message
+    /// needs more than one line. A message in a form is read before the next
+    /// step, so it is never cut short.
     private var stacked: some View {
         HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
             symbol
+            #if os(macOS)
+            if let actionTitle, let onAction {
+                let button = BrevButton(verbatim: actionTitle, style: .secondary, size: .compact, action: onAction)
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.md) {
+                        messageText
+                        Spacer(minLength: 0)
+                        button
+                    }
+                    VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                        messageText
+                        button
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                messageText.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            #else
             VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                Text(message)
-                    .brevFont(.callout)
-                    .foregroundStyle(theme.textPrimary.color)
-                    .fixedSize(horizontal: false, vertical: true)
+                messageText
                 actionButton
                     .brevFont(.callout)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            #endif
             dismissButton
         }
+    }
+
+    private var messageText: some View {
+        Text(message)
+            .brevFont(.callout)
+            .foregroundStyle(theme.textPrimary.color)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     // MARK: - Parts
@@ -217,12 +242,22 @@ public struct BrevInlineStatus: View {
     private var actionButton: some View {
         if let actionTitle,
            let onAction {
+            #if os(iOS)
             Button(actionTitle, action: onAction)
                 .buttonStyle(.borderless)
                 .foregroundStyle(theme.accent.color)
-            #if os(iOS)
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
+            #else
+            // The borderless style of macOS draws its title in the colour of plain text.
+            Button(action: onAction) {
+                Text(actionTitle)
+                    .brevFont(.caption)
+                    .fontWeight(.medium)
+                    .foregroundStyle(theme.accent.color)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
             #endif
         }
     }
