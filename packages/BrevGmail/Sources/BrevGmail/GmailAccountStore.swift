@@ -132,14 +132,29 @@ public enum GmailAccountStoreError: Error, Sendable, Equatable, LocalizedError {
     /// A safe user-facing description without database details or message data.
     public var errorDescription: String? {
         switch self {
-        case .invalidAccountID: return String(localized: "The Gmail account identifier is invalid.", bundle: .module)
-        case .invalidMessageID: return String(localized: "The Gmail message identifier is invalid.", bundle: .module)
-        case .invalidLabelID: return String(localized: "The Gmail label identifier is invalid.", bundle: .module)
-        case .accountMismatch: return String(localized: "The Gmail update belongs to another account.", bundle: .module)
-        case .openFailed: return String(localized: "The Gmail local store could not be opened.", bundle: .module)
-        case .migrationFailed: return String(localized: "The Gmail local store could not be prepared.", bundle: .module)
-        case .databaseFailure: return String(localized: "The Gmail local store could not be updated.", bundle: .module)
-        case .malformedStoredMessage: return String(localized: "The Gmail local store contains unreadable data.", bundle: .module)
+        case .invalidAccountID: return String(
+                localized: "The settings for this Gmail account are damaged. Remove the account and add it again.",
+                bundle: .module
+            )
+        case .invalidMessageID: return String(localized: "Brev can't find this message in Gmail.", bundle: .module)
+        case .invalidLabelID: return String(localized: "Brev can't find this label in Gmail.", bundle: .module)
+        case .accountMismatch: return String(localized: "This change belongs to another Gmail account.", bundle: .module)
+        case .openFailed: return String(
+                localized: "Brev couldn't open the mail saved on this device. Restart Brev and try again.",
+                bundle: .module
+            )
+        case .migrationFailed: return String(
+                localized: "Brev couldn't open the mail saved on this device. Restart Brev and try again.",
+                bundle: .module
+            )
+        case .databaseFailure: return String(
+                localized: "Brev couldn't save mail on this device. Check that there is free space, and try again.",
+                bundle: .module
+            )
+        case .malformedStoredMessage: return String(
+                localized: "Some of the mail saved on this device can't be read.",
+                bundle: .module
+            )
         }
     }
 }

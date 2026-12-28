@@ -34,15 +34,15 @@ public enum OpenRouterOAuthFlowError: Error, LocalizedError, Equatable, Sendable
         case .userCancelled:
             return String(localized: "OpenRouter sign-in was cancelled.", bundle: .module)
         case .missingCodeInCallback:
-            return String(localized: "OpenRouter did not return an authorization code.", bundle: .module)
+            return String(localized: "OpenRouter didn't complete the sign-in. Try again.", bundle: .module)
         case .authorizationFailed(let error):
-            return String(localized: "OpenRouter rejected sign-in (\(error)).", bundle: .module)
+            return String(localized: "OpenRouter refused the sign-in (\(error)).", bundle: .module)
         case .keyExchangeFailed(let code):
-            return String(localized: "OpenRouter rejected the key exchange (HTTP \(code)).", bundle: .module)
+            return String(localized: "OpenRouter didn't complete the sign-in (error \(code)).", bundle: .module)
         case .malformedKeyResponse:
-            return String(localized: "OpenRouter returned an unreadable API key response.", bundle: .module)
+            return String(localized: "OpenRouter sent an answer Brev can't read.", bundle: .module)
         case .presentationContextUnavailable:
-            return String(localized: "Brev could not open the OpenRouter sign-in sheet.", bundle: .module)
+            return String(localized: "Brev couldn't open the OpenRouter sign-in page.", bundle: .module)
         }
     }
 }

@@ -148,7 +148,7 @@ struct MailboxChatControllerTests {
         let bridgedSearch = MailboxChatSearchBridge.makeSearch { _ in stubBackend }
 
         let summaryQuery = MailboxChatScopeSearchPolicy.answerSearchQuery(
-            question: "Summarize recent threads",
+            question: "Summarize recent conversations",
             scope: .account,
             folderID: nil,
             starterIntent: .summarizeRecentThreads,
@@ -200,7 +200,7 @@ struct MailboxChatControllerTests {
         #expect(attachmentCitations.map(\.id) == ["msg-contract"])
 
         await controller.send(
-            userText: "Summarize recent threads",
+            userText: "Summarize recent conversations",
             starterIntent: .summarizeRecentThreads,
             referenceDate: now
         )
@@ -501,7 +501,7 @@ struct MailboxChatControllerTests {
         )
 
         await controller.send(
-            userText: "Summarize recent threads",
+            userText: "Summarize recent conversations",
             starterIntent: .summarizeRecentThreads,
             referenceDate: now
         )
@@ -631,7 +631,7 @@ struct MailboxChatControllerTests {
 
         // Verify the localized no-unanswered-sent-mail clarification has both en and nb entries.
         let strings = try LocalizationCatalogTestSupport.loadCatalogStrings()
-        let key = "I couldn't find any recent cached sent messages without a cached reply yet."
+        let key = "I couldn't find any recent mail from you without a reply on this device."
         let entry = try #require(strings[key] as? [String: Any])
         let locs = try #require(entry["localizations"] as? [String: Any])
         #expect(((locs["en"] as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] is String)
@@ -712,7 +712,7 @@ struct MailboxChatControllerTests {
         )
 
         await controller.send(
-            userText: "Summarize recent threads",
+            userText: "Summarize recent conversations",
             starterIntent: .summarizeRecentThreads,
             referenceDate: now
         )

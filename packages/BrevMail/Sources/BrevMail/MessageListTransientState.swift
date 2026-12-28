@@ -179,7 +179,7 @@ struct MessageListDialogsHost: View {
                 if isPermanentDelete(header) {
                     Text(MailDeleteConfirmation(headers: [header], folders: allFolders).message)
                 } else {
-                    Text("Delete \"\(header.subject)\"?", bundle: .module)
+                    Text("Delete “\(header.subject)”?", bundle: .module)
                 }
             }
             .alert(
@@ -206,7 +206,7 @@ struct MessageListDialogsHost: View {
                 }
             } message: { header in
                 Text(
-                    "Block \"\(header.from.email)\"? Future messages from this address won't reach your inbox.",
+                    "Block “\(header.from.email)”? Future messages from this address won't reach your inbox.",
                     bundle: .module
                 )
             }

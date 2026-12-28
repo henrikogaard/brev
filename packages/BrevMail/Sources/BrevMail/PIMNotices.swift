@@ -93,7 +93,7 @@ struct PIMOfflineQueueBanner: View {
             BrevInlineStatus(
                 message: pendingSummaryText,
                 tone: .info,
-                actionTitle: String(localized: "Retry", bundle: .module),
+                actionTitle: String(localized: "Try Again", bundle: .module),
                 onAction: onRetryPending,
                 lineLimit: nil
             )
@@ -119,7 +119,7 @@ struct PIMOfflineQueueBanner: View {
                     .foregroundStyle(theme.textSecondary.color)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: BrevSpacing.sm) {
-                    BrevButton("Retry", style: .secondary, size: .compact, bundle: .module) {
+                    BrevButton("Try Again", style: .secondary, size: .compact, bundle: .module) {
                         onRetryConflict(conflict)
                     }
                     BrevButton("Discard", style: .destructive, size: .compact, bundle: .module) {

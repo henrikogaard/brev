@@ -41,41 +41,47 @@ struct MailSearchStatusView: View {
         if progress.hasFailure { return String(localized: "Search incomplete", bundle: .module) }
         if progress.isSearching {
             return progress.cachedSourceCount > 0
-                ? String(localized: "Showing cached matches · Searching server…", bundle: .module)
+                ? String(localized: "Showing matches on this device · Searching the server…", bundle: .module)
                 : String(localized: "Searching…", bundle: .module)
         }
         if progress.unverifiedSourceCount > 0 { return String(
             localized: "Search finished · Some results may be missing",
             bundle: .module
         ) }
-        if progress.cachedSourceCount == progress.sourceCount { return String(localized: "Cached results only", bundle: .module) }
-        if progress.cachedSourceCount > 0 { return String(localized: "Some results are limited to cached mail", bundle: .module) }
-        return String(localized: "Server search complete", bundle: .module)
+        if progress.cachedSourceCount == progress.sourceCount { return String(
+            localized: "Only mail on this device",
+            bundle: .module
+        ) }
+        if progress.cachedSourceCount > 0 { return String(
+            localized: "Some results only cover mail on this device",
+            bundle: .module
+        ) }
+        return String(localized: "Search finished", bundle: .module)
     }
 
     private var detail: String? {
         if progress.isSearching, checksAttachments {
             return String(
-                localized: "Checks message contents page by page and may download data. No background fetch is running.",
+                localized: "Brev goes through the messages one page at a time and may download data.",
                 bundle: .module
             )
         }
         if progress.hasFailure {
             return progress.isSearching
                 ? String(
-                    localized: "Some results could not be loaded. Other mailboxes are still being searched.",
+                    localized: "Some results couldn't be loaded. Brev is still searching the other mailboxes.",
                     bundle: .module
                 )
-                : String(localized: "Some results could not be loaded. Try searching again.", bundle: .module)
+                : String(localized: "Some results couldn't be loaded. Search again.", bundle: .module)
         }
         if !progress.isSearching, progress.unverifiedSourceCount > 0 {
             return String(
-                localized: "Brev could not verify that all matching messages were searched. Try again or narrow your search.",
+                localized: "Brev can't be sure that every message was searched. Search again, or search for something more specific.",
                 bundle: .module
             )
         }
         if !progress.isSearching, progress.cachedSourceCount > 0 {
-            return String(localized: "Cached results include only mail stored on this device.", bundle: .module)
+            return String(localized: "These results only cover mail on this device.", bundle: .module)
         }
         return nil
     }
@@ -89,7 +95,7 @@ struct MailSearchStatusView: View {
                     .foregroundStyle(theme.textSecondary.color)
                 if progress.canRetry {
                     Button(action: retry) {
-                        Text("Retry", bundle: .module)
+                        Text("Try Again", bundle: .module)
                     }
                     .buttonStyle(.borderless)
                     .fixedSize()
@@ -116,7 +122,7 @@ struct MailSearchStatusView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             if progress.canRetry {
                 Button(action: retry) {
-                    Text("Retry", bundle: .module)
+                    Text("Try Again", bundle: .module)
                     #if os(iOS)
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())

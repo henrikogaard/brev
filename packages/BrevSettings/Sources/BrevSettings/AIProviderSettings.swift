@@ -361,7 +361,7 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
         !["localhost", "127.0.0.1", "::1"].contains(host)
         else { return nil }
         return String(
-            localized: "This plaintext endpoint can expose message content and your API key on its network. Use HTTPS unless you trust that local network.",
+            localized: "This address isn't encrypted, so others on the network could read your mail and your API key. Use https:// unless you trust the network.",
             bundle: .module
         )
     }
@@ -606,12 +606,12 @@ enum AIProviderSettingsError: Error, LocalizedError, Sendable {
             return issues.map(\.message).joined(separator: " ")
         case .credentialRequiredAfterOriginChange:
             return String(
-                localized: "Enter a fresh API key or sign in again after changing the provider or endpoint.",
+                localized: "Enter the API key or sign in again when you change the service or its address.",
                 bundle: .module
             )
         case .rollbackFailed(let primary, let rollback):
             return String(
-                localized: "Saving provider failed (\(primary)) and restoring previous credentials also failed (\(rollback)). Review provider credentials in Settings.",
+                localized: "Brev couldn't save the service (\(primary)) or put back the old key (\(rollback)). Enter the key again.",
                 bundle: .module
             )
         }

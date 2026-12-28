@@ -32,8 +32,8 @@ struct MessageListUnsubscribePresentation: Equatable {
         guard let options, !options.methods.isEmpty else { return nil }
         return MessageListUnsubscribePresentation(
             title: String(localized: "Unsubscribe available", bundle: .module),
-            subtitle: String(localized: "This message includes standard List-Unsubscribe headers.", bundle: .module),
-            warning: String(localized: "No unsubscribe request is sent until you choose one of these actions.", bundle: .module),
+            subtitle: String(localized: "The sender lets you unsubscribe from this list.", bundle: .module),
+            warning: String(localized: "Nothing is sent until you choose one of these.", bundle: .module),
             requiresExplicitConfirmation: options.requiresExplicitConfirmation,
             actions: options.methods.map { method in
                 MessageListUnsubscribeActionPresentation(
@@ -70,17 +70,17 @@ struct MessageListUnsubscribePresentation: Equatable {
         case .https(_, let supportsOneClick):
             if supportsOneClick {
                 return String(
-                    localized: "This message advertises one-click unsubscribe. Opening the page may send an unsubscribe request to the list provider.",
+                    localized: "This sender offers to unsubscribe you with one click, so opening the page may be enough.",
                     bundle: .module
                 )
             }
             return String(
-                localized: "Brev will open the unsubscribe page in your browser. The site may learn your IP address and request time.",
+                localized: "The page opens in your browser. The site can see your IP address and when you visit.",
                 bundle: .module
             )
         case .mailto:
             return String(
-                localized: "Brev will open a draft addressed to the list provider. Review the message before sending.",
+                localized: "Brev opens a draft to the sender. Look it over before you send it.",
                 bundle: .module
             )
         }

@@ -194,13 +194,13 @@ public enum MailFolderExportError: Error, LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .emptyMessage:
-            String(localized: "The server returned an empty message source. Export stopped.", bundle: .module)
+            String(localized: "The server sent an empty message, so the export stopped.", bundle: .module)
         case .repeatedPage:
-            String(localized: "The server repeated an export page. Refresh the mailbox and try again.", bundle: .module)
+            String(localized: "The mail server sent the same messages twice. Refresh the mailbox and try again.", bundle: .module)
         case .destinationExists:
-            String(localized: "An export already exists at this location. Choose another destination.", bundle: .module)
+            String(localized: "There is already an export here. Choose another place.", bundle: .module)
         case .destinationMustBeFolder:
-            String(localized: "Choose a destination folder for the EML files.", bundle: .module)
+            String(localized: "Choose a folder for the EML files.", bundle: .module)
         }
     }
 }

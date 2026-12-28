@@ -113,7 +113,7 @@ enum ImportProgressPresentation {
                 phase: .connecting,
                 title: String(localized: "Connecting", bundle: .module),
                 message: String(
-                    localized: "Setting up your mailbox. Cached mail will appear as soon as the first page is ready.",
+                    localized: "Setting up your mailbox. Your mail appears here in a moment.",
                     bundle: .module
                 ),
                 style: .info,
@@ -181,7 +181,7 @@ enum ImportProgressPresentation {
             title = String(localized: "Sync interrupted", bundle: .module)
         }
         let message = health.lastErrorDescription
-            ?? String(localized: "Cached mail stays available. Retry when you're back online.", bundle: .module)
+            ?? String(localized: "The mail on this device is still here. Try again when you're online.", bundle: .module)
         return ImportProgressBannerPresentation(
             phase: .recoverableFailure,
             title: title,
@@ -204,7 +204,7 @@ enum ImportProgressPresentation {
         let clampedTotal = max(total, 1)
         let message = hasReadableCache(health)
             ? String(localized: "You can read available messages while Brev downloads the rest.", bundle: .module)
-            : String(localized: "Downloading folders into local storage.", bundle: .module)
+            : String(localized: "Brev is downloading your folders to this device.", bundle: .module)
         return ImportProgressBannerPresentation(
             phase: .backfillContinuing,
             title: String(localized: "Downloading mail", bundle: .module),
@@ -225,11 +225,11 @@ enum ImportProgressPresentation {
         let fraction = indexProgressFraction(for: health)
         let detail = indexProgressDetail(for: health)
         let message = hasReadableCache(health)
-            ? String(localized: "You can read available messages while Brev finishes indexing.", bundle: .module)
+            ? String(localized: "You can read your mail while Brev finishes.", bundle: .module)
             : detail
         return ImportProgressBannerPresentation(
             phase: .indexCatchingUp,
-            title: String(localized: "Indexing mail", bundle: .module),
+            title: String(localized: "Getting mail ready for search", bundle: .module),
             message: message,
             style: .info,
             showsDeterminateProgress: fraction != nil,
@@ -237,7 +237,7 @@ enum ImportProgressPresentation {
             progressTotal: health.searchIndexProgress?.totalFolderCount,
             progressFraction: fraction,
             action: nil,
-            accessibilityLabel: String(localized: "Indexing mail. \(detail)", bundle: .module)
+            accessibilityLabel: String(localized: "Getting mail ready for search. \(detail)", bundle: .module)
         )
     }
 
@@ -287,14 +287,14 @@ enum ImportProgressPresentation {
     private static func indexProgressDetail(for health: AccountSyncHealth) -> String {
         if let progress = health.searchIndexProgress, progress.totalFolderCount > 0 {
             return String(
-                localized: "\(progress.completedFolderCount) of \(progress.totalFolderCount) folders indexed.",
+                localized: "\(progress.completedFolderCount) of \(progress.totalFolderCount) folders are ready.",
                 bundle: .module
             )
         }
         if case .rebuilding(let progress) = health.indexStatus, let progress {
             let percent = Int((min(max(progress, 0), 1) * 100).rounded())
-            return String(localized: "Indexing is \(percent) percent complete.", bundle: .module)
+            return String(localized: "\(percent) percent is ready.", bundle: .module)
         }
-        return String(localized: "Building the local search index.", bundle: .module)
+        return String(localized: "Brev is getting your mail ready for search.", bundle: .module)
     }
 }

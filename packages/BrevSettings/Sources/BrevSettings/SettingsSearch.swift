@@ -92,7 +92,7 @@ extension SettingsSection {
                 String(localized: "Color and themes", bundle: .module),
                 String(localized: "Mode", bundle: .module),
                 String(localized: "Accent color", bundle: .module),
-                String(localized: "Accent source", bundle: .module),
+                String(localized: "Accent", bundle: .module),
                 String(localized: "Themes", bundle: .module),
                 String(localized: "Window background opacity", bundle: .module),
                 String(localized: "Sidebar background opacity", bundle: .module),
@@ -269,15 +269,10 @@ extension SettingsSection {
     func searchScrollTarget(for controlTitle: String) -> String {
         #if os(iOS)
         if self == .appearance, controlTitle == String(localized: "Accent color", bundle: .module) {
-            return String(localized: "Accent source", bundle: .module)
+            return String(localized: "Accent", bundle: .module)
         }
         #endif
         if self == .rules {
-            #if os(macOS)
-            if controlTitle == String(localized: "Configured rules", bundle: .module) {
-                return String(localized: "Local rules", bundle: .module)
-            }
-            #endif
             if controlTitle == String(localized: "Account support", bundle: .module) {
                 return String(localized: "Server rules", bundle: .module)
             }

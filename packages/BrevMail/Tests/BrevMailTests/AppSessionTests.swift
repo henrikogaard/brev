@@ -1713,7 +1713,7 @@ struct AppSessionTests {
 
         await session.restoreCurrentAccount()
 
-        #expect(session.signInError == "Couldn't restore your session.")
+        #expect(session.signInError == "Brev couldn't sign you in again.")
     }
 
     @Test("signOut(account:) clears a stored account and token without an active backend")

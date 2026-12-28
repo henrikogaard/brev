@@ -82,15 +82,6 @@ enum MessageListSearchFieldPolicy {
     }
 }
 
-enum InboxCategoryBarPresentation {
-    static func height(platform: MessageListSearchFieldPlatform) -> CGFloat {
-        switch platform {
-        case .iOS: 44
-        case .macOS: 34
-        }
-    }
-}
-
 /// Action taken when the user clicks the macOS message-list search button.
 enum MessageListSearchToolbarAction: Equatable, Sendable {
     case openAndFocus

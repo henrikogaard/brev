@@ -68,7 +68,7 @@ struct MailKeyboardShortcutInventoryTests {
         #expect(entry("Toggle Read / Unread")?.alternates == "⌘U")
         #expect(entry("Flag / Unflag")?.shortcut == "⌘⇧L")
         #expect(entry("Flag / Unflag")?.alternates == "⌘S")
-        #expect(entry("Report Junk")?.shortcut == "⌘⇧J")
+        #expect(entry("Report Spam")?.shortcut == "⌘⇧J")
         #expect(entry("Previous Message")?.shortcut == "⌘↑")
         #expect(entry("Previous Message")?.alternates == "⌘[")
         #expect(entry("Next Message")?.shortcut == "⌘↓")
@@ -142,7 +142,7 @@ struct MailKeyboardShortcutInventoryTests {
         }
 
         let elsewhere: Set = [
-            "Send", "Cancel / Close Compose", "Report Junk", "Undo Mail Action", "Redo",
+            "Send", "Cancel / Close Compose", "Report Spam", "Undo Mail Action", "Redo",
             "Search Mail", "Command Palette…", "Import Mail…", "Export Mail…", "Settings", "Message Viewer",
         ]
         let messageList = try #require(sections.first { $0.title == "Message List" }).entries.map(\.action)
@@ -173,8 +173,8 @@ struct MailKeyboardShortcutInventoryTests {
             ("Extend Selection Up", "⇧↑"),
             ("Extend Selection Down", "⇧↓"),
             ("Clear Selection", "Escape"),
-            ("Expand Thread", "→"),
-            ("Collapse Thread / Go to Parent", "←"),
+            ("Expand Conversation", "→"),
+            ("Collapse Conversation or Go to First Message", "←"),
             ("First Message", "Home"),
             ("Last Message", "End"),
             ("Up One Page", "Page Up"),

@@ -14,7 +14,7 @@ import BrevBackend
 import BrevDesign
 import Foundation
 
-/// Visual grouping for real conversation cards inside an Assistant answer (#294).
+/// Grouping of the messages under an answer (#294).
 enum AssistantCardSectionKind: String, CaseIterable, Identifiable, Sendable {
     case needsYou
     case worthALook
@@ -31,25 +31,8 @@ enum AssistantCardSectionKind: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// Deterministic tags derived strictly from local message state (#294).
-enum AssistantCardTag: String, Hashable, Identifiable, Sendable {
-    case urgent
-    case reply
-    case read
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .urgent: String(localized: "Urgent", bundle: .module)
-        case .reply: String(localized: "Reply", bundle: .module)
-        case .read: String(localized: "Read", bundle: .module)
-        }
-    }
-}
-
-/// A real local conversation card shown inside an Assistant answer (#294, ADR-0047).
-/// Every card traces directly back to a cached `MailboxChatCitation` from local search.
+/// A message an answer comes from (#294, ADR-0047).
+/// Every one traces back to a `MailboxChatCitation` from the local search.
 struct AssistantConversationCard: Identifiable, Equatable, Sendable {
     let messageID: MessageHeader.ID
     let folderID: Folder.ID
@@ -60,7 +43,6 @@ struct AssistantConversationCard: Identifiable, Equatable, Sendable {
     let snippet: String
     let date: Date
     let section: AssistantCardSectionKind
-    let tags: [AssistantCardTag]
     let citation: MailboxChatCitation
 
     var id: String {
@@ -76,16 +58,14 @@ struct AssistantAnswerSection: Identifiable, Equatable, Sendable {
     var id: String { kind.id }
 }
 
-/// Follow-up and confirmed action chips shown below an Assistant answer (#294).
+/// What the buttons under an answer do with its messages (#294).
 enum AssistantAnswerActionChip: Identifiable, Equatable, Sendable {
     case reply(senderName: String, card: AssistantConversationCard)
-    case followUpPrompt(String)
     case archiveUpdates(count: Int, cards: [AssistantConversationCard])
 
     var id: String {
         switch self {
         case .reply(_, let card): "reply:\(card.id)"
-        case .followUpPrompt(let prompt): "prompt:\(prompt)"
         case .archiveUpdates(let count, _): "archive-updates:\(count)"
         }
     }
@@ -94,29 +74,25 @@ enum AssistantAnswerActionChip: Identifiable, Equatable, Sendable {
         switch self {
         case .reply(let senderName, _):
             String(format: String(localized: "Reply to %@…", bundle: .module), senderName)
-        case .followUpPrompt(let prompt):
-            prompt
         case .archiveUpdates(let count, _):
             MessageCommandPresentation.archiveTitle(count: count)
         }
     }
 }
 
-/// Structured presentation of an Assistant answer's real conversation cards,
-/// summary chips, and action chips (#294).
+/// The messages under an answer, grouped, and what can be done with them (#294).
 struct AssistantAnswerPresentation: Equatable, Sendable {
-    let summaryChips: [String]
     let sections: [AssistantAnswerSection]
     let actionChips: [AssistantAnswerActionChip]
+
+    /// One group says nothing a heading could add to.
+    var showsHeadings: Bool { sections.count > 1 }
 }
 
 /// Pure local builder that turns grounded `MailboxChatCitation`s into structured
 /// answer cards without inventing any messages (#294, ADR-0047).
 enum AssistantAnswerCardsBuilder {
-    static func build(
-        citations: [MailboxChatCitation],
-        locale: Locale = .current
-    ) -> AssistantAnswerPresentation {
+    static func build(citations: [MailboxChatCitation]) -> AssistantAnswerPresentation {
         var needsYou: [AssistantConversationCard] = []
         var worthALook: [AssistantConversationCard] = []
         var updates: [AssistantConversationCard] = []
@@ -145,19 +121,12 @@ enum AssistantAnswerCardsBuilder {
                 overrideStore: .empty
             ).category
 
-            let section: AssistantCardSectionKind
-            var tags: [AssistantCardTag] = []
-
-            if category != .primary {
-                section = .updatesAndNewsletters
-                if citation.isRead { tags.append(.read) }
+            let section: AssistantCardSectionKind = if category != .primary {
+                .updatesAndNewsletters
             } else if citation.isFlagged || (!citation.isRead && !citation.isAnswered) {
-                section = .needsYou
-                if citation.isFlagged { tags.append(.urgent) }
-                if !citation.isAnswered { tags.append(.reply) }
+                .needsYou
             } else {
-                section = .worthALook
-                if citation.isRead { tags.append(.read) }
+                .worthALook
             }
 
             let card = AssistantConversationCard(
@@ -170,7 +139,6 @@ enum AssistantAnswerCardsBuilder {
                 snippet: citation.snippet ?? "",
                 date: citation.date,
                 section: section,
-                tags: tags,
                 citation: citation
             )
 
@@ -192,46 +160,14 @@ enum AssistantAnswerCardsBuilder {
             sections.append(AssistantAnswerSection(kind: .updatesAndNewsletters, cards: updates))
         }
 
-        var summaryChips: [String] = []
-        if !needsYou.isEmpty {
-            // SwiftPM can copy the catalog without compiling its plural tables.
-            let count = needsYou.count
-            summaryChips.append(String(
-                localized: "%lld need you",
-                defaultValue: count == 1 ? "\(count) needs you" : "\(count) need you",
-                bundle: .module,
-                locale: locale
-            ))
-        }
-        if !worthALook.isEmpty {
-            summaryChips.append(String(
-                format: String(localized: "%lld worth a look", bundle: .module, locale: locale),
-                locale: locale,
-                Int64(worthALook.count)
-            ))
-        }
-        if let earliest = citations.map(\.date).min(),
-           let latest = citations.map(\.date).max() {
-            let startText = earliest.formatted(.dateTime.day().month(.abbreviated).locale(locale))
-            let endText = latest.formatted(.dateTime.day().month(.abbreviated).locale(locale))
-            summaryChips.append(startText == endText ? startText : "\(startText) – \(endText)")
-        }
-
         var actionChips: [AssistantAnswerActionChip] = []
         if let topNeed = needsYou.first {
             actionChips.append(.reply(senderName: topNeed.senderName, card: topNeed))
-        }
-        if !citations.isEmpty {
-            actionChips.append(.followUpPrompt(String(localized: "Who hasn't replied to me?", bundle: .module, locale: locale)))
         }
         if !updates.isEmpty {
             actionChips.append(.archiveUpdates(count: updates.count, cards: updates))
         }
 
-        return AssistantAnswerPresentation(
-            summaryChips: summaryChips,
-            sections: sections,
-            actionChips: actionChips
-        )
+        return AssistantAnswerPresentation(sections: sections, actionChips: actionChips)
     }
 }

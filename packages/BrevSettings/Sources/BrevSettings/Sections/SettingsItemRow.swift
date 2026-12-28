@@ -14,47 +14,6 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
-/// The "…" at the end of a row: a quiet mark with a hover fill on macOS and a
-/// full-size target on iOS.
-struct SettingsOverflowMenu<Content: View>: View {
-    @Environment(\.brevTheme) private var theme
-    /// What the menu belongs to, for VoiceOver and the macOS tooltip.
-    let label: String
-    @ViewBuilder let content: Content
-    #if os(macOS)
-    @State private var isHovered = false
-    #endif
-
-    var body: some View {
-        Menu {
-            content
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(theme.textSecondary.color)
-            #if os(iOS)
-                .frame(minWidth: 44, minHeight: 44)
-            #else
-                .frame(width: 24, height: 24)
-                .background(
-                    RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                        .fill(theme.textPrimary.color.opacity(isHovered ? 0.08 : 0))
-                )
-            #endif
-                .contentShape(Rectangle())
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        #if os(macOS)
-            .onHover { isHovered = $0 }
-            .help(label)
-        #endif
-            .accessibilityLabel(label)
-    }
-}
-
 /// One of the things the user has made, in a list of them: a rule, a template,
 /// a signature. A press on it opens it. Everything else is in one menu at the
 /// trailing end, so ten rows are not ten sets of arrows, Edit buttons and bins.
@@ -185,7 +144,7 @@ struct SettingsItemRow<Leading: View, Trailing: View, MenuItems: View>: View {
     @ViewBuilder
     private var actions: some View {
         if onEdit != nil || moves != nil || MenuItems.self != EmptyView.self {
-            SettingsOverflowMenu(label: String(localized: "Actions for \(title)", bundle: .module)) {
+            BrevOverflowMenu(label: String(localized: "Actions for \(title)", bundle: .module)) {
                 if let onEdit {
                     Button(editTitle, systemImage: editSymbol, action: onEdit)
                 }

@@ -144,7 +144,7 @@ enum ComposeAttachmentUploadState {
 
     static func statusText(for attachment: PendingAttachment) -> String? {
         guard let uploadErrorMessage = attachment.uploadErrorMessage else { return nil }
-        return String(localized: "Upload failed: \(uploadErrorMessage)", bundle: .module)
+        return String(localized: "Couldn't upload the file. \(uploadErrorMessage)", bundle: .module)
     }
 
     static func retryActionTitle(for attachment: PendingAttachment) -> String? {

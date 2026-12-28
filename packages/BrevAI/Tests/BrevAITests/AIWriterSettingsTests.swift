@@ -66,8 +66,8 @@ struct AIWriterSettingsTests {
 
     @Test("privacy copy uses provider-hosted defaults")
     func privacyCopyMatchesV1ProviderHostedDisclosure() {
-        #expect(AIWriterDisclosure.defaultProvider.displayName == "Provider-hosted AI assistant")
-        #expect(AIWriterDisclosure.defaultProvider.transparencyLabel == "Sent to: Provider-hosted AI")
+        #expect(AIWriterDisclosure.defaultProvider.displayName == "Your mail provider's AI")
+        #expect(AIWriterDisclosure.defaultProvider.transparencyLabel == "Sent to: your mail provider")
         #expect(AIWriterDisclosure.defaultProvider.consentMessage.contains("not used for model training"))
         #expect(AIWriterDisclosure.unsupportedAccountMessage.contains("BYOK/local providers are planned for v2"))
     }

@@ -187,28 +187,24 @@ enum ComposeAIActionDisabledReason: Equatable, Sendable {
 
     var title: String {
         switch self {
-        case .missingBackend:
-            return String(localized: "AI Writer is unavailable for this compose window.", bundle: .module)
-        case .notEnabled:
-            return String(localized: "AI Writer is turned off.", bundle: .module)
-        case .consentRequired:
-            return String(localized: "AI Writer needs consent before sending text.", bundle: .module)
-        case .unsupportedAccount:
-            return String(localized: "This account does not support AI Writer.", bundle: .module)
+        case .missingBackend, .unsupportedAccount:
+            return AIWriterDisclosure.noServiceMessage
+        case .notEnabled, .consentRequired:
+            return String(localized: "AI is turned off.", bundle: .module)
         case .busy:
-            return String(localized: "Finish the current compose action first.", bundle: .module)
+            return String(localized: "Finish what is running first.", bundle: .module)
         case .requestInFlight:
-            return String(localized: "AI Writer is already working.", bundle: .module)
+            return String(localized: "A text is already being written.", bundle: .module)
         case .bodyTextRequired:
-            return String(localized: "Write draft text before using this action.", bundle: .module)
+            return String(localized: "Write something first.", bundle: .module)
         case .selectedTextRequired:
-            return String(localized: "Select text before using this action.", bundle: .module)
+            return String(localized: "Select some text first.", bundle: .module)
         case .promptRequired:
-            return String(localized: "Enter a prompt before using this action.", bundle: .module)
+            return String(localized: "Say what to write first.", bundle: .module)
         case .replyContextRequired:
-            return String(localized: "Open this from a reply compose window.", bundle: .module)
+            return String(localized: "This works in a reply.", bundle: .module)
         case .subjectTargetRequired:
-            return String(localized: "Open a compose window with an editable subject.", bundle: .module)
+            return String(localized: "The subject can’t be changed here.", bundle: .module)
         }
     }
 }

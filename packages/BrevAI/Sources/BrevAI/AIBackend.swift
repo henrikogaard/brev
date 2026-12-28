@@ -31,7 +31,7 @@ public protocol AIBackend: Sendable {
     var displayName: String { get }
 
     /// Full transparency label displayed per-action in the UI, e.g.
-    /// "Sent to: Provider-hosted AI" or "On this Mac".
+    /// "Sent to: your mail provider" or "On this Mac".
     var transparencyLabel: String { get }
 
     /// Optional provider-neutral message and context-byte cap for smaller
@@ -508,20 +508,20 @@ public enum AIBackendError: Error, LocalizedError, Sendable, Equatable {
     public var errorDescription: String? {
         switch self {
         case .notEnabled:
-            String(localized: "AI Writer is not enabled. Enable it in Settings.", bundle: .module)
+            String(localized: "AI is off. Turn it on in Settings → AI Writer.", bundle: .module)
         case .networkError(let msg):
-            String(localized: "Network error: \(msg)", bundle: .module)
+            String(localized: "Couldn't connect: \(msg)", bundle: .module)
         case .serverError(let code, let msg):
-            String(localized: "Server error (\(code)): \(msg)", bundle: .module)
+            String(localized: "The AI service answered with an error (\(code)): \(msg)", bundle: .module)
         case .rateLimited:
-            String(localized: "Too many requests. Please wait a moment and try again.", bundle: .module)
+            String(localized: "The AI service asked Brev to wait. Try again in a moment.", bundle: .module)
         case .contentFiltered:
-            String(localized: "The content was filtered by the AI provider.", bundle: .module)
+            String(localized: "The AI service declined to answer this.", bundle: .module)
         case .unavailable(let reason):
             reason
         case .contextWindowExceeded:
             String(
-                localized: "This message is too long for the on-device model. Try a shorter selection or thread.",
+                localized: "This is too long for the AI on this device. Try with less text.",
                 bundle: .module
             )
         }

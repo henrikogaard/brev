@@ -10,26 +10,17 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
-import BrevDesign
-import BrevThemes
-import SwiftUI
+import Foundation
 
-enum SettingsCalloutTone: Equatable {
-    case accent
-    case info
-    case success
-    case warning
-
-    func color(in theme: BrevTheme) -> Color {
-        switch self {
-        case .accent:
-            return theme.accent.color
-        case .info:
-            return theme.info.color
-        case .success:
-            return theme.success.color
-        case .warning:
-            return theme.warning.color
-        }
+/// The paper a PDF is laid out for.
+enum MailPaper {
+    /// Letter where people use it, A4 everywhere else (the list is CLDR's `paperSize`).
+    static func size(for locale: Locale) -> CGSize {
+        let letterRegions: Set = [
+            "BZ", "CA", "CL", "CO", "CR", "GT", "MX", "NI", "PA", "PH", "PR", "SV", "US", "VE",
+        ]
+        return letterRegions.contains(locale.region?.identifier ?? "")
+            ? CGSize(width: 612, height: 792)
+            : CGSize(width: 595, height: 842)
     }
 }

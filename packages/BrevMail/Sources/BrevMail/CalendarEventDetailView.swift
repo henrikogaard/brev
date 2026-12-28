@@ -262,7 +262,7 @@ public struct CalendarEventDetailView: View {
                     Text("The video call is being created and appears after the next sync.", bundle: .module)
                         .foregroundStyle(theme.textSecondary.color)
                 case .failure:
-                    Text("The provider could not create the video call. The event itself is saved.", bundle: .module)
+                    Text("The video call couldn't be created. The event itself is saved.", bundle: .module)
                         .foregroundStyle(theme.danger.color)
                 case .success, nil:
                     if conference.name == nil { Text("Ready to join", bundle: .module) }

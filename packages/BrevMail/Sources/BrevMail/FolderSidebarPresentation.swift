@@ -836,11 +836,9 @@ enum FolderSidebarPresentation {
     }
 
     private static func flushFolderTitle(for folder: Folder) -> String {
-        switch folder.role {
-        case .trash: return String(localized: "Empty Trash", bundle: .module)
-        case .spam: return String(localized: "Delete Junk Mail", bundle: .module)
-        default: return String(localized: "Empty Folder", bundle: .module)
-        }
+        folder.role == .spam
+            ? String(localized: "folder.emptySpam.action", defaultValue: "Empty Spam…", bundle: .module)
+            : String(localized: "folder.emptyTrash.action", defaultValue: "Empty Trash…", bundle: .module)
     }
 
     private static func appendSection(
@@ -870,15 +868,15 @@ enum FolderSidebarPresentation {
                 return FolderSidebarStatus(
                     title: String(localized: "Offline", bundle: .module),
                     icon: "wifi.slash",
-                    subtitle: String(localized: "Showing cached folders", bundle: .module),
-                    actionTitle: String(localized: "Retry", bundle: .module)
+                    subtitle: String(localized: "Showing saved folders", bundle: .module),
+                    actionTitle: String(localized: "Try Again", bundle: .module)
                 )
             }
             return FolderSidebarStatus(
                 title: String(localized: "Folders may be stale", bundle: .module),
                 icon: "wifi.slash",
-                subtitle: String(localized: "Showing cached folders while Brev retries: \(trimmedError)", bundle: .module),
-                actionTitle: String(localized: "Retry", bundle: .module)
+                subtitle: String(localized: "Showing saved folders while Brev tries again. \(trimmedError)", bundle: .module),
+                actionTitle: String(localized: "Try Again", bundle: .module)
             )
         }
         if folders.isEmpty {

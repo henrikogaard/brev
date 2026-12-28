@@ -43,7 +43,7 @@ public struct GooglePeopleContactWriter: Sendable {
             case .authenticationRequired:
                 String(
                     localized:
-                    "Editing needs a fresh Google grant. Reconnect the contacts source in Settings.",
+                    "Brev no longer has permission to change your Google contacts. Connect the account again in Settings → Accounts.",
                     bundle: .module
                 )
             case .conflict:
@@ -55,13 +55,13 @@ public struct GooglePeopleContactWriter: Sendable {
             case .invalidResponse:
                 String(
                     localized:
-                    "Google Contacts returned a response Brev could not use.",
+                    "Google Contacts sent an answer Brev couldn't use.",
                     bundle: .module
                 )
             case .transportFailed:
                 String(
                     localized:
-                    "Google Contacts could not be reached. Check the connection and try again.",
+                    "Brev couldn't reach Google Contacts. Check the connection and try again.",
                     bundle: .module
                 )
             }

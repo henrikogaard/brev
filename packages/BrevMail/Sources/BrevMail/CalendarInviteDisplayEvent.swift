@@ -19,7 +19,8 @@ enum CalendarInviteDisplayEvent {
         guard let start = parsed.start else { return nil }
         return CalendarEvent(
             id: parsed.uid ?? "local-calendar-invite-\(start.timeIntervalSince1970)",
-            title: parsed.summary?.isEmpty == false ? parsed.summary! : "Calendar invite",
+            title: parsed.summary.flatMap { $0.isEmpty ? nil : $0 }
+                ?? String(localized: "Calendar invite", bundle: .module),
             start: start,
             end: parsed.end ?? start,
             isAllDay: parsed.isAllDay,

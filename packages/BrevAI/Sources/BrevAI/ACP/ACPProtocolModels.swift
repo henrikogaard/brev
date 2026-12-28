@@ -282,25 +282,32 @@ public enum ACPError: Error, LocalizedError, Equatable, Sendable {
     case invalidJSONRPC(String)
     case remoteError(code: Int, message: String)
     case sessionNotInitialized
+    /// The agent isn't installed, or isn't set up in Settings.
+    case agentUnavailable
     case authenticationRequired([ACPAuthMethod])
 
     public var errorDescription: String? {
         switch self {
         case .bridgeNotConnected:
             return String(
-                localized: "Brev Agent Bridge is not connected. Install or start brev-agent-bridge in Settings to use local CLI agents.",
+                localized: "Brev can't reach its helper for AI agents. Check the agent in Settings → AI Writer.",
                 bundle: .module
             )
         case .transportClosed:
-            return String(localized: "The local ACP agent process disconnected unexpectedly.", bundle: .module)
+            return String(localized: "The agent stopped unexpectedly. Try again.", bundle: .module)
         case .invalidJSONRPC(let detail):
-            return String(localized: "Local ACP agent sent an invalid response: \(detail)", bundle: .module)
+            return String(localized: "The agent sent an answer Brev can't read: \(detail)", bundle: .module)
         case .remoteError(_, let message):
-            return String(localized: "Local ACP agent returned an error: \(message)", bundle: .module)
+            return String(localized: "The agent answered with an error: \(message)", bundle: .module)
         case .sessionNotInitialized:
-            return String(localized: "ACP session must be initialized before sending prompts.", bundle: .module)
+            return String(localized: "The agent isn't ready yet. Try again.", bundle: .module)
+        case .agentUnavailable:
+            return String(
+                localized: "This agent isn't installed or isn't set up. Check it in Settings → AI Writer.",
+                bundle: .module
+            )
         case .authenticationRequired:
-            return String(localized: "Sign in to this local CLI agent before using it in Mailbox Chat.", bundle: .module)
+            return String(localized: "Sign in to this agent first, in Settings → AI Writer.", bundle: .module)
         }
     }
 }

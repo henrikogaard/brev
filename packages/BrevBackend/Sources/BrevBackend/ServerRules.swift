@@ -64,3 +64,35 @@ public enum ServerRuleAction: Sendable, Hashable, Codable {
         }
     }
 }
+
+/// A label that a rule puts on a message or takes off it. Gmail sorts mail with labels.
+public enum ServerRuleLabelChange: Sendable, Hashable {
+    case add(Folder.ID)
+    case remove(Folder.ID)
+}
+
+public extension ServerRuleAction {
+    private static let addLabelPrefix = "Add label: "
+    private static let removeLabelPrefix = "Remove label: "
+
+    /// An action that changes one label. It is kept as a provider action,
+    /// because only some providers have labels.
+    static func changeLabel(_ change: ServerRuleLabelChange) -> ServerRuleAction {
+        switch change {
+        case .add(let id): .providerAction(addLabelPrefix + id)
+        case .remove(let id): .providerAction(removeLabelPrefix + id)
+        }
+    }
+
+    /// The label this action changes, or `nil` for every other action.
+    var labelChange: ServerRuleLabelChange? {
+        guard case .providerAction(let value) = self else { return nil }
+        if value.hasPrefix(Self.addLabelPrefix) {
+            return .add(String(value.dropFirst(Self.addLabelPrefix.count)))
+        }
+        if value.hasPrefix(Self.removeLabelPrefix) {
+            return .remove(String(value.dropFirst(Self.removeLabelPrefix.count)))
+        }
+        return nil
+    }
+}

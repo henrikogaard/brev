@@ -18,7 +18,7 @@ import SwiftUI
 // MARK: - Shared form
 
 /// Where a rule runs, which decides what it can do.
-private enum RuleScope {
+private enum RuleScope: Equatable {
     /// In Brev, where a rule cannot forward mail or use the provider's own
     /// conditions and actions.
     case local
@@ -40,13 +40,21 @@ private enum RuleScope {
     }
 
     func offers(_ kind: RuleEditorDraft.ConditionKind) -> Bool {
-        if case .local = self { return kind != .providerPredicate }
-        return true
+        kind != .providerPredicate || hasLabels
     }
 
     func offers(_ kind: RuleEditorDraft.ActionKind) -> Bool {
-        if case .local = self { return kind != .forward && kind != .providerAction }
-        return true
+        switch kind {
+        case .forward: self != .local
+        case .addLabel, .removeLabel: hasLabels
+        // Only shown for a rule that already has one.
+        case .providerAction: false
+        default: true
+        }
+    }
+
+    private var hasLabels: Bool {
+        if case .server(let features) = self { features.contains(.labels) } else { false }
     }
 }
 
@@ -150,7 +158,7 @@ private struct RuleEditor: View {
                         }
                     }
                 } value: {
-                    if kind == .moveToFolder, isLoadingFolders || !folders.isEmpty {
+                    if kind.requiresFolder, isLoadingFolders || !folders.isEmpty {
                         folderPicker($draft.actionValue(at: index))
                     } else if kind.requiresValue {
                         RuleValueField(prompt: kind.prompt, text: $draft.actionValue(at: index))
@@ -175,7 +183,7 @@ private struct RuleEditor: View {
                     Text("Choose folder", bundle: .module).tag("")
                 } else if !folders.contains(where: { $0.id == folderID.wrappedValue }) {
                     // A folder of another account, or one that is gone.
-                    Text(verbatim: folderID.wrappedValue).tag(folderID.wrappedValue)
+                    Text(verbatim: ServerRuleActionSummary.folderName(folderID.wrappedValue)).tag(folderID.wrappedValue)
                 }
                 ForEach(folders) { folder in
                     Text(verbatim: folder.name).tag(folder.id)
@@ -356,7 +364,8 @@ public struct RuleEditorDraft: Identifiable, Equatable {
             switch self {
             case .senderContains, .recipientContains: return String(localized: "Name or address", bundle: .module)
             case .subjectContains: return String(localized: "Words in the subject", bundle: .module)
-            case .hasAttachment, .isUnread, .providerPredicate: return String(localized: "Value", bundle: .module)
+            case .providerPredicate: return String(localized: "For example larger:5M", bundle: .module)
+            case .hasAttachment, .isUnread: return String(localized: "Value", bundle: .module)
             }
         }
 
@@ -367,7 +376,7 @@ public struct RuleEditorDraft: Identifiable, Equatable {
             case .subjectContains: return String(localized: "Subject contains", bundle: .module)
             case .hasAttachment: return String(localized: "Has attachment", bundle: .module)
             case .isUnread: return String(localized: "Is unread", bundle: .module)
-            case .providerPredicate: return String(localized: "Provider predicate", bundle: .module)
+            case .providerPredicate: return String(localized: "Matches the search", bundle: .module)
             }
         }
 
@@ -397,6 +406,8 @@ public struct RuleEditorDraft: Identifiable, Equatable {
         case markUnread
         case flag
         case delete
+        case addLabel
+        case removeLabel
         case forward
         case providerAction
 
@@ -406,6 +417,7 @@ public struct RuleEditorDraft: Identifiable, Equatable {
         var prompt: String {
             switch self {
             case .moveToFolder: return String(localized: "Folder", bundle: .module)
+            case .addLabel, .removeLabel: return String(localized: "Label", bundle: .module)
             case .forward: return String(localized: "Email address", bundle: .module)
             default: return String(localized: "Value", bundle: .module)
             }
@@ -415,18 +427,28 @@ public struct RuleEditorDraft: Identifiable, Equatable {
             switch self {
             case .moveToFolder: return String(localized: "Move to folder", bundle: .module)
             case .archive: return String(localized: "Archive", bundle: .module)
-            case .markRead: return String(localized: "Mark read", bundle: .module)
-            case .markUnread: return String(localized: "Mark unread", bundle: .module)
+            case .markRead: return String(localized: "Mark as read", bundle: .module)
+            case .markUnread: return String(localized: "Mark as unread", bundle: .module)
             case .flag: return String(localized: "Flag", bundle: .module)
             case .delete: return String(localized: "Delete", bundle: .module)
             case .forward: return String(localized: "Forward to", bundle: .module)
-            case .providerAction: return String(localized: "Provider action", bundle: .module)
+            case .addLabel: return String(localized: "Add label", bundle: .module)
+            case .removeLabel: return String(localized: "Remove label", bundle: .module)
+            case .providerAction: return String(localized: "Other", bundle: .module)
             }
         }
 
         var requiresValue: Bool {
             switch self {
-            case .moveToFolder, .forward, .providerAction: return true
+            case .moveToFolder, .addLabel, .removeLabel, .forward, .providerAction: return true
+            default: return false
+            }
+        }
+
+        /// Whether the value is one of the account's folders or labels.
+        var requiresFolder: Bool {
+            switch self {
+            case .moveToFolder, .addLabel, .removeLabel: return true
             default: return false
             }
         }
@@ -439,6 +461,8 @@ public struct RuleEditorDraft: Identifiable, Equatable {
             case .markUnread: return .markUnread
             case .flag: return .flag
             case .delete: return .delete
+            case .addLabel: return .changeLabel(.add(value))
+            case .removeLabel: return .changeLabel(.remove(value))
             case .forward: return .forward(to: value)
             case .providerAction: return .providerAction(value)
             }
@@ -582,16 +606,24 @@ public struct RuleEditorDraft: Identifiable, Equatable {
         case .flag: return .flag
         case .delete: return .delete
         case .forward: return .forward
-        case .providerAction: return .providerAction
+        case .providerAction:
+            switch action.labelChange {
+            case .add: return .addLabel
+            case .remove: return .removeLabel
+            case nil: return .providerAction
+            }
         }
     }
 
     static func actionValue(for action: ServerRuleAction) -> String {
         switch action {
         case .moveToFolder(let id): return id
-        case .forward(let value),
-             .providerAction(let value):
-            return value
+        case .forward(let value): return value
+        case .providerAction(let value):
+            switch action.labelChange {
+            case .add(let id), .remove(let id): return id
+            case nil: return value
+            }
         case .archive, .markRead, .markUnread, .flag, .delete:
             return ""
         }

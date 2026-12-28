@@ -33,7 +33,7 @@ public enum OutlookOAuthFlowError: Error, Sendable, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .missingClientID:
-            return String(localized: "Microsoft sign-in is not configured in this build.", bundle: .module)
+            return String(localized: "This version of Brev can't sign in with Microsoft.", bundle: .module)
         case .userCancelled:
             return String(localized: "Microsoft sign-in was cancelled.", bundle: .module)
         case .missingCodeInCallback:
@@ -42,15 +42,15 @@ public enum OutlookOAuthFlowError: Error, Sendable, Equatable, LocalizedError {
             let detail = description.map { ": \($0)" } ?? ""
             return String(localized: "Microsoft rejected sign-in (\(error))\(detail)", bundle: .module)
         case .stateMismatch:
-            return String(localized: "Microsoft sign-in returned an unexpected security state.", bundle: .module)
+            return String(localized: "The Microsoft sign-in was interrupted. Try again.", bundle: .module)
         case .tokenExchangeFailed(let code, _):
             // The raw body is intentionally omitted: it can contain token or
             // credential fragments (ADR-0006 forbids secrets in error output).
-            return String(localized: "Microsoft rejected the token exchange (HTTP \(code)).", bundle: .module)
+            return String(localized: "Microsoft didn't complete the sign-in (error \(code)).", bundle: .module)
         case .malformedTokenResponse(let reason):
-            return String(localized: "Microsoft returned an unreadable token response: \(reason)", bundle: .module)
+            return String(localized: "Brev couldn't read Microsoft's answer. (\(reason))", bundle: .module)
         case .missingEmail:
-            return String(localized: "Microsoft did not return the user's email address in the token.", bundle: .module)
+            return String(localized: "Microsoft didn't say which email address you signed in with.", bundle: .module)
         case .presentationContextUnavailable:
             return String(localized: "Brev could not open the Microsoft sign-in sheet.", bundle: .module)
         }

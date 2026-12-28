@@ -117,7 +117,7 @@ struct FailedChangesPage: View {
                 .disabled(!retrying.isEmpty)
             SettingsIconButton(systemName: "trash", label: Self.removeTitle, isDestructive: true) { remove(change) }
             #else
-            SettingsOverflowMenu(label: String(localized: "Actions for \(change.operationDescription)", bundle: .module)) {
+            BrevOverflowMenu(label: String(localized: "Actions for \(change.operationDescription)", bundle: .module)) {
                 Button(Self.retryTitle, systemImage: "arrow.clockwise") { retry(change) }
                     .disabled(!retrying.isEmpty)
                 Button(Self.removeTitle, systemImage: "trash", role: .destructive) { remove(change) }

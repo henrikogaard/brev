@@ -49,7 +49,7 @@ final class GoogleDriveAttachModel {
               let provider = feature.accessToken
         else {
             errorMessage = String(
-                localized: "The Google picker is not configured in this build.",
+                localized: "This version of Brev can't show your Google Drive files.",
                 bundle: .module
             )
             return

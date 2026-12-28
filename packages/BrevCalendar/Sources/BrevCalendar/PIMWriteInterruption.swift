@@ -52,7 +52,7 @@ public enum PIMWriteInterruption: Error, Sendable, Hashable, LocalizedError {
         case .notAllowed:
             String(localized: "The server does not allow this change. The item may be read-only.", bundle: .module)
         case .rejected(let reason):
-            String(localized: "The server rejected the change (\(reason)).", bundle: .module)
+            String(localized: "The server refused the change (\(reason)).", bundle: .module)
         }
     }
 

@@ -350,22 +350,14 @@ struct SubscriptionsView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: BrevSpacing.sm) {
-            Image(systemName: "newspaper")
-                .font(.system(size: 32, weight: .light))
-                .foregroundStyle(theme.textTertiary.color)
-                .accessibilityHidden(true)
-            Text("No subscriptions found", bundle: .module)
-                .brevFont(.headline)
-                .foregroundStyle(theme.textPrimary.color)
-            Text("Newsletters you can unsubscribe from appear here once their mail is on this device.", bundle: .module)
-                .brevFont(.callout)
-                .foregroundStyle(theme.textSecondary.color)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 320)
-        }
-        .padding(BrevSpacing.xl)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        BrevEmptyState(
+            title: String(localized: "No subscriptions found", bundle: .module),
+            message: String(
+                localized: "Newsletters you can unsubscribe from appear here once their mail is on this device.",
+                bundle: .module
+            ),
+            systemImage: "newspaper"
+        )
     }
 
     private func row(for group: SubscriptionSenderGroup) -> some View {

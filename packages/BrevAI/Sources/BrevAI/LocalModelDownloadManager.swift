@@ -86,32 +86,32 @@ public enum LocalModelDownloadError: Error, LocalizedError, Equatable, Sendable 
     public var errorDescription: String? {
         switch self {
         case .unknownModel:
-            return String(localized: "The requested local model is not in Brev’s catalog.", bundle: .module)
+            return String(localized: "Brev doesn't know this model. Choose another one in Settings → AI Writer.", bundle: .module)
         case .insecureDownloadURL:
-            return String(localized: "Model downloads require an HTTPS URL.", bundle: .module)
+            return String(localized: "The model's address must start with https://.", bundle: .module)
         case .redirectBlocked:
             return String(
-                localized: "Blocked a non-HTTPS or disallowed redirect while downloading the model.",
+                localized: "The download was stopped, because it was sent on to an address Brev doesn't trust.",
                 bundle: .module
             )
         case .httpError(let statusCode):
-            return String(localized: "Model download failed with HTTP status \(statusCode).", bundle: .module)
+            return String(localized: "The model couldn't be downloaded (error \(statusCode)).", bundle: .module)
         case .sizeLimitExceeded:
             return String(
-                localized: "The model download exceeded the expected file size and was cancelled.",
+                localized: "The download was larger than expected, so Brev stopped it.",
                 bundle: .module
             )
         case .checksumMismatch:
             return String(
-                localized: "The downloaded model file failed SHA-256 verification and was removed.",
+                localized: "The downloaded model was damaged, so Brev removed it. Download it again.",
                 bundle: .module
             )
         case .cancelled:
             return String(localized: "The model download was cancelled.", bundle: .module)
         case .storageError(let detail):
-            return String(localized: "Could not save the local model on this device: \(detail)", bundle: .module)
+            return String(localized: "The model couldn't be saved on this device: \(detail)", bundle: .module)
         case .transportError(let detail):
-            return String(localized: "Could not download the local model: \(detail)", bundle: .module)
+            return String(localized: "The model couldn't be downloaded: \(detail)", bundle: .module)
         }
     }
 }
@@ -209,7 +209,7 @@ public struct URLSessionLocalModelDownloadTransport: LocalModelDownloadTransport
 
         guard let httpResponse = response as? HTTPURLResponse else {
             throw LocalModelDownloadError.transportError(
-                String(localized: "Unexpected non-HTTP response.", bundle: .module)
+                String(localized: "The AI service sent an answer Brev can't read.", bundle: .module)
             )
         }
         guard (200 ... 299).contains(httpResponse.statusCode) else {
@@ -436,7 +436,7 @@ public actor LocalModelDownloadManager {
         }
         guard LocalModelDescriptor.isValidSHA256Hex(descriptor.sha256Hex) else {
             let error = LocalModelDownloadError.storageError(
-                String(localized: "Invalid expected SHA-256 digest in catalog.", bundle: .module)
+                String(localized: "Brev can't check this model, so it wasn't downloaded.", bundle: .module)
             )
             setState(.failed(message: error.localizedDescription), for: modelID)
             throw error
@@ -734,7 +734,10 @@ private final class StreamingWriteState: @unchecked Sendable {
         let fd = open(fileURL.path, O_RDWR | O_CREAT | O_TRUNC, 0o600)
         guard fd >= 0 else {
             throw LocalModelDownloadError.storageError(
-                String(localized: "Could not create temporary download file.", bundle: .module)
+                String(
+                    localized: "Brev couldn't save the download. Check that there is free space, and try again.",
+                    bundle: .module
+                )
             )
         }
         // Hold an advisory exclusive lock while the download is active so startup cleanup
@@ -742,7 +745,10 @@ private final class StreamingWriteState: @unchecked Sendable {
         if flock(fd, LOCK_EX | LOCK_NB) != 0 {
             close(fd)
             throw LocalModelDownloadError.storageError(
-                String(localized: "Could not lock temporary download file.", bundle: .module)
+                String(
+                    localized: "Brev couldn't save the download. Check that there is free space, and try again.",
+                    bundle: .module
+                )
             )
         }
         fileHandle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
@@ -759,7 +765,10 @@ private final class StreamingWriteState: @unchecked Sendable {
 
         guard let handle = fileHandle else {
             throw LocalModelDownloadError.storageError(
-                String(localized: "Could not create temporary download file.", bundle: .module)
+                String(
+                    localized: "Brev couldn't save the download. Check that there is free space, and try again.",
+                    bundle: .module
+                )
             )
         }
         try handle.write(contentsOf: chunk)

@@ -251,7 +251,7 @@ private struct ReauthenticationFixture {
     let conflict = MutationConflict(
         mutation: PendingMutation(kind: .move(folderID: "Archive"), messageIDs: ["INBOX:3"]),
         reason: .targetMissing,
-        message: "The item no longer exists on the server (INBOX:3)."
+        message: "The message or folder no longer exists on the server."
     )
 
     init() throws {

@@ -93,14 +93,14 @@ public enum FetchInterval: String, CaseIterable, Sendable, Identifiable, Codable
         switch self {
         case .automatic:
             return String(
-                localized: "Instant on live providers, with fast updates for Gmail and Outlook.",
+                localized: "New mail arrives right away. Gmail and Outlook are checked often instead.",
                 bundle: .module
             )
         case .manual: return String(localized: "Only check when you pull to refresh.", bundle: .module)
-        case .fiveMinutes: return String(localized: "Frequent checks. Higher battery usage.", bundle: .module)
-        case .fifteenMinutes: return String(localized: "Balanced frequency and battery usage.", bundle: .module)
-        case .thirtyMinutes: return String(localized: "Moderate frequency. Lower battery usage.", bundle: .module)
-        case .oneHour: return String(localized: "Infrequent checks. Minimal battery impact.", bundle: .module)
+        case .fiveMinutes: return String(localized: "Uses the most battery.", bundle: .module)
+        case .fifteenMinutes: return String(localized: "A good balance between new mail and battery.", bundle: .module)
+        case .thirtyMinutes: return String(localized: "Uses less battery.", bundle: .module)
+        case .oneHour: return String(localized: "Uses the least battery.", bundle: .module)
         }
     }
 

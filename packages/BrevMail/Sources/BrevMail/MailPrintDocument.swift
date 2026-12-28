@@ -58,38 +58,41 @@ public enum MailPrintDocument {
     // MARK: - Private plain-text helpers
 
     private static func plainTextBlock(_ message: PrintableMessage) -> String {
-        let h = message.header
-        var lines = [h.subject.isEmpty ? "(No subject)" : h.subject]
-        lines.append("From: \(correspondent(h.from))")
-        if !h.to.isEmpty {
-            lines.append("To: \(h.to.map(correspondent).joined(separator: ", "))")
-        }
-        if !h.cc.isEmpty {
-            lines.append("Cc: \(h.cc.map(correspondent).joined(separator: ", "))")
-        }
-        lines.append("Date: \(dateFormatter.string(from: h.date))")
-        lines.append("")
-        lines.append(bodyText(message.body))
-        return lines.joined(separator: "\n") + "\n"
+        ([subject(of: message.header)] + headerLines(for: message.header) + ["", bodyText(message.body)])
+            .joined(separator: "\n") + "\n"
     }
 
     // MARK: - Private HTML helpers
 
     private static func htmlBlock(_ message: PrintableMessage) -> String {
-        let h = message.header
-        let subject = escape(h.subject.isEmpty ? "(No subject)" : h.subject)
-        var meta = "From: \(escape(correspondent(h.from)))<br/>"
-        if !h.to.isEmpty {
-            meta += "To: \(escape(h.to.map(correspondent).joined(separator: ", ")))<br/>"
-        }
-        if !h.cc.isEmpty {
-            meta += "Cc: \(escape(h.cc.map(correspondent).joined(separator: ", ")))<br/>"
-        }
-        meta += "Date: \(escape(dateFormatter.string(from: h.date)))"
-        return "<h1>\(subject)</h1><div class=\"meta\">\(meta)</div><pre>\(escape(bodyText(message.body)))</pre>"
+        let meta = headerLines(for: message.header).map(escape).joined(separator: "<br/>")
+        return "<h1>\(escape(subject(of: message.header)))</h1><div class=\"meta\">\(meta)</div>"
+            + "<pre>\(escape(bodyText(message.body)))</pre>"
     }
 
     // MARK: - Shared helpers
+
+    /// The subject printed as a message's title.
+    static func subject(of header: MessageHeader) -> String {
+        header.subject.isEmpty ? String(localized: "(No subject)", bundle: .module) : header.subject
+    }
+
+    /// Sender, recipients and date, one per line, as printed under the
+    /// subject on every platform.
+    static func headerLines(for header: MessageHeader) -> [String] {
+        var lines = [String(localized: "From: \(correspondent(header.from))", bundle: .module)]
+        if !header.to.isEmpty {
+            let recipients = header.to.map(correspondent).joined(separator: ", ")
+            lines.append(String(localized: "recipients.to", defaultValue: "To: \(recipients)", bundle: .module))
+        }
+        if !header.cc.isEmpty {
+            let recipients = header.cc.map(correspondent).joined(separator: ", ")
+            lines.append(String(localized: "Cc: \(recipients)", bundle: .module))
+        }
+        let date = dateFormatter.string(from: header.date)
+        lines.append(String(localized: "Date: \(date)", bundle: .module))
+        return lines
+    }
 
     /// Prefers the HTML body (matching the reader) and reduces it to
     /// plain text without invoking WebKit, keeping output deterministic
@@ -100,31 +103,10 @@ public enum MailPrintDocument {
         return ""
     }
 
-    /// Strips `<style>` and `<script>` blocks first so their content never
-    /// leaks into the output, then removes all remaining tags, then decodes
-    /// common HTML entities.
+    /// Reduces HTML to readable text with its paragraphs and line breaks,
+    /// and without the contents of style and script blocks.
     static func htmlToPlainText(_ html: String) -> String {
-        var text = html
-        for pattern in [
-            "(?is)<style[^>]*>.*?</style>",
-            "(?is)<script[^>]*>.*?</script>",
-            "(?s)<!--.*?-->",
-        ] {
-            text = text.replacingOccurrences(of: pattern, with: " ", options: .regularExpression)
-        }
-        text = text.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
-        for (entity, replacement) in [
-            ("&amp;", "&"),
-            ("&lt;", "<"),
-            ("&gt;", ">"),
-            ("&quot;", "\""),
-            ("&#39;", "'"),
-            ("&apos;", "'"),
-            ("&nbsp;", " "),
-        ] {
-            text = text.replacingOccurrences(of: entity, with: replacement)
-        }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        HTMLTextStripper.plainText(from: html)
     }
 
     private static func correspondent(_ c: Correspondent) -> String {

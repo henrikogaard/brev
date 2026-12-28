@@ -21,7 +21,11 @@ public struct BrevChipStyle: ViewModifier {
     @Environment(\.brevTheme) private var theme
     @Environment(\.colorSchemeContrast) private var contrast
     @ScaledMetric(relativeTo: .caption) private var scaledHitHeight: CGFloat = 44
+    #if os(iOS)
+    @ScaledMetric(relativeTo: .caption) private var verticalPadding: CGFloat = BrevSpacing.xs
+    #else
     @ScaledMetric(relativeTo: .caption) private var verticalPadding: CGFloat = BrevSpacing.xxs
+    #endif
 
     private static let selectedTintOpacity = 0.18
 

@@ -97,7 +97,7 @@ struct MessageListPresentationTests {
         #expect(offline?.icon == "wifi.slash")
         #expect(offline?.actionTitle == nil)
         let partial = MessageListPresentation.unavailableStatus(isOnline: true, incomplete: true, paused: false)
-        #expect(partial?.actionTitle == "Retry")
+        #expect(partial?.actionTitle == "Try Again")
         let paused = MessageListPresentation.unavailableStatus(isOnline: true, incomplete: true, paused: true)
         #expect(paused?.icon == "clock")
         #expect(paused?.actionTitle == nil)

@@ -43,8 +43,8 @@ public struct PendingMutation: Codable, Sendable, Identifiable, Equatable {
         /// in a conflict review UI.
         public var operationDescription: String {
             switch self {
-            case .setRead(true): return String(localized: "Mark read", bundle: .module)
-            case .setRead(false): return String(localized: "Mark unread", bundle: .module)
+            case .setRead(true): return String(localized: "Mark as read", bundle: .module)
+            case .setRead(false): return String(localized: "Mark as unread", bundle: .module)
             case .setFlagged(true): return String(localized: "Flag", bundle: .module)
             case .setFlagged(false): return String(localized: "Unflag", bundle: .module)
             case .setFlagColor(let color):
@@ -55,14 +55,29 @@ public struct PendingMutation: Codable, Sendable, Identifiable, Equatable {
             case .move(let folderID): return String(localized: "Move to \(folderID)", bundle: .module)
             case .copy(let folderID): return String(localized: "Copy to \(folderID)", bundle: .module)
             case .delete: return String(localized: "Delete", bundle: .module)
-            case .setJunk(true): return String(localized: "Mark as junk", bundle: .module)
-            case .setJunk(false): return String(localized: "Mark as not junk", bundle: .module)
+            case .setJunk(true): return String(localized: "Mark as spam", bundle: .module)
+            case .setJunk(false): return String(localized: "Mark as not spam", bundle: .module)
             case .setLabels(let labels, let isEnabled):
                 let joined = labels.joined(separator: ", ")
                 return isEnabled
                     ? String(localized: "Add label \(joined)", bundle: .module)
                     : String(localized: "Remove label \(joined)", bundle: .module)
-            case .send(draft:), .sendStagedDraft: return String(localized: "Send draft", bundle: .module)
+            case .send(draft:), .sendStagedDraft: return String(localized: "Send message", bundle: .module)
+            }
+        }
+
+        /// The same summary with a folder's name in place of its ID, which some
+        /// providers make up and nobody recognizes.
+        /// - Parameter folders: The account's folders. An ID that isn't among them is shown as it is.
+        public func operationDescription(in folders: [Folder]) -> String {
+            func name(of folderID: String) -> String {
+                guard let folder = folders.first(where: { $0.id == folderID }) else { return folderID }
+                return FolderAliasPreferencesPolicy.standardDisplayName(for: folder.role) ?? folder.name
+            }
+            return switch self {
+            case .move(let folderID): String(localized: "Move to \(name(of: folderID))", bundle: .module)
+            case .copy(let folderID): String(localized: "Copy to \(name(of: folderID))", bundle: .module)
+            default: operationDescription
             }
         }
 

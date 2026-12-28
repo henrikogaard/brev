@@ -51,20 +51,9 @@ struct MailboxActionAgentSourceScope: Equatable, Sendable {
         self.mailboxAddress = Self.cleaned(mailboxAddress)
     }
 
+    /// The address, which is what the mailbox is known by, or the best name there is.
     var displayText: String {
-        var parts: [String] = []
-        if let accountName {
-            parts.append(accountName)
-        }
-        if let mailboxName, mailboxName != mailboxAddress {
-            parts.append(mailboxName)
-        }
-        let base = parts.isEmpty ? mailboxAddress ?? String(localized: "Current mailbox", bundle: .module) : parts
-            .joined(separator: " - ")
-        guard let mailboxAddress, mailboxAddress != base else {
-            return base
-        }
-        return "\(base) (\(mailboxAddress))"
+        mailboxAddress ?? mailboxName ?? accountName ?? String(localized: "Current mailbox", bundle: .module)
     }
 
     private static func cleaned(_ value: String?) -> String? {
@@ -466,7 +455,7 @@ enum MailboxActionAgentClarificationPresentation {
         switch clarification {
         case .unsupportedRequest:
             return String(
-                localized: "I can only prepare sender-scoped delete, move, read-state, and flag actions right now.",
+                localized: "I can delete, move, archive, flag or mark mail as read, for one sender at a time.",
                 bundle: .module
             )
         case .missingSender:
@@ -479,11 +468,6 @@ enum MailboxActionAgentClarificationPresentation {
             return String(localized: "More than one folder matches \(name).", bundle: .module)
         }
     }
-}
-
-struct MailboxActionAgentReviewSampleRow: Equatable, Sendable {
-    let title: String
-    let subtitle: String
 }
 
 struct MailboxActionAgentReviewDetailRow: Equatable, Sendable {
@@ -518,11 +502,15 @@ struct MailboxActionAgentRefinements: Equatable, Sendable {
     }
 }
 
+/// What the card for a prepared mailbox action says: the question as its title,
+/// what the question leaves out, and a few of the messages.
 struct MailboxActionAgentReviewPresentation: Equatable, Sendable {
     let title: String
-    let message: String
+    /// Only when there is nothing to do; the question says the rest.
+    let message: String?
     let detailRows: [MailboxActionAgentReviewDetailRow]
-    let sampleRows: [MailboxActionAgentReviewSampleRow]
+    let sampleSubjects: [String]
+    let messageCount: Int
     let warningMessage: String?
     let confirmButtonTitle: String?
     let cancelButtonTitle: String
@@ -535,53 +523,17 @@ struct MailboxActionAgentReviewPresentation: Equatable, Sendable {
 
     static func review(for plan: MailboxActionAgentPlan) -> Self {
         let count = plan.matchingMessageIDs.count
-        guard count > 0 else {
-            return noMatchReview(for: plan)
-        }
-
-        let message: String
-        switch plan.operation {
-        case .delete:
-            message = MailboxActionAgentDeletePrompt.question(for: plan)
-        case .move(let folder):
-            message = String(
-                localized: "There are \(count) messages from \(plan.senderEmail). Move them to \(folder.name)?",
-                bundle: .module
-            )
-        case .archive:
-            message = String(
-                localized: "There are \(count) messages from \(plan.senderEmail). Archive them?",
-                bundle: .module
-            )
-        case .markRead:
-            message = String(
-                localized: "There are \(count) messages from \(plan.senderEmail). Mark them as read?",
-                bundle: .module
-            )
-        case .markUnread:
-            message = String(
-                localized: "There are \(count) messages from \(plan.senderEmail). Mark them as unread?",
-                bundle: .module
-            )
-        case .flag:
-            message = String(
-                localized: "There are \(count) messages from \(plan.senderEmail). Flag them?",
-                bundle: .module
-            )
-        case .unflag:
-            message = String(
-                localized: "There are \(count) messages from \(plan.senderEmail). Unflag them?",
-                bundle: .module
-            )
-        }
-
+        guard count > 0 else { return noMatchReview(for: plan) }
         return MailboxActionAgentReviewPresentation(
-            title: confirmTitle(for: plan.operation),
-            message: message,
+            title: MailboxActionAgentQuestion.text(for: plan),
+            message: nil,
             detailRows: detailRows(for: plan),
-            sampleRows: sampleRows(for: plan.sampleMessages),
+            sampleSubjects: plan.sampleMessages.map {
+                $0.subject.isEmpty ? String(localized: "(No subject)", bundle: .module) : $0.subject
+            },
+            messageCount: count,
             warningMessage: warningMessage(for: plan),
-            confirmButtonTitle: confirmButtonTitle(for: plan.operation, count: count),
+            confirmButtonTitle: confirmButtonTitle(for: plan.operation),
             cancelButtonTitle: String(localized: "Cancel", bundle: .module),
             requiredPhrase: plan.asksForTypedPhrase ? plan.confirmationChallenge.requiredPhrase : nil,
             isDestructive: plan.isDestructive
@@ -613,7 +565,8 @@ struct MailboxActionAgentReviewPresentation: Equatable, Sendable {
             title: String(localized: "No matching messages", bundle: .module),
             message: message,
             detailRows: [],
-            sampleRows: [],
+            sampleSubjects: [],
+            messageCount: 0,
             warningMessage: nil,
             confirmButtonTitle: nil,
             cancelButtonTitle: String(localized: "Close", bundle: .module),
@@ -622,47 +575,30 @@ struct MailboxActionAgentReviewPresentation: Equatable, Sendable {
         )
     }
 
-    private static func detailRows(
-        for plan: MailboxActionAgentPlan
-    ) -> [MailboxActionAgentReviewDetailRow] {
+    /// The mailbox, the folders and the age. Sender, number and action are in the title.
+    private static func detailRows(for plan: MailboxActionAgentPlan) -> [MailboxActionAgentReviewDetailRow] {
         var rows = [
-            MailboxActionAgentReviewDetailRow(
-                title: String(localized: "Criteria", bundle: .module),
-                value: criteriaDetail(for: plan)
-            ),
             MailboxActionAgentReviewDetailRow(
                 title: String(localized: "Mailbox", bundle: .module),
                 value: plan.sourceScope.displayText
             )
         ]
-        if !plan.matchedFolderNames.isEmpty {
+        let folders = plan.matchedFolderNames.isEmpty
+            ? plan.refinements.folder.map { [$0.name] } ?? []
+            : plan.matchedFolderNames
+        if !folders.isEmpty {
             rows.append(MailboxActionAgentReviewDetailRow(
-                title: String(localized: "Matched folders", bundle: .module),
-                value: plan.matchedFolderNames.joined(separator: ", ")
+                title: String(localized: "Folders", bundle: .module),
+                value: folders.formatted(.list(type: .and, width: .narrow))
             ))
         }
-        rows.append(MailboxActionAgentReviewDetailRow(
-            title: String(localized: "Action", bundle: .module),
-            value: actionDetail(for: plan.operation)
-        ))
+        if let days = plan.refinements.olderThanDays {
+            rows.append(MailboxActionAgentReviewDetailRow(
+                title: String(localized: "Age", bundle: .module),
+                value: String(localized: "Older than \(days) days", bundle: .module)
+            ))
+        }
         return rows
-    }
-
-    private static func criteriaDetail(
-        for plan: MailboxActionAgentPlan
-    ) -> String {
-        var parts = [
-            String(localized: "agentReview.from", defaultValue: "From \(plan.senderEmail)", bundle: .module)
-        ]
-        if let folder = plan.refinements.folder {
-            parts.append(
-                String(localized: "agentReview.folder", defaultValue: "Folder \(folder.name)", bundle: .module)
-            )
-        }
-        if let olderThanDays = plan.refinements.olderThanDays {
-            parts.append(String(localized: "Older than \(olderThanDays) days", bundle: .module))
-        }
-        return parts.joined(separator: "; ")
     }
 
     private static func warningMessage(
@@ -678,81 +614,15 @@ struct MailboxActionAgentReviewPresentation: Equatable, Sendable {
         }
     }
 
-    private static func actionDetail(
-        for operation: MailboxActionAgentOperation
-    ) -> String {
+    private static func confirmButtonTitle(for operation: MailboxActionAgentOperation) -> String {
         switch operation {
-        case .delete:
-            return String(localized: "Delete matched messages", bundle: .module)
-        case .move(let folder):
-            return String(localized: "Move to \(folder.name)", bundle: .module)
-        case .archive:
-            return String(localized: "Archive matched messages", bundle: .module)
-        case .markRead:
-            return String(localized: "Mark as Read", bundle: .module)
-        case .markUnread:
-            return String(localized: "Mark as Unread", bundle: .module)
-        case .flag:
-            return String(localized: "Flag matched messages", bundle: .module)
-        case .unflag:
-            return String(localized: "Unflag matched messages", bundle: .module)
-        }
-    }
-
-    private static func sampleRows(
-        for samples: [MailboxActionAgentMessageSample]
-    ) -> [MailboxActionAgentReviewSampleRow] {
-        samples.map { sample in
-            MailboxActionAgentReviewSampleRow(
-                title: sample.subject.isEmpty ? String(localized: "(No subject)", bundle: .module) : sample.subject,
-                subtitle: sample.sender
-            )
-        }
-    }
-
-    private static func confirmTitle(for operation: MailboxActionAgentOperation) -> String {
-        switch operation {
-        case .delete:
-            return String(localized: "Confirm Delete", bundle: .module)
-        case .move:
-            return String(localized: "Confirm Move", bundle: .module)
-        case .archive:
-            return String(localized: "Confirm Archive", bundle: .module)
-        case .markRead:
-            return String(localized: "Confirm Mark Read", bundle: .module)
-        case .markUnread:
-            return String(localized: "Confirm Mark Unread", bundle: .module)
-        case .flag:
-            return String(localized: "Confirm Flag", bundle: .module)
-        case .unflag:
-            return String(localized: "Confirm Unflag", bundle: .module)
-        }
-    }
-
-    static func confirmButtonTitle(for operation: MailboxActionAgentOperation, count: Int) -> String {
-        switch operation {
-        case .delete:
-            return String(localized: "Delete \(count) Messages", bundle: .module)
-        case .move:
-            return String(
-                localized: "agentReview.moveButton",
-                defaultValue: "Move \(count) Messages",
-                bundle: .module
-            )
-        case .archive:
-            return String(
-                localized: "agentReview.archiveButton",
-                defaultValue: "Archive \(count) Messages",
-                bundle: .module
-            )
-        case .markRead:
-            return String(localized: "Mark Read \(count) Messages", bundle: .module)
-        case .markUnread:
-            return String(localized: "Mark Unread \(count) Messages", bundle: .module)
-        case .flag:
-            return String(localized: "Flag \(count) Messages", bundle: .module)
-        case .unflag:
-            return String(localized: "Unflag \(count) Messages", bundle: .module)
+        case .delete: String(localized: "Delete", bundle: .module)
+        case .move: String(localized: "Move", bundle: .module)
+        case .archive: String(localized: "Archive", bundle: .module)
+        case .markRead: String(localized: "Mark as Read", bundle: .module)
+        case .markUnread: String(localized: "Mark as Unread", bundle: .module)
+        case .flag: String(localized: "Flag", bundle: .module)
+        case .unflag: String(localized: "Unflag", bundle: .module)
         }
     }
 }
@@ -792,6 +662,50 @@ enum MailboxActionAgentCompletionPresentation {
 /// Delete wording shared by every surface that asks for the typed confirmation.
 /// Deleting skips Trash when the account has none, the message is already there or the
 /// draft exists only on this device.
+/// The question a mailbox action asks, for example “Archive 12 messages from
+/// news@example.com?”. Every card and confirmation words it the same way.
+enum MailboxActionAgentQuestion {
+    static func text(for plan: MailboxActionAgentPlan) -> String {
+        plan.operation == .delete
+            ? MailboxActionAgentDeletePrompt.question(for: plan)
+            : text(for: plan.operation, count: plan.matchingMessageIDs.count, sender: plan.senderEmail)
+    }
+
+    static func text(for operation: MailboxActionAgentOperation, count: Int, sender: String) -> String {
+        switch operation {
+        case .delete:
+            delete(count: count, sender: sender, permanently: false)
+        case .move(let folder):
+            move(count: count, sender: sender, to: folder.name)
+        case .archive:
+            String(localized: "Archive \(count) messages from \(sender)?", bundle: .module)
+        case .markRead:
+            String(localized: "Mark \(count) messages from \(sender) as read?", bundle: .module)
+        case .markUnread:
+            String(localized: "Mark \(count) messages from \(sender) as unread?", bundle: .module)
+        case .flag:
+            String(localized: "Flag \(count) messages from \(sender)?", bundle: .module)
+        case .unflag:
+            String(localized: "Unflag \(count) messages from \(sender)?", bundle: .module)
+        }
+    }
+
+    static func move(count: Int, sender: String, to folderName: String) -> String {
+        String(localized: "Move \(count) messages from \(sender) to \(folderName)?", bundle: .module)
+    }
+
+    static func delete(count: Int, sender: String, permanently: Bool) -> String {
+        if permanently {
+            return count == 1
+                ? String(localized: "Permanently delete 1 message from \(sender)?", bundle: .module)
+                : String(localized: "Permanently delete \(count) messages from \(sender)?", bundle: .module)
+        }
+        return count == 1
+            ? String(localized: "Delete 1 message from \(sender)?", bundle: .module)
+            : String(localized: "Delete \(count) messages from \(sender)?", bundle: .module)
+    }
+}
+
 enum MailboxActionAgentDeletePrompt {
     static func question(for plan: MailboxActionAgentPlan) -> String {
         question(sender: plan.senderEmail, outcome: plan.deleteOutcome)
@@ -799,7 +713,7 @@ enum MailboxActionAgentDeletePrompt {
 
     static func warning(for plan: MailboxActionAgentPlan) -> String {
         warning(plan.deleteOutcome)
-            ?? String(localized: "This cannot be undone from Brev once it reaches the server.", bundle: .module)
+            ?? String(localized: "This cannot be undone.", bundle: .module)
     }
 
     static func prompt(sender: String, outcome: MailDeleteConfirmation) -> String {
@@ -809,14 +723,9 @@ enum MailboxActionAgentDeletePrompt {
 
     private static func question(sender: String, outcome: MailDeleteConfirmation) -> String {
         let count = outcome.total
-        if count > 0, outcome.permanent == count {
-            return count == 1
-                ? String(localized: "Permanently delete 1 message from \(sender)?", bundle: .module)
-                : String(localized: "Permanently delete \(count) messages from \(sender)?", bundle: .module)
-        }
-        return count == 1
-            ? String(localized: "Delete 1 message from \(sender)?", bundle: .module)
-            : String(localized: "Delete \(count) messages from \(sender)?", bundle: .module)
+        return MailboxActionAgentQuestion.delete(
+            count: count, sender: sender, permanently: count > 0 && outcome.permanent == count
+        )
     }
 
     private static func warning(_ outcome: MailDeleteConfirmation) -> String? {
@@ -900,32 +809,27 @@ struct MailboxActionAgentPlan: Equatable, Identifiable, Sendable {
         case .delete:
             return nil
         case .move(let folder):
-            description = "Moved \(countLabel) to \(folderDisplayName(folder))"
+            description = String(localized: "Moved to \(folderDisplayName(folder))", bundle: .module)
             steps = moveBackSteps(folders: folders)
         case .archive:
-            description = "Archived \(countLabel)"
+            description = String(localized: "Archived", bundle: .module)
             steps = moveBackSteps(folders: folders)
         case .markRead:
-            description = "Marked \(countLabel) as Read"
+            description = String(localized: "Marked as Read", bundle: .module)
             steps = readStateSteps()
         case .markUnread:
-            description = "Marked \(countLabel) as Unread"
+            description = String(localized: "Marked as Unread", bundle: .module)
             steps = readStateSteps()
         case .flag:
-            description = "Flagged \(countLabel)"
+            description = String(localized: "Flagged", bundle: .module)
             steps = flagStateSteps()
         case .unflag:
-            description = "Unflagged \(countLabel)"
+            description = String(localized: "Unflagged", bundle: .module)
             steps = flagStateSteps()
         }
 
         guard !steps.isEmpty else { return nil }
         return MailboxActionAgentUndoPlan(description: description, steps: steps)
-    }
-
-    private var countLabel: String {
-        let count = matchedMessageStates.count
-        return "\(count) \(count == 1 ? "message" : "messages")"
     }
 
     private func moveBackSteps(folders: [Folder]) -> [MailboxActionAgentUndoStep] {
@@ -1601,24 +1505,9 @@ struct MailboxActionAgentPlanner: Sendable {
         count: Int,
         deleteOutcome: MailDeleteConfirmation = MailDeleteConfirmation()
     ) -> MailboxActionAgentConfirmationChallenge {
-        let countLabel = "\(count) \(count == 1 ? "message" : "messages")"
-        let prompt: String
-        switch operation {
-        case .delete:
-            prompt = MailboxActionAgentDeletePrompt.prompt(sender: senderEmail, outcome: deleteOutcome)
-        case .move(let folder):
-            prompt = String(localized: "Move \(count) messages from \(senderEmail) to \(folder.name)?", bundle: .module)
-        case .archive:
-            prompt = String(localized: "Archive \(count) messages from \(senderEmail)?", bundle: .module)
-        case .markRead:
-            prompt = String(localized: "Mark \(count) messages from \(senderEmail) as read?", bundle: .module)
-        case .markUnread:
-            prompt = String(localized: "Mark \(count) messages from \(senderEmail) as unread?", bundle: .module)
-        case .flag:
-            prompt = String(localized: "Flag \(count) messages from \(senderEmail)?", bundle: .module)
-        case .unflag:
-            prompt = String(localized: "Unflag \(count) messages from \(senderEmail)?", bundle: .module)
-        }
+        let prompt = operation == .delete
+            ? MailboxActionAgentDeletePrompt.prompt(sender: senderEmail, outcome: deleteOutcome)
+            : MailboxActionAgentQuestion.text(for: operation, count: count, sender: senderEmail)
 
         return MailboxActionAgentConfirmationChallenge(
             planID: id,

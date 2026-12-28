@@ -196,7 +196,7 @@ public actor OfflineMutationProcessor {
 
     private func uncertainOutcomeMessage(for mutation: PendingMutation) -> String {
         if case .copy = mutation.kind { return IMAPCopyOutcomeUnknownError().localizedDescription }
-        return String(localized: "The message may have been delivered. Check Sent before retrying.", bundle: .module)
+        return String(localized: "This message may already be sent. Look in Sent before you send it again.", bundle: .module)
     }
 
     private func record(_ conflict: MutationConflict) async throws {
@@ -211,13 +211,13 @@ public actor OfflineMutationProcessor {
         error: MailBackendError
     ) -> MutationConflict? {
         switch error {
-        case .notFound(let id):
+        case .notFound:
             if case .sendStagedDraft = mutation.kind {
                 return MutationConflict(
                     mutation: mutation,
                     reason: .targetMissing,
                     message: String(
-                        localized: "The queued draft could not be verified. Review it in Drafts before sending again.",
+                        localized: "Brev can't find this message any more, so it wasn't sent. Look for it in Drafts.",
                         bundle: .module
                     )
                 )
@@ -225,7 +225,7 @@ public actor OfflineMutationProcessor {
             return MutationConflict(
                 mutation: mutation,
                 reason: .targetMissing,
-                message: String(localized: "The item no longer exists on the server (\(id)).", bundle: .module)
+                message: String(localized: "The message or folder no longer exists on the server.", bundle: .module)
             )
         case .permissionDenied:
             return MutationConflict(
@@ -237,13 +237,13 @@ public actor OfflineMutationProcessor {
             return MutationConflict(
                 mutation: mutation,
                 reason: .rejectedByServer,
-                message: String(localized: "The server rejected the change: quota exceeded.", bundle: .module)
+                message: String(localized: "The mailbox is full, so the server refused the change.", bundle: .module)
             )
         case .notSupported:
             return MutationConflict(
                 mutation: mutation,
                 reason: .rejectedByServer,
-                message: String(localized: "This account does not support the requested change.", bundle: .module)
+                message: String(localized: "This account doesn't support that change.", bundle: .module)
             )
         case .notConnected, .authenticationRequired, .rateLimited, .network,
              .credentialStoreUnavailable, .backendSpecific:

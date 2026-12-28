@@ -242,7 +242,7 @@ struct BrevApp: App {
                     isRestoringSession: session.isRestoringSession,
                     sessionRestoreAttempted: sessionRestoreAttempted
                 ) {
-                    BrevProgressSurface(label: "Restoring mailbox...")
+                    BrevProgressSurface(label: "Restoring mailbox…")
                         .frame(minWidth: 960, minHeight: 600)
                 } else {
                     LoginView(session: session)
@@ -269,7 +269,7 @@ struct BrevApp: App {
             } message: {
                 Text(
                     String(
-                        localized: "One or more accounts couldn't be restored. Open Settings → Accounts to update credentials or remove the affected account."
+                        localized: "Brev couldn't connect all your accounts again. Sign in to them again or remove them in Settings → Accounts."
                     )
                 )
             }
@@ -1199,7 +1199,7 @@ extension AppSession {
     @MainActor
     private static func oauthPresentationAnchor() throws -> ASPresentationAnchor {
         guard let window = NSApplication.shared.keyWindow ?? NSApplication.shared.windows.first else {
-            throw MailBackendError.backendSpecific(message: String(localized: "OAuth sign-in needs an active window."))
+            throw MailBackendError.backendSpecific(message: String(localized: "Open a Brev window before you sign in."))
         }
         return window
     }

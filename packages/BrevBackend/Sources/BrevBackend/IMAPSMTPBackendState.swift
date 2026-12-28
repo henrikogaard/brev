@@ -253,7 +253,7 @@ actor IMAPSMTPBackendState {
         searchIndexProgress = nil
         lastSuccessfulSyncAt = Date()
         lastErrorDescription = String(
-            localized: "\(failureCount) message bodies couldn't be cached during the index rebuild.",
+            localized: "\(failureCount) messages couldn't be downloaded.",
             bundle: .module
         )
         lastErrorRequiresReauthentication = false
@@ -300,7 +300,7 @@ actor IMAPSMTPBackendState {
         let firstMessage = result.conflicts[0].message
         lastReplayConflictCount = result.conflicts.count
         lastReplayConflictDescription = String(
-            localized: "\(result.conflicts.count) queued mail changes needs review: \(firstMessage)",
+            localized: "\(result.conflicts.count) changes weren't made. \(firstMessage)",
             bundle: .module
         )
     }
@@ -317,7 +317,7 @@ actor IMAPSMTPBackendState {
         guard count > 0 else { return }
         lastReplayConflictCount += count
         lastReplayConflictDescription = String(
-            localized: "\(lastReplayConflictCount) queued mail changes needs review: \(message)",
+            localized: "\(lastReplayConflictCount) changes weren't made. \(message)",
             bundle: .module
         )
     }

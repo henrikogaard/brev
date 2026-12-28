@@ -1041,11 +1041,7 @@ public struct ComposeView: View {
             ) {
                 composeHandoffPayload
             }
-            .modifier(ComposeAIConsentAlert(
-                showAIConsent: $showAIConsent,
-                aiEnabled: $aiEnabled,
-                aiConsentGiven: $aiConsentGiven
-            ))
+            .aiConsentPrompt(isPresented: $showAIConsent, backend: aiBackend)
             .modifier(ComposeAIPromptDraftAlert(
                 isPresented: $showAIPromptDraft,
                 prompt: $aiPromptDraftText,
@@ -4294,13 +4290,12 @@ public struct ComposeView: View {
     @ViewBuilder
     private var aiWriterMenuContent: some View {
         if let providerUnavailableReason = aiAvailability.providerUnavailableReason {
-            Label(providerUnavailableReason.title, systemImage: "exclamationmark.triangle")
-            Text(aiUnavailableHelpText(for: providerUnavailableReason))
+            Text(verbatim: aiUnavailableHelpText(for: providerUnavailableReason))
         } else if !aiWriterSettings.isAvailable {
-            Button(String(localized: "enableAiWriter.menu", bundle: .module)) {
+            Button(String(localized: "Turn On AI…", bundle: .module)) {
                 showAIConsent = true
             }
-            Text(AIWriterDisclosure.defaultProvider.transparencyLabel)
+            if let aiBackend { Text(verbatim: aiBackend.transparencyLabel) }
         } else if let aiBackend {
             Button {
                 aiPromptDraftText = ""
@@ -4824,13 +4819,8 @@ public struct ComposeView: View {
 
     private func aiUnavailableHelpText(for reason: ComposeAIActionDisabledReason) -> String {
         switch reason {
-        case .unsupportedAccount:
-            return AIWriterDisclosure.unsupportedAccountMessage
-        case .missingBackend:
-            return String(
-                localized: "AI Writer is enabled for this account type, but no AI provider is available in this compose window.",
-                bundle: .module
-            )
+        case .unsupportedAccount, .missingBackend:
+            return AIWriterDisclosure.noServiceMessage
         default:
             return reason.title
         }
@@ -7139,29 +7129,6 @@ private struct ComposeFileImporter: ViewModifier {
             handleFilePick(result)
         }
     }
-}
-
-private struct ComposeAIConsentAlert: ViewModifier {
-    @Binding var showAIConsent: Bool
-    @Binding var aiEnabled: Bool
-    @Binding var aiConsentGiven: Bool
-
-    func body(content: Content) -> some View {
-        content.alert(String(localized: "Enable AI Writer?", bundle: .module), isPresented: $showAIConsent) {
-            Button(String(localized: "Enable", bundle: .module)) {
-                aiConsentGiven = true
-                aiEnabled = true
-            }
-            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-        } message: {
-            Text(Self.message)
-        }
-    }
-
-    private static let message = [
-        AIWriterDisclosure.defaultProvider.consentMessage,
-        "You can turn AI Writer off any time in Settings."
-    ].joined(separator: " ")
 }
 
 private struct ComposeAIPromptDraftAlert: ViewModifier {

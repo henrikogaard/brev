@@ -22,7 +22,7 @@ struct MailRootAndMessageListChromeStateTests {
     @Test("MailRootStatusBannerState updates, deduplicates equal writes, and isolates fields")
     func mailRootStatusBannerStateIsolationAndDeduplication() {
         let state = MailRootStatusBannerState()
-        let status = MailRootStatus(message: "Refresh failed", tone: .warning, actionTitle: "Retry")
+        let status = MailRootStatus(message: "Refresh failed", tone: .warning, actionTitle: "Try Again")
 
         state.setRootStatus(status)
         #expect(state.rootStatus == status)
@@ -119,7 +119,7 @@ struct MailRootAndMessageListChromeStateTests {
         state.clearLoadMoreError()
         #expect(nilClearNotified.fired == false)
 
-        let mutationError = MessageListFooterStatus(message: "Couldn't archive message", actionTitle: "Retry")
+        let mutationError = MessageListFooterStatus(message: "Couldn't archive message", actionTitle: "Try Again")
         let loadMoreNotified = ObservationFlag()
         withObservationTracking {
             _ = state.loadMoreErrorStatus
@@ -130,7 +130,7 @@ struct MailRootAndMessageListChromeStateTests {
         #expect(state.mutationErrorStatus == mutationError)
         #expect(loadMoreNotified.fired == false)
 
-        let pageError = MessageListFooterStatus(message: "Couldn't load older messages", actionTitle: "Retry")
+        let pageError = MessageListFooterStatus(message: "Couldn't load older messages", actionTitle: "Try Again")
         state.setLoadMoreError(pageError)
         #expect(state.loadMoreErrorStatus == pageError)
 

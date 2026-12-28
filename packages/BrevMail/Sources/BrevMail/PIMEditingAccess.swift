@@ -43,7 +43,7 @@ struct PIMEditingAccess {
     }
 
     private var unavailable: MailBackendError {
-        .backendSpecific(message: String(localized: "Editing is unavailable for this source.", bundle: .module))
+        .backendSpecific(message: String(localized: "Brev can't turn on editing here.", bundle: .module))
     }
 }
 

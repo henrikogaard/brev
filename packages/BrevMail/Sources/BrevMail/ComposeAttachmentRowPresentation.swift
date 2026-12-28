@@ -248,7 +248,7 @@ struct ComposeAttachmentRows: View {
                 }
                 Spacer(minLength: 0)
                 if file.errorMessage != nil {
-                    Button(String(localized: "Retry", bundle: .module)) { retryForwarded(file) }
+                    Button(String(localized: "Try Again", bundle: .module)) { retryForwarded(file) }
                         .buttonStyle(.borderless)
                 }
                 removeButton(String(localized: "Remove \(file.filename)", bundle: .module)) { removeForwarded(file) }

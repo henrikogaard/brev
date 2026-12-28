@@ -33,11 +33,11 @@ public enum LocalStoreCipherError: Error, LocalizedError, Sendable, Equatable {
     public var errorDescription: String? {
         switch self {
         case .invalidKeyLength:
-            return String(localized: "The local encryption key is invalid.", bundle: .module)
+            return String(localized: "The key that protects Brev's data on this device is damaged.", bundle: .module)
         case .keychain:
-            return String(localized: "Couldn't access the local encryption key in Keychain.", bundle: .module)
+            return String(localized: "Brev couldn't read its encryption key from the keychain.", bundle: .module)
         case .keyGenerationFailed:
-            return String(localized: "Couldn't generate a local encryption key.", bundle: .module)
+            return String(localized: "Brev couldn't create the key that protects its data on this device.", bundle: .module)
         case .encryptionFailed:
             return String(localized: "Couldn't encrypt local mailbox data.", bundle: .module)
         case .decryptionFailed, .malformedEnvelope:

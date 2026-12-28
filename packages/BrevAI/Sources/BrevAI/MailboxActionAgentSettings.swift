@@ -80,38 +80,3 @@ public struct MailboxActionAgentSettings: Equatable, Sendable {
         return defaults.bool(forKey: key)
     }
 }
-
-public struct MailboxActionAgentDisclosure: Equatable, Sendable {
-    public let displayName: String
-    public let transparencyLabel: String
-    public let consentMessage: String
-
-    public static let defaultProvider = MailboxActionAgentDisclosure(
-        displayName: String(localized: "Provider-hosted mailbox assistant", bundle: .module),
-        transparencyLabel: String(localized: "Sent to: Provider-hosted AI", bundle: .module),
-        consentMessage: [
-            String(
-                localized: "Mailbox Assistant sends your typed request to the configured account AI endpoint to plan mailbox actions.",
-                bundle: .module
-            ),
-            String(
-                localized: "It does not receive message bodies, attachments, matched message IDs, or mailbox indexes.",
-                bundle: .module
-            ),
-            String(
-                localized: "Brev computes counts locally and requires your exact confirmation before any mutation runs.",
-                bundle: .module
-            )
-        ].joined(separator: " ")
-    )
-    public static let unsupportedAccountMessage = [
-        String(
-            localized: "Mailbox Assistant requires an account backend with an available AI provider.",
-            bundle: .module
-        ),
-        String(
-            localized: "It stays hidden until mailbox-action AI is explicitly enabled for a supported account.",
-            bundle: .module
-        )
-    ].joined(separator: " ")
-}

@@ -102,7 +102,7 @@ struct MailSearchOptionsBar: View {
         if let folderScope {
             #if os(macOS)
             BrevSegmentedControl(
-                String(localized: "Search folder scope", bundle: .module), selection: folderScope,
+                String(localized: "Folders to search", bundle: .module), selection: folderScope,
                 segments: [
                     .init(String(localized: "This folder", bundle: .module), value: false),
                     .init(String(localized: "All mailboxes", bundle: .module), value: true)
@@ -127,7 +127,7 @@ struct MailSearchOptionsBar: View {
 
     private func scopeMenu(_ scope: Binding<Bool>) -> some View {
         Menu {
-            Picker(String(localized: "Search folder scope", bundle: .module), selection: scope) {
+            Picker(String(localized: "Folders to search", bundle: .module), selection: scope) {
                 Text("This folder", bundle: .module).tag(false)
                 Text("All mailboxes", bundle: .module).tag(true)
             }
@@ -142,7 +142,7 @@ struct MailSearchOptionsBar: View {
             #endif
         }
         .menuStyle(.borderlessButton)
-        .accessibilityLabel(String(localized: "Search folder scope", bundle: .module))
+        .accessibilityLabel(String(localized: "Folders to search", bundle: .module))
     }
 
     @ViewBuilder
@@ -155,7 +155,7 @@ struct MailSearchOptionsBar: View {
     private var filters: some View {
         Menu {
             if let fieldScope {
-                Picker(String(localized: "Search scope", bundle: .module), selection: fieldScope) {
+                Picker(String(localized: "Where to search", bundle: .module), selection: fieldScope) {
                     ForEach(SearchScope.allCases) { scope in
                         Label(scope.title, systemImage: scope.symbolName).tag(scope)
                     }

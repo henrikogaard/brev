@@ -12,23 +12,6 @@
         }
       }
     },
-    "OAuth sign-in needs an active window.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "OAuth sign-in needs an active window."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "OAuth-innlogging krever et aktivt vindu."
-          }
-        }
-      }
-    },
     "Open Settings": {
       "extractionState": "manual",
       "localizations": {
@@ -199,13 +182,36 @@
         }
       }
     },
-    "One or more accounts couldn't be restored. Open Settings → Accounts to update credentials or remove the affected account.": {
+    "Open a Brev window before you sign in.": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open a Brev window before you sign in."
+          }
+        },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Én eller flere kontoer kunne ikke gjenopprettes. Åpne Innstillinger → Kontoer for å oppdatere legitimasjon eller fjerne den berørte kontoen."
+            "value": "Åpne et Brev-vindu før du logger inn."
+          }
+        }
+      }
+    },
+    "Brev couldn't connect all your accounts again. Sign in to them again or remove them in Settings → Accounts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev couldn't connect all your accounts again. Sign in to them again or remove them in Settings → Accounts."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev fikk ikke koblet til alle kontoene igjen. Logg inn på dem på nytt eller fjern dem i Innstillinger → Kontoer."
           }
         }
       }

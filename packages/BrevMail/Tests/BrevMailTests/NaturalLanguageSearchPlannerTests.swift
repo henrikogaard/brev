@@ -40,7 +40,7 @@ struct NaturalLanguageSearchPlannerTests {
     func cachedPDFClause() throws {
         for text in ["pdf from ada@example.test unread", "kvittering med PDF"] {
             let plan = NaturalLanguageSearchPlanner.plan(for: text, execution: .cacheOnly)
-            let chip = try #require(plan.chips.first { $0.label == "Has: PDF (cached)" })
+            let chip = try #require(plan.chips.first { $0.label == "Has PDF, on this device" })
             let remaining = NaturalLanguageSearchChipEditing.removing(chip, from: text)
             #expect(!remaining.localizedCaseInsensitiveContains("pdf"))
             let input = MailSearchTokens.extract(from: text)
@@ -74,7 +74,7 @@ struct NaturalLanguageSearchPlannerTests {
     func pdfCopy() throws {
         let strings = try LocalizationCatalogTestSupport.loadCatalogStrings()
         for (key, expected) in [
-            "Has: PDF (cached)": "Har: PDF (lokalt)",
+            "Has PDF, on this device": "Har: PDF (lokalt)",
             "PDF search uses downloaded mail. Choose an on-device search.": "PDF-søk bruker nedlastet e-post. Velg søk på enheten."
         ] {
             let entry = strings[key] as? [String: Any]

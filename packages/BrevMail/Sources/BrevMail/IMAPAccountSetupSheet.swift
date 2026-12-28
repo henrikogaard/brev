@@ -224,7 +224,7 @@ public struct IMAPAccountSetupSheet: View {
             message
             BrevButton(
                 verbatim: isDiscovering
-                    ? String(localized: "Finding...", bundle: .module)
+                    ? String(localized: "Finding…", bundle: .module)
                     : String(localized: "Continue", bundle: .module),
                 expands: true
             ) {
@@ -262,7 +262,7 @@ public struct IMAPAccountSetupSheet: View {
                 HStack(spacing: BrevSpacing.sm) {
                     ProgressView()
                         .controlSize(.small)
-                    Text("Finding...", bundle: .module)
+                    Text("Finding…", bundle: .module)
                         .brevFont(.body)
                         .foregroundStyle(theme.textSecondary.color)
                 }
@@ -286,7 +286,7 @@ public struct IMAPAccountSetupSheet: View {
                 if showsOAuthPrimary, let oauthAction {
                     if session.canStartNativeMicrosoftSignIn, oauthAction.provider == .microsoft,
                        session.canStartIMAPOAuthBrowserSetup, oauthAction.isEnabled {
-                        AccountSetupLink(String(localized: "Use Microsoft IMAP/SMTP Instead", bundle: .module)) {
+                        AccountSetupLink(String(localized: "Connect with IMAP Instead", bundle: .module)) {
                             startOAuthSignIn {
                                 await session.signInWithIMAPOAuthProvider(.microsoft, useIMAPFallback: true)
                             }
@@ -563,7 +563,7 @@ public struct IMAPAccountSetupSheet: View {
     private var testConnectionButton: some View {
         BrevButton(
             verbatim: isTestingConnection
-                ? String(localized: "Testing...", bundle: .module)
+                ? String(localized: "Testing…", bundle: .module)
                 : String(localized: "Test Connection", bundle: .module),
             style: .secondary,
             expands: true
@@ -669,11 +669,11 @@ public struct IMAPAccountSetupSheet: View {
         if session.canUseGoogleIMAPFallback {
             BrevInlineStatus(
                 message: String(
-                    localized: "Gmail API access is unavailable for this account. You can continue with Google IMAP/SMTP using XOAUTH2.",
+                    localized: "Google doesn't allow this account to use the Gmail connection. You can connect it as a standard mail account instead.",
                     bundle: .module
                 ),
                 tone: .info,
-                actionTitle: String(localized: "Use Google IMAP/SMTP Instead", bundle: .module),
+                actionTitle: String(localized: "Connect with IMAP Instead", bundle: .module),
                 onAction: {
                     startOAuthSignIn { await session.signInWithGoogleIMAPFallback() }
                 },
@@ -1227,7 +1227,7 @@ struct OutlookRecoveryView: View {
         ) {
             BrevInlineStatus(
                 message: String(
-                    localized: "Microsoft sign-in isn’t available in this build. You can set up IMAP manually if your provider allows it.",
+                    localized: "This version of Brev can't sign in with Microsoft. You can enter the mail servers yourself if your provider allows it.",
                     bundle: .module
                 ),
                 tone: .warning,

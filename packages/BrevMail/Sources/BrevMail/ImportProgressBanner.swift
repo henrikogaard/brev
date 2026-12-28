@@ -169,7 +169,7 @@ struct ImportProgressBanner: View {
     private func actionTitle(for action: ImportProgressBannerAction) -> String {
         switch action {
         case .retry:
-            return String(localized: "Retry", bundle: .module)
+            return String(localized: "Try Again", bundle: .module)
         case .reauthenticate:
             return String(localized: "Sign In Again", bundle: .module)
         }

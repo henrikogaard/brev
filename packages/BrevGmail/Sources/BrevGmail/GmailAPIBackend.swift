@@ -2824,7 +2824,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
 
     private static var incompleteSearchError: MailBackendError {
         .backendSpecific(message: String(
-            localized: "Gmail search stopped before all results could be loaded. Try searching again.",
+            localized: "Gmail stopped before every result was loaded. Search again.",
             bundle: .module
         ))
     }
@@ -3430,7 +3430,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                         } catch {
                             self.recordSyncFailure(error)
                             let message = String(
-                                localized: "Gmail confirmed delivery, but local cleanup failed. Check Sent before removing this schedule.",
+                                localized: "The message is sent, but Brev couldn't remove it from the Outbox. Look in Sent, then remove it here.",
                                 bundle: .module
                             )
                             try await self.draftOperations.withStaging(lease) {
@@ -4275,11 +4275,13 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     public func replayConflicts(for sourceID: MailSourceID) async -> [ReplayConflict] {
         guard sourceID == mailboxSourceID else { return [] }
         let conflicts = await (try? offlineMutationConflictStore?.conflicts()) ?? []
+        guard !conflicts.isEmpty else { return [] }
+        let folders = await (try? cachedFolders()) ?? []
         return conflicts.map {
             ReplayConflict(
                 id: $0.id,
                 folderName: account.emailAddress,
-                operationDescription: $0.mutation.kind.operationDescription,
+                operationDescription: $0.mutation.kind.operationDescription(in: folders),
                 failureReason: $0.message,
                 detectedAt: $0.detectedAt
             )

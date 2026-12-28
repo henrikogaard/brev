@@ -130,7 +130,7 @@ public struct JMAPAccountSetupView: View {
                         .padding(.bottom, BrevSpacing.sm)
                 }
                 AccountSetupMenuField(
-                    String(localized: "JMAP provider", bundle: .module),
+                    String(localized: "Mail service", bundle: .module),
                     selection: Binding(get: { selectedPreset }, set: selectPreset)
                 ) {
                     Text("Fastmail", bundle: .module).tag(JMAPServerPreset.fastmail)
@@ -159,7 +159,7 @@ public struct JMAPAccountSetupView: View {
         } notes: {
             AccountSetupNote(
                 String(
-                    localized: "Your API token stays in Keychain and is sent only to your JMAP server over HTTPS.",
+                    localized: "The token stays in the keychain and is only sent to your mail server.",
                     bundle: .module
                 ),
                 systemImage: "lock"
@@ -231,7 +231,7 @@ public struct JMAPAccountSetupView: View {
             #endif
             hint(
                 String(
-                    localized: "Create an app-specific API token with mail access in your JMAP provider settings.",
+                    localized: "Create an API token with access to mail in your provider's settings.",
                     bundle: .module
                 )
             )
@@ -259,7 +259,7 @@ public struct JMAPAccountSetupView: View {
 
     private var title: String {
         if isReauthentication {
-            String(localized: "Update JMAP API token", bundle: .module)
+            String(localized: "Update the API token", bundle: .module)
         } else if protocolChoice != nil {
             String(localized: "Server settings", bundle: .module)
         } else {

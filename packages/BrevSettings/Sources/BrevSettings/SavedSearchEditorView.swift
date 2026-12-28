@@ -136,7 +136,7 @@ public struct SavedSearchEditorView: View {
             Toggle(String(localized: "Include messages in Sent", bundle: .module), isOn: $presentation.includeSent)
         } footer: {
             Text(
-                "Searches cached mail in the current profile. Message preview searches subject, people and preview text.",
+                "Searches the mail on this device for the accounts in this profile. Message preview looks in the subject, the people and the first lines.",
                 bundle: .module
             )
         }
@@ -147,12 +147,12 @@ public struct SavedSearchEditorView: View {
     private var iOSAttachmentConditions: some View {
         Section {
             TextField(
-                String(localized: "Search attachment names and message metadata", bundle: .module),
+                String(localized: "Attachment name or subject", bundle: .module),
                 text: $presentation.queryText
             )
             TextField(String(localized: "From", bundle: .module), text: $presentation.fromText)
         } footer: {
-            Text("Uses cached attachment metadata. Attachment contents are not searched.", bundle: .module)
+            Text("Looks at the names of attachments on this device, not inside them.", bundle: .module)
         }
         .listRowBackground(theme.bgPrimary.color)
     }
@@ -237,7 +237,7 @@ public struct SavedSearchEditorView: View {
         BrevFormField(
             String(localized: "Also search", bundle: .module),
             note: String(
-                localized: "Searches cached mail in the current profile. Message preview searches subject, people and preview text.",
+                localized: "Searches the mail on this device for the accounts in this profile. Message preview looks in the subject, the people and the first lines.",
                 bundle: .module
             )
         ) {
@@ -252,14 +252,14 @@ public struct SavedSearchEditorView: View {
     private var attachmentConditions: some View {
         BrevFormField(String(localized: "smartView.contains", bundle: .module)) {
             BrevTextField(
-                String(localized: "Search attachment names and message metadata", bundle: .module),
+                String(localized: "Attachment name or subject", bundle: .module),
                 text: $presentation.queryText
             )
         }
         BrevFormField(
             String(localized: "From", bundle: .module),
             note: String(
-                localized: "Uses cached attachment metadata. Attachment contents are not searched.",
+                localized: "Looks at the names of attachments on this device, not inside them.",
                 bundle: .module
             )
         ) {

@@ -370,7 +370,7 @@ public struct MoveToSheet: View {
         Toggle(isOn: $moveFutureMail) {
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 Text("Also move future mail from \(ruleSender ?? "")", bundle: .module)
-                    .brevFont(.subheadline)
+                    .brevFont(.callout)
                     .foregroundStyle(theme.textPrimary.color)
                 Text("On this device, when this inbox refreshes.", bundle: .module)
                     .brevFont(.caption)
@@ -378,6 +378,7 @@ public struct MoveToSheet: View {
             }
             .fixedSize(horizontal: false, vertical: true)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .disabled(isMoving)
     }
 

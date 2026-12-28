@@ -153,7 +153,7 @@ struct MessageTaskSheet: View {
                             Button {
                                 Task { await createTask() }
                             } label: {
-                                Text(phase.isCreating ? "Creating..." : "Create", bundle: .module)
+                                Text(phase.isCreating ? "Creating…" : "Create", bundle: .module)
                             }
                             .disabled(!canCreate)
                         }
@@ -257,7 +257,7 @@ struct MessageHandoffActions: View {
         } else {
             BrevDialogActions(
                 cancelTitle: String(localized: "Cancel", bundle: .module),
-                confirmTitle: phase.isCreating ? String(localized: "Creating...", bundle: .module) : createTitle,
+                confirmTitle: phase.isCreating ? String(localized: "Creating…", bundle: .module) : createTitle,
                 canConfirm: canCreate,
                 onCancel: onClose,
                 onConfirm: onCreate

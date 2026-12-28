@@ -421,12 +421,12 @@ enum MessageListPresentation {
         }
         guard incomplete else { return nil }
         return MessageListStatus(
-            title: String(localized: "No cached messages", bundle: .module),
+            title: String(localized: "No mail on this device yet", bundle: .module),
             icon: paused ? "clock" : "arrow.triangle.2.circlepath",
             subtitle: paused
                 ? String(localized: "This folder will refresh when syncing resumes.", bundle: .module)
                 : String(localized: "Refresh to check for mail that hasn’t downloaded yet.", bundle: .module),
-            actionTitle: paused ? nil : String(localized: "Retry", bundle: .module)
+            actionTitle: paused ? nil : String(localized: "Try Again", bundle: .module)
         )
     }
 
@@ -442,7 +442,7 @@ enum MessageListPresentation {
             return MessageListStatus(
                 title: String(localized: "No messages", bundle: .module),
                 icon: "magnifyingglass",
-                subtitle: String(localized: "No results for \"\(query)\".", bundle: .module),
+                subtitle: String(localized: "No results for “\(query)”.", bundle: .module),
                 actionTitle: String(localized: "Clear search", bundle: .module)
             )
         }
@@ -563,8 +563,8 @@ enum MessageListPresentation {
     private static func shownPhrase(_ stats: MessageListFolderStats) -> String {
         if stats.isThreaded {
             return stats.visibleCount == 1
-                ? String(localized: "\(stats.visibleCount) thread shown", bundle: .module)
-                : String(localized: "\(stats.visibleCount) threads shown", bundle: .module)
+                ? String(localized: "\(stats.visibleCount) conversation shown", bundle: .module)
+                : String(localized: "\(stats.visibleCount) conversations shown", bundle: .module)
         }
         return stats.visibleCount == 1
             ? String(localized: "\(stats.visibleCount) message shown", bundle: .module)

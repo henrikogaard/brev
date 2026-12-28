@@ -105,7 +105,7 @@ public enum MailAccountAutodiscoveryError: Error, Equatable, LocalizedError, Sen
         case .invalidEmailAddress:
             String(localized: "The email address is not valid.", bundle: .module)
         case .networkFailure(let message):
-            String(localized: "Settings discovery failed: \(message)", bundle: .module)
+            String(localized: "Brev couldn't find the server settings: \(message)", bundle: .module)
         }
     }
 }

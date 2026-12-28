@@ -603,9 +603,9 @@ enum GoogleDriveSaveError: Error, LocalizedError, Equatable {
         case .payloadUnavailable:
             String(localized: "Start the save again to prepare this file.", bundle: .module)
         case .sourceUnavailable:
-            String(localized: "The calendar source changed before saving finished.", bundle: .module)
+            String(localized: "The calendar changed before the event was saved.", bundle: .module)
         case .serviceUnavailable:
-            String(localized: "Google Drive is unavailable in this session.", bundle: .module)
+            String(localized: "Google Drive isn't available right now. Restart Brev and try again.", bundle: .module)
         }
     }
 }

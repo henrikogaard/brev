@@ -49,7 +49,7 @@ struct ImportProgressBannerSnapshotTests {
             presentation: ImportProgressBannerPresentation(
                 phase: .recoverableFailure,
                 title: "Sync interrupted",
-                message: "Cached mail stays available. Retry when you're back online.",
+                message: "The mail on this device is still here. Try again when you're online.",
                 style: .warning,
                 showsDeterminateProgress: false,
                 progressCompleted: nil,

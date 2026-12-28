@@ -63,7 +63,8 @@ public actor OpenAICompatibleBackend: AIBackend {
         let profilePart = profileID.map { "#\($0)" } ?? ""
         identifier = "openai-compatible-\(baseURL.absoluteString)#\(modelID)\(profilePart)"
         displayName = providerName
-        self.transparencyLabel = transparencyLabel ?? "Sent to: \(providerName)"
+        self.transparencyLabel = transparencyLabel
+            ?? String(localized: "Sent to: \(providerName)", bundle: .module)
         self.baseURL = baseURL
         self.apiKey = apiKey
         self.modelID = modelID

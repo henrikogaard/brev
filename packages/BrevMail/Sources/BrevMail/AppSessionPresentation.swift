@@ -29,7 +29,7 @@ enum AppSessionPresentation {
         }
         return localizedMessage(
             for: error,
-            fallback: String(localized: "Couldn't restore your session.", bundle: .module)
+            fallback: String(localized: "Brev couldn't sign you in again.", bundle: .module)
         )
     }
 

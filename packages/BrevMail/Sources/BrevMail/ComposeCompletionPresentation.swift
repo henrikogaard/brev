@@ -66,7 +66,7 @@ enum ComposeCompletionPresentation {
             if result.warnings.contains(.queuedForRetry) {
                 return .topStatus(MailRootStatus(
                     message: String(
-                        localized: "Message queued in Outbox and will retry when the account is online.",
+                        localized: "The message is in the Outbox. Brev sends it when the account is online.",
                         bundle: .module
                     ),
                     tone: .warning

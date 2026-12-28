@@ -820,7 +820,7 @@ struct UnifiedInboxListView: View {
                 if isPermanentDelete(for: item) {
                     Text(deleteConfirmation(for: [item]).message)
                 } else {
-                    Text("Delete \"\(item.header.subject)\"?", bundle: .module)
+                    Text("Delete “\(item.header.subject)”?", bundle: .module)
                 }
             }
             .alert(String(localized: "Permanently Delete?", bundle: .module),
@@ -847,7 +847,7 @@ struct UnifiedInboxListView: View {
                 }
             } message: { item in
                 Text(
-                    "Block \"\(item.header.from.email)\"? Future messages from this address won't reach your inbox.",
+                    "Block “\(item.header.from.email)”? Future messages from this address won't reach your inbox.",
                     bundle: .module
                 )
             }
@@ -4288,15 +4288,12 @@ struct UnifiedInboxListView: View {
                 saveLocalMessageWorkflowState(result.state)
                 removeSelectionAndReconcileAfterLocalWorkflowMutation(targetItems)
                 pushLocalWorkflowUndo(
-                    description: targetItems.count == 1 ? "Snoozed" : "Snoozed \(targetItems.count) messages",
+                    description: WorkflowUndoText.snoozed(targetItems.count),
                     previousState: transaction.previousState
                 )
                 if !result.limitedMessageIDs.isEmpty {
                     mutationErrorStatus = MessageListFooterStatus(
-                        message: String(
-                            localized: "Messages without usable reply identifiers were snoozed individually.",
-                            bundle: .module
-                        ),
+                        message: WorkflowUndoText.snoozedWithoutConversation(targetItems.count),
                         actionTitle: String(localized: "Refresh", bundle: .module)
                     )
                 }
@@ -4340,7 +4337,7 @@ struct UnifiedInboxListView: View {
         saveLocalMessageWorkflowState(transaction.state)
         removeSelectionAndReconcileAfterLocalWorkflowMutation(targetItems)
         pushLocalWorkflowUndo(
-            description: targetItems.count == 1 ? "Unsnoozed" : "Unsnoozed \(targetItems.count) messages",
+            description: WorkflowUndoText.unsnoozed(targetItems.count),
             previousState: transaction.previousState
         )
     }
@@ -4355,7 +4352,7 @@ struct UnifiedInboxListView: View {
         saveLocalMessageWorkflowState(nextState)
         removeSelectionAndReconcileAfterLocalWorkflowMutation(targetItems)
         pushLocalWorkflowUndo(
-            description: targetItems.count == 1 ? "Marked Done" : "Marked \(targetItems.count) Done",
+            description: WorkflowUndoText.markedDone(targetItems.count),
             previousState: previousState
         )
     }
@@ -4370,7 +4367,7 @@ struct UnifiedInboxListView: View {
         saveLocalMessageWorkflowState(nextState)
         removeSelectionAndReconcileAfterLocalWorkflowMutation(targetItems)
         pushLocalWorkflowUndo(
-            description: targetItems.count == 1 ? "Marked Not Done" : "Marked \(targetItems.count) Not Done",
+            description: WorkflowUndoText.markedNotDone(targetItems.count),
             previousState: previousState
         )
     }
@@ -4556,11 +4553,9 @@ struct UnifiedInboxListView: View {
         isLoadingMore = false
         var failedItemIDs: Set<UnifiedInboxItem.ID> = []
         var firstError: (any Error)?
-        var successfulCount = 0
         for group in UnifiedInboxMutationGroup.ordered(targetItems) {
             do {
                 try await operation(group)
-                successfulCount += group.items.count
                 await onMutation(group.event(removing: removeFromList))
             } catch {
                 failedItemIDs.formUnion(group.items.map(\.id))
@@ -4583,10 +4578,8 @@ struct UnifiedInboxListView: View {
             reconcileNavigationAfterItemsChanged()
             let failedCount = failedItemIDs.count
             mutationErrorStatus = MessageListFooterStatus(
-                message: String(
-                    localized: "Updated \(successfulCount) messages; \(failedCount) failed. \(firstError.localizedDescription)",
-                    bundle: .module
-                ),
+                message: String(localized: "\(failedCount) messages couldn't be changed.", bundle: .module)
+                    + " " + firstError.localizedDescription,
                 actionTitle: String(localized: "Refresh", bundle: .module)
             )
         }

@@ -1043,7 +1043,7 @@ public struct SettingsView: View {
             Text("No Settings Found", bundle: .module)
                 .brevFont(.headline)
                 .foregroundStyle(theme.textPrimary.color)
-            Text("Try a setting name, action, or provider.", bundle: .module)
+            Text("Try another word for it.", bundle: .module)
                 .brevFont(.caption)
                 .foregroundStyle(theme.textSecondary.color)
                 .multilineTextAlignment(.center)

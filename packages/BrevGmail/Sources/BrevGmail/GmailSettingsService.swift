@@ -26,17 +26,17 @@ enum GmailSettingsError: Error, LocalizedError, Equatable {
         switch self {
         case .unsupportedVacationOption:
             String(
-                localized: "Gmail's vacation responder can't repeat on weekdays, skip recipients, or reply from another address.",
+                localized: "Gmail's automatic reply can't repeat on weekdays, skip people or answer from another address.",
                 bundle: .module
             )
         case .filtersCannotBeDisabled:
-            String(localized: "Gmail filters can't be disabled. Delete the filter instead.", bundle: .module)
+            String(localized: "Gmail can't turn a filter off. Delete it instead.", bundle: .module)
         case .filtersHaveNoOrder:
-            String(localized: "Gmail filters have no order.", bundle: .module)
+            String(localized: "The order doesn't matter in Gmail.", bundle: .module)
         case .filterNeedsConditionAndAction:
             String(localized: "A Gmail filter needs at least one condition and one action.", bundle: .module)
         case .unsupportedRuleAction(let action):
-            String(localized: "Gmail can't apply this action: \(action)", bundle: .module)
+            String(localized: "Gmail can't do this: \(action)", bundle: .module)
         case .invalidSenderAddress:
             String(localized: "That sender address can't be blocked.", bundle: .module)
         }
@@ -103,7 +103,7 @@ struct GmailSettingsService: AutoReplyManaging, ServerRuleManaging {
     // MARK: ServerRuleManaging
 
     /// Gmail filters have no name and no on/off state; Brev names them after their conditions.
-    var ruleFeatures: ServerRuleFeatures { [] }
+    var ruleFeatures: ServerRuleFeatures { [.labels] }
 
     func serverRules(for sourceID: MailSourceID) async throws -> [ServerRule] {
         try await mapped { try await client.listFilters().map(Self.rule(from:)) }
@@ -199,7 +199,7 @@ struct GmailSettingsService: AutoReplyManaging, ServerRuleManaging {
         let message = plain.isEmpty ? strippedText(fromHTML: settings.responseBodyHtml ?? "") : plain
         return VacationResponderSettings(
             id: vacationID,
-            name: String(localized: "Gmail vacation responder", bundle: .module),
+            name: String(localized: "Automatic reply in Gmail", bundle: .module),
             isEnabled: settings.enableAutoReply ?? false,
             message: message,
             schedule: VacationResponderSchedule(
@@ -229,8 +229,6 @@ struct GmailSettingsService: AutoReplyManaging, ServerRuleManaging {
 
     // MARK: Filter mapping
 
-    private static let addLabelPrefix = "Add label: "
-    private static let removeLabelPrefix = "Remove label: "
     private static let systemLabelIDs: Set<String> = [
         "INBOX", "UNREAD", "STARRED", "TRASH", "SPAM", "IMPORTANT", "SENT", "DRAFT", "CHAT"
     ]
@@ -271,8 +269,8 @@ struct GmailSettingsService: AutoReplyManaging, ServerRuleManaging {
         if added.contains("STARRED") { actions.append(.flag); added.removeAll { $0 == "STARRED" } }
         if added.contains("TRASH") { actions.append(.delete); added.removeAll { $0 == "TRASH" } }
         if let forward = nonEmpty(filter.action?.forward) { actions.append(.forward(to: forward)) }
-        actions += added.map { .providerAction(addLabelPrefix + $0) }
-        actions += removed.map { .providerAction(removeLabelPrefix + $0) }
+        actions += added.map { .changeLabel(.add($0)) }
+        actions += removed.map { .changeLabel(.remove($0)) }
 
         return ServerRule(
             id: filter.id ?? "",
@@ -314,12 +312,10 @@ struct GmailSettingsService: AutoReplyManaging, ServerRuleManaging {
             case .delete: append("TRASH", to: &added)
             case .forward(let address): forward = address
             case .providerAction(let description):
-                if description.hasPrefix(addLabelPrefix) {
-                    append(String(description.dropFirst(addLabelPrefix.count)), to: &added)
-                } else if description.hasPrefix(removeLabelPrefix) {
-                    append(String(description.dropFirst(removeLabelPrefix.count)), to: &removed)
-                } else {
-                    throw GmailSettingsError.unsupportedRuleAction(description)
+                switch action.labelChange {
+                case .add(let id): append(id, to: &added)
+                case .remove(let id): append(id, to: &removed)
+                case nil: throw GmailSettingsError.unsupportedRuleAction(description)
                 }
             }
         }

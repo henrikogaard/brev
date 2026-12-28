@@ -142,31 +142,49 @@ public struct AIWriterSettings: Equatable, Sendable {
     }
 }
 
+/// What Brev tells people about where the text for AI goes.
 public struct AIWriterDisclosure: Equatable, Sendable {
+    /// Name of the service, for lists of services.
     public let displayName: String
+    /// Where the text goes, shown beside every AI action.
     public let transparencyLabel: String
-    public let consentMessage: String
 
+    /// AI that an account's own mail provider runs.
     public static let defaultProvider = AIWriterDisclosure(
-        displayName: String(localized: "Provider-hosted AI assistant", bundle: .module),
-        transparencyLabel: String(localized: "Sent to: Provider-hosted AI", bundle: .module),
-        consentMessage: [
-            String(localized: "AI Writer sends your text to the configured account AI endpoint.", bundle: .module),
-            String(
-                localized: "Your AI request is processed by the account provider and is not used for model training by default.",
-                bundle: .module
-            ),
-            String(
-                localized: "Only the content generated from your request is shared with the provider endpoint.",
-                bundle: .module
-            )
-        ].joined(separator: " ")
+        displayName: String(localized: "Your mail provider's AI", bundle: .module),
+        transparencyLabel: String(localized: "Sent to: your mail provider", bundle: .module)
     )
-    public static let unsupportedAccountMessage = [
-        String(localized: "AI Writer v1 requires an account backend with server-side AI support.", bundle: .module),
-        String(
-            localized: "BYOK/local providers are planned for v2, so this account stays disabled until a provider is configured.",
+
+    /// Shown in place of AI actions for an account without an AI service.
+    public static var noServiceMessage: String {
+        String(localized: "Choose an AI service for this account in Settings → AI Writer.", bundle: .module)
+    }
+
+    /// What Brev says before the first text goes to an AI service: what is
+    /// sent, where it goes and where to turn it off again.
+    /// - Parameter backend: The service the account uses. Its own label is
+    ///   part of the message, so the question names the real destination.
+    public static func consentMessage(for backend: (any AIBackend)?) -> String {
+        let turnOff = String(
+            localized: "You can turn AI off at any time in Settings → AI Writer.",
             bundle: .module
         )
-    ].joined(separator: " ")
+        if let backend, backend.isOnDeviceZeroNetwork {
+            return [
+                String(
+                    localized: "Brev writes, summarizes and answers on this device. Your mail isn't sent anywhere.",
+                    bundle: .module
+                ),
+                turnOff
+            ].joined(separator: " ")
+        }
+        let message = [
+            String(
+                localized: "When you ask for a text, a summary or an answer, Brev sends your request and the mail it is about to your AI service. Nothing is sent until you ask.",
+                bundle: .module
+            ),
+            turnOff
+        ].joined(separator: " ")
+        return [message, backend?.transparencyLabel].compactMap { $0 }.joined(separator: "\n\n")
+    }
 }

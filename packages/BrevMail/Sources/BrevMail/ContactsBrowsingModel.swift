@@ -350,7 +350,7 @@ public final class ContactsBrowsingModel {
             selectedContactID = nil
             deepLinkNotice = String(
                 localized:
-                "That contact is no longer synced. It may have been deleted or its contacts source removed.",
+                "This contact is no longer in Brev. It may have been deleted, or its account removed.",
                 bundle: .module
             )
             return
@@ -410,7 +410,7 @@ public final class ContactsBrowsingModel {
         } else {
             lastError = String(
                 localized:
-                "Couldn't read the cache for \(failedSources.formatted(.list(type: .and))).",
+                "Couldn't read what is saved for \(failedSources.formatted(.list(type: .and))).",
                 bundle: .module
             )
         }
@@ -465,7 +465,7 @@ public final class ContactsBrowsingModel {
 
     func sourceName(for sourceID: PIMSource.ID) -> String {
         sources.first { $0.id == sourceID }?.displayName
-            ?? String(localized: "Disconnected source", bundle: .module)
+            ?? String(localized: "Not connected", bundle: .module)
     }
 
     // MARK: - Selection

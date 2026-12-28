@@ -19,12 +19,16 @@ import SwiftUI
 import AppKit
 #endif
 
-/// Full-window sequential triage surface (#293): one conversation at a time
-/// with no sidebar or list, a progress line, and single-key decision hints.
+/// Goes through a list of mail one conversation at a time (#293): the message,
+/// how many are left, and what can be done with it. On the Mac every decision
+/// is one key; on iPhone and iPad they are four buttons under the thumb.
 struct TriageView<ReaderContent: View>: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.locale) private var locale
     @Environment(\.undoQueue) private var undoQueue
+    #if os(iOS)
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    #endif
 
     let session: TriageSession
     let canArchive: Bool
@@ -83,6 +87,7 @@ struct TriageView<ReaderContent: View>: View {
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("triage.title")
             Spacer()
+            #if os(macOS)
             BrevButton(
                 verbatim: String(localized: "Done", bundle: .module),
                 keyHint: String(localized: "esc", bundle: .module),
@@ -91,10 +96,25 @@ struct TriageView<ReaderContent: View>: View {
                 action: onDone
             )
             .accessibilityIdentifier("triage.topDone")
+            #else
+            Button(action: onDone) {
+                Text("Done", bundle: .module)
+                    .brevFont(.headline)
+                    .foregroundStyle(theme.semanticAccent.color)
+                    .frame(minWidth: BrevHitTarget.minimum, minHeight: BrevHitTarget.minimum, alignment: .trailing)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("triage.topDone")
+            #endif
         }
         .padding(.horizontal, BrevSpacing.lg)
-        .padding(.vertical, BrevSpacing.sm)
-        .background(theme.bgSecondary.color)
+        #if os(macOS)
+            .padding(.vertical, BrevSpacing.sm)
+        #else
+            .padding(.vertical, BrevSpacing.xxs)
+        #endif
+            .background(theme.bgSecondary.color)
     }
 
     @ViewBuilder
@@ -117,7 +137,7 @@ struct TriageView<ReaderContent: View>: View {
                 .brevFont(.title)
                 .foregroundStyle(theme.textPrimary.color)
                 .accessibilityAddTraits(.isHeader)
-            Text("You reviewed every conversation in this queue.", bundle: .module)
+            Text("You've gone through every conversation.", bundle: .module)
                 .brevFont(.body)
                 .foregroundStyle(theme.textSecondary.color)
                 .multilineTextAlignment(.center)
@@ -135,17 +155,33 @@ struct TriageView<ReaderContent: View>: View {
         .accessibilityIdentifier("triage.caughtUp")
     }
 
-    /// The decisions for the open conversation, centred under it.
+    /// The decisions for the open conversation, under it.
     @ViewBuilder
     private var bottomBar: some View {
         if session.currentItem != nil {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: BrevSpacing.sm) { actionButtons(showsKeys: true) }
-                HStack(spacing: BrevSpacing.sm) { actionButtons(showsKeys: false) }
-                VStack(spacing: BrevSpacing.xs) { actionButtons(showsKeys: true) }
+            Group {
+                #if os(macOS)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: BrevSpacing.sm) { actionButtons(showsKeys: true) }
+                    HStack(spacing: BrevSpacing.sm) { actionButtons(showsKeys: false) }
+                    VStack(spacing: BrevSpacing.xs) { actionButtons(showsKeys: true) }
+                }
+                .padding(.horizontal, BrevSpacing.lg)
+                .padding(.vertical, BrevSpacing.md)
+                #else
+                Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+                    if dynamicTypeSize.isAccessibilitySize, decisions.count > 2 {
+                        GridRow { ForEach(decisions.prefix(2)) { decisionButton($0) } }
+                        GridRow { ForEach(decisions.dropFirst(2)) { decisionButton($0) } }
+                    } else {
+                        GridRow { ForEach(decisions) { decisionButton($0) } }
+                    }
+                }
+                .frame(maxWidth: 520)
+                .padding(.horizontal, BrevSpacing.sm)
+                .padding(.vertical, BrevSpacing.xs)
+                #endif
             }
-            .padding(.horizontal, BrevSpacing.lg)
-            .padding(.vertical, BrevSpacing.md)
             .frame(maxWidth: .infinity)
             .background(theme.bgSecondary.color)
             .overlay(alignment: .top) {
@@ -156,44 +192,91 @@ struct TriageView<ReaderContent: View>: View {
         }
     }
 
-    @ViewBuilder
-    private func actionButtons(showsKeys: Bool) -> some View {
-        actionButton(
-            key: showsKeys ? "E" : nil,
+    /// One thing to do with the open conversation.
+    private struct Decision: Identifiable {
+        let id: String
+        let key: String
+        let title: String
+        /// Under the symbol on iPhone, where the whole title doesn't fit.
+        var shortTitle: String?
+        let systemImage: String
+        var isEnabled = true
+        let action: () -> Void
+    }
+
+    private var decisions: [Decision] {
+        var decisions = [Decision(
+            id: "archive",
+            key: "E",
             title: String(localized: "Archive", bundle: .module),
             systemImage: "archivebox",
-            style: .primary,
-            isDisabled: !canArchive || session.isPerformingAction,
-            identifier: "triage.action.archive",
+            isEnabled: canArchive,
             action: onArchive
-        )
+        )]
         if canSnooze {
-            actionButton(
-                key: showsKeys ? "H" : nil,
+            decisions.append(Decision(
+                id: "snooze",
+                key: "H",
                 title: String(localized: "Snooze until tomorrow", bundle: .module),
+                shortTitle: String(localized: "Tomorrow", bundle: .module),
                 systemImage: "clock",
-                isDisabled: session.isPerformingAction,
-                identifier: "triage.action.snooze",
                 action: onSnooze
-            )
+            ))
         }
-        actionButton(
-            key: showsKeys ? "R" : nil,
+        decisions.append(Decision(
+            id: "reply",
+            key: "R",
             title: String(localized: "Reply", bundle: .module),
             systemImage: "arrowshape.turn.up.left",
-            isDisabled: !canReply || session.isPerformingAction,
-            identifier: "triage.action.reply",
+            isEnabled: canReply,
             action: onReply
-        )
-        actionButton(
-            key: showsKeys ? "J" : nil,
+        ))
+        decisions.append(Decision(
+            id: "skip",
+            key: "J",
             title: String(localized: "Skip", bundle: .module),
             systemImage: "arrow.right",
-            isDisabled: session.isPerformingAction,
-            identifier: "triage.action.skip",
             action: onSkip
-        )
+        ))
+        return decisions
     }
+
+    #if os(macOS)
+    private func actionButtons(showsKeys: Bool) -> some View {
+        ForEach(decisions) { decision in
+            BrevButton(
+                verbatim: decision.title,
+                systemImage: decision.systemImage,
+                keyHint: showsKeys ? decision.key : nil,
+                style: decision.id == "archive" ? .primary : .secondary,
+                action: decision.action
+            )
+            .disabled(!decision.isEnabled || session.isPerformingAction)
+            .accessibilityIdentifier("triage.action.\(decision.id)")
+        }
+    }
+    #else
+    private func decisionButton(_ decision: Decision) -> some View {
+        Button(action: decision.action) {
+            VStack(spacing: BrevSpacing.xxs) {
+                Image(systemName: decision.systemImage)
+                    .font(.system(size: 20))
+                    .frame(height: 26)
+                Text(verbatim: decision.shortTitle ?? decision.title)
+                    .brevFont(.caption)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(theme.semanticAccent.color)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!decision.isEnabled || session.isPerformingAction)
+        .brevDisabledFade(!decision.isEnabled)
+        .accessibilityLabel(decision.title)
+        .accessibilityIdentifier("triage.action.\(decision.id)")
+    }
+    #endif
 
     private var progressLine: some View {
         GeometryReader { proxy in
@@ -208,20 +291,6 @@ struct TriageView<ReaderContent: View>: View {
         }
         .frame(height: 4)
         .accessibilityHidden(true)
-    }
-
-    private func actionButton(
-        key: String?,
-        title: String,
-        systemImage: String,
-        style: BrevButtonStyle = .secondary,
-        isDisabled: Bool,
-        identifier: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        BrevButton(verbatim: title, systemImage: systemImage, keyHint: key, style: style, action: action)
-            .disabled(isDisabled)
-            .accessibilityIdentifier(identifier)
     }
 
     #if os(macOS)

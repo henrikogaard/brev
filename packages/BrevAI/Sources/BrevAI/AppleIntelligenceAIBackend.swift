@@ -64,12 +64,12 @@ public enum AppleIntelligenceAvailability: Equatable, Sendable {
             )
         case .modelNotReady:
             return String(
-                localized: "Apple Intelligence is still preparing its on-device model. Try again shortly.",
+                localized: "Apple Intelligence is still getting ready. Try again in a while.",
                 bundle: .module
             )
         case .unavailable(let reason):
             return reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? String(localized: "Apple Intelligence is currently unavailable on this device.", bundle: .module)
+                ? String(localized: "Apple Intelligence isn't available on this device right now.", bundle: .module)
                 : reason
         }
     }

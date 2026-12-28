@@ -105,13 +105,13 @@ struct OnboardingErrorCopyTests {
         let strings = try LocalizationCatalogTestSupport.loadCatalogStrings()
         let keys = [
             "Your device is locked, so Brev can't read your saved sign-in yet. Unlock your device, then try again.",
-            "Google sign-in isn't available in this build. You can still add a Gmail account with an app password.",
+            "This version of Brev can't sign in with Google. You can still add a Gmail account with an app password.",
             "Sign-in required",
             "Reconnect this account to keep syncing mail.",
             "Sign-in required to continue syncing mail.",
             "Connecting",
             "Downloading mail",
-            "Indexing mail",
+            "Getting mail ready for search",
             "Sync paused",
             "Sync interrupted",
             "Sync needs attention"

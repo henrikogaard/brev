@@ -23,17 +23,6 @@
         }
       }
     },
-    "A scheduled message is being updated or delivered. Try again when it finishes.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "En planlagt melding blir oppdatert eller levert. Prøv igjen når den er ferdig."
-          }
-        }
-      }
-    },
     "Add at least one recipient.": {
       "extractionState": "manual",
       "localizations": {
@@ -56,17 +45,6 @@
         }
       }
     },
-    "An export already exists at this location. Choose another destination.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "En eksport finnes allerede på dette stedet. Velg et annet mål."
-          }
-        }
-      }
-    },
     "Archive": {
       "extractionState": "manual",
       "localizations": {
@@ -74,28 +52,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Arkiv"
-          }
-        }
-      }
-    },
-    "Automatic retries stopped. Review account settings before trying again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Automatiske nye forsøk er stoppet. Gå gjennom kontoinnstillingene før du prøver igjen."
-          }
-        }
-      }
-    },
-    "Brev cannot add %@ mail accounts yet.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev kan ikke legge til %@-e-postkontoer ennå."
           }
         }
       }
@@ -122,50 +78,6 @@
         }
       }
     },
-    "Cannot open file for writing: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kan ikke åpne filen for skriving: %@"
-          }
-        }
-      }
-    },
-    "Cannot open mail import source: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kan ikke åpne e-postimportkilden: %@"
-          }
-        }
-      }
-    },
-    "Choose a destination folder for the EML files.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Velg en målmappe for EML-filene."
-          }
-        }
-      }
-    },
-    "Choose a valid scheduled send date.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Velg et gyldig tidspunkt for planlagt sending."
-          }
-        }
-      }
-    },
     "Connection closed by server.": {
       "extractionState": "manual",
       "localizations": {
@@ -184,138 +96,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tilkobling mislyktes: %@"
-          }
-        }
-      }
-    },
-    "Connection timed out before the handshake completed.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tidsavbrudd for tilkoblingen før håndtrykket var fullført."
-          }
-        }
-      }
-    },
-    "Couldn't encode the saved mail credential.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kunne ikke kode den lagrede e-postlegitimasjonen."
-          }
-        }
-      }
-    },
-    "Couldn't encode the saved sign-in token.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kunne ikke kode det lagrede innloggingstokenet."
-          }
-        }
-      }
-    },
-    "Couldn't find %@.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fant ikke %@."
-          }
-        }
-      }
-    },
-    "Couldn't read pending mail changes: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kunne ikke lese ventende e-postendringer: %@"
-          }
-        }
-      }
-    },
-    "Couldn't read pending mail conflict records: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kunne ikke lese ventende e-postkonfliktregistreringer: %@"
-          }
-        }
-      }
-    },
-    "Couldn't read your saved sign-in yet (Keychain is locked). Try again in a moment.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kunne ikke lese den lagrede innloggingen ennå (Nøkkelringen er låst). Prøv igjen om et øyeblikk."
-          }
-        }
-      }
-    },
-    "Couldn't save the account password in Keychain. Test connection can work without saving; Add account needs local credential storage.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kunne ikke lagre kontopassordet i Nøkkelringen. Test tilkobling kan fungere uten lagring; Legg til konto krever lokal legitimasjonslagring."
-          }
-        }
-      }
-    },
-    "Couldn't save the mail credential in Keychain.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kunne ikke lagre e-postlegitimasjonen i Nøkkelringen."
-          }
-        }
-      }
-    },
-    "Couldn't save the sign-in token in Keychain.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kunne ikke lagre innloggingstokenet i Nøkkelringen."
-          }
-        }
-      }
-    },
-    "Delivery failed. Waiting to retry.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Levering mislyktes. Venter på nytt forsøk."
-          }
-        }
-      }
-    },
-    "Delivery may have been interrupted. Check Sent before retrying.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Leveringen kan ha blitt avbrutt. Sjekk Sendte før du prøver igjen."
           }
         }
       }
@@ -342,17 +122,6 @@
         }
       }
     },
-    "Export write failed: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skriving av eksporten mislyktes: %@"
-          }
-        }
-      }
-    },
     "Flagged": {
       "extractionState": "manual",
       "localizations": {
@@ -360,50 +129,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Flagget"
-          }
-        }
-      }
-    },
-    "Google Drive could not be reached. Check the connection and try again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Google Drive kunne ikke nås. Kontroller tilkoblingen og prøv igjen."
-          }
-        }
-      }
-    },
-    "Google Drive needs a fresh grant. Enable Drive again from the attachment menu.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Google Drive trenger en ny tillatelse. Aktiver Drive på nytt fra vedleggsmenyen."
-          }
-        }
-      }
-    },
-    "Google Drive returned a response Brev could not use.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Google Drive returnerte et svar Brev ikke kunne bruke."
-          }
-        }
-      }
-    },
-    "Google could not verify the signed-in account (HTTP %lld).": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Google kunne ikke verifisere den innloggede kontoen (HTTP %lld)."
           }
         }
       }
@@ -441,17 +166,6 @@
         }
       }
     },
-    "Google rejected the token exchange%@ (HTTP %lld).": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Google avviste tokenutvekslingen%@ (HTTP %lld)."
-          }
-        }
-      }
-    },
     "Google returned an unreadable account profile: %@": {
       "extractionState": "manual",
       "localizations": {
@@ -459,17 +173,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Google returnerte en uleselig kontoprofil: %@"
-          }
-        }
-      }
-    },
-    "Google returned an unreadable token response: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Google returnerte et uleselig tokensvar: %@"
           }
         }
       }
@@ -485,17 +188,6 @@
         }
       }
     },
-    "Google sign-in has an invalid callback configuration: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Google-innlogging har en ugyldig tilbakekallskonfigurasjon: %@"
-          }
-        }
-      }
-    },
     "Google sign-in is complete. You can close this window and return to Brev.": {
       "extractionState": "manual",
       "localizations": {
@@ -507,28 +199,6 @@
         }
       }
     },
-    "Google sign-in is not configured in this build.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Google-innlogging er ikke konfigurert i dette bygget."
-          }
-        }
-      }
-    },
-    "Google sign-in returned an unexpected security state.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Google-innlogging returnerte en uventet sikkerhetstilstand."
-          }
-        }
-      }
-    },
     "Google sign-in was cancelled.": {
       "extractionState": "manual",
       "localizations": {
@@ -536,149 +206,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Google-innlogging ble avbrutt."
-          }
-        }
-      }
-    },
-    "IMAP authentication failed.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "IMAP-autentisering mislyktes."
-          }
-        }
-      }
-    },
-    "IMAP client received non-IMAP server settings.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "IMAP-klienten mottok serverinnstillinger som ikke er for IMAP."
-          }
-        }
-      }
-    },
-    "IMAP command %@ failed: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "IMAP-kommandoen %@ mislyktes: %@"
-          }
-        }
-      }
-    },
-    "IMAP command %@ is not supported: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "IMAP-kommandoen %@ støttes ikke: %@"
-          }
-        }
-      }
-    },
-    "IMAP connection limit exceeded. Wait a moment and try again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "IMAP-tilkoblingsgrensen er overskredet. Vent litt og prøv igjen."
-          }
-        }
-      }
-    },
-    "IMAP search does not support %@ yet.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "IMAP-søk støtter ikke %@ ennå."
-          }
-        }
-      }
-    },
-    "IMAP server closed the connection: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "IMAP-serveren lukket tilkoblingen: %@"
-          }
-        }
-      }
-    },
-    "IMAP server does not support IDLE: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "IMAP-serveren støtter ikke IDLE: %@"
-          }
-        }
-      }
-    },
-    "IMAP server rejected the connection: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "IMAP-serveren avviste tilkoblingen: %@"
-          }
-        }
-      }
-    },
-    "IMAP server returned an unreadable response: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "IMAP-serveren returnerte et uleselig svar: %@"
-          }
-        }
-      }
-    },
-    "IMAP server settings are invalid.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "IMAP-serverinnstillingene er ugyldige."
-          }
-        }
-      }
-    },
-    "IMAP server settings are missing.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "IMAP-serverinnstillinger mangler."
-          }
-        }
-      }
-    },
-    "IMAP transport does not support %@ yet.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "IMAP-transport støtter ikke %@ ennå."
           }
         }
       }
@@ -738,129 +265,6 @@
         }
       }
     },
-    "Mail account credentials contain an invalid character.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Legitimasjonen for e-postkontoen inneholder et ugyldig tegn."
-          }
-        }
-      }
-    },
-    "Mail backend is not connected.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "E-postserverdelen er ikke tilkoblet."
-          }
-        }
-      }
-    },
-    "Mail import read failed: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lesing av e-postimporten mislyktes: %@"
-          }
-        }
-      }
-    },
-    "Mailbox quota exceeded.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Postkassekvoten er overskredet."
-          }
-        }
-      }
-    },
-    "ManageSieve %@ was rejected.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ManageSieve %@ was rejected."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ManageSieve-kommandoen %@ ble avvist."
-          }
-        }
-      }
-    },
-    "ManageSieve %@ was rejected: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ManageSieve %1$@ was rejected: %2$@"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ManageSieve-kommandoen %1$@ ble avvist: %2$@"
-          }
-        }
-      }
-    },
-    "ManageSieve authentication failed.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ManageSieve authentication failed."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ManageSieve-innloggingen mislyktes."
-          }
-        }
-      }
-    },
-    "ManageSieve authentication failed: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ManageSieve authentication failed: %@"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ManageSieve-innloggingen mislyktes: %@"
-          }
-        }
-      }
-    },
-    "ManageSieve connection error: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ManageSieve-tilkoblingsfeil: %@"
-          }
-        }
-      }
-    },
     "Microsoft did not return an authorization code.": {
       "extractionState": "manual",
       "localizations": {
@@ -868,17 +272,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Microsoft returnerte ingen autorisasjonskode."
-          }
-        }
-      }
-    },
-    "Microsoft did not return the user's email address in the token.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Microsoft returnerte ikke brukerens e-postadresse i tokenet."
           }
         }
       }
@@ -894,50 +287,6 @@
         }
       }
     },
-    "Microsoft rejected the token exchange (HTTP %lld).": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Microsoft avviste tokenutvekslingen (HTTP %lld)."
-          }
-        }
-      }
-    },
-    "Microsoft returned an unreadable token response: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Microsoft returnerte et uleselig tokensvar: %@"
-          }
-        }
-      }
-    },
-    "Microsoft sign-in is not configured in this build.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Microsoft-innlogging er ikke konfigurert i dette bygget."
-          }
-        }
-      }
-    },
-    "Microsoft sign-in returned an unexpected security state.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Microsoft-innlogging returnerte en uventet sikkerhetstilstand."
-          }
-        }
-      }
-    },
     "Microsoft sign-in was cancelled.": {
       "extractionState": "manual",
       "localizations": {
@@ -945,50 +294,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Microsoft-innlogging ble avbrutt."
-          }
-        }
-      }
-    },
-    "Network error: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nettverksfeil: %@"
-          }
-        }
-      }
-    },
-    "No refresh token is stored for this account.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Inget oppdateringstoken er lagret for denne kontoen."
-          }
-        }
-      }
-    },
-    "OAuth2 token refresh failed (HTTP %lld).": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Oppdatering av OAuth2-token mislyktes (HTTP %lld)."
-          }
-        }
-      }
-    },
-    "OAuth2 token refresh returned an unreadable response: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Oppdatering av OAuth2-token returnerte et uleselig svar: %@"
           }
         }
       }
@@ -1015,17 +320,6 @@
         }
       }
     },
-    "Rate limited. Try again later.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Grensen for forespørsler er nådd. Prøv igjen senere."
-          }
-        }
-      }
-    },
     "Read failed: %@": {
       "extractionState": "manual",
       "localizations": {
@@ -1033,149 +327,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Lesing mislyktes: %@"
-          }
-        }
-      }
-    },
-    "Related messages belong to a different mailbox.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Relaterte meldinger tilhører en annen postkasse."
-          }
-        }
-      }
-    },
-    "Review the queued mail action.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gå gjennom e-posthandlingen i kø."
-          }
-        }
-      }
-    },
-    "SMTP authentication failed.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "SMTP-autentisering mislyktes."
-          }
-        }
-      }
-    },
-    "SMTP client does not support %@ authentication yet.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "SMTP-klienten støtter ikke %@-autentisering ennå."
-          }
-        }
-      }
-    },
-    "SMTP client received non-SMTP server settings.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "SMTP-klienten mottok serverinnstillinger som ikke er for SMTP."
-          }
-        }
-      }
-    },
-    "SMTP command %@ failed: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "SMTP-kommandoen %@ mislyktes: %@"
-          }
-        }
-      }
-    },
-    "SMTP server did not advertise %@ authentication.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "SMTP-serveren annonserte ikke %@-autentisering."
-          }
-        }
-      }
-    },
-    "SMTP server rejected the connection: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "SMTP-serveren avviste tilkoblingen: %@"
-          }
-        }
-      }
-    },
-    "SMTP server returned an unreadable response: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "SMTP-serveren returnerte et uleselig svar: %@"
-          }
-        }
-      }
-    },
-    "SMTP server settings are invalid.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "SMTP-serverinnstillingene er ugyldige."
-          }
-        }
-      }
-    },
-    "SMTP server settings are missing.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "SMTP-serverinnstillinger mangler."
-          }
-        }
-      }
-    },
-    "SMTP transport does not support %@ yet.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "SMTP-transport støtter ikke %@ ennå."
-          }
-        }
-      }
-    },
-    "SMTP transport failed: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "SMTP-transport mislyktes: %@"
           }
         }
       }
@@ -1202,17 +353,6 @@
         }
       }
     },
-    "Send draft": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Send utkast"
-          }
-        }
-      }
-    },
     "Sent": {
       "extractionState": "manual",
       "localizations": {
@@ -1220,17 +360,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sendt"
-          }
-        }
-      }
-    },
-    "Settings discovery failed: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Oppdaging av innstillinger mislyktes: %@"
           }
         }
       }
@@ -1253,17 +382,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Utsatt"
-          }
-        }
-      }
-    },
-    "Some reply headers could not be interpreted safely.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Noen svar­hoder kunne ikke tolkes trygt."
           }
         }
       }
@@ -1301,28 +419,6 @@
         }
       }
     },
-    "The ManageSieve server closed the connection unexpectedly.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ManageSieve-serveren lukket tilkoblingen uventet."
-          }
-        }
-      }
-    },
-    "The ManageSieve server does not offer STARTTLS.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ManageSieve-serveren tilbyr ikke STARTTLS."
-          }
-        }
-      }
-    },
     "The conversation changed. Load related messages again.": {
       "extractionState": "manual",
       "localizations": {
@@ -1330,17 +426,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Samtalen er endret. Last relaterte meldinger på nytt."
-          }
-        }
-      }
-    },
-    "The draft could not be saved locally. Try again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Utkastet kunne ikke lagres lokalt. Prøv igjen."
           }
         }
       }
@@ -1356,50 +441,6 @@
         }
       }
     },
-    "The local draft is unavailable. Restore it before retrying, or cancel the schedule.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Det lokale utkastet er utilgjengelig. Gjenopprett det før du prøver igjen, eller avbryt den planlagte sendingen."
-          }
-        }
-      }
-    },
-    "The mailbox session changed. Start this operation again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Postkasseøkten endret seg. Start denne operasjonen på nytt."
-          }
-        }
-      }
-    },
-    "The message may have been delivered, but SMTP confirmation was unavailable (%@). Check Sent before trying again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Meldingen kan ha blitt levert, men SMTP-bekreftelse var utilgjengelig (%@). Sjekk Sendte før du prøver igjen."
-          }
-        }
-      }
-    },
-    "The message may have been delivered. Check Sent before retrying.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Meldingen kan ha blitt levert. Sjekk Sendte før du prøver igjen."
-          }
-        }
-      }
-    },
     "The messages may already have been copied. Check the destination folder before copying them again.": {
       "extractionState": "manual",
       "localizations": {
@@ -1407,50 +448,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Meldingene kan allerede være kopiert. Sjekk målmappen før du kopierer dem på nytt."
-          }
-        }
-      }
-    },
-    "The queued draft could not be verified. Review it in Drafts before sending again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Utkastet i køen kunne ikke bekreftes. Se gjennom det i Utkast før du sender på nytt."
-          }
-        }
-      }
-    },
-    "The scheduled draft could not be verified. Cancel the schedule and review the draft before sending.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Det planlagte utkastet kunne ikke bekreftes. Avbryt den planlagte sendingen og kontroller utkastet før du sender på nytt."
-          }
-        }
-      }
-    },
-    "The server repeated an export page. Refresh the mailbox and try again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Serveren gjentok en eksportside. Oppdater postkassen og prøv igjen."
-          }
-        }
-      }
-    },
-    "The server returned an empty message source. Export stopped.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Serveren returnerte en tom meldingskilde. Eksporten ble stoppet."
           }
         }
       }
@@ -1488,61 +485,6 @@
         }
       }
     },
-    "This mail backend doesn't support that action.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Denne e-postserverdelen støtter ikke den handlingen."
-          }
-        }
-      }
-    },
-    "This mailbox changed on the server. Refresh before undoing the move.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Denne postkassen endret seg på serveren. Oppdater før du angrer flyttingen."
-          }
-        }
-      }
-    },
-    "This scheduled message is no longer available.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Denne planlagte meldingen er ikke lenger tilgjengelig."
-          }
-        }
-      }
-    },
-    "TLS handshake did not complete. The server certificate may not be trusted.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "TLS-håndtrykket ble ikke fullført. Serversertifikatet er kanskje ikke klarert."
-          }
-        }
-      }
-    },
-    "TLS handshake failed: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "TLS-håndtrykket mislyktes: %@"
-          }
-        }
-      }
-    },
     "Trash": {
       "extractionState": "manual",
       "localizations": {
@@ -1550,17 +492,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Papirkurv"
-          }
-        }
-      }
-    },
-    "Unknown error.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ukjent feil."
           }
         }
       }
@@ -1583,183 +514,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Google-innloggingen din har utløpt. Logg inn igjen for å fortsette."
-          }
-        }
-      }
-    },
-    "%lld queued mail changes needs review: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%1$lld queued mail change needs review: %2$@"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%1$lld queued mail changes need review: %2$@"
-                }
-              }
-            }
-          }
-        },
-        "nb": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%1$lld e-postendring i kø må gjennomgås: %2$@"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%1$lld e-postendringer i kø må gjennomgås: %2$@"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "Enter a JMAP server URL or domain.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enter a JMAP server URL or domain."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skriv inn en JMAP-tjeneradresse eller et domene."
-          }
-        }
-      }
-    },
-    "The JMAP server URL is not valid.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The JMAP server URL is not valid."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP-tjeneradressen er ikke gyldig."
-          }
-        }
-      }
-    },
-    "JMAP server URLs must use https://.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP server URLs must use https://."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP-tjeneradresser må bruke https://."
-          }
-        }
-      }
-    },
-    "Do not include credentials in the JMAP server URL. Use the API token field instead.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Do not include credentials in the JMAP server URL. Use the API token field instead."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ikke inkluder påloggingsinfo i JMAP-adressen. Bruk API-token-feltet i stedet."
-          }
-        }
-      }
-    },
-    "The JMAP server URL must include a host name.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The JMAP server URL must include a host name."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP-tjeneradressen må inneholde et vertsnavn."
-          }
-        }
-      }
-    },
-    "The local encryption key is invalid.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The local encryption key is invalid."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Den lokale krypteringsnøkkelen er ugyldig."
-          }
-        }
-      }
-    },
-    "Couldn't access the local encryption key in Keychain.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn't access the local encryption key in Keychain."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kunne ikke få tilgang til den lokale krypteringsnøkkelen i Nøkkelringen."
-          }
-        }
-      }
-    },
-    "Couldn't generate a local encryption key.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn't generate a local encryption key."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kunne ikke opprette en lokal krypteringsnøkkel."
           }
         }
       }
@@ -1815,18 +569,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vil du la Brev endre e-postinnstillinger?"
-          }
-        }
-      }
-    },
-    "Grant access": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gi tilgang"
+            "value": "La Brev endre e-postinnstillinger?"
           }
         }
       }
@@ -1878,207 +621,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "E-postkontoen kunne ikke fullføre denne handlingen."
-          }
-        }
-      }
-    },
-    "Rate limited. Try again in %lld seconds.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Rate limited. Try again in %lld second."
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Rate limited. Try again in %lld seconds."
-                }
-              }
-            }
-          }
-        },
-        "nb": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Grensen for forespørsler er nådd. Prøv igjen om %lld sekund."
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Grensen for forespørsler er nådd. Prøv igjen om %lld sekunder."
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "%lld message bodies couldn't be cached during the index rebuild.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld message body couldn't be cached during the index rebuild."
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld message bodies couldn't be cached during the index rebuild."
-                }
-              }
-            }
-          }
-        },
-        "nb": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld meldingstekst kunne ikke bufres da indeksen ble bygget på nytt."
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld meldingstekster kunne ikke bufres da indeksen ble bygget på nytt."
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "The mail server repeated a page of messages. Refresh the mailbox and try again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The mail server repeated a page of messages. Refresh the mailbox and try again."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "E-postserveren gjentok en side med meldinger. Oppdater postkassen og prøv igjen."
-          }
-        }
-      }
-    },
-    "Local search index storage is unavailable.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local search index storage is unavailable."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lagringen for den lokale søkeindeksen er utilgjengelig."
-          }
-        }
-      }
-    },
-    "Mail download is already running.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mail download is already running."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nedlasting av e-post pågår allerede."
-          }
-        }
-      }
-    },
-    "Local search index rebuild did not persist all indexed messages.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local search index rebuild did not persist all indexed messages."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ikke alle indekserte meldinger ble lagret da den lokale søkeindeksen ble bygget på nytt."
-          }
-        }
-      }
-    },
-    "Local search index rebuild did not persist all cached message bodies.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local search index rebuild did not persist all cached message bodies."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ikke alle bufrede meldingstekster ble lagret da den lokale søkeindeksen ble bygget på nytt."
-          }
-        }
-      }
-    },
-    "Local search index rebuild did not make indexed messages searchable.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local search index rebuild did not make indexed messages searchable."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Indekserte meldinger ble ikke søkbare da den lokale søkeindeksen ble bygget på nytt."
-          }
-        }
-      }
-    },
-    "“%@” could not be applied: the folder was resynced (its message IDs changed), so the original messages can no longer be located.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "“%@” could not be applied: the folder was resynced (its message IDs changed), so the original messages can no longer be located."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "«%@» kunne ikke utføres: Mappen ble synkronisert på nytt (meldings-ID-ene ble endret), så de opprinnelige meldingene kan ikke lenger finnes."
           }
         }
       }
@@ -2161,91 +703,6 @@
                 }
               }
             }
-          }
-        }
-      }
-    },
-    "The item no longer exists on the server (%@).": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The item no longer exists on the server (%@)."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Elementet finnes ikke lenger på serveren (%@)."
-          }
-        }
-      }
-    },
-    "The server rejected the change: quota exceeded.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The server rejected the change: quota exceeded."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Serveren avviste endringen: kvoten er overskredet."
-          }
-        }
-      }
-    },
-    "This account does not support the requested change.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This account does not support the requested change."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Denne kontoen støtter ikke den ønskede endringen."
-          }
-        }
-      }
-    },
-    "Mark read": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mark read"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Merk som lest"
-          }
-        }
-      }
-    },
-    "Mark unread": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mark unread"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Merk som ulest"
           }
         }
       }
@@ -2365,40 +822,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Slett"
-          }
-        }
-      }
-    },
-    "Mark as junk": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mark as junk"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Merk som søppelpost"
-          }
-        }
-      }
-    },
-    "Mark as not junk": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mark as not junk"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Merk som ikke søppelpost"
           }
         }
       }
@@ -2614,6 +1037,1595 @@
           "stringUnit": {
             "state": "translated",
             "value": "Det finnes ikke noe sertifikat for %@, så meldingen kan ikke krypteres. Legg det til i Innstillinger → Kryptering, eller slå av kryptering."
+          }
+        }
+      }
+    },
+    "This account isn't connected.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne kontoen er ikke tilkoblet."
+          }
+        }
+      }
+    },
+    "This account doesn't support that action.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne kontoen støtter ikke den handlingen."
+          }
+        }
+      }
+    },
+    "This mailbox is full.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne postkassen er full."
+          }
+        }
+      }
+    },
+    "The mail server asked Brev to wait. Try again later.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-postserveren ba Brev om å vente. Prøv igjen senere."
+          }
+        }
+      }
+    },
+    "Couldn't connect: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke koble til: %@"
+          }
+        }
+      }
+    },
+    "The mailbox is full, so the server refused the change.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The mailbox is full, so the server refused the change."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Postkassen er full, så serveren avviste endringen."
+          }
+        }
+      }
+    },
+    "The mail server sent the same messages twice. Refresh the mailbox and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-postserveren sendte de samme meldingene to ganger. Oppdater postkassen, og prøv igjen."
+          }
+        }
+      }
+    },
+    "The server sent an empty message, so the export stopped.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren sendte en tom melding, så eksporten stoppet."
+          }
+        }
+      }
+    },
+    "Brev couldn't tell which messages belong to this conversation.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev klarte ikke å finne ut hvilke meldinger som hører til denne samtalen."
+          }
+        }
+      }
+    },
+    "These messages belong to another mailbox.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disse meldingene hører til en annen postkasse."
+          }
+        }
+      }
+    },
+    "Brev couldn't save the password in the keychain, so the account wasn't added.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev fikk ikke lagret passordet i Nøkkelringen, så kontoen ble ikke lagt til."
+          }
+        }
+      }
+    },
+    "The password contains a character that can't be used.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Passordet inneholder et tegn som ikke kan brukes."
+          }
+        }
+      }
+    },
+    "The sign-in couldn't be renewed: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Innloggingen kunne ikke fornyes: %@"
+          }
+        }
+      }
+    },
+    "Brev couldn't reach Google Drive. Check the connection and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev fikk ikke kontakt med Google Disk. Sjekk tilkoblingen, og prøv igjen."
+          }
+        }
+      }
+    },
+    "Brev no longer has access to Google Drive. Turn it on again from the attachment menu.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev har ikke lenger tilgang til Google Disk. Slå den på igjen fra vedleggsmenyen."
+          }
+        }
+      }
+    },
+    "Google Drive sent an answer Brev couldn't use.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Disk sendte et svar Brev ikke kunne bruke."
+          }
+        }
+      }
+    },
+    "This version of Brev can't sign in with Google.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne versjonen av Brev kan ikke logge inn med Google."
+          }
+        }
+      }
+    },
+    "This version of Brev can't sign in with Microsoft.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne versjonen av Brev kan ikke logge inn med Microsoft."
+          }
+        }
+      }
+    },
+    "Google sign-in isn't set up correctly in this version of Brev: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google-innlogging er ikke satt opp riktig i denne versjonen av Brev: %@"
+          }
+        }
+      }
+    },
+    "The Google sign-in was interrupted. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google-innloggingen ble avbrutt. Prøv igjen."
+          }
+        }
+      }
+    },
+    "The Microsoft sign-in was interrupted. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft-innloggingen ble avbrutt. Prøv igjen."
+          }
+        }
+      }
+    },
+    "Something went wrong.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noe gikk galt."
+          }
+        }
+      }
+    },
+    "Brev couldn't find the server settings: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev fant ikke serverinnstillingene: %@"
+          }
+        }
+      }
+    },
+    "Brev couldn't read the changes that are waiting: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke lese endringene som venter: %@"
+          }
+        }
+      }
+    },
+    "Brev couldn't read the changes that failed: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke lese endringene som mislyktes: %@"
+          }
+        }
+      }
+    },
+    "The keychain is locked, so Brev can't read your sign-in yet. Try again in a moment.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nøkkelringen er låst, så Brev kan ikke lese innloggingen din ennå. Prøv igjen om litt."
+          }
+        }
+      }
+    },
+    "Brev couldn't save the password.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke lagre passordet."
+          }
+        }
+      }
+    },
+    "Brev couldn't save the sign-in.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke lagre innloggingen."
+          }
+        }
+      }
+    },
+    "Brev couldn't save the password in the keychain.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke lagre passordet i Nøkkelringen."
+          }
+        }
+      }
+    },
+    "Brev couldn't save the sign-in in the keychain.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke lagre innloggingen i Nøkkelringen."
+          }
+        }
+      }
+    },
+    "Brev couldn't read its encryption key from the keychain.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev couldn't read its encryption key from the keychain."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke lese krypteringsnøkkelen fra Nøkkelringen."
+          }
+        }
+      }
+    },
+    "Brev couldn't read the file: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke lese filen: %@"
+          }
+        }
+      }
+    },
+    "Brev couldn't open the file: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke åpne filen: %@"
+          }
+        }
+      }
+    },
+    "Brev couldn't create the file: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke opprette filen: %@"
+          }
+        }
+      }
+    },
+    "Brev couldn't save the export: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke lagre eksporten: %@"
+          }
+        }
+      }
+    },
+    "Choose a folder for the EML files.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velg en mappe for EML-filene."
+          }
+        }
+      }
+    },
+    "There is already an export here. Choose another place.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Det ligger allerede en eksport her. Velg et annet sted."
+          }
+        }
+      }
+    },
+    "This account doesn't support that change.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This account doesn't support that change."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne kontoen støtter ikke den endringen."
+          }
+        }
+      }
+    },
+    "The mailbox changed on the server. Refresh it before you undo the move.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Postkassen ble endret på serveren. Oppdater den før du angrer flyttingen."
+          }
+        }
+      }
+    },
+    "The message may already be sent, but the server never confirmed it (%@). Look in Sent before you try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meldingen kan allerede være sendt, men serveren bekreftet det aldri (%@). Se i Sendt før du prøver igjen."
+          }
+        }
+      }
+    },
+    "This message may already be sent. Look in Sent before you send it again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne meldingen kan allerede være sendt. Se i Sendt før du sender den på nytt."
+          }
+        }
+      }
+    },
+    "Brev couldn't save the message on this device. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev klarte ikke å lagre meldingen på denne enheten. Prøv igjen."
+          }
+        }
+      }
+    },
+    "Allow": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tillat"
+          }
+        }
+      }
+    },
+    "Mark as read": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mark as read"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merk som lest"
+          }
+        }
+      }
+    },
+    "Mark as unread": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mark as unread"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merk som ulest"
+          }
+        }
+      }
+    },
+    "Mark as spam": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mark as spam"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merk som søppelpost"
+          }
+        }
+      }
+    },
+    "Mark as not spam": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mark as not spam"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merk som ikke søppelpost"
+          }
+        }
+      }
+    },
+    "Send message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send message"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send melding"
+          }
+        }
+      }
+    },
+    "Brev can't find this message any more, so it wasn't sent.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev can't find this message any more, so it wasn't sent."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev finner ikke denne meldingen lenger, så den ble ikke sendt."
+          }
+        }
+      }
+    },
+    "Brev can't find this message any more, so it wasn't sent. Look for it in Drafts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev can't find this message any more, so it wasn't sent. Look for it in Drafts."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev finner ikke denne meldingen lenger, så den ble ikke sendt. Se etter den i Utkast."
+          }
+        }
+      }
+    },
+    "Brev couldn't send this message and has stopped trying. Check the account's settings, then send it again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev couldn't send this message and has stopped trying. Check the account's settings, then send it again."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev fikk ikke sendt denne meldingen og har sluttet å prøve. Sjekk innstillingene for kontoen, og send den på nytt."
+          }
+        }
+      }
+    },
+    "Sending was interrupted. Look in Sent before you send it again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sending was interrupted. Look in Sent before you send it again."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sendingen ble avbrutt. Se i Sendt før du sender den på nytt."
+          }
+        }
+      }
+    },
+    "Not sent yet. Brev tries again by itself.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not sent yet. Brev tries again by itself."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ikke sendt ennå. Brev prøver igjen av seg selv."
+          }
+        }
+      }
+    },
+    "Another scheduled message is being sent or changed. Try again in a moment.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another scheduled message is being sent or changed. Try again in a moment."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En annen planlagt melding blir sendt eller endret. Prøv igjen om litt."
+          }
+        }
+      }
+    },
+    "This message is no longer scheduled.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This message is no longer scheduled."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne meldingen er ikke lenger planlagt."
+          }
+        }
+      }
+    },
+    "This message changed after it was scheduled. Move it to Drafts, look it over and send it again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This message changed after it was scheduled. Move it to Drafts, look it over and send it again."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne meldingen ble endret etter at den ble planlagt. Flytt den til Utkast, se over den og send den på nytt."
+          }
+        }
+      }
+    },
+    "Choose another time.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose another time."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velg et annet tidspunkt."
+          }
+        }
+      }
+    },
+    "The account was signed in again in the meantime. Try once more.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The account was signed in again in the meantime. Try once more."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kontoen ble logget inn på nytt i mellomtiden. Prøv en gang til."
+          }
+        }
+      }
+    },
+    "Brev can't find this any more. It may have been moved or deleted.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev can't find this any more. It may have been moved or deleted."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev finner ikke dette lenger. Det kan være flyttet eller slettet."
+          }
+        }
+      }
+    },
+    "The message or folder no longer exists on the server.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The message or folder no longer exists on the server."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meldingen eller mappen finnes ikke lenger på serveren."
+          }
+        }
+      }
+    },
+    "The folder was changed on the server, and Brev can't find the messages any more.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The folder was changed on the server, and Brev can't find the messages any more."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mappen ble endret på serveren, og Brev finner ikke meldingene lenger."
+          }
+        }
+      }
+    },
+    "Brev can't open its mail storage on this device. Restart Brev and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev can't open its mail storage on this device. Restart Brev and try again."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev får ikke åpnet e-postlageret på denne enheten. Start Brev på nytt, og prøv igjen."
+          }
+        }
+      }
+    },
+    "Brev is already downloading mail.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev is already downloading mail."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev laster allerede ned e-post."
+          }
+        }
+      }
+    },
+    "Brev couldn't save all of the mail on this device. Check that there is free space, and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev couldn't save all of the mail on this device. Check that there is free space, and try again."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev fikk ikke lagret all e-posten på denne enheten. Sjekk at det er ledig plass, og prøv igjen."
+          }
+        }
+      }
+    },
+    "The downloaded mail can't be searched yet. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The downloaded mail can't be searched yet. Try again."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den nedlastede e-posten kan ikke søkes i ennå. Prøv igjen."
+          }
+        }
+      }
+    },
+    "The mail server asked Brev to wait. Try again in %lld seconds.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The mail server asked Brev to wait. Try again in %lld second."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The mail server asked Brev to wait. Try again in %lld seconds."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "E-postserveren ba Brev om å vente. Prøv igjen om %lld sekund."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "E-postserveren ba Brev om å vente. Prøv igjen om %lld sekunder."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld changes weren't made. %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld change wasn't made. %2$@"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld changes weren't made. %2$@"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld endring ble ikke utført. %2$@"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld endringer ble ikke utført. %2$@"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld messages couldn't be downloaded.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld message couldn't be downloaded."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld messages couldn't be downloaded."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld melding kunne ikke lastes ned."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld meldinger kunne ikke lastes ned."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "These settings aren't for an incoming mail server (IMAP).": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disse innstillingene er ikke for en server for innkommende e-post (IMAP)."
+          }
+        }
+      }
+    },
+    "These settings aren't for an outgoing mail server (SMTP).": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disse innstillingene er ikke for en server for utgående e-post (SMTP)."
+          }
+        }
+      }
+    },
+    "The incoming mail server turned down the connection. (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren for innkommende e-post avviste tilkoblingen. (%@)"
+          }
+        }
+      }
+    },
+    "The outgoing mail server turned down the connection. (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren for utgående e-post avviste tilkoblingen. (%@)"
+          }
+        }
+      }
+    },
+    "The incoming mail server didn't accept your sign-in.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren for innkommende e-post godtok ikke innloggingen."
+          }
+        }
+      }
+    },
+    "The outgoing mail server didn't accept your sign-in.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren for utgående e-post godtok ikke innloggingen."
+          }
+        }
+      }
+    },
+    "Too many apps or devices are connected to this mailbox. Wait a moment and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For mange apper eller enheter er koblet til denne postkassen. Vent litt og prøv igjen."
+          }
+        }
+      }
+    },
+    "The mail server answered with an error. (%@: %@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-postserveren svarte med en feil. (%@: %@)"
+          }
+        }
+      }
+    },
+    "The outgoing mail server answered with an error. (%@: %@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren for utgående e-post svarte med en feil. (%@: %@)"
+          }
+        }
+      }
+    },
+    "The mail server doesn't support this. (%@: %@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-postserveren støtter ikke dette. (%@: %@)"
+          }
+        }
+      }
+    },
+    "Brev couldn't read the mail server's answer. (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke lese svaret fra e-postserveren. (%@)"
+          }
+        }
+      }
+    },
+    "Brev couldn't read the outgoing mail server's answer. (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke lese svaret fra serveren for utgående e-post. (%@)"
+          }
+        }
+      }
+    },
+    "The mail server closed the connection. (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-postserveren lukket tilkoblingen. (%@)"
+          }
+        }
+      }
+    },
+    "The mail server can't tell Brev about new mail right away. (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-postserveren kan ikke si fra til Brev om ny e-post med en gang. (%@)"
+          }
+        }
+      }
+    },
+    "The outgoing mail server doesn't offer this way of signing in. (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren for utgående e-post tilbyr ikke denne måten å logge inn på. (%@)"
+          }
+        }
+      }
+    },
+    "Couldn't reach the outgoing mail server. Check your internet connection and try again. (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fikk ikke kontakt med serveren for utgående e-post. Sjekk internettforbindelsen og prøv igjen. (%@)"
+          }
+        }
+      }
+    },
+    "Couldn't make a secure connection. The server's certificate may not be trusted.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke opprette en sikker tilkobling. Det kan hende at sertifikatet til serveren ikke er klarert."
+          }
+        }
+      }
+    },
+    "Couldn't make a secure connection. (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke opprette en sikker tilkobling. (%@)"
+          }
+        }
+      }
+    },
+    "The server didn't answer in time.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren svarte ikke i tide."
+          }
+        }
+      }
+    },
+    "Google couldn't confirm which account you signed in with (error %lld).": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google kunne ikke bekrefte hvilken konto du logget inn med (feil %lld)."
+          }
+        }
+      }
+    },
+    "Google didn't complete the sign-in%@ (error %lld).": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google fullførte ikke innloggingen%@ (feil %lld)."
+          }
+        }
+      }
+    },
+    "Brev couldn't read Google's answer. (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke lese svaret fra Google. (%@)"
+          }
+        }
+      }
+    },
+    "Microsoft didn't say which email address you signed in with.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft oppga ikke hvilken e-postadresse du logget inn med."
+          }
+        }
+      }
+    },
+    "Microsoft didn't complete the sign-in (error %lld).": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft fullførte ikke innloggingen (feil %lld)."
+          }
+        }
+      }
+    },
+    "Brev couldn't read Microsoft's answer. (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke lese svaret fra Microsoft. (%@)"
+          }
+        }
+      }
+    },
+    "The sign-in couldn't be renewed (error %lld).": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Innloggingen kunne ikke fornyes (feil %lld)."
+          }
+        }
+      }
+    },
+    "The server for mail rules turned this down (%@).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server for mail rules turned this down (%@)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren for e-postregler avviste dette (%@)."
+          }
+        }
+      }
+    },
+    "The server for mail rules didn't accept your sign-in.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server for mail rules didn't accept your sign-in."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren for e-postregler godtok ikke innloggingen."
+          }
+        }
+      }
+    },
+    "The server for mail rules didn't accept your sign-in: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server for mail rules didn't accept your sign-in: %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren for e-postregler godtok ikke innloggingen: %@"
+          }
+        }
+      }
+    },
+    "Couldn't reach the server for mail rules: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fikk ikke kontakt med serveren for e-postregler: %@"
+          }
+        }
+      }
+    },
+    "The server for mail rules closed the connection.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren for e-postregler lukket tilkoblingen."
+          }
+        }
+      }
+    },
+    "The server for mail rules doesn't offer a secure connection.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren for e-postregler tilbyr ikke en sikker tilkobling."
+          }
+        }
+      }
+    },
+    "The server for mail rules turned this down (%@: %@).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server for mail rules turned this down (%1$@: %2$@)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren for e-postregler avviste dette (%1$@: %2$@)."
+          }
+        }
+      }
+    },
+    "Enter the incoming mail server (IMAP).": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skriv inn serveren for innkommende e-post (IMAP)."
+          }
+        }
+      }
+    },
+    "Enter the outgoing mail server (SMTP).": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skriv inn serveren for utgående e-post (SMTP)."
+          }
+        }
+      }
+    },
+    "Check the incoming mail server (IMAP).": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sjekk serveren for innkommende e-post (IMAP)."
+          }
+        }
+      }
+    },
+    "Check the outgoing mail server (SMTP).": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sjekk serveren for utgående e-post (SMTP)."
+          }
+        }
+      }
+    },
+    "Enter the server's address.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter the server's address."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skriv inn adressen til serveren."
+          }
+        }
+      }
+    },
+    "This server address isn't valid.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This server address isn't valid."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne serveradressen er ikke gyldig."
+          }
+        }
+      }
+    },
+    "The server address must start with https://.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server address must start with https://."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveradressen må begynne med https://."
+          }
+        }
+      }
+    },
+    "Leave out the user name and password. Use the API token field instead.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leave out the user name and password. Use the API token field instead."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utelat brukernavn og passord. Bruk feltet for API-token i stedet."
+          }
+        }
+      }
+    },
+    "The server address needs a host name, such as mail.example.org.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server address needs a host name, such as mail.example.org."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveradressen må ha et vertsnavn, for eksempel mail.example.org."
+          }
+        }
+      }
+    },
+    "The key that protects Brev's data on this device is damaged.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The key that protects Brev's data on this device is damaged."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nøkkelen som beskytter dataene til Brev på denne enheten, er skadet."
+          }
+        }
+      }
+    },
+    "Brev couldn't create the key that protects its data on this device.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev couldn't create the key that protects its data on this device."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke lage nøkkelen som beskytter dataene på denne enheten."
+          }
+        }
+      }
+    },
+    "Brev can't use the connection security chosen for this mail server.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev can't use the connection security chosen for this mail server."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kan ikke bruke tilkoblingssikkerheten som er valgt for denne e-postserveren."
+          }
+        }
+      }
+    },
+    "Brev can't sign in the way this server asks for yet.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev can't sign in the way this server asks for yet."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kan ikke logge inn slik denne serveren krever ennå."
+          }
+        }
+      }
+    },
+    "The mail server can't search for this.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The mail server can't search for this."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-postserveren kan ikke søke etter dette."
           }
         }
       }

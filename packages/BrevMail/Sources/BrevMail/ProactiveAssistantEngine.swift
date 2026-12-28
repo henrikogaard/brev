@@ -323,7 +323,7 @@ public struct QuickSweepSummary: Equatable, Sendable {
         var parts: [String] = []
         if !expiredSignInItems.isEmpty {
             parts.append(String(
-                localized: "\(expiredSignInItems.count) expired sign-in",
+                localized: "\(expiredSignInItems.count) expired sign-in codes",
                 bundle: .module
             ))
         }
@@ -335,7 +335,7 @@ public struct QuickSweepSummary: Equatable, Sendable {
         }
         if !unreadPromotionItems.isEmpty {
             parts.append(String(
-                localized: "\(unreadPromotionItems.count) unread promos",
+                localized: "\(unreadPromotionItems.count) unread promotions",
                 bundle: .module
             ))
         }

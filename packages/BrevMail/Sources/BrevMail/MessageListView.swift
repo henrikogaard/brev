@@ -2378,7 +2378,7 @@ public struct MessageListView: View {
                 try MessagePrintExportRenderer.exportPDF(header: header, body: body, to: url)
             } catch {
                 let alert = NSAlert()
-                alert.messageText = String(localized: "PDF export failed", bundle: .module)
+                alert.messageText = String(localized: "Couldn't create the PDF", bundle: .module)
                 alert.informativeText = error.localizedDescription
                 alert.alertStyle = .warning
                 alert.runModal()
@@ -4625,17 +4625,12 @@ public struct MessageListView: View {
                 navigation.bulkSelection.subtract(Set(targetHeaders.map(\.id)))
                 reconcileNavigationHeaders(selectFirstIfNeeded: selectsFirstMessageWhenNeeded)
                 pushLocalWorkflowUndo(
-                    description: targetHeaders.count == 1 ? "Snoozed" : "Snoozed \(targetHeaders.count) messages",
+                    description: WorkflowUndoText.snoozed(targetHeaders.count),
                     previousState: transaction.previousState
                 )
                 if !result.limitedMessageIDs.isEmpty {
                     mutationErrorStatus = MessageListFooterStatus(
-                        message: String(
-                            localized: targetHeaders.count == 1
-                                ? "Only this message was snoozed because it has no usable reply identifiers."
-                                : "Messages without usable reply identifiers were snoozed individually.",
-                            bundle: .module
-                        ),
+                        message: WorkflowUndoText.snoozedWithoutConversation(targetHeaders.count),
                         actionTitle: String(localized: "Refresh", bundle: .module)
                     )
                 }
@@ -4676,7 +4671,7 @@ public struct MessageListView: View {
         navigation.bulkSelection.subtract(Set(targetHeaders.map(\.id)))
         reconcileNavigationHeaders(selectFirstIfNeeded: selectsFirstMessageWhenNeeded)
         pushLocalWorkflowUndo(
-            description: targetHeaders.count == 1 ? "Unsnoozed" : "Unsnoozed \(targetHeaders.count) messages",
+            description: WorkflowUndoText.unsnoozed(targetHeaders.count),
             previousState: transaction.previousState
         )
     }
@@ -4692,7 +4687,7 @@ public struct MessageListView: View {
         navigation.bulkSelection.subtract(Set(targetHeaders.map(\.id)))
         reconcileNavigationHeaders(selectFirstIfNeeded: selectsFirstMessageWhenNeeded)
         pushLocalWorkflowUndo(
-            description: targetHeaders.count == 1 ? "Marked Done" : "Marked \(targetHeaders.count) Done",
+            description: WorkflowUndoText.markedDone(targetHeaders.count),
             previousState: previousState
         )
     }
@@ -4708,7 +4703,7 @@ public struct MessageListView: View {
         navigation.bulkSelection.subtract(Set(targetHeaders.map(\.id)))
         reconcileNavigationHeaders(selectFirstIfNeeded: selectsFirstMessageWhenNeeded)
         pushLocalWorkflowUndo(
-            description: targetHeaders.count == 1 ? "Marked Not Done" : "Marked \(targetHeaders.count) Not Done",
+            description: WorkflowUndoText.markedNotDone(targetHeaders.count),
             previousState: previousState
         )
     }
@@ -5212,29 +5207,10 @@ private extension NaturalLanguageSearchChip.Kind {
 }
 
 struct InboxCategoryBar: View {
-    @Environment(\.brevTheme) private var theme
     @Binding var activeCategory: InboxCategory
 
-    private var platform: MessageListSearchFieldPlatform {
-        #if os(iOS)
-        .iOS
-        #else
-        .macOS
-        #endif
-    }
-
     var body: some View {
-        tabs
-            .frame(height: InboxCategoryBarPresentation.height(platform: platform))
-        #if os(iOS)
-            .background(BrevWindowSurfaceBackground(role: .content))
-        #endif
-            .overlay(alignment: .bottom) {
-                Rectangle()
-                    .fill(BrevSeparator.color(for: theme))
-                    .frame(height: 0.5)
-            }
-            .mailDenseListChromeDynamicType()
+        tabs.inboxTabBar()
     }
 
     /// Every category in a row.
@@ -5270,24 +5246,24 @@ struct InboxCategoryBar: View {
         return Button {
             activeCategory = category
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: BrevSpacing.xs) {
                 Image(systemName: category.symbolName)
-                    .font(.caption2)
+                    .imageScale(.small)
                 if showsTitle {
                     Text(category.title)
-                        .brevFont(.caption).fontWeight(.medium)
+                        .fontWeight(.medium)
                         .lineLimit(1)
                 }
             }
+            .brevFont(InboxCategoryBarPresentation.font)
             #if os(macOS)
-            // The symbols differ in height, and a chip can show only its symbol.
-            .frame(minHeight: 14)
+                // The symbols differ in height, and a chip can show only its symbol.
+                .frame(minHeight: 15)
             #endif
-            // A soft pill marks the active tab on both platforms (#306), in
-            // place of the macOS underline.
-            .brevChip(selected: isSelected)
-            .fixedSize(horizontal: true, vertical: false)
-            .inboxCategoryTouchTarget()
+                // A soft pill marks the active tab on both platforms (#306), in
+                // place of the macOS underline.
+                .brevChip(selected: isSelected)
+                .fixedSize(horizontal: true, vertical: false)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(category.title)
@@ -5607,16 +5583,6 @@ enum MessageListRowContentPolicy {
 
 private extension View {
     @ViewBuilder
-    func inboxCategoryTouchTarget() -> some View {
-        #if os(iOS)
-        frame(minHeight: 44)
-            .contentShape(Rectangle())
-        #else
-        self
-        #endif
-    }
-
-    @ViewBuilder
     func accessibilityRowStatusValue(
         _ enabled: Bool,
         value: @autoclosure () -> String
@@ -5644,7 +5610,7 @@ private extension View {
     ) -> some View {
         if isThread {
             accessibilityAction(
-                named: Text(isThreadExpanded ? "Collapse Thread" : "Expand Thread", bundle: .module),
+                named: Text(isThreadExpanded ? "Collapse Conversation" : "Expand Conversation", bundle: .module),
                 action
             )
         } else {
@@ -6826,62 +6792,19 @@ struct MessageListDateSectionHeader: View {
     }
 }
 
+/// The message list's use of the shared empty state, from a list status.
 struct MessageListEmptyStateView: View {
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.brevTheme) private var theme
     let status: MessageListStatus
     var onAction: (() -> Void)?
 
     var body: some View {
-        #if os(iOS)
-        // System empty state (audit L11): the icon scales with Dynamic Type and the dimmed
-        // 0.6-opacity tertiary tint that failed contrast in every built-in theme is gone.
-        ContentUnavailableView {
-            Label {
-                Text(status.title)
-                    .foregroundStyle(theme.textPrimary.color)
-            } icon: {
-                Image(systemName: status.icon)
-                    .foregroundStyle(theme.textSecondary.color)
-            }
-        } description: {
-            Text(status.subtitle)
-                .foregroundStyle(theme.textSecondary.color)
-        } actions: {
-            if let actionTitle = status.actionTitle,
-               let onAction {
-                Button(actionTitle, action: onAction)
-                    .buttonStyle(.plain)
-                    .foregroundStyle(theme.accent.color)
-                    .frame(minHeight: BrevHitTarget.minimum)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        #else
-        desktopBody
-        #endif
-    }
-
-    private var desktopBody: some View {
-        VStack(spacing: BrevSpacing.md) {
-            Image(systemName: status.icon)
-                .font(.system(size: 40, weight: .light))
-                .foregroundStyle(contrast == .increased ? theme.textSecondary.color : theme.textTertiary.color.opacity(0.6))
-            Text(status.title)
-                .brevFont(.title)
-                .foregroundStyle(theme.textSecondary.color)
-            Text(status.subtitle)
-                .brevFont(.footnote)
-                .foregroundStyle(contrast == .increased ? theme.textPrimary.color : theme.textTertiary.color)
-                .multilineTextAlignment(.center)
-            if let actionTitle = status.actionTitle,
-               let onAction {
-                Button(actionTitle, action: onAction)
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(theme.accent.color)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        BrevEmptyState(
+            title: status.title,
+            message: status.subtitle,
+            systemImage: status.icon,
+            actionTitle: status.actionTitle,
+            onAction: onAction
+        )
     }
 }
 

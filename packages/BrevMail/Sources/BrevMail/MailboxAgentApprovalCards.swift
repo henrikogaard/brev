@@ -10,689 +10,430 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevBackend
 import BrevDesign
 import BrevThemes
 import SwiftUI
 
-/// Live streaming assistant turn card showing incremental text deltas and active tool progress.
-struct MailboxAgentStreamingTurnView: View {
-    @Environment(\.brevTheme) private var theme
-
-    let text: String
-    let status: String?
-    let providerLabel: String?
+/// A prepared delete, move, archive, flag or read change for one sender.
+struct MailboxAgentActionReviewCard: View {
+    let plan: MailboxActionAgentPlan
+    /// Kept with the conversation, so it survives a change of layout.
+    @Binding var typedPhrase: String
+    let isConfirming: Bool
+    let isDisabled: Bool
+    /// Gets the phrase that approves the plan.
+    let onConfirm: (_ phrase: String) -> Void
+    let onCancel: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            if let providerLabel {
-                Text(verbatim: providerLabel)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-            }
-
-            if !text.isEmpty {
-                Text(verbatim: text)
-                    .brevFont(.body)
-                    .foregroundStyle(theme.textPrimary.color)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            HStack(spacing: BrevSpacing.xs) {
-                ProgressView()
-                    .controlSize(.small)
-                Text(verbatim: status ?? String(localized: "Working…", bundle: .module))
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
+        let review = MailboxActionAgentReviewPresentation.review(for: plan)
+        AssistantCard(
+            title: review.title,
+            confirmTitle: review.confirmButtonTitle,
+            cancelTitle: review.cancelButtonTitle,
+            isDestructive: review.isDestructive,
+            canConfirm: !isDisabled && MailboxActionAgentReviewInputPolicy.canConfirm(typedPhrase, presentation: review),
+            isWorking: isConfirming,
+            onCancel: onCancel,
+            onConfirm: { onConfirm(review.requiredPhrase == nil ? plan.confirmationChallenge.requiredPhrase : typedPhrase) }
+        ) {
+            VStack(alignment: .leading, spacing: BrevSpacing.md) {
+                if let message = review.message {
+                    AssistantCardNote(text: message)
+                }
+                ForEach(review.detailRows, id: \.title) { row in
+                    AssistantCardFact(title: row.title, value: row.value)
+                }
+                AssistantCardMessages(
+                    rows: review.sampleSubjects.map { .init(subject: $0) },
+                    total: review.messageCount
+                )
+                if let warning = review.warningMessage {
+                    BrevInlineStatus(message: warning, tone: review.isDestructive ? .danger : .warning, lineLimit: nil)
+                        .brevInlineStatusPlacement(.form)
+                }
+                if let phrase = review.requiredPhrase {
+                    AssistantPhraseField(phrase: phrase, text: $typedPhrase)
+                }
             }
         }
-        .padding(BrevSpacing.md)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: BrevRadius.md)
-                .fill(theme.bgSecondary.color)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: BrevRadius.md)
-                .strokeBorder(theme.border.color, lineWidth: 0.5)
-        )
     }
 }
 
-/// Inline approval card for `MailboxToolCleanupPlan` (Spam + optional Block, Trash, Archive, or Permanent Delete).
+/// A cleanup of one sender's mail: to Spam, to Trash, to Archive or deleted for good.
 struct MailboxAgentCleanupReviewCard: View {
     @Environment(\.brevTheme) private var theme
 
     let plan: MailboxToolCleanupPlan
-    let providerLabel: String?
+    /// Kept with the conversation, so it survives a change of layout.
+    @Binding var typedPhrase: String
     let isConfirming: Bool
     let isDisabled: Bool
     let onConfirm: (_ alsoBlockSender: Bool, _ confirmationPhrase: String?) -> Void
     let onCancel: () -> Void
 
-    @State private var blockSenderEnabled: Bool
-    @State private var confirmationPhrase = ""
+    @State private var blocksSender: Bool
 
     init(
         plan: MailboxToolCleanupPlan,
-        providerLabel: String?,
+        typedPhrase: Binding<String>,
         isConfirming: Bool,
         isDisabled: Bool,
         onConfirm: @escaping (_ alsoBlockSender: Bool, _ confirmationPhrase: String?) -> Void,
         onCancel: @escaping () -> Void
     ) {
         self.plan = plan
-        self.providerLabel = providerLabel
+        _typedPhrase = typedPhrase
         self.isConfirming = isConfirming
         self.isDisabled = isDisabled
         self.onConfirm = onConfirm
         self.onCancel = onCancel
-        _blockSenderEnabled = State(initialValue: plan.alsoBlockSender)
+        _blocksSender = State(initialValue: plan.alsoBlockSender)
     }
 
-    private var canSubmit: Bool {
-        guard !isConfirming, !isDisabled, plan.messageCount > 0 else { return false }
-        if let required = plan.requiredConfirmationPhrase {
-            return confirmationPhrase.trimmingCharacters(in: .whitespacesAndNewlines) == required
-        }
-        return true
+    private var canConfirm: Bool {
+        guard !isDisabled, plan.messageCount > 0 else { return false }
+        return plan.requiredConfirmationPhrase.map { AssistantPhraseField.matches(typedPhrase, phrase: $0) } ?? true
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            if let providerLabel {
-                Text(verbatim: providerLabel)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-            }
-
-            HStack(spacing: BrevSpacing.xs) {
-                Image(systemName: iconName)
-                    .foregroundStyle(plan.requiresTypedConfirmation ? theme.danger.color : theme.warning.color)
-                    .accessibilityHidden(true)
-                Text(verbatim: cardTitle)
-                    .brevFont(.headline)
-                    .foregroundStyle(theme.textPrimary.color)
-            }
-
-            Text(verbatim: summaryLine)
-                .brevFont(.callout)
-                .foregroundStyle(theme.textSecondary.color)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if !plan.sampleMessages.isEmpty {
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(plan.sampleMessages.prefix(3)) { sample in
-                        Text(verbatim: "• \(sample.subject)")
-                            .brevFont(.caption)
-                            .foregroundStyle(theme.textSecondary.color)
-                            .lineLimit(1)
+        AssistantCard(
+            title: Self.title(for: plan),
+            confirmTitle: Self.confirmTitle(for: plan.mode, blocksSender: blocksSender && plan.canBlockSender),
+            isDestructive: plan.requiresTypedConfirmation,
+            canConfirm: canConfirm,
+            isWorking: isConfirming,
+            onCancel: onCancel,
+            onConfirm: { onConfirm(blocksSender, plan.requiresTypedConfirmation ? typedPhrase : nil) }
+        ) {
+            VStack(alignment: .leading, spacing: BrevSpacing.md) {
+                if let folders = Self.folderSummary(plan.folderCounts) {
+                    AssistantCardFact(title: String(localized: "Folders", bundle: .module), value: folders)
+                }
+                AssistantCardMessages(
+                    rows: plan.sampleMessages.map { .init(subject: $0.subject) },
+                    total: plan.messageCount
+                )
+                if plan.canBlockSender, let email = plan.senderEmail {
+                    Toggle(isOn: $blocksSender) {
+                        Text("Block future mail from \(email)", bundle: .module)
+                            .brevFont(.callout)
+                            .foregroundStyle(theme.textPrimary.color)
                     }
+                    #if os(macOS)
+                    .toggleStyle(.checkbox)
+                    #endif
+                }
+                if let phrase = plan.requiredConfirmationPhrase {
+                    BrevInlineStatus(
+                        message: String(localized: "This cannot be undone.", bundle: .module), tone: .danger
+                    )
+                    .brevInlineStatusPlacement(.form)
+                    AssistantPhraseField(phrase: phrase, text: $typedPhrase)
                 }
             }
-
-            if plan.canBlockSender, let email = plan.senderEmail {
-                Toggle(isOn: $blockSenderEnabled) {
-                    Text("Block future mail from \(email)", bundle: .module)
-                        .brevFont(.callout)
-                        .foregroundStyle(theme.textPrimary.color)
-                }
-                #if os(macOS)
-                .toggleStyle(.checkbox)
-                #endif
-                .disabled(isConfirming || isDisabled)
-            }
-
-            if let required = plan.requiredConfirmationPhrase {
-                Text(
-                    "Permanent deletion cannot be undone. Type \(required) to confirm.",
-                    bundle: .module
-                )
-                .brevFont(.caption)
-                .foregroundStyle(theme.danger.color)
-                .fixedSize(horizontal: false, vertical: true)
-
-                TextField(required, text: $confirmationPhrase)
-                    .textFieldStyle(.roundedBorder)
-                    .disabled(isConfirming || isDisabled)
-            }
-
-            HStack(spacing: BrevSpacing.sm) {
-                Button(String(localized: "Cancel", bundle: .module), action: onCancel)
-                    .buttonStyle(.bordered)
-                    .disabled(isConfirming)
-
-                Spacer()
-
-                Button(actionButtonTitle) {
-                    onConfirm(blockSenderEnabled, plan.requiresTypedConfirmation ? confirmationPhrase : nil)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(plan.requiresTypedConfirmation ? theme.danger.color : theme.accent.color)
-                .disabled(!canSubmit)
-            }
-        }
-        .padding(BrevSpacing.md)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: BrevRadius.md)
-                .fill(theme.bgSecondary.color)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: BrevRadius.md)
-                .strokeBorder(
-                    plan.requiresTypedConfirmation ? theme.danger.color.opacity(0.45) : theme.border.color,
-                    lineWidth: 0.75
-                )
-        )
-    }
-
-    private var iconName: String {
-        switch plan.mode {
-        case .moveToSpam: "exclamationmark.octagon"
-        case .moveToTrash: "trash"
-        case .archive: "archivebox"
-        case .deletePermanently: "trash.slash"
         }
     }
 
-    private var cardTitle: String {
-        switch plan.mode {
-        case .moveToSpam: String(localized: "Review spam cleanup", bundle: .module)
-        case .moveToTrash: String(localized: "Review move to Trash", bundle: .module)
-        case .archive: String(localized: "Review archive", bundle: .module)
-        case .deletePermanently: String(localized: "Confirm permanent deletion", bundle: .module)
-        }
-    }
-
-    private var summaryLine: String {
+    static func title(for plan: MailboxToolCleanupPlan) -> String {
         let sender = plan.senderEmail ?? plan.senderDomain ?? String(localized: "this sender", bundle: .module)
-        let folders = plan.folderCounts
-            .sorted(by: { $0.key < $1.key })
-            .map { "\($0.value) in \($0.key)" }
-            .joined(separator: ", ")
-        if folders.isEmpty {
-            return String(localized: "\(plan.messageCount) cached messages from \(sender).", bundle: .module)
-        }
-        return String(localized: "\(plan.messageCount) cached messages from \(sender) (\(folders)).", bundle: .module)
-    }
-
-    private var actionButtonTitle: String {
+        let count = plan.messageCount
         switch plan.mode {
         case .moveToSpam:
-            if blockSenderEnabled && plan.canBlockSender {
-                return String(localized: "Move \(plan.messageCount) to Spam & Block", bundle: .module)
-            }
-            return String(localized: "Move \(plan.messageCount) to Spam", bundle: .module)
+            return MailboxActionAgentQuestion.move(count: count, sender: sender, to: folderName(.spam))
         case .moveToTrash:
-            return String(localized: "Move \(plan.messageCount) to Trash", bundle: .module)
+            return MailboxActionAgentQuestion.move(count: count, sender: sender, to: folderName(.trash))
         case .archive:
-            return String(localized: "Archive \(plan.messageCount)", bundle: .module)
+            return MailboxActionAgentQuestion.move(count: count, sender: sender, to: folderName(.archive))
         case .deletePermanently:
-            return String(localized: "Delete \(plan.messageCount) Permanently", bundle: .module)
+            return MailboxActionAgentQuestion.delete(count: count, sender: sender, permanently: true)
+        }
+    }
+
+    /// “Inbox (8), Archive (4)”, or only the name when there is one folder.
+    static func folderSummary(_ counts: [String: Int]) -> String? {
+        guard !counts.isEmpty else { return nil }
+        if counts.count == 1 { return counts.keys.first }
+        return counts.sorted { ($1.value, $0.key) < ($0.value, $1.key) }
+            .map { "\($0.key) (\($0.value))" }
+            .formatted(.list(type: .and, width: .narrow))
+    }
+
+    private static func folderName(_ role: FolderRole) -> String {
+        FolderAliasPreferencesPolicy.standardDisplayName(for: role) ?? ""
+    }
+
+    private static func confirmTitle(for mode: MailboxToolCleanupMode, blocksSender: Bool) -> String {
+        switch mode {
+        case .moveToSpam where blocksSender: String(localized: "Move to Spam and Block", bundle: .module)
+        case .moveToSpam: String(localized: "Move to Spam", bundle: .module)
+        case .moveToTrash: String(localized: "Move to Trash", bundle: .module)
+        case .archive: String(localized: "Archive", bundle: .module)
+        case .deletePermanently: String(localized: "Delete Permanently", bundle: .module)
         }
     }
 }
 
-/// Inline approval card for a memory write requested after untrusted content was read.
+/// Something Brev would like to remember about the user.
 struct MailboxAgentMemoryReviewCard: View {
     @Environment(\.brevTheme) private var theme
 
     let proposal: MailboxAgentMemoryProposal
-    let providerLabel: String?
     let onApprove: () -> Void
     let onDismiss: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            if let providerLabel {
-                Text(verbatim: providerLabel)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-            }
-
-            HStack(spacing: BrevSpacing.xs) {
-                Image(systemName: "brain")
-                    .foregroundStyle(theme.accent.color)
-                    .accessibilityHidden(true)
-                Text("Approve memory update?", bundle: .module)
-                    .brevFont(.headline)
+        AssistantCard(
+            title: String(localized: "Remember this?", bundle: .module),
+            confirmTitle: String(localized: "Remember", bundle: .module),
+            cancelTitle: String(localized: "Don’t Remember", bundle: .module),
+            onCancel: onDismiss,
+            onConfirm: onApprove
+        ) {
+            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                Text(verbatim: proposal.fact)
+                    .brevFont(.body)
                     .foregroundStyle(theme.textPrimary.color)
-            }
-
-            Text(verbatim: proposal.fact)
-                .brevFont(.body)
-                .foregroundStyle(theme.textPrimary.color)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Text(verbatim: proposal.category.displayTitle)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
-
-            HStack(spacing: BrevSpacing.sm) {
-                Button(String(localized: "Ignore", bundle: .module), action: onDismiss)
-                    .buttonStyle(.bordered)
-                Spacer()
-                Button(String(localized: "Save to Memory", bundle: .module), action: onApprove)
-                    .buttonStyle(.borderedProminent)
-                    .tint(theme.accent.color)
-            }
-        }
-        .padding(BrevSpacing.md)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: BrevRadius.md).fill(theme.bgSecondary.color))
-        .overlay(RoundedRectangle(cornerRadius: BrevRadius.md).strokeBorder(theme.border.color, lineWidth: 0.5))
-    }
-}
-
-/// Quiet confirmation pill shown when a direct user memory request was saved, with 1-click Undo.
-struct MailboxAgentMemorySavedPill: View {
-    @Environment(\.brevTheme) private var theme
-
-    let entry: AgentMemoryEntry
-    let onUndo: () -> Void
-
-    var body: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(theme.success.color)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Saved to Memory", bundle: .module)
-                    .brevFont(.caption)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(theme.textPrimary.color)
-                Text(verbatim: entry.fact)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(verbatim: proposal.category.displayTitle)
                     .brevFont(.caption)
                     .foregroundStyle(theme.textSecondary.color)
-                    .lineLimit(2)
             }
-            Spacer(minLength: BrevSpacing.xs)
-            Button(String(localized: "Undo", bundle: .module), action: onUndo)
-                .buttonStyle(.borderless)
-                .foregroundStyle(theme.accent.color)
         }
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.sm)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: BrevRadius.md).fill(theme.bgSecondary.color))
-        .overlay(RoundedRectangle(cornerRadius: BrevRadius.md).strokeBorder(theme.border.color, lineWidth: 0.5))
     }
 }
 
-/// Inline draft review card; saving stores a Draft for manual review in Brev and never sends mail.
+/// A draft to look over. Saving puts it in Drafts and never sends anything.
 struct MailboxAgentDraftReviewCard: View {
     @Environment(\.brevTheme) private var theme
-    @State private var isBodyExpanded = false
+    @State private var showsWholeText = false
 
     let proposal: MailboxAgentDraftProposal
-    let providerLabel: String?
     let isSaving: Bool
     let onSave: () -> Void
     let onCancel: () -> Void
 
-    private var needsExpansionToggle: Bool {
-        !proposal.bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    static let previewLines = 8
+
+    /// A text that may not fit the preview gets the button that shows all of it.
+    static func needsShowAll(_ text: String) -> Bool {
+        text.split(separator: "\n", omittingEmptySubsequences: false).count > previewLines || text.count > 360
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            if let providerLabel {
-                Text(verbatim: providerLabel)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-            }
-
-            HStack(spacing: BrevSpacing.xs) {
-                Image(systemName: "square.and.pencil")
-                    .foregroundStyle(theme.accent.color)
-                    .accessibilityHidden(true)
-                Text("Review Draft", bundle: .module)
-                    .brevFont(.headline)
-                    .foregroundStyle(theme.textPrimary.color)
-            }
-
-            VStack(alignment: .leading, spacing: 2) {
-                if let accountLabel = proposal.accountLabel, !accountLabel.isEmpty {
-                    Text(
-                        String(
-                            format: String(localized: "Account: %@", bundle: .module),
-                            accountLabel
-                        )
-                    )
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
-                }
-                Text(
-                    String(
-                        localized: "draftReview.to",
-                        defaultValue: "To: \(proposal.to.joined(separator: ", "))",
-                        bundle: .module
-                    )
-                )
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
-                if !proposal.cc.isEmpty {
-                    Text(
-                        String(
-                            format: String(localized: "Cc: %@", bundle: .module),
-                            proposal.cc.joined(separator: ", ")
-                        )
-                    )
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
-                }
-                if !proposal.bcc.isEmpty {
-                    Text(
-                        String(
-                            format: String(localized: "Bcc: %@", bundle: .module),
-                            proposal.bcc.joined(separator: ", ")
-                        )
-                    )
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
-                }
-                Text(verbatim: proposal.subject)
-                    .brevFont(.callout)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(theme.textPrimary.color)
-                Text(verbatim: proposal.bodyText)
-                    .brevFont(.callout)
-                    .foregroundStyle(theme.textPrimary.color)
-                    .lineLimit(isBodyExpanded ? nil : 8)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 2)
-                if needsExpansionToggle {
-                    Button {
-                        isBodyExpanded.toggle()
-                    } label: {
-                        Text(
-                            isBodyExpanded
-                                ? String(localized: "Show Less", bundle: .module)
-                                : String(localized: "Show Full Draft", bundle: .module)
-                        )
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.accent.color)
+        AssistantCard(
+            title: String(localized: "Save this draft?", bundle: .module),
+            confirmTitle: String(localized: "Save Draft", bundle: .module),
+            isWorking: isSaving,
+            onCancel: onCancel,
+            onConfirm: onSave
+        ) {
+            VStack(alignment: .leading, spacing: BrevSpacing.md) {
+                VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                    ForEach(Array(headerLines.enumerated()), id: \.offset) { _, line in
+                        Text(verbatim: line)
+                            .brevFont(.caption)
+                            .foregroundStyle(theme.textSecondary.color)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .buttonStyle(.plain)
-                    .padding(.top, 2)
                 }
-            }
-
-            Text("Saves to Drafts for your review — never sends automatically.", bundle: .module)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textTertiary.color)
-
-            HStack(spacing: BrevSpacing.sm) {
-                Button(String(localized: "Cancel", bundle: .module), action: onCancel)
-                    .buttonStyle(.bordered)
-                    .disabled(isSaving)
-                Spacer()
-                Button(String(localized: "Save Draft", bundle: .module), action: onSave)
-                    .buttonStyle(.borderedProminent)
-                    .tint(theme.accent.color)
-                    .disabled(isSaving)
-            }
-        }
-        .padding(BrevSpacing.md)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: BrevRadius.md).fill(theme.bgSecondary.color))
-        .overlay(RoundedRectangle(cornerRadius: BrevRadius.md).strokeBorder(theme.border.color, lineWidth: 0.5))
-    }
-}
-
-/// Inline approval card for a proposed non-destructive local mail rule.
-struct MailboxAgentRuleReviewCard: View {
-    @Environment(\.brevTheme) private var theme
-
-    let proposal: MailboxRuleProposal
-    let providerLabel: String?
-    let onConfirm: () -> Void
-    let onCancel: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            if let providerLabel {
-                Text(verbatim: providerLabel)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-            }
-
-            HStack(spacing: BrevSpacing.xs) {
-                Image(systemName: "line.3.horizontal.decrease.circle")
-                    .foregroundStyle(theme.accent.color)
-                    .accessibilityHidden(true)
-                Text("Create local mail rule?", bundle: .module)
-                    .brevFont(.headline)
-                    .foregroundStyle(theme.textPrimary.color)
-            }
-
-            Text(verbatim: proposal.rule.name)
-                .brevFont(.callout)
-                .fontWeight(.semibold)
-                .foregroundStyle(theme.textPrimary.color)
-
-            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                if !proposal.conditionLabels.isEmpty {
-                    Text("When", bundle: .module)
-                        .brevFont(.caption)
+                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                    Text(verbatim: proposal.subject)
+                        .brevFont(.callout)
                         .fontWeight(.semibold)
-                        .foregroundStyle(theme.textSecondary.color)
-                    ForEach(Array(proposal.conditionLabels.enumerated()), id: \.offset) { _, label in
-                        HStack(alignment: .top, spacing: BrevSpacing.xs) {
-                            Text(verbatim: "•")
-                                .brevFont(.caption)
-                                .foregroundStyle(theme.textTertiary.color)
-                                .accessibilityHidden(true)
-                            Text(verbatim: label)
-                                .brevFont(.caption)
-                                .foregroundStyle(theme.textPrimary.color)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
+                    Text(verbatim: proposal.bodyText)
+                        .brevFont(.callout)
+                        .lineLimit(showsWholeText ? nil : Self.previewLines)
+                        .textSelection(.enabled)
                 }
-                if !proposal.actionLabels.isEmpty {
-                    Text("Then", bundle: .module)
-                        .brevFont(.caption)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .padding(.top, proposal.conditionLabels.isEmpty ? 0 : BrevSpacing.xxs)
-                    ForEach(Array(proposal.actionLabels.enumerated()), id: \.offset) { _, label in
-                        HStack(alignment: .top, spacing: BrevSpacing.xs) {
-                            Text(verbatim: "•")
-                                .brevFont(.caption)
-                                .foregroundStyle(theme.textTertiary.color)
-                                .accessibilityHidden(true)
-                            Text(verbatim: label)
-                                .brevFont(.caption)
-                                .foregroundStyle(theme.textPrimary.color)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
-            }
-            .padding(BrevSpacing.sm)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: BrevRadius.sm).fill(theme.bgPrimary.color))
-            .overlay(RoundedRectangle(cornerRadius: BrevRadius.sm).strokeBorder(theme.border.color, lineWidth: 0.5))
-
-            if proposal.conditionLabels.isEmpty, proposal.actionLabels.isEmpty {
-                Text(verbatim: proposal.humanSummary)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            HStack(spacing: BrevSpacing.sm) {
-                Button(String(localized: "Cancel", bundle: .module), action: onCancel)
-                    .buttonStyle(.bordered)
-                Spacer()
-                Button(String(localized: "Save Rule", bundle: .module), action: onConfirm)
-                    .buttonStyle(.borderedProminent)
-                    .tint(theme.accent.color)
-            }
-        }
-        .padding(BrevSpacing.md)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: BrevRadius.md).fill(theme.bgSecondary.color))
-        .overlay(RoundedRectangle(cornerRadius: BrevRadius.md).strokeBorder(theme.border.color, lineWidth: 0.5))
-    }
-}
-
-/// Inline approval card for a proposed Smart Mailbox saved view.
-struct MailboxAgentSmartMailboxReviewCard: View {
-    @Environment(\.brevTheme) private var theme
-
-    let proposal: MailboxSmartMailboxProposal
-    let providerLabel: String?
-    let onConfirm: () -> Void
-    let onCancel: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            if let providerLabel {
-                Text(verbatim: providerLabel)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-            }
-
-            HStack(spacing: BrevSpacing.xs) {
-                Image(systemName: "tray.full")
-                    .foregroundStyle(theme.accent.color)
-                    .accessibilityHidden(true)
-                Text("Create Smart View?", bundle: .module)
-                    .brevFont(.headline)
-                    .foregroundStyle(theme.textPrimary.color)
-            }
-
-            Text(verbatim: proposal.mailbox.name)
-                .brevFont(.callout)
-                .fontWeight(.semibold)
                 .foregroundStyle(theme.textPrimary.color)
-
-            Text(verbatim: proposal.humanSummary)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
                 .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: BrevSpacing.sm) {
-                Button(String(localized: "Cancel", bundle: .module), action: onCancel)
-                    .buttonStyle(.bordered)
-                Spacer()
-                Button(String(localized: "Create View", bundle: .module), action: onConfirm)
-                    .buttonStyle(.borderedProminent)
-                    .tint(theme.accent.color)
+                if Self.needsShowAll(proposal.bodyText) {
+                    BrevButton(
+                        verbatim: showsWholeText
+                            ? String(localized: "Show Less", bundle: .module)
+                            : String(localized: "showWholeText.action", defaultValue: "Show All", bundle: .module),
+                        style: .secondary,
+                        size: .compact
+                    ) { showsWholeText.toggle() }
+                }
+                AssistantCardNote(
+                    text: String(localized: "It goes to Drafts. You send it yourself.", bundle: .module)
+                )
             }
         }
-        .padding(BrevSpacing.md)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: BrevRadius.md).fill(theme.bgSecondary.color))
-        .overlay(RoundedRectangle(cornerRadius: BrevRadius.md).strokeBorder(theme.border.color, lineWidth: 0.5))
+    }
+
+    private var headerLines: [String] {
+        var lines: [String] = []
+        if let account = proposal.accountLabel, !account.isEmpty {
+            lines.append(String(format: String(localized: "Account: %@", bundle: .module), account))
+        }
+        lines.append(String(
+            localized: "recipients.to",
+            defaultValue: "To: \(proposal.to.joined(separator: ", "))",
+            bundle: .module
+        ))
+        if !proposal.cc.isEmpty {
+            lines.append(String(
+                format: String(localized: "Cc: %@", bundle: .module), proposal.cc.joined(separator: ", ")
+            ))
+        }
+        if !proposal.bcc.isEmpty {
+            lines.append(String(
+                format: String(localized: "Bcc: %@", bundle: .module), proposal.bcc.joined(separator: ", ")
+            ))
+        }
+        return lines
     }
 }
 
-/// Inline card turning extracted commitments into 1-click local follow-up reminders.
+/// A rule Brev would run on this device.
+struct MailboxAgentRuleReviewCard: View {
+    let proposal: MailboxRuleProposal
+    /// The name of a folder in the account, for a rule that moves mail.
+    var folderName: (String) -> String? = { _ in nil }
+    let onConfirm: () -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        AssistantCard(
+            title: String(localized: "Create the rule “\(proposal.rule.name)”?", bundle: .module),
+            confirmTitle: String(localized: "Create Rule", bundle: .module),
+            onCancel: onCancel,
+            onConfirm: onConfirm
+        ) {
+            VStack(alignment: .leading, spacing: BrevSpacing.md) {
+                let conditions = proposal.conditionLabels
+                let actions = proposal.actionLabels(folderName: folderName)
+                if !conditions.isEmpty {
+                    AssistantCardFact(
+                        title: String(localized: "When", bundle: .module), value: conditions.joined(separator: "\n")
+                    )
+                }
+                if !actions.isEmpty {
+                    AssistantCardFact(
+                        title: String(localized: "Then", bundle: .module), value: actions.joined(separator: "\n")
+                    )
+                }
+                if conditions.isEmpty, actions.isEmpty {
+                    AssistantCardNote(text: proposal.humanSummary)
+                }
+            }
+        }
+    }
+}
+
+/// A Smart View built from the question.
+struct MailboxAgentSmartMailboxReviewCard: View {
+    let proposal: MailboxSmartMailboxProposal
+    let onConfirm: () -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        AssistantCard(
+            title: String(localized: "Create the Smart View “\(proposal.mailbox.name)”?", bundle: .module),
+            confirmTitle: String(localized: "Create Smart View", bundle: .module),
+            onCancel: onCancel,
+            onConfirm: onConfirm
+        ) {
+            AssistantCardFact(
+                title: String(localized: "Shows mail that", bundle: .module),
+                value: proposal.conditionLabels.joined(separator: "\n")
+            )
+        }
+    }
+}
+
+/// Promises and requests found in mail, each with a reminder one press away.
 struct MailboxAgentCommitmentRemindersCard: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.locale) private var locale
 
     let commitments: [ExtractedCommitment]
-    let providerLabel: String?
     let onRemind: (ExtractedCommitment) -> Void
     let onDismiss: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            HStack {
-                Text("Suggested follow-up reminders", bundle: .module)
-                    .brevFont(.headline)
-                    .foregroundStyle(theme.textPrimary.color)
-                Spacer()
-                Button(String(localized: "Dismiss", bundle: .module), action: onDismiss)
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(theme.textSecondary.color)
-            }
-
-            ForEach(commitments) { item in
-                HStack(alignment: .top, spacing: BrevSpacing.sm) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: item.summary)
-                            .brevFont(.callout)
-                            .foregroundStyle(theme.textPrimary.color)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if !item.counterpartName.isEmpty {
-                            Text(verbatim: item.counterpartName)
-                                .brevFont(.caption)
-                                .foregroundStyle(theme.textSecondary.color)
+        AssistantCard(
+            title: String(localized: "Set a reminder?", bundle: .module),
+            confirmTitle: nil,
+            cancelTitle: String(localized: "Close", bundle: .module),
+            onCancel: onDismiss
+        ) {
+            VStack(alignment: .leading, spacing: BrevSpacing.md) {
+                ForEach(commitments) { item in
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: BrevSpacing.md) {
+                            text(for: item)
+                                .frame(minWidth: 220, maxWidth: .infinity, alignment: .leading)
+                            remindButton(for: item)
+                        }
+                        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                            text(for: item)
+                            remindButton(for: item)
                         }
                     }
-                    Spacer(minLength: BrevSpacing.xs)
-                    Button(String(localized: "Remind Me", bundle: .module)) {
-                        onRemind(item)
-                    }
-                    .buttonStyle(.bordered)
                 }
             }
         }
-        .padding(BrevSpacing.md)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: BrevRadius.md).fill(theme.bgSecondary.color))
-        .overlay(RoundedRectangle(cornerRadius: BrevRadius.md).strokeBorder(theme.border.color, lineWidth: 0.5))
+    }
+
+    private func text(for item: ExtractedCommitment) -> some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+            Text(verbatim: item.summary)
+                .brevFont(.callout)
+                .foregroundStyle(theme.textPrimary.color)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(verbatim: Self.detail(for: item, locale: locale))
+                .brevFont(.caption)
+                .foregroundStyle(theme.textSecondary.color)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func remindButton(for item: ExtractedCommitment) -> some View {
+        BrevButton(verbatim: String(localized: "Remind Me", bundle: .module), style: .secondary, size: .compact) {
+            onRemind(item)
+        }
+    }
+
+    /// Who it is about, and when the reminder comes.
+    static func detail(for item: ExtractedCommitment, locale: Locale, now: Date = Date()) -> String {
+        let when = item.toFollowUpReminder(now: now).dueAt.formatted(
+            .dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute().locale(locale)
+        )
+        return item.counterpartName.isEmpty ? when : "\(item.counterpartName) · \(when)"
     }
 }
 
-/// Inline approval card for reversibly filing detected receipts into a target folder.
+/// Receipts Brev found and the folder it would put them in.
 struct MailboxAgentReceiptFilingReviewCard: View {
-    @Environment(\.brevTheme) private var theme
-
     let proposal: ReceiptFilingProposal
-    let providerLabel: String?
     let isExecuting: Bool
     let onConfirm: () -> Void
     let onCancel: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            if let providerLabel {
-                Text(verbatim: providerLabel)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-            }
-
-            HStack(spacing: BrevSpacing.xs) {
-                Image(systemName: "doc.text.magnifyingglass")
-                    .foregroundStyle(theme.accent.color)
-                    .accessibilityHidden(true)
-                Text(
-                    String(
-                        format: String(localized: "File %lld receipts to %@?", bundle: .module),
-                        Int64(proposal.items.count),
-                        proposal.targetFolder.name
+        AssistantCard(
+            title: String(
+                localized: "Move \(proposal.items.count) receipts to \(proposal.targetFolder.name)?", bundle: .module
+            ),
+            confirmTitle: String(localized: "Move Receipts", bundle: .module),
+            isWorking: isExecuting,
+            onCancel: onCancel,
+            onConfirm: onConfirm
+        ) {
+            AssistantCardMessages(
+                rows: proposal.items.map {
+                    .init(
+                        subject: $0.header.subject,
+                        sender: [$0.vendor, $0.amountText].compactMap { $0 }.joined(separator: " · ")
                     )
-                )
-                .brevFont(.headline)
-                .foregroundStyle(theme.textPrimary.color)
-            }
-
-            Text(
-                "Moves receipts to Archive. Undo is available after confirmation when supported by your provider.",
-                bundle: .module
+                },
+                total: proposal.items.count
             )
-            .brevFont(.caption)
-            .foregroundStyle(theme.textSecondary.color)
-
-            HStack(spacing: BrevSpacing.sm) {
-                Button(String(localized: "Cancel", bundle: .module), action: onCancel)
-                    .buttonStyle(.bordered)
-                    .disabled(isExecuting)
-                Spacer()
-                Button(String(localized: "File Receipts", bundle: .module), action: onConfirm)
-                    .buttonStyle(.borderedProminent)
-                    .tint(theme.accent.color)
-                    .disabled(isExecuting)
-            }
         }
-        .padding(BrevSpacing.md)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: BrevRadius.md).fill(theme.bgSecondary.color))
-        .overlay(RoundedRectangle(cornerRadius: BrevRadius.md).strokeBorder(theme.border.color, lineWidth: 0.5))
     }
 }

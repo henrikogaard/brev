@@ -78,9 +78,9 @@ public enum MailImportReadError: Error, Sendable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .cannotOpenFile(let name):
-            String(localized: "Cannot open mail import source: \(name)", bundle: .module)
+            String(localized: "Brev couldn't open the file: \(name)", bundle: .module)
         case .readFailed(let reason):
-            String(localized: "Mail import read failed: \(reason)", bundle: .module)
+            String(localized: "Brev couldn't read the file: \(reason)", bundle: .module)
         }
     }
 }

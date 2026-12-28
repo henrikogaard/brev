@@ -546,7 +546,7 @@ public final class CalendarBrowsingModel {
             selectedOccurrenceID = nil
             deepLinkNotice = String(
                 localized:
-                "That event is no longer synced. It may have been deleted or its calendar source removed.",
+                "This event is no longer in Brev. It may have been deleted, or its calendar removed.",
                 bundle: .module
             )
             return
@@ -614,7 +614,7 @@ public final class CalendarBrowsingModel {
         } else {
             lastError = String(
                 localized:
-                "Couldn't read the cache for \(failedSources.formatted(.list(type: .and))).",
+                "Couldn't read what is saved for \(failedSources.formatted(.list(type: .and))).",
                 bundle: .module
             )
         }
@@ -668,7 +668,7 @@ public final class CalendarBrowsingModel {
 
     func sourceName(for sourceID: PIMSource.ID) -> String {
         sources.first { $0.id == sourceID }?.displayName
-            ?? String(localized: "Disconnected source", bundle: .module)
+            ?? String(localized: "Not connected", bundle: .module)
     }
 
     /// Shows or hides one calendar, the same choice as in Settings. A hidden

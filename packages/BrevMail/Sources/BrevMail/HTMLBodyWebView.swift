@@ -506,7 +506,7 @@ struct HTMLBodyWebView: View {
                 Text("Showing plain text because the formatted message couldn’t load.", bundle: .module)
                     .brevFont(.footnote)
                     .foregroundStyle(theme.textSecondary.color)
-                Button(String(localized: "Retry", bundle: .module)) {
+                Button(String(localized: "Try Again", bundle: .module)) {
                     retryFormatting()
                 }
             }

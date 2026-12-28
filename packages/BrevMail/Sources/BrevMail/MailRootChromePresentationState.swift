@@ -319,9 +319,9 @@ struct MailRootTopChromeStatusRail: View {
             )
         case .offline:
             BrevInlineStatus(
-                message: String(localized: "You're offline. Changes are queued.", bundle: .module),
+                message: String(localized: "You're offline. Brev sends your changes later.", bundle: .module),
                 tone: .warning,
-                actionTitle: String(localized: "Retry", bundle: .module),
+                actionTitle: String(localized: "Try Again", bundle: .module),
                 onAction: { actions?.retryOffline() },
                 onDismiss: nil,
                 inset: isInsetBanner
@@ -415,7 +415,7 @@ struct MailSyncRetryNotice: View {
                 .frame(minWidth: 240, idealWidth: 280, maxWidth: 360)
             }
             Button(
-                String(localized: LocalizedStringResource("Retry", locale: locale, bundle: .atURL(Bundle.module.bundleURL))),
+                String(localized: LocalizedStringResource("Try Again", locale: locale, bundle: .atURL(Bundle.module.bundleURL))),
                 action: onRetry
             )
             .fixedSize()

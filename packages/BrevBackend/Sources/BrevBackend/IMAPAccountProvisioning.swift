@@ -234,9 +234,9 @@ public enum MailCredentialStoreError: Error, LocalizedError, Sendable, Equatable
     public var errorDescription: String? {
         switch self {
         case .encodingFailed:
-            return String(localized: "Couldn't encode the saved mail credential.", bundle: .module)
+            return String(localized: "Brev couldn't save the password.", bundle: .module)
         case .keychain:
-            return String(localized: "Couldn't save the mail credential in Keychain.", bundle: .module)
+            return String(localized: "Brev couldn't save the password in the keychain.", bundle: .module)
         }
     }
 }
@@ -369,20 +369,20 @@ public enum IMAPAccountProvisioningError: Error, Equatable, LocalizedError, Send
         case .invalidEmailAddress:
             String(localized: "Enter a valid email address.", bundle: .module)
         case .invalidCredential:
-            String(localized: "Mail account credentials contain an invalid character.", bundle: .module)
+            String(localized: "The password contains a character that can't be used.", bundle: .module)
         case .missingIncomingServer:
-            String(localized: "IMAP server settings are missing.", bundle: .module)
+            String(localized: "Enter the incoming mail server (IMAP).", bundle: .module)
         case .missingOutgoingServer:
-            String(localized: "SMTP server settings are missing.", bundle: .module)
+            String(localized: "Enter the outgoing mail server (SMTP).", bundle: .module)
         case .invalidIncomingServer:
-            String(localized: "IMAP server settings are invalid.", bundle: .module)
+            String(localized: "Check the incoming mail server (IMAP).", bundle: .module)
         case .invalidOutgoingServer:
-            String(localized: "SMTP server settings are invalid.", bundle: .module)
-        case .unsupportedAuthentication(let authentication):
-            String(localized: "Brev cannot add \(authentication.rawValue) mail accounts yet.", bundle: .module)
+            String(localized: "Check the outgoing mail server (SMTP).", bundle: .module)
+        case .unsupportedAuthentication:
+            String(localized: "Brev can't sign in the way this server asks for yet.", bundle: .module)
         case .credentialStorageUnavailable:
             String(
-                localized: "Couldn't save the account password in Keychain. Test connection can work without saving; Add account needs local credential storage.",
+                localized: "Brev couldn't save the password in the keychain, so the account wasn't added.",
                 bundle: .module
             )
         }

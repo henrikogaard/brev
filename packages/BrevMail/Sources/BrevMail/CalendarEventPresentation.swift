@@ -192,7 +192,8 @@ public enum CalendarEventPresentation {
         return "\(TimeZonePresentation.title(for: identifier, at: start)), \(hours(start: start, end: end, calendar: there))"
     }
 
-    private static func hours(start: Date, end: Date?, calendar: Calendar) -> String {
+    /// “2:00 – 3:30 PM”, or just the start when there is no end.
+    static func hours(start: Date, end: Date?, calendar: Calendar) -> String {
         guard let end, end > start else {
             return start.formatted(CalendarGridLayout.displayStyle(.dateTime.hour().minute(), calendar: calendar))
         }

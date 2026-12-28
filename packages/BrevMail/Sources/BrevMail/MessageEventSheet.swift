@@ -142,7 +142,7 @@ struct MessageEventSheet: View {
                         Button {
                             Task { await createEvent() }
                         } label: {
-                            Text(phase.isCreating ? "Creating..." : "Create", bundle: .module)
+                            Text(phase.isCreating ? "Creating…" : "Create", bundle: .module)
                         }
                         .disabled(!canCreate)
                     }

@@ -41,7 +41,7 @@ private struct ReaderAskAIActionModifier: ViewModifier {
 }
 
 extension View {
-    /// Offers "Ask AI" in the menu of the readers below.
+    /// Offers "Ask Brev" in the menu of the readers below.
     func readerAskAIAction(_ handler: @escaping @MainActor () -> Void) -> some View {
         modifier(ReaderAskAIActionModifier(handler: handler))
     }
@@ -83,7 +83,7 @@ struct ReaderAskAIMenuButton: View {
     var body: some View {
         Button(action: action.perform) {
             Label(
-                String(localized: "Ask AI", bundle: .module),
+                String(localized: "Ask Brev", bundle: .module),
                 systemImage: MailContextColumnVisibility.toolbarSymbolName
             )
         }

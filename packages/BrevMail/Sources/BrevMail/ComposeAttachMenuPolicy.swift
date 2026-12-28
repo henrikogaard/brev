@@ -62,6 +62,6 @@ enum ComposeAttachMenuPolicy {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = timeZone
         formatter.dateFormat = "yyyy-MM-dd HH.mm"
-        return "Scan \(formatter.string(from: date)).pdf"
+        return String(localized: "Scan \(formatter.string(from: date))", bundle: .module) + ".pdf"
     }
 }

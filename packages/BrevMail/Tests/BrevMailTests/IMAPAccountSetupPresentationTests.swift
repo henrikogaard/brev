@@ -592,10 +592,10 @@ struct IMAPAccountSetupPresentationTests {
         )
 
         #expect(action.provider == .microsoft)
-        #expect(action.title == "Microsoft sign-in not configured")
+        #expect(action.title == "Microsoft sign-in isn't available")
         #expect(!action.isEnabled)
         #expect(action
-            .helpText == "This build is missing the Microsoft OAuth client ID. Use a build with Microsoft sign-in configured.")
+            .helpText == "This version of Brev can't sign in with Microsoft.")
     }
 
     @Test("unavailable OAuth setup explains build support separately from client configuration")
@@ -613,9 +613,9 @@ struct IMAPAccountSetupPresentationTests {
         )
 
         #expect(action.provider == .google)
-        #expect(action.title == "Google sign-in not available")
+        #expect(action.title == "Google sign-in isn't available")
         #expect(!action.isEnabled)
-        #expect(action.helpText == "OAuth sign-in is not available in this build.")
+        #expect(action.helpText == "This version of Brev can't open the provider's sign-in page.")
     }
 
     @Test("Microsoft 365 discovery on a work domain offers Graph only for known hosts")

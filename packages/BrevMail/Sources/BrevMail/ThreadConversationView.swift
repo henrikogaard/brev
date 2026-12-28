@@ -460,7 +460,12 @@ public struct ThreadConversationView: View {
                     if let aiSummaryState = aiSummarySession.state {
                         ThreadAISummaryPanel(
                             state: aiSummaryState,
-                            onRetry: aiSummaryRetryAction
+                            onRetry: aiSummaryRetryAction,
+                            onClose: {
+                                manualAISummaryTask?.cancel()
+                                manualAISummaryTask = nil
+                                aiSummarySession.dismiss()
+                            }
                         )
                         .padding(.horizontal, Self.edgePadding)
                         .padding(.bottom, BrevSpacing.sm)
@@ -665,14 +670,9 @@ public struct ThreadConversationView: View {
                     }
                 }
             #endif
-                .alert(String(localized: "Enable AI Thread Summaries?", bundle: .module), isPresented: $showAISummaryConsent) {
-                    Button(String(localized: "Enable", bundle: .module)) {
-                        aiEnabled = true
-                        aiConsentGiven = true
-                    }
-                    Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-                } message: {
-                    Text(AIWriterDisclosure.defaultProvider.consentMessage)
+                .aiConsentPrompt(isPresented: $showAISummaryConsent, backend: aiBackend) {
+                    // The question came up because a summary was asked for.
+                    if let aiBackend { startManualThreadSummary(with: aiBackend) }
                 }
         }
     }
@@ -1008,7 +1008,10 @@ public struct ThreadConversationView: View {
                 )
                 #endif
             } catch {
-                printExportErrorMessage = String(localized: "Print failed: \(error.localizedDescription)", bundle: .module)
+                printExportErrorMessage = String(
+                    localized: "Couldn't print the message. \(error.localizedDescription)",
+                    bundle: .module
+                )
             }
         }
     }
@@ -1025,7 +1028,10 @@ public struct ThreadConversationView: View {
                 let messageBody = try await body(for: header.id)
                 try MessagePrintExportRenderer.exportPDF(header: header, body: messageBody, to: url)
             } catch {
-                printExportErrorMessage = String(localized: "PDF export failed: \(error.localizedDescription)", bundle: .module)
+                printExportErrorMessage = String(
+                    localized: "Couldn't create the PDF. \(error.localizedDescription)",
+                    bundle: .module
+                )
             }
         }
         #elseif os(iOS)
@@ -1038,7 +1044,10 @@ public struct ThreadConversationView: View {
                 )
                 exportShareURL = url
             } catch {
-                printExportErrorMessage = String(localized: "PDF export failed: \(error.localizedDescription)", bundle: .module)
+                printExportErrorMessage = String(
+                    localized: "Couldn't create the PDF. \(error.localizedDescription)",
+                    bundle: .module
+                )
             }
         }
         #endif
@@ -1064,7 +1073,10 @@ public struct ThreadConversationView: View {
                     rawMessageData: rawMessageData
                 )
             } catch {
-                printExportErrorMessage = String(localized: "EML export failed: \(error.localizedDescription)", bundle: .module)
+                printExportErrorMessage = String(
+                    localized: "Couldn't export the message. \(error.localizedDescription)",
+                    bundle: .module
+                )
             }
         }
     }
@@ -1101,7 +1113,7 @@ public struct ThreadConversationView: View {
     private func exportThreadPDF() {
         #if os(macOS)
         let panel = NSSavePanel()
-        panel.title = String(localized: "Export Thread as PDF", bundle: .module)
+        panel.title = String(localized: "Export Conversation as PDF", bundle: .module)
         panel.nameFieldStringValue = pdfFilename
         panel.allowedContentTypes = [.pdf]
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -1110,7 +1122,10 @@ public struct ThreadConversationView: View {
                 let messages = await printableThreadMessages()
                 try MessagePrintExportRenderer.exportPDF(messages: messages, to: url)
             } catch {
-                printExportErrorMessage = String(localized: "PDF export failed: \(error.localizedDescription)", bundle: .module)
+                printExportErrorMessage = String(
+                    localized: "Couldn't create the PDF. \(error.localizedDescription)",
+                    bundle: .module
+                )
             }
         }
         #elseif os(iOS)
@@ -1120,7 +1135,10 @@ public struct ThreadConversationView: View {
                 let url = try MailPrintController.exportPDF(messages: messages, fileName: pdfBaseName)
                 exportShareURL = url
             } catch {
-                printExportErrorMessage = String(localized: "PDF export failed: \(error.localizedDescription)", bundle: .module)
+                printExportErrorMessage = String(
+                    localized: "Couldn't create the PDF. \(error.localizedDescription)",
+                    bundle: .module
+                )
             }
         }
         #endif
@@ -1128,7 +1146,8 @@ public struct ThreadConversationView: View {
 
     private var threadJobName: String {
         let subject = threadHeaders.last?.subject.trimmingCharacters(in: .whitespacesAndNewlines)
-        return subject?.isEmpty == false ? subject ?? "Thread" : "Thread"
+        guard let subject, !subject.isEmpty else { return String(localized: "Conversation", bundle: .module) }
+        return subject
     }
 
     /// Sanitized base filename without the `.pdf` extension.
@@ -1224,7 +1243,7 @@ public struct ThreadConversationView: View {
                 aiSummarySession.finishRequest(
                     request,
                     state: .failure(
-                        message: "Couldn't summarize this thread.",
+                        message: String(localized: "Brev couldn't summarize this conversation.", bundle: .module),
                         providerLabel: aiBackend.transparencyLabel
                     )
                 )
@@ -1475,28 +1494,36 @@ public struct ThreadConversationView: View {
 
     @ViewBuilder
     private var aiSummaryMenuItems: some View {
-        if let reason = ThreadAISummaryAvailability.disabledReason(in: aiSummaryAvailabilityState) {
-            if reason == .notEnabled || reason == .consentRequired {
-                Button(String(localized: "Enable AI...", bundle: .module)) {
-                    showAISummaryConsent = true
-                }
-                Text(AIWriterDisclosure.defaultProvider.transparencyLabel)
-            } else {
-                Label(reason.title, systemImage: "exclamationmark.triangle")
-            }
-        } else if let aiBackend {
-            Button {
-                startManualThreadSummary(with: aiBackend)
-            } label: {
-                Label(String(localized: "Summarize Thread", bundle: .module), systemImage: "wand.and.stars")
-            }
-            .disabled(aiSummaryMenuDisabled)
-            Text(aiBackend.transparencyLabel)
+        Button(action: summarizeConversation) {
+            Label(String(localized: "Summarize Conversation", bundle: .module), systemImage: "sparkles")
+        }
+        .disabled(!canSummarizeConversation)
+        Text(verbatim: aiSummaryServiceLabel)
+    }
+
+    /// Where the summary would be written, or that no service is chosen yet.
+    private var aiSummaryServiceLabel: String {
+        aiBackend?.transparencyLabel ?? AIWriterDisclosure.noServiceMessage
+    }
+
+    private var canSummarizeConversation: Bool {
+        switch ThreadAISummaryAvailability.disabledReason(in: aiSummaryAvailabilityState) {
+        case nil, .notEnabled, .consentRequired: true
+        case .missingBackend, .busy, .requestInFlight, .messageRequired: false
         }
     }
 
-    private var aiSummaryMenuDisabled: Bool {
-        aiSummarySession.state?.isLoading == true
+    /// Starts the summary. Before AI is turned on it asks about that first and
+    /// goes on after a yes.
+    private func summarizeConversation() {
+        switch ThreadAISummaryAvailability.disabledReason(in: aiSummaryAvailabilityState) {
+        case .notEnabled, .consentRequired:
+            showAISummaryConsent = true
+        case nil:
+            if let aiBackend { startManualThreadSummary(with: aiBackend) }
+        case .missingBackend, .busy, .requestInFlight, .messageRequired:
+            break
+        }
     }
 
     private var showsPerCardDisplayMenu: Bool {
@@ -1656,29 +1683,22 @@ public struct ThreadConversationView: View {
             .overlay(Capsule().stroke(theme.border.color, lineWidth: 0.5))
     }
 
-    /// Runs the same summary as the menu's "Summarize Thread"; before AI is
-    /// enabled it opens the consent sheet instead.
+    /// The menu's summary, one click away.
     private var inlineSummarizeButton: some View {
-        let reason = ThreadAISummaryAvailability.disabledReason(in: aiSummaryAvailabilityState)
-        let needsConsent = reason == .notEnabled || reason == .consentRequired
-        return Button {
-            if needsConsent {
-                showAISummaryConsent = true
-            } else if let aiBackend {
-                startManualThreadSummary(with: aiBackend)
-            }
-        } label: {
-            Label(String(localized: "Summarize", bundle: .module), systemImage: "wand.and.stars")
+        Button(action: summarizeConversation) {
+            Label(String(localized: "Summarize", bundle: .module), systemImage: "sparkles")
                 .labelStyle(.titleAndIcon)
                 .brevFont(.footnote)
-                .foregroundStyle(theme.accent.color)
+                .foregroundStyle(theme.semanticAccent.color)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
-        .disabled(!needsConsent && (reason != nil || aiSummaryMenuDisabled))
-        .help(aiBackend?.transparencyLabel ?? AIWriterDisclosure.defaultProvider.transparencyLabel)
-        .accessibilityLabel(String(localized: "Summarize Thread", bundle: .module))
+        .buttonStyle(.plain)
+        .disabled(!canSummarizeConversation)
+        .brevDisabledFade(!canSummarizeConversation)
+        .help(aiSummaryServiceLabel)
+        .accessibilityLabel(String(localized: "Summarize Conversation", bundle: .module))
     }
     #endif
 
@@ -1696,101 +1716,6 @@ public struct ThreadConversationView: View {
         }
         .padding(.horizontal, BrevSpacing.md)
         .padding(.vertical, BrevSpacing.sm)
-    }
-}
-
-struct ThreadAISummaryPanel: View {
-    @Environment(\.brevTheme) private var theme
-    let state: ThreadAISummaryState
-    /// Non-nil when the failure is retryable — shown as a Retry button.
-    var onRetry: (() -> Void)?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            HStack(spacing: BrevSpacing.xs) {
-                Image(systemName: "wand.and.stars")
-                    .foregroundStyle(theme.accent.color)
-                Text("Thread summary", bundle: .module)
-                    .brevFont(.callout)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(theme.textPrimary.color)
-                Spacer()
-                if case .loading = state {
-                    ProgressView()
-                        .controlSize(.small)
-                }
-            }
-
-            switch state {
-            case .loading(let providerLabel):
-                Text(providerLabel)
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textSecondary.color)
-            case .success(let presentation):
-                ThreadAISummarySection(title: "Summary", bullets: presentation.summaryBullets)
-                if !presentation.nextActions.isEmpty {
-                    ThreadAISummarySection(title: "Next actions", bullets: presentation.nextActions)
-                }
-                if let contextNote = presentation.contextNote {
-                    Text(contextNote)
-                        .brevFont(.footnote)
-                        .foregroundStyle(theme.textTertiary.color)
-                }
-                Text(presentation.providerLabel)
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textSecondary.color)
-            case .failure(let message, let providerLabel):
-                Text(message)
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.danger.color)
-                if let onRetry {
-                    Button {
-                        onRetry()
-                    } label: {
-                        Label(String(localized: "Retry", bundle: .module), systemImage: "arrow.clockwise")
-                        #if os(iOS)
-                            .frame(minWidth: 44, minHeight: 44, alignment: .leading)
-                            .contentShape(Rectangle())
-                        #endif
-                    }
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.accent.color)
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(String(localized: "Retry thread summary", bundle: .module))
-                }
-                Text(providerLabel)
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textSecondary.color)
-            }
-        }
-        .padding(BrevSpacing.sm)
-        .background(theme.bgSecondary.color)
-        .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous))
-    }
-}
-
-private struct ThreadAISummarySection: View {
-    @Environment(\.brevTheme) private var theme
-    let title: String
-    let bullets: [String]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            Text(title)
-                .brevFont(.footnote)
-                .fontWeight(.semibold)
-                .foregroundStyle(theme.textPrimary.color)
-            ForEach(Array(bullets.enumerated()), id: \.offset) { _, bullet in
-                HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.xs) {
-                    Text(verbatim: "•")
-                        .foregroundStyle(theme.textTertiary.color)
-                    Text(bullet)
-                        .brevFont(.footnote)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
     }
 }
 

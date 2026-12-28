@@ -43,7 +43,7 @@ struct SettingsSearchPlatformTests {
     #if os(iOS)
     @Test("accent color search reaches the picker even when custom color is hidden")
     func accentColorSearch() {
-        #expect(SettingsSection.appearance.searchScrollTarget(for: "Accent color") == "Accent source")
+        #expect(SettingsSection.appearance.searchScrollTarget(for: "Accent color") == "Accent")
     }
     #endif
 

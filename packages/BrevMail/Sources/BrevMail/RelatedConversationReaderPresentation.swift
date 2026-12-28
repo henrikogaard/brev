@@ -123,7 +123,7 @@ struct RelatedConversationReaderMenuSection: View {
                         )
                     }
                     .accessibilityHint(String(
-                        localized: "Searches every eligible folder in this account, including folders that are not synced, for related message headers.",
+                        localized: "Looks for messages in this conversation in every folder of the account, also folders that aren't synced.",
                         bundle: .module
                     ))
                 case .retry:
@@ -131,7 +131,7 @@ struct RelatedConversationReaderMenuSection: View {
                         controller.retry()
                     } label: {
                         Label(
-                            String(localized: "Retry", bundle: .module),
+                            String(localized: "Try Again", bundle: .module),
                             systemImage: "arrow.clockwise"
                         )
                     }

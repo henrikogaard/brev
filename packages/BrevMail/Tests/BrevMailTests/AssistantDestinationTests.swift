@@ -90,8 +90,8 @@ struct AssistantDestinationTests {
             citations: [Self.citation(id: "urgent")], locale: Locale(identifier: "en_US")
         )
         #expect(presentation.summaryChips.contains("1 needs you"))
-        #expect(AssistantAnswerActionChip.archiveUpdates(count: 1, cards: []).title == "Archive 1 message")
-        #expect(AssistantAnswerActionChip.archiveUpdates(count: 3, cards: []).title == "Archive 3 messages")
+        #expect(AssistantAnswerActionChip.archiveUpdates(count: 1, cards: []).title == "Archive 1 Message")
+        #expect(AssistantAnswerActionChip.archiveUpdates(count: 3, cards: []).title == "Archive 3 Messages")
     }
 
     @Test("Answer cards group real citations into Needs you, Worth a look, and Updates & newsletters with tags and chips")
@@ -249,7 +249,7 @@ struct AssistantDestinationTests {
         #expect(starters.map(\.title) == [
             "What needs me today?",
             "Who hasn't replied?",
-            "Summarize recent threads",
+            "Summarize recent conversations",
             "Find recent attachments",
         ])
         #expect(starters.allSatisfy { !$0.subtitle.isEmpty && !$0.icon.isEmpty })
@@ -263,7 +263,7 @@ struct AssistantDestinationTests {
             "Flagged and unread mail needing a reply",
             "Who hasn't replied?",
             "Threads still waiting on someone else",
-            "Summarize recent threads",
+            "Summarize recent conversations",
             "Key decisions and open questions",
             "Find recent attachments",
             "PDFs, contracts, and shared files",
@@ -416,7 +416,7 @@ struct AssistantDestinationTests {
             Issue.record("Expected action review turn")
             return
         }
-        #expect(plan.request == "Archive 2 messages")
+        #expect(plan.request == "Archive 2 Messages")
         #expect(plan.matchingMessageIDs == [m1.id, m2.id])
         #expect(plan.operation == .archive(to: archive))
         // Both distinct senders must be surfaced in the review challenge.
@@ -643,7 +643,7 @@ struct AssistantDestinationTests {
             "%lld need you",
             "%lld worth a look",
             "Reply to %@…",
-            "Archive %lld messages",
+            "Archive %lld Messages",
         ]
         for key in requiredKeys {
             let entry = try #require(catalog[key] as? [String: Any], "Missing catalog key \(key)")

@@ -30,23 +30,6 @@ enum ThreadAISummaryDisabledReason: Equatable, Sendable {
     case busy
     case requestInFlight
     case messageRequired
-
-    var title: String {
-        switch self {
-        case .missingBackend:
-            "Thread summaries need an AI provider for this account."
-        case .notEnabled:
-            "AI is turned off."
-        case .consentRequired:
-            "AI needs consent before sending message text."
-        case .busy:
-            "Finish the current mail action first."
-        case .requestInFlight:
-            "A thread summary is already running."
-        case .messageRequired:
-            "Open a thread before summarizing."
-        }
-    }
 }
 
 enum ThreadAISummaryAvailability {
@@ -527,7 +510,9 @@ struct ThreadAISummaryPresentation: Equatable, Sendable {
             summaryBullets: summary,
             nextActions: sections.nextActions,
             providerLabel: providerLabel,
-            contextNote: wasTruncated ? "Summarized a bounded thread window." : nil
+            contextNote: wasTruncated
+                ? String(localized: "Covers the latest messages, not the whole conversation.", bundle: .module)
+                : nil
         )
     }
 }
@@ -639,6 +624,12 @@ struct ThreadAISummarySessionState: Equatable, Sendable {
         }
     }
 
+    /// Puts the summary away, or stops the one being written.
+    mutating func dismiss() {
+        activeRequest = nil
+        state = nil
+    }
+
     mutating func switchConversation(to newIdentity: String) -> Bool {
         guard newIdentity != conversationIdentity else { return false }
         conversationIdentity = newIdentity
@@ -674,6 +665,8 @@ enum ThreadAISummaryState: Equatable, Sendable {
 enum ThreadAISummaryErrorPresentation {
     static func message(for error: any Error) -> String {
         let message = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-        return message.isEmpty ? "Couldn't summarize this thread." : "Couldn't summarize this thread: \(message)"
+        return message.isEmpty
+            ? String(localized: "Brev couldn't summarize this conversation.", bundle: .module)
+            : String(localized: "Brev couldn't summarize this conversation. \(message)", bundle: .module)
     }
 }

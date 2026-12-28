@@ -216,7 +216,7 @@ public struct LoginView: View {
                 #endif
             } else {
                 Text(
-                    "Mail account setup is not available in this build. Use the demo mailbox for local UI testing.",
+                    "This version of Brev can't add mail accounts. Try the demo mailbox instead.",
                     bundle: .module
                 )
                 .brevFont(supportingFont)
@@ -227,7 +227,7 @@ public struct LoginView: View {
                 hasSignInError: session.signInError != nil
             ) {
                 Text(
-                    "Google sign-in isn't available in this build. You can still add a Gmail account with an app password.",
+                    "This version of Brev can't sign in with Google. You can still add a Gmail account with an app password.",
                     bundle: .module
                 )
                 .brevFont(.callout)
@@ -393,17 +393,17 @@ public struct LoginView: View {
             microsoftReauthentication: session.canStartMicrosoftReauthentication
         ) {
         case .googleIMAPFallback:
-            return String(localized: "Use Google IMAP/SMTP Instead", bundle: .module)
+            return String(localized: "Connect with IMAP Instead", bundle: .module)
         case .googleReauthentication:
             return String(localized: "Sign in with Google again", bundle: .module)
         case .microsoftIMAPFallback:
-            return String(localized: "Use Microsoft IMAP/SMTP Instead", bundle: .module)
+            return String(localized: "Connect with IMAP Instead", bundle: .module)
         case .microsoftReauthentication:
             return String(localized: "Sign in with Microsoft again", bundle: .module)
         case .updatePassword:
             return String(localized: "Update Password", bundle: .module)
         case .retry:
-            return String(localized: "Retry", bundle: .module)
+            return String(localized: "Try Again", bundle: .module)
         case nil:
             return nil
         }
@@ -468,7 +468,7 @@ public struct LoginView: View {
     private var privacyNote: some View {
         Label {
             Text(
-                "Your credentials stay in the Keychain. Brev connects directly to your mail provider.",
+                "Your sign-in stays in the keychain. Brev connects directly to your mail provider.",
                 bundle: .module
             )
             .brevFont(supportingFont)

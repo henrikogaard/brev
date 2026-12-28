@@ -690,7 +690,7 @@ struct MailboxActionAgentPlannerTests {
         #expect(presentation.requiredPhrase == "DELETE 2")
         #expect(presentation.isDestructive)
         #expect(presentation.canConfirm)
-        #expect(presentation.warningMessage == "This cannot be undone from Brev once it reaches the server.")
+        #expect(presentation.warningMessage == "This cannot be undone.")
     }
 
     @Test("delete confirmation says when messages skip Trash", arguments: [

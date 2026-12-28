@@ -53,7 +53,7 @@ public struct GoogleDriveClient: Sendable {
             case .authenticationRequired:
                 String(
                     localized:
-                    "Google Drive needs a fresh grant. Enable Drive again from the attachment menu.",
+                    "Brev no longer has access to Google Drive. Turn it on again from the attachment menu.",
                     bundle: .module
                 )
             case .notFound:
@@ -65,13 +65,13 @@ public struct GoogleDriveClient: Sendable {
             case .invalidResponse:
                 String(
                     localized:
-                    "Google Drive returned a response Brev could not use.",
+                    "Google Drive sent an answer Brev couldn't use.",
                     bundle: .module
                 )
             case .transportFailed:
                 String(
                     localized:
-                    "Google Drive could not be reached. Check the connection and try again.",
+                    "Brev couldn't reach Google Drive. Check the connection and try again.",
                     bundle: .module
                 )
             case .exportUnsupported:

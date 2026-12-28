@@ -434,7 +434,7 @@ public struct CalendarEventEditorView: View {
                     Text(
                         String(
                             localized:
-                            "The provider could not create the video call. The event itself is saved.",
+                            "The video call couldn't be created. The event itself is saved.",
                             bundle: .module
                         )
                     )

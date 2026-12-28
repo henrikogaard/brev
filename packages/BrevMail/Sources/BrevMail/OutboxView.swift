@@ -15,29 +15,23 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
-/// Sheet showing submitted schedules and offline changes for one account.
+/// One account's Outbox: scheduled messages and changes that wait for the server.
 ///
-/// Lets the user retry all pending changes at once or discard individual ones.
-/// Backed by `OutboxManaging`; if the backend does not conform the sheet shows
-/// an empty state.
+/// Backed by `OutboxManaging` and `ScheduledSendManaging`; a backend without them
+/// has an empty Outbox.
 public struct OutboxView: View {
     @Environment(\.brevTheme) private var theme
     @State private var mutations: [PendingMutation] = []
+    @State private var folders: [Folder] = []
     @State private var isRetrying = false
-    @State private var retryError: String?
+    @State private var notice: OutboxNotice?
     @State private var scheduled: [PendingScheduledSend] = []
     @State private var changingSchedule: PendingScheduledSend?
-    @State private var reviewAction: ScheduleReviewAction?
+    /// The message to look for in Sent before it is sent once more.
+    @State private var sendingAgain: PendingScheduledSend?
     @State private var contextTransition = ScheduledOutboxContextTransition()
     @State private var loadedContext: ScheduledOutboxContext?
     @State private var loadedGeneration = -1
-    #if os(macOS)
-    @State private var confirmsDiscardAll = false
-    #endif
-
-    private enum ScheduleReviewAction {
-        case change(PendingScheduledSend), cancel(PendingScheduledSend)
-    }
 
     private let backend: any MailBackend
     private let sourceID: MailSourceID?
@@ -62,160 +56,8 @@ public struct OutboxView: View {
         self.onScheduledSendCancelled = onScheduledSendCancelled
     }
 
-    #if os(macOS)
-    private var platformBody: some View {
-        BrevDialog(
-            String(localized: "Outbox", bundle: .module),
-            subtitle: backend.account.emailAddress,
-            systemImage: "tray.and.arrow.up",
-            scrolls: false,
-            onClose: { onClose?() },
-            content: {
-                Group {
-                    if !isLoadedForCurrentContext {
-                        ProgressView()
-                    } else if visibleMutations.isEmpty && visibleScheduled.isEmpty && retryError == nil {
-                        emptyState
-                    } else {
-                        desktopList
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        )
-        .frame(minWidth: 380, idealWidth: 460, minHeight: 360, idealHeight: 480)
-    }
-
-    private var desktopList: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-                if let retryError {
-                    BrevInlineStatus(message: retryError, tone: .danger, lineLimit: nil)
-                }
-                if !visibleScheduled.isEmpty {
-                    desktopSection(String(localized: "Scheduled", bundle: .module), items: visibleScheduled) {
-                        scheduledRow($0)
-                    }
-                }
-                if !visibleMutations.isEmpty {
-                    desktopSection(String(localized: "Waiting to sync", bundle: .module), items: visibleMutations) {
-                        desktopMutationRow($0)
-                    }
-                    HStack(spacing: BrevSpacing.sm) {
-                        BrevButton("Discard All…", style: .tertiary, size: .compact, bundle: .module) {
-                            confirmsDiscardAll = true
-                        }
-                        Spacer(minLength: BrevSpacing.sm)
-                        BrevButton(
-                            isRetrying ? "Retrying…" : "Retry Now",
-                            style: .secondary,
-                            size: .compact,
-                            bundle: .module
-                        ) {
-                            Task { await retryAll() }
-                        }
-                    }
-                    .disabled(isRetrying)
-                }
-            }
-            .padding(BrevSpacing.lg)
-        }
-        .confirmationDialog(
-            String(localized: "Discard all changes waiting to sync?", bundle: .module),
-            isPresented: $confirmsDiscardAll,
-            titleVisibility: .visible
-        ) {
-            Button(String(localized: "Discard Changes", bundle: .module), role: .destructive) {
-                Task { await discardAll() }
-            }
-            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-        } message: {
-            Text("The changes are not made on the server. Scheduled messages are not affected.", bundle: .module)
-        }
-    }
-
-    private func desktopSection<Item: Identifiable>(
-        _ title: String,
-        items: [Item],
-        @ViewBuilder row: @escaping (Item) -> some View
-    ) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            Text(verbatim: title)
-                .brevFont(.caption)
-                .fontWeight(.semibold)
-                .foregroundStyle(theme.textSecondary.color)
-                .accessibilityAddTraits(.isHeader)
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(items) { item in
-                    row(item)
-                        .padding(.horizontal, BrevSpacing.md)
-                        .padding(.vertical, BrevSpacing.sm)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if item.id != items.last?.id {
-                        BrevDivider().padding(.leading, BrevSpacing.md)
-                    }
-                }
-            }
-            .brevQuietSurface()
-        }
-    }
-
-    private func desktopMutationRow(_ mutation: PendingMutation) -> some View {
-        BrevRemovableRow(removeLabel: String(localized: "Discard", bundle: .module)) {
-            Task { await discard(mutation) }
-        } content: {
-            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                Text(mutation.kind.operationDescription)
-                    .brevFont(.subheadline)
-                    .foregroundStyle(theme.textPrimary.color)
-                HStack(spacing: BrevSpacing.xs) {
-                    if !mutation.messageIDs.isEmpty {
-                        Text(messageCount(mutation))
-                        Text(verbatim: "·").accessibilityHidden(true)
-                    }
-                    Text(
-                        "Waiting since \(mutation.createdAt.formatted(date: .abbreviated, time: .shortened))",
-                        bundle: .module
-                    )
-                }
-                .brevFont(.footnote)
-                .foregroundStyle(theme.textSecondary.color)
-            }
-        }
-    }
-    #else
-    private var platformBody: some View {
-        NavigationStack {
-            Group {
-                if !isLoadedForCurrentContext {
-                    ProgressView()
-                } else if visibleMutations.isEmpty && visibleScheduled.isEmpty && retryError == nil {
-                    emptyState
-                } else {
-                    mutationList
-                }
-            }
-            .navigationTitle(String(localized: "Outbox", bundle: .module))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                // Done closes the sheet; retry sits in the bottom bar and
-                // the list refreshes itself, so the nav bar carries one
-                // button.
-                ToolbarItem(placement: .confirmationAction) {
-                    Button { onClose?() } label: { Text("Done", bundle: .module) }
-                }
-                if !visibleMutations.isEmpty {
-                    ToolbarItem(placement: .bottomBar) {
-                        retryButton
-                    }
-                }
-            }
-        }
-    }
-    #endif
-
     public var body: some View {
-        platformBody
+        sheet
             .onChange(of: requestedContext) { _, _ in
                 _ = transitionContext(to: requestedContext)
             }
@@ -228,6 +70,12 @@ public struct OutboxView: View {
                     await loadMutations(context: context, generation: generation)
                 }
             }
+            .task(id: requestedContext) {
+                let context = requestedContext
+                folders = []
+                let names = await (try? backend.cachedFolders()) ?? []
+                if context == requestedContext, !Task.isCancelled { folders = names }
+            }
             .sheet(item: $changingSchedule) { entry in
                 ScheduleSendSheet(scheduledDate: entry.scheduledFor, unscheduled: .sendsNow) { date in
                     changingSchedule = nil
@@ -235,153 +83,91 @@ public struct OutboxView: View {
                 }
                 .brevSheetAppearance(theme)
             }
-            .confirmationDialog(String(localized: "Review scheduled message", bundle: .module), isPresented: Binding(
-                get: { reviewAction != nil }, set: { if !$0 { reviewAction = nil } }
-            ), presenting: reviewAction) { action in
-                switch action {
-                case .change(let entry):
-                    Button(String(localized: "Choose Send Time…", bundle: .module)) {
-                        changingSchedule = entry; reviewAction = nil
-                    }
-                case .cancel(let entry):
-                    Button(String(localized: "Remove Schedule", bundle: .module)) {
-                        reviewAction = nil
-                        Task { await cancelSchedule(entry) }
-                    }
+            .alert(String(localized: "Send this message again?", bundle: .module), isPresented: Binding(
+                get: { sendingAgain != nil }, set: { if !$0 { sendingAgain = nil } }
+            ), presenting: sendingAgain) { entry in
+                Button(String(localized: "Choose Time…", bundle: .module)) {
+                    sendingAgain = nil
+                    changingSchedule = entry
                 }
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
             } message: { _ in
                 Text(
-                    "If the previous delivery was uncertain, check Sent before retrying to avoid a duplicate. Removing a schedule does not recall delivered mail.",
+                    "Look in Sent first. If the message is there, sending it again gives everyone a second copy.",
                     bundle: .module
                 )
             }
     }
 
-    private var emptyState: some View {
-        MessageListEmptyStateView(
-            status: MessageListStatus(
-                title: String(localized: "No Pending Changes", bundle: .module),
-                icon: "checkmark.circle",
-                subtitle: String(
-                    localized: "Scheduled messages and changes waiting to sync appear here.",
-                    bundle: .module
-                ),
-                actionTitle: nil
-            )
+    #if os(macOS)
+    private var sheet: some View {
+        BrevDialog(
+            String(localized: "Outbox", bundle: .module),
+            subtitle: backend.account.emailAddress,
+            systemImage: "tray.and.arrow.up",
+            scrolls: false,
+            onClose: { onClose?() },
+            content: { content.frame(maxWidth: .infinity, maxHeight: .infinity) }
         )
+        .frame(minWidth: 380, idealWidth: 460, minHeight: 360, idealHeight: 480)
     }
-
-    private func scheduledRow(_ entry: PendingScheduledSend) -> some View {
-        ScheduledOutboxRow(
-            entry: entry,
-            isBusy: isRetrying,
-            canEdit: backend.extensionService(ScheduledSendEditing.self) != nil,
-            onChange: {
-                if entry.state == .needsReview {
-                    reviewAction = .change(entry)
-                } else {
-                    changingSchedule = entry
-                }
-            },
-            onCancel: {
-                if entry.state == .needsReview {
-                    reviewAction = .cancel(entry)
-                } else {
-                    Task { await cancelSchedule(entry) }
-                }
-            }
-        )
-    }
-
-    private func messageCount(_ mutation: PendingMutation) -> String {
-        mutation.messageIDs.count == 1
-            ? String(localized: "1 message", bundle: .module)
-            : String(localized: "\(mutation.messageIDs.count) messages", bundle: .module)
-    }
-
-    #if os(iOS)
-    private var mutationList: some View {
-        List {
-            Section {
-                Text(backend.account.emailAddress).brevFont(.caption).foregroundStyle(theme.textSecondary.color)
-            }
-            .brevSheetRow()
-            if let retryError, isLoadedForCurrentContext {
-                Section {
-                    Text(retryError)
-                        .brevFont(.footnote)
-                        .foregroundStyle(theme.danger.color)
-                }
-                .brevSheetRow()
-            }
-            if !visibleScheduled.isEmpty {
-                Section(String(localized: "Scheduled", bundle: .module)) {
-                    ForEach(visibleScheduled) { entry in
-                        scheduledRow(entry)
-                    }
-                }
-                .brevSheetRow()
-            }
-            ForEach(visibleMutations) { mutation in
-                mutationRow(mutation)
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                        Button(role: .destructive) {
-                            Task { await discard(mutation) }
-                        } label: {
-                            Label(String(localized: "Discard", bundle: .module), systemImage: "trash")
+    #else
+    private var sheet: some View {
+        NavigationStack {
+            content
+                .navigationTitle(String(localized: "Outbox", bundle: .module))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .principal) {
+                        VStack(spacing: 0) {
+                            Text("Outbox", bundle: .module)
+                                .font(.headline)
+                                .foregroundStyle(theme.textPrimary.color)
+                            Text(verbatim: backend.account.emailAddress)
+                                .font(.caption)
+                                .foregroundStyle(theme.textSecondary.color)
+                                .lineLimit(1)
                         }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(.isHeader)
                     }
-                    .brevSheetRow()
-            }
-            if !visibleMutations.isEmpty { Section {
-                Button(role: .destructive) {
-                    Task { await discardAll() }
-                } label: {
-                    HStack {
-                        Spacer()
-                        Text("Discard All Pending Changes", bundle: .module)
-                            .brevFont(.subheadline)
-                        Spacer()
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button { onClose?() } label: { Text("Done", bundle: .module) }
                     }
                 }
-                .brevSheetRow()
-            } }
         }
-        .listStyle(.insetGrouped)
-        .refreshable { await loadMutations(context: requestedContext, generation: contextGeneration) }
-    }
-
-    private func mutationRow(_ mutation: PendingMutation) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-            Text(mutation.kind.operationDescription)
-                .brevFont(.subheadline)
-                .foregroundStyle(theme.textPrimary.color)
-            if !mutation.messageIDs.isEmpty {
-                Text(messageCount(mutation))
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
-            }
-            Text(mutation.createdAt, style: .relative)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textTertiary.color)
-        }
-        .padding(.vertical, BrevSpacing.xxs)
-    }
-
-    private var retryButton: some View {
-        Button {
-            Task { await retryAll() }
-        } label: {
-            if isRetrying {
-                ProgressView()
-                    .controlSize(.small)
-            } else {
-                Text("Retry sync changes", bundle: .module)
-            }
-        }
-        .disabled(isRetrying || !isLoadedForCurrentContext)
     }
     #endif
+
+    @ViewBuilder
+    private var content: some View {
+        if isLoadedForCurrentContext {
+            OutboxList(
+                scheduled: scheduled,
+                changes: mutations,
+                folders: folders,
+                notice: notice,
+                isBusy: isRetrying,
+                canEditSchedules: backend.extensionService(ScheduledSendEditing.self) != nil,
+                onChangeTime: { entry in
+                    if entry.state == .needsReview {
+                        sendingAgain = entry
+                    } else {
+                        changingSchedule = entry
+                    }
+                },
+                onMoveToDrafts: { entry in Task { await cancelSchedule(entry) } },
+                onDiscard: { change in Task { await discard(change) } },
+                onDiscardAll: { Task { await discardAll() } },
+                onSync: { Task { await retryAll() } }
+            )
+            #if os(iOS)
+            .refreshable { await loadMutations(context: requestedContext, generation: contextGeneration) }
+            #endif
+        } else {
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
 
     private var requestedContext: ScheduledOutboxContext {
         ScheduledOutboxContext(backendID: ObjectIdentifier(backend), sourceID: sourceID)
@@ -431,9 +217,9 @@ public struct OutboxView: View {
         loadedGeneration = -1
         mutations = []
         scheduled = []
-        retryError = nil
+        notice = nil
         changingSchedule = nil
-        reviewAction = nil
+        sendingAgain = nil
         isRetrying = false
     }
 
@@ -463,7 +249,7 @@ public struct OutboxView: View {
               .contains(where: { $0.id == entry.id }) else { return }
         guard !isRetrying, let editor = backend.extensionService(ScheduledSendEditing.self) else { return }
         isRetrying = true
-        retryError = nil
+        notice = nil
         defer { if generation == contextGeneration { isRetrying = false } }
         var actionError: String?
         do {
@@ -479,7 +265,7 @@ public struct OutboxView: View {
             }
         } catch { actionError = error.localizedDescription }
         guard isCurrentContext(context, generation: generation) else { return }
-        retryError = actionError
+        notice = actionError.map { OutboxNotice(message: $0, tone: .danger) }
         await loadMutations(context: context, generation: generation)
     }
 
@@ -492,17 +278,21 @@ public struct OutboxView: View {
               .contains(where: { $0.id == entry.id }) else { return }
         guard !isRetrying, let editor = backend.extensionService(ScheduledSendEditing.self) else { return }
         isRetrying = true
-        retryError = nil
+        notice = nil
         defer { if generation == contextGeneration { isRetrying = false } }
         var actionError: String?
         do {
-            _ = try await editor.cancelScheduledSend(id: entry.id)
+            if try await editor.cancelScheduledSend(id: entry.id) == nil {
+                actionError = String(
+                    localized: "The message itself is gone, so there is no draft to go back to.", bundle: .module
+                )
+            }
             onScheduledSendCancelled?(entry.draftID)
         } catch {
             actionError = error.localizedDescription
         }
         guard isCurrentContext(context, generation: generation) else { return }
-        retryError = actionError
+        notice = actionError.map { OutboxNotice(message: $0, tone: .danger) }
         await loadMutations(context: context, generation: generation)
     }
 
@@ -512,13 +302,23 @@ public struct OutboxView: View {
         let generation = contextGeneration
         guard isLoadedForCurrentContext, isCurrentContext(context, generation: generation), !isRetrying else { return }
         isRetrying = true
-        retryError = nil
+        notice = nil
         defer { if generation == contextGeneration { isRetrying = false } }
+        let waiting = Set(mutations.map(\.id))
         await owner.replayOfflineMutations()
         guard isCurrentContext(context, generation: generation) else { return }
         await loadMutations(context: context, generation: generation)
         guard isCurrentContext(context, generation: generation) else { return }
-        if visibleMutations.isEmpty && visibleScheduled.isEmpty { onClose?() }
+        if visibleMutations.isEmpty && visibleScheduled.isEmpty {
+            onClose?()
+        } else if visibleMutations.contains(where: { waiting.contains($0.id) }) {
+            notice = OutboxNotice(
+                message: String(
+                    localized: "Some changes couldn't be synced yet. Brev tries again by itself.", bundle: .module
+                ),
+                tone: .warning
+            )
+        }
     }
 
     private func discard(_ mutation: PendingMutation) async {

@@ -106,7 +106,7 @@ struct RecentMailSearchGroup: View {
             if state == .paused(.userPaused) {
                 SettingsButton(String(localized: "Resume", bundle: .module)) { model.onResume?() }
             } else {
-                SettingsOverflowMenu(label: String(localized: "Actions for \(Self.switchTitle)", bundle: .module)) {
+                BrevOverflowMenu(label: String(localized: "Actions for \(Self.switchTitle)", bundle: .module)) {
                     if case .running = state {
                         Button(String(localized: "Pause", bundle: .module), systemImage: "pause") { model.onPause?() }
                     } else {

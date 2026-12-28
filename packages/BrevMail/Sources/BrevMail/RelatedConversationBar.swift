@@ -168,7 +168,7 @@ struct RelatedConversationBar: View {
             ForEach(presentation.actions, id: \.self) { action in
                 switch action {
                 case .retry:
-                    BrevButton(String(localized: "Retry", bundle: .module), style: .tertiary) {
+                    BrevButton(String(localized: "Try Again", bundle: .module), style: .tertiary) {
                         controller.retry()
                     }
                 case .loadRelatedMail:
@@ -179,7 +179,7 @@ struct RelatedConversationBar: View {
                         controller.loadRelatedMail()
                     }
                     .accessibilityHint(String(
-                        localized: "Searches every eligible folder in this account, including folders that are not synced, for related message headers.",
+                        localized: "Looks for messages in this conversation in every folder of the account, also folders that aren't synced.",
                         bundle: .module
                     ))
                 case .includeSpamAndTrash:

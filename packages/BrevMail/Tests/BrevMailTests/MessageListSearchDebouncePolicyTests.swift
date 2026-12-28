@@ -110,7 +110,7 @@ struct MessageListSearchDebouncePolicyTests {
         let enValue = ((localizations["en"] as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] as? String
         let nbValue = ((localizations["nb"] as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] as? String
         #expect(enValue == "Search mail or ask…")
-        #expect(nbValue == "Søk i e-post eller spør…")
+        #expect(nbValue == "Søk i e-post eller spør …")
     }
 
     @Test("category chrome preserves native platform density")

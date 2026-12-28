@@ -110,7 +110,7 @@ struct HTMLBodyDocumentTests {
         delegate.webViewWebContentProcessDidTerminate?(view)
         try await awaitPaint(3)
         _ = try await MailHostedControl.element(in: window, containing: "Saved reply")
-        let retry = try await MailHostedControl.element(in: window, containing: "Retry", role: .button)
+        let retry = try await MailHostedControl.element(in: window, containing: "Try Again", role: .button)
         #expect(retry.press())
         try await awaitPaint(4)
     }

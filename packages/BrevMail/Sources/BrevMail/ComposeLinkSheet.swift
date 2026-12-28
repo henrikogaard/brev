@@ -75,32 +75,35 @@ struct ComposeLinkSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField(
-                        String(localized: "https://example.com or email@example.com", bundle: .module),
-                        text: $urlString
-                    )
-                    .keyboardType(.URL)
-                    .textContentType(.URL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.next)
-                    .focused($focusedField, equals: .url)
-                    .onSubmit { focusedField = .displayText }
-                    .accessibilityLabel(Text("URL", bundle: .module))
-
-                    TextField(
-                        String(localized: "Optional — uses URL if left blank", bundle: .module),
-                        text: $displayText
-                    )
-                    .submitLabel(.done)
-                    .focused($focusedField, equals: .displayText)
-                    .onSubmit { attemptConfirm() }
-                    .accessibilityLabel(Text("Display text", bundle: .module))
+                    TextField(addressPrompt, text: $urlString)
+                        .keyboardType(.URL)
+                        .textContentType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.next)
+                        .focused($focusedField, equals: .url)
+                        .onSubmit { focusedField = .displayText }
+                        .accessibilityLabel(Text("Address", bundle: .module))
+                } header: {
+                    Text("Address", bundle: .module)
                 } footer: {
                     if let validationError {
                         Text(validationError)
                             .foregroundStyle(theme.danger.color)
                     }
+                }
+                .listRowBackground(theme.bgSecondary.color)
+
+                Section {
+                    TextField(urlString, text: $displayText)
+                        .submitLabel(.done)
+                        .focused($focusedField, equals: .displayText)
+                        .onSubmit { attemptConfirm() }
+                        .accessibilityLabel(Text("Text", bundle: .module))
+                } header: {
+                    Text("Text", bundle: .module)
+                } footer: {
+                    Text(textNote)
                 }
                 .listRowBackground(theme.bgSecondary.color)
 
@@ -118,7 +121,7 @@ struct ComposeLinkSheet: View {
             }
             .scrollContentBackground(.hidden)
             .background(theme.bgPrimary.color)
-            .navigationTitle(Text("Insert Link", bundle: .module))
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -132,7 +135,7 @@ struct ComposeLinkSheet: View {
                     Button {
                         attemptConfirm()
                     } label: {
-                        Text("Insert", bundle: .module)
+                        Text(confirmTitle)
                     }
                     .disabled(urlString.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
@@ -153,32 +156,29 @@ struct ComposeLinkSheet: View {
     #if os(macOS)
     private var desktopBody: some View {
         BrevDialog(
-            String(localized: "Insert Link", bundle: .module),
+            title,
             systemImage: "link"
         ) {
             VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-                BrevFormField(String(localized: "URL", bundle: .module)) {
+                BrevFormField(String(localized: "Address", bundle: .module), problem: validationError) {
                     BrevTextField(
-                        String(localized: "https://example.com or email@example.com", bundle: .module),
-                        text: $urlString
+                        String(localized: "Address", bundle: .module),
+                        text: $urlString,
+                        prompt: addressPrompt
                     )
-                    .accessibilityLabel(Text("URL", bundle: .module))
                 }
-                BrevFormField(String(localized: "Display text", bundle: .module)) {
+                BrevFormField(String(localized: "Text", bundle: .module), note: textNote) {
                     BrevTextField(
-                        String(localized: "Optional — uses URL if left blank", bundle: .module),
-                        text: $displayText
+                        String(localized: "Text", bundle: .module),
+                        text: $displayText,
+                        prompt: urlString
                     )
-                    .accessibilityLabel(Text("Display text", bundle: .module))
-                }
-                if let validationError {
-                    BrevInlineStatus(message: validationError, tone: .danger, lineLimit: nil)
                 }
             }
         } footer: {
             BrevDialogActions(
                 cancelTitle: String(localized: "Cancel", bundle: .module),
-                confirmTitle: String(localized: "Insert", bundle: .module),
+                confirmTitle: confirmTitle,
                 canConfirm: !urlString.trimmingCharacters(in: .whitespaces).isEmpty,
                 onCancel: { dismiss() },
                 onConfirm: attemptConfirm
@@ -195,15 +195,35 @@ struct ComposeLinkSheet: View {
     }
     #endif
 
+    private var title: String {
+        input.hasExistingLink
+            ? String(localized: "Edit link", bundle: .module)
+            : String(localized: "link.insert.title", defaultValue: "Insert link", bundle: .module)
+    }
+
+    private var confirmTitle: String {
+        input.hasExistingLink
+            ? String(localized: "Save", bundle: .module)
+            : String(localized: "Insert", bundle: .module)
+    }
+
+    private var addressPrompt: String {
+        String(localized: "https://example.com or name@example.com", bundle: .module)
+    }
+
+    private var textNote: String {
+        String(localized: "Leave this empty to show the address itself.", bundle: .module)
+    }
+
     private func attemptConfirm() {
         let raw = urlString.trimmingCharacters(in: .whitespaces)
         guard !raw.isEmpty else {
-            validationError = String(localized: "Please enter a URL.", bundle: .module)
+            validationError = String(localized: "Enter an address.", bundle: .module)
             return
         }
         guard let url = ComposeLinkPolicy.normalizedURL(from: raw) else {
             validationError = String(
-                localized: "Enter a valid URL (https://, http://) or email address.",
+                localized: "Enter a web address that starts with https:// or http://, or an email address.",
                 bundle: .module
             )
             return

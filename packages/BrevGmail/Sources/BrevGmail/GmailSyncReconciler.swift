@@ -33,17 +33,23 @@ public enum GmailSyncError: Error, Sendable, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .fullSyncRequired:
-            return String(localized: "Gmail needs a full sync before incremental changes can be applied.", bundle: .module)
+            return String(localized: "Brev has to get your mail from Gmail again. This can take a while.", bundle: .module)
         case .missingHistoryCursor:
-            return String(localized: "Gmail has not completed its initial sync yet.", bundle: .module)
+            return String(localized: "Brev is still getting your mail from Gmail. Try again in a moment.", bundle: .module)
         case .api(let error): return error.localizedDescription
         case .store(let error): return error.localizedDescription
         case .repeatedHistoryPageToken:
-            return String(localized: "Gmail returned a repeated history page cursor.", bundle: .module)
+            return String(localized: "Gmail sent the same changes twice. Refresh the mailbox and try again.", bundle: .module)
         case .historyPaginationLimitExceeded(let limit):
-            return String(localized: "Gmail history exceeded the page limit (\(limit)).", bundle: .module)
+            return String(
+                localized: "There were too many changes in Gmail (\(limit) pages). Brev gets your mail again.",
+                bundle: .module
+            )
         case .historyEventLimitExceeded(let limit):
-            return String(localized: "Gmail history exceeded the event limit (\(limit)).", bundle: .module)
+            return String(
+                localized: "There were too many changes in Gmail (\(limit) changes). Brev gets your mail again.",
+                bundle: .module
+            )
         }
     }
 }

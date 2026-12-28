@@ -75,7 +75,7 @@ struct FolderSidebarPresentationTests {
             title: "Folders may be stale",
             icon: "wifi.slash",
             subtitle: "Showing cached folders while Brev retries: Offline",
-            actionTitle: "Retry"
+            actionTitle: "Try Again"
         ))
     }
 

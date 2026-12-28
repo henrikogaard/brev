@@ -159,7 +159,7 @@ struct CalendarInviteResponsePresentation: Equatable {
         case .failed(let sourceName, let message):
             return MailRootStatus(
                 message: base.message + " " + String(
-                    localized: "Updating the \(sourceName) calendar failed: \(message)",
+                    localized: "Couldn't update the calendar “\(sourceName)”. \(message)",
                     bundle: .module
                 ),
                 tone: .warning

@@ -49,9 +49,9 @@ public enum GoogleOAuthFlowError: Error, Sendable, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .missingClientID:
-            return String(localized: "Google sign-in is not configured in this build.", bundle: .module)
+            return String(localized: "This version of Brev can't sign in with Google.", bundle: .module)
         case .invalidConfiguration(let reason):
-            return String(localized: "Google sign-in has an invalid callback configuration: \(reason)", bundle: .module)
+            return String(localized: "Google sign-in isn't set up correctly in this version of Brev: \(reason)", bundle: .module)
         case .userCancelled:
             return String(localized: "Google sign-in was cancelled.", bundle: .module)
         case .missingCodeInCallback:
@@ -60,19 +60,19 @@ public enum GoogleOAuthFlowError: Error, Sendable, Equatable, LocalizedError {
             let detail = description.map { ": \($0)" } ?? ""
             return String(localized: "Google rejected sign-in (\(error))\(detail)", bundle: .module)
         case .stateMismatch:
-            return String(localized: "Google sign-in returned an unexpected security state.", bundle: .module)
+            return String(localized: "The Google sign-in was interrupted. Try again.", bundle: .module)
         case .tokenExchangeFailed(let code, let providerCode, _):
             // The raw body is intentionally omitted: it can contain token or
             // credential fragments (ADR-0006 forbids secrets in error output).
             let providerDetail = providerCode.map { " (\($0))" } ?? ""
             return String(
-                localized: "Google rejected the token exchange\(providerDetail) (HTTP \(code)).",
+                localized: "Google didn't complete the sign-in\(providerDetail) (error \(code)).",
                 bundle: .module
             )
         case .malformedTokenResponse(let reason):
-            return String(localized: "Google returned an unreadable token response: \(reason)", bundle: .module)
+            return String(localized: "Brev couldn't read Google's answer. (\(reason))", bundle: .module)
         case .userInfoRequestFailed(let code, _):
-            return String(localized: "Google could not verify the signed-in account (HTTP \(code)).", bundle: .module)
+            return String(localized: "Google couldn't confirm which account you signed in with (error \(code)).", bundle: .module)
         case .malformedUserInfoResponse(let reason):
             return String(localized: "Google returned an unreadable account profile: \(reason)", bundle: .module)
         case .identityMismatch:

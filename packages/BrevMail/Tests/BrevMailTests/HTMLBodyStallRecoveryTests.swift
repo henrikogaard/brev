@@ -400,7 +400,7 @@ struct HTMLBodyStallRecoveryTests {
         #expect(fellBackWhilePoolBlocked)
 
         _ = try await MailHostedControl.element(in: window, containing: "Primary cabin itinerary details")
-        let retry = try await MailHostedControl.element(in: window, containing: "Retry", role: .button)
+        let retry = try await MailHostedControl.element(in: window, containing: "Try Again", role: .button)
 
         // Unblock WebKit commits and press Retry: rich HTML, quote toggle, Find,
         // height measurement, and remote-content blocker must all be active.

@@ -1342,7 +1342,7 @@ struct AccountRow: View {
     }
 
     private var actionsMenu: some View {
-        SettingsOverflowMenu(label: String(localized: "Account actions for \(account.emailAddress)", bundle: .module)) {
+        BrevOverflowMenu(label: String(localized: "Account actions for \(account.emailAddress)", bundle: .module)) {
             if !isCurrent {
                 Button(setDefaultPresentation.title, action: onSetDefault).disabled(setDefaultPresentation.isDisabled)
             }

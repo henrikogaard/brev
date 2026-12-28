@@ -38,18 +38,7 @@ public enum AppSessionFactoryError: Error, Sendable, Equatable, LocalizedError {
 
     /// Safe user-facing error text.
     public var errorDescription: String? {
-        switch self {
-        case .missingGoogleOAuthRemovalCoordinator:
-            return String(
-                localized: "Brev cannot remove this Gmail account yet. Try again after Gmail cleanup is available.",
-                bundle: .module
-            )
-        case .missingMicrosoftOAuthRemovalCoordinator:
-            return String(
-                localized: "Brev cannot remove this Microsoft 365 account yet. Try again after Microsoft 365 cleanup is available.",
-                bundle: .module
-            )
-        }
+        String(localized: "Brev couldn't remove this account. Restart Brev and try again.", bundle: .module)
     }
 }
 

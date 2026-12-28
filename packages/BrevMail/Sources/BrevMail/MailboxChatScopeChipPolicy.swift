@@ -16,6 +16,14 @@ enum MailboxChatScopeChipKind: String, Equatable, Sendable, CaseIterable {
     case sender
     case folder
     case account
+
+    var symbolName: String {
+        switch self {
+        case .sender: "person"
+        case .folder: "folder"
+        case .account: "tray"
+        }
+    }
 }
 
 struct MailboxChatScopeChip: Equatable, Identifiable, Sendable {

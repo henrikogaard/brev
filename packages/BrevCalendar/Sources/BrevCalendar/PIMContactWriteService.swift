@@ -57,7 +57,7 @@ public actor PIMContactWriteService {
             case .missingCredential:
                 String(
                     localized:
-                    "The source has no stored credential. Reconnect it first.",
+                    "Brev has no saved sign-in for this account. Connect the account again in Settings → Accounts.",
                     bundle: .module
                 )
             case .conflict:
@@ -69,25 +69,25 @@ public actor PIMContactWriteService {
             case .authenticationRequired:
                 String(
                     localized:
-                    "Editing needs a fresh grant. Reconnect the source in Settings.",
+                    "Brev no longer has permission to make changes here. Connect the account again in Settings → Accounts.",
                     bundle: .module
                 )
             case .invalidResponse:
                 String(
                     localized:
-                    "The provider returned a response Brev could not use.",
+                    "The server sent an answer Brev couldn't use.",
                     bundle: .module
                 )
             case .transportFailed:
                 String(
                     localized:
-                    "The server could not be reached. Check the connection and try again.",
+                    "Brev couldn't reach the server. Check the connection and try again.",
                     bundle: .module
                 )
             case .unsupportedProvider:
                 String(
                     localized:
-                    "This source does not support editing.",
+                    "Brev can't change anything in this account.",
                     bundle: .module
                 )
             }

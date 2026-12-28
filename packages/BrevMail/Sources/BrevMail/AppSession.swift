@@ -1500,7 +1500,7 @@ public final class AppSession {
             detectedAgent: match,
             settings: settings
         ) else {
-            throw ACPError.invalidJSONRPC("Harness '\(harnessID)' is not configured or installed.")
+            throw ACPError.agentUnavailable
         }
         guard let bridgeGeneration = await acpBridgeHost.activeBridgeConnectionGeneration else {
             throw ACPError.bridgeNotConnected
@@ -1616,7 +1616,7 @@ public final class AppSession {
             detectedAgent: match,
             settings: settings
         ) else {
-            throw ACPError.invalidJSONRPC("Harness '\(harnessID)' is not installed.")
+            throw ACPError.agentUnavailable
         }
         let (transport, _) = try await acpBridgeHost.spawnAgent(spec)
         let client = ACPClient(transport: transport)
@@ -1792,7 +1792,7 @@ public final class AppSession {
         guard imapOAuthBrowserCoordinator != nil
             || (provider == .google && googleOAuthLoginCoordinator != nil)
             || (provider == .microsoft && microsoftOAuthLoginCoordinator != nil) else {
-            signInError = String(localized: "OAuth sign-in is not available in this build.", bundle: .module)
+            signInError = String(localized: "This version of Brev can't open the provider's sign-in page.", bundle: .module)
             return
         }
         invalidateRestore()
@@ -1816,7 +1816,7 @@ public final class AppSession {
                 // so a future provider cannot accidentally invoke another
                 // provider's native connector.
                 throw MailBackendError.backendSpecific(
-                    message: String(localized: "OAuth sign-in is not available in this build.", bundle: .module)
+                    message: String(localized: "This version of Brev can't open the provider's sign-in page.", bundle: .module)
                 )
             }
             let isNewAccount = !existingAccountIDs.contains(result.account.id)
@@ -2439,7 +2439,10 @@ public final class AppSession {
     ) async throws -> PIMSource {
         guard let pimSourceCoordinator else {
             throw MailBackendError.backendSpecific(
-                message: String(localized: "PIM sources are unavailable in this session.", bundle: .module)
+                message: String(
+                    localized: "Calendars, contacts and tasks aren't available right now. Restart Brev and try again.",
+                    bundle: .module
+                )
             )
         }
         if let existing = try await pimSourceCoordinator.googleSource(
@@ -2450,7 +2453,10 @@ public final class AppSession {
         }
         guard let googlePIMEnablementCoordinator else {
             throw MailBackendError.backendSpecific(
-                message: String(localized: "Google PIM authorization is unavailable in this session.", bundle: .module)
+                message: String(
+                    localized: "Brev can't ask Google for access right now. Restart Brev and try again.",
+                    bundle: .module
+                )
             )
         }
         try await googlePIMEnablementCoordinator(accountID, kind, allowEditing)
@@ -2489,7 +2495,7 @@ public final class AppSession {
         guard let access = pimEditingAccess,
               let source = try await access.coordinator.googleSource(accountID: accountID, kind: kind) else {
             throw MailBackendError.backendSpecific(
-                message: String(localized: "Connect the source before enabling editing.", bundle: .module)
+                message: String(localized: "Connect the account before you turn on editing.", bundle: .module)
             )
         }
         return try await access.enable(source)
@@ -2509,7 +2515,10 @@ public final class AppSession {
         case .mailSettings:
             guard let googleMailSettingsEnablementCoordinator else {
                 throw MailBackendError.backendSpecific(
-                    message: String(localized: "Mail settings authorization is unavailable in this session.", bundle: .module)
+                    message: String(
+                        localized: "Brev can't ask Google for access right now. Restart Brev and try again.",
+                        bundle: .module
+                    )
                 )
             }
             try await googleMailSettingsEnablementCoordinator(accountID)
@@ -2532,7 +2541,10 @@ public final class AppSession {
     ) async throws -> PIMSource {
         guard let pimSourceCoordinator else {
             throw MailBackendError.backendSpecific(
-                message: String(localized: "PIM sources are unavailable in this session.", bundle: .module)
+                message: String(
+                    localized: "Calendars, contacts and tasks aren't available right now. Restart Brev and try again.",
+                    bundle: .module
+                )
             )
         }
         guard let source = try await pimSourceCoordinator.googleSource(
@@ -2540,12 +2552,15 @@ public final class AppSession {
             kind: kind
         ) else {
             throw MailBackendError.backendSpecific(
-                message: String(localized: "Connect the source before re-authorizing it.", bundle: .module)
+                message: String(localized: "Connect the account first, then give access again.", bundle: .module)
             )
         }
         guard let googlePIMEnablementCoordinator else {
             throw MailBackendError.backendSpecific(
-                message: String(localized: "Google PIM authorization is unavailable in this session.", bundle: .module)
+                message: String(
+                    localized: "Brev can't ask Google for access right now. Restart Brev and try again.",
+                    bundle: .module
+                )
             )
         }
         try await googlePIMEnablementCoordinator(

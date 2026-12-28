@@ -29,27 +29,27 @@ public enum PIMCollectionServiceError: Error, Sendable, Hashable, LocalizedError
         switch self {
         case .unknownSource:
             return String(
-                localized: "The source no longer exists.",
+                localized: "This account is no longer connected.",
                 bundle: .module
             )
         case .sourceNotReady:
             return String(
-                localized: "Reconnect the source before refreshing its collections.",
+                localized: "Connect the account again before you refresh it.",
                 bundle: .module
             )
         case .missingCredential:
             return String(
-                localized: "The source has no stored credential. Reconnect it first.",
+                localized: "Brev has no saved sign-in for this account. Connect the account again in Settings → Accounts.",
                 bundle: .module
             )
         case .googleAuthorizationUnavailable:
             return String(
-                localized: "Google authorization is unavailable in this session.",
+                localized: "Brev can't use your Google sign-in right now. Restart Brev and try again.",
                 bundle: .module
             )
         case .unknownCollection:
             return String(
-                localized: "The collection no longer exists on this source.",
+                localized: "This calendar or list no longer exists.",
                 bundle: .module
             )
         }

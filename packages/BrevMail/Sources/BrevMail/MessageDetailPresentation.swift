@@ -16,8 +16,14 @@ import Foundation
 struct MessageDetailStatus: Equatable, Sendable {
     let title: String
     let icon: String
+    /// The reason. Empty when nothing more is known than the title says.
     let subtitle: String
     let actionTitle: String?
+
+    /// Title and reason in one line, for a notice between other content.
+    var notice: String {
+        subtitle.isEmpty ? title + "." : title + ". " + subtitle
+    }
 }
 
 struct MessageDetailInlineStatus: Equatable, Sendable {
@@ -281,7 +287,7 @@ enum MessageDetailPresentation {
             fallback: String(localized: "Unknown error.", bundle: .module)
         )
         return String(
-            localized: "Couldn't download \"\(attachmentDisplayName(filename))\": \(reason)",
+            localized: "Couldn't download “\(attachmentDisplayName(filename))”: \(reason)",
             bundle: .module
         )
     }
@@ -308,10 +314,7 @@ enum MessageDetailPresentation {
         MessageDetailStatus(
             title: String(localized: "Couldn't mark as read", bundle: .module),
             icon: "exclamationmark.triangle",
-            subtitle: localizedMessage(
-                for: error,
-                fallback: String(localized: "Couldn't mark this message as read.", bundle: .module)
-            ),
+            subtitle: localizedMessage(for: error, fallback: ""),
             actionTitle: String(localized: "Try Again", bundle: .module)
         )
     }
@@ -320,10 +323,7 @@ enum MessageDetailPresentation {
         MessageDetailStatus(
             title: String(localized: "Couldn't respond to invite", bundle: .module),
             icon: "exclamationmark.triangle",
-            subtitle: localizedMessage(
-                for: error,
-                fallback: String(localized: "Couldn't send your invite response.", bundle: .module)
-            ),
+            subtitle: localizedMessage(for: error, fallback: ""),
             actionTitle: String(localized: "Try Again", bundle: .module)
         )
     }
@@ -332,10 +332,7 @@ enum MessageDetailPresentation {
         MessageDetailStatus(
             title: String(localized: "Couldn't load calendar invite", bundle: .module),
             icon: "exclamationmark.triangle",
-            subtitle: localizedMessage(
-                for: error,
-                fallback: String(localized: "Couldn't load the calendar invite.", bundle: .module)
-            ),
+            subtitle: localizedMessage(for: error, fallback: ""),
             actionTitle: String(localized: "Try Again", bundle: .module)
         )
     }
@@ -345,7 +342,7 @@ enum MessageDetailPresentation {
             title: String(localized: "Couldn't read calendar invite", bundle: .module),
             icon: "exclamationmark.triangle",
             subtitle: String(
-                localized: "Brev couldn't parse \"\(attachmentDisplayName(filename))\" as a calendar invite.",
+                localized: "“\(attachmentDisplayName(filename))” is not a calendar invite Brev understands.",
                 bundle: .module
             ),
             actionTitle: String(localized: "Try Again", bundle: .module)
@@ -361,51 +358,33 @@ enum MessageDetailPresentation {
     private static func readReceiptNotificationSubtitle(
         _ notification: ReadReceiptNotification
     ) -> String {
-        let action = readReceiptDispositionAction(notification.disposition)
-        let recipient = nonEmpty(notification.finalRecipient)
-        let originalMessageID = nonEmpty(notification.originalMessageID)
-
-        switch (recipient, originalMessageID) {
-        case (let recipient?, let originalMessageID?):
-            // Subject-verb-object order is the same in every shipped language, so this frame
-            // needs no catalog key (a key made only of specifiers cannot be a symbol).
-            return "\(recipient) \(action) \(originalMessageID)."
-        case (let recipient?, nil):
-            return String(localized: "\(recipient) \(action) the message.", bundle: .module)
-        case (nil, let originalMessageID?):
-            return String(localized: "The recipient \(action) \(originalMessageID).", bundle: .module)
-        case (nil, nil):
-            return String(localized: "The recipient \(action) the message.", bundle: .module)
-        }
+        readReceiptSentence(recipient: notification.finalRecipient, disposition: notification.disposition)
     }
 
     private static func sentReadReceiptNotificationSubtitle(
         _ record: MessageReadReceiptNotificationRecord
     ) -> String {
-        let action = readReceiptDispositionAction(record.disposition)
-        if let recipient = nonEmpty(record.finalRecipient) {
-            return String(localized: "\(recipient) \(action) this message.", bundle: .module)
-        }
-        return String(localized: "The recipient \(action) this message.", bundle: .module)
+        readReceiptSentence(recipient: record.finalRecipient, disposition: record.disposition)
     }
 
-    private static func readReceiptDispositionAction(_ disposition: String) -> String {
-        let components = disposition
-            .split(separator: ";", omittingEmptySubsequences: true)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        guard let last = components.last, !last.isEmpty else {
-            return String(localized: "reported receipt for", bundle: .module)
-        }
-        // MDN disposition modifiers (RFC 8098 section 3.2.6.2) become part of a
-        // sentence, so the known ones are translated; anything else is shown as sent.
-        switch last.lowercased() {
-        case "displayed": return String(localized: "displayed", bundle: .module)
-        case "deleted": return String(localized: "Deleted", bundle: .module).lowercased()
-        case "dispatched": return String(localized: "dispatched", bundle: .module)
-        case "processed": return String(localized: "processed", bundle: .module)
-        case "denied": return String(localized: "denied", bundle: .module)
-        case "failed": return String(localized: "failed", bundle: .module)
-        default: return last.lowercased()
+    /// What a receipt says happened, as a sentence. The last part of the
+    /// disposition is the outcome (RFC 8098 section 3.2.6.2).
+    static func readReceiptSentence(recipient: String?, disposition: String) -> String {
+        let who = nonEmpty(recipient) ?? String(localized: "The recipient", bundle: .module)
+        let outcome = disposition.split(separator: ";").last?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch outcome {
+        case "displayed":
+            return String(localized: "\(who) opened your message.", bundle: .module)
+        case "deleted":
+            return String(localized: "\(who) deleted your message without opening it.", bundle: .module)
+        case "dispatched":
+            return String(localized: "\(who) passed your message on.", bundle: .module)
+        case "processed":
+            return String(localized: "Your message to \(who) was handled automatically.", bundle: .module)
+        case "denied":
+            return String(localized: "\(who) chose not to say whether your message was opened.", bundle: .module)
+        default:
+            return String(localized: "\(who) sent a read receipt for your message.", bundle: .module)
         }
     }
 

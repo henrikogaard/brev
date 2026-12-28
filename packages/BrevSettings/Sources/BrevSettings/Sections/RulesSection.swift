@@ -501,17 +501,17 @@ enum ServerRuleConditionSummary {
     static func shortLabel(for condition: ServerRuleCondition) -> String {
         switch condition {
         case .senderContains(let value):
-            return String(localized: "Sender contains \"\(value)\"", bundle: .module)
+            return String(localized: "Sender contains “\(value)”", bundle: .module)
         case .recipientContains(let value):
-            return String(localized: "Recipient contains \"\(value)\"", bundle: .module)
+            return String(localized: "Recipient contains “\(value)”", bundle: .module)
         case .subjectContains(let value):
-            return String(localized: "Subject contains \"\(value)\"", bundle: .module)
+            return String(localized: "Subject contains “\(value)”", bundle: .module)
         case .hasAttachment:
             return String(localized: "Has attachment", bundle: .module)
         case .isUnread:
             return String(localized: "Is unread", bundle: .module)
         case .providerPredicate(let value):
-            return String(localized: "Provider predicate \"\(value)\"", bundle: .module)
+            return String(localized: "Matches the search “\(value)”", bundle: .module)
         }
     }
 }
@@ -521,13 +521,13 @@ enum ServerRuleActionSummary {
     static func shortLabel(for action: ServerRuleAction, folderNames: [Folder.ID: String] = [:]) -> String {
         switch action {
         case .moveToFolder(let id):
-            return String(localized: "Move to \(folderNames[id] ?? id)", bundle: .module)
+            return String(localized: "Move to \(folderNames[id] ?? folderName(id))", bundle: .module)
         case .archive:
             return String(localized: "Archive", bundle: .module)
         case .markRead:
-            return String(localized: "Mark read", bundle: .module)
+            return String(localized: "Mark as read", bundle: .module)
         case .markUnread:
-            return String(localized: "Mark unread", bundle: .module)
+            return String(localized: "Mark as unread", bundle: .module)
         case .flag:
             return String(localized: "Flag", bundle: .module)
         case .delete:
@@ -535,7 +535,26 @@ enum ServerRuleActionSummary {
         case .forward(let value):
             return String(localized: "Forward to \(value)", bundle: .module)
         case .providerAction(let value):
-            return String(localized: "Provider action \(value)", bundle: .module)
+            switch action.labelChange {
+            case .add(let id):
+                return String(localized: "Add label \(folderNames[id] ?? folderName(id))", bundle: .module)
+            case .remove(let id):
+                return String(localized: "Remove label \(folderNames[id] ?? folderName(id))", bundle: .module)
+            case nil:
+                return value
+            }
         }
     }
+
+    /// A readable name for a folder that is not in the folder list. Gmail's own
+    /// labels have technical names, for example “CATEGORY_PROMOTIONS”.
+    static func folderName(_ id: Folder.ID) -> String {
+        let category = "CATEGORY_"
+        if id.hasPrefix(category) { return id.dropFirst(category.count).capitalized }
+        return gmailLabels.contains(id) ? id.capitalized : id
+    }
+
+    private static let gmailLabels: Set<Folder.ID> = [
+        "INBOX", "IMPORTANT", "SPAM", "TRASH", "STARRED", "UNREAD", "SENT", "DRAFT", "CHAT"
+    ]
 }

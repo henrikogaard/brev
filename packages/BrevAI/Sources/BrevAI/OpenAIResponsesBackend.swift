@@ -40,7 +40,8 @@ public actor OpenAIResponsesBackend: AIBackend {
         let profilePart = profileID.map { "#\($0)" } ?? ""
         identifier = "openai-responses-\(baseURL.absoluteString)#\(modelID)\(profilePart)"
         displayName = providerName
-        self.transparencyLabel = transparencyLabel ?? "Sent to: \(providerName)"
+        self.transparencyLabel = transparencyLabel
+            ?? String(localized: "Sent to: \(providerName)", bundle: .module)
         self.baseURL = baseURL
         self.apiKey = apiKey
         self.tokenProvider = tokenProvider

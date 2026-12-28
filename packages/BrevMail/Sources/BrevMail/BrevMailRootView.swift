@@ -51,9 +51,17 @@ private struct DetachedReaderActionTarget: Equatable, Identifiable {
 private struct MailFolderActionTarget: Equatable {
     let folder: Folder
     let sourceID: MailSourceID?
-    /// Whether the folder's source lists a `.trash` folder. Sources without
-    /// one (local folders, ADR-0077) delete mail permanently.
-    var hasTrashFallback = true
+    /// What goes when the folder is deleted.
+    var deletion = Deletion.folderAndMail
+
+    enum Deletion: Equatable {
+        /// A label is only a mark. Its messages stay in the account.
+        case label
+        /// The mail server deletes the folder with everything in it.
+        case folderAndMail
+        /// Folders on this device go with their subfolders (ADR-0077).
+        case localFolders
+    }
 }
 
 private enum MailRootImportError: LocalizedError {
@@ -118,7 +126,7 @@ private enum MailFolderNamePrompt: Equatable {
             return String(localized: "Folder: \(target.folder.name)", bundle: .module)
         case .setLocalName(let target):
             return String(
-                localized: "A local name only changes how \"\(target.folder.name)\" appears in Brev. The server folder is untouched.",
+                localized: "A local name only changes how “\(target.folder.name)” appears in Brev. The server folder is untouched.",
                 bundle: .module
             )
         case .createLocalFolder:
@@ -136,16 +144,12 @@ private enum MailFolderConfirmation: Equatable {
 
     var title: String {
         switch self {
-        case .deleteFolder: return String(localized: "Delete Folder?", bundle: .module)
+        case .deleteFolder(let target):
+            return String(localized: "Delete “\(target.folder.name)”?", bundle: .module)
         case .flushFolder(let target):
-            switch target.folder.role {
-            case .trash:
-                return String(localized: "folder.emptyTrash.title", defaultValue: "Empty Trash?", bundle: .module)
-            case .spam:
-                return String(localized: "folder.deleteJunk.title", defaultValue: "Delete Junk Mail?", bundle: .module)
-            default:
-                return String(localized: "folder.empty.title", defaultValue: "Empty Folder?", bundle: .module)
-            }
+            return target.folder.role == .spam
+                ? String(localized: "folder.emptySpam.title", defaultValue: "Empty Spam?", bundle: .module)
+                : String(localized: "folder.emptyTrash.title", defaultValue: "Empty Trash?", bundle: .module)
         }
     }
 
@@ -153,35 +157,31 @@ private enum MailFolderConfirmation: Equatable {
         switch self {
         case .deleteFolder: return String(localized: "Delete", bundle: .module)
         case .flushFolder(let target):
-            switch target.folder.role {
-            case .trash: return String(localized: "Empty Trash", bundle: .module)
-            case .spam: return String(localized: "Delete Junk Mail", bundle: .module)
-            default: return String(localized: "Empty Folder", bundle: .module)
-            }
+            return target.folder.role == .spam
+                ? String(localized: "Empty Spam", bundle: .module)
+                : String(localized: "Empty Trash", bundle: .module)
         }
     }
 
     var message: String {
         switch self {
         case .deleteFolder(let target):
-            // A source with no Trash folder (e.g. local folders, ADR-0077)
-            // deletes mail permanently — the alert must say so.
-            if !target.hasTrashFallback {
+            switch target.deletion {
+            case .label:
+                return String(localized: "Only the label goes. Its messages stay in your account.", bundle: .module)
+            case .folderAndMail:
                 return String(
-                    localized: "Permanently delete \"\(target.folder.name)\" and the mail you chose to keep in it? This cannot be undone.",
+                    localized: "The mail in it is deleted from the server for good. This cannot be undone.",
+                    bundle: .module
+                )
+            case .localFolders:
+                return String(
+                    localized: "All mail and subfolders in it are deleted for good. This cannot be undone.",
                     bundle: .module
                 )
             }
-            return String(localized: "Delete \"\(target.folder.name)\" and all subfolders?", bundle: .module)
-        case .flushFolder(let target):
-            switch target.folder.role {
-            case .trash:
-                return String(localized: "Permanently remove all messages from \"\(target.folder.name)\".", bundle: .module)
-            case .spam:
-                return String(localized: "Delete all junk messages from \"\(target.folder.name)\".", bundle: .module)
-            default:
-                return String(localized: "Delete all messages from \"\(target.folder.name)\".", bundle: .module)
-            }
+        case .flushFolder:
+            return String(localized: "The messages are deleted for good. This cannot be undone.", bundle: .module)
         }
     }
 }
@@ -1908,7 +1908,7 @@ public struct BrevMailRootView: View {
                     onOpenSettings: onOpenSettings,
                     onScheduleFollowUpReminder: scheduleCommittedFollowUpReminder
                 )
-                .navigationTitle(Text("Ask AI", bundle: .module))
+                .navigationTitle(Text("Ask Brev", bundle: .module))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
@@ -3523,10 +3523,7 @@ public struct BrevMailRootView: View {
         var firstProviderError: String?
         defer {
             if !receipts.isEmpty, missingUndoCount == 0 {
-                let description = action.disposition == .archive
-                    ? String(localized: "Quick sweep archived", bundle: .module)
-                    : String(localized: "Quick sweep moved to Trash", bundle: .module)
-                undoQueue.registerMoves(receipts, description: description, lease: undoLease)
+                undoQueue.registerMoves(receipts, description: WorkflowUndoText.cleanedUp(movedCount), lease: undoLease)
             }
             undoQueue.endMutation(undoLease)
         }
@@ -6724,9 +6721,12 @@ public struct BrevMailRootView: View {
         folderNamePrompt = nil
         folderNameDraft = ""
         var target = MailFolderActionTarget(folder: folder, sourceID: sourceID)
-        target.hasTrashFallback = (sourceID.flatMap { id in
-            sourceSections.first(where: { $0.id == id })?.folders
-        } ?? folders).contains { $0.role == .trash }
+        let owner = sourceID.map { backend(for: $0) } ?? selectedBackend
+        if owner.account.id == LocalMailBackend.accountID {
+            target.deletion = .localFolders
+        } else if owner.capabilities.contains(.labels) {
+            target.deletion = .label
+        }
         folderConfirmation = .deleteFolder(target)
     }
 
@@ -6986,13 +6986,9 @@ public struct BrevMailRootView: View {
         destinationName: String,
         parseErrorCount: Int
     ) -> String {
-        guard parseErrorCount > 0 else {
-            return String(localized: "Imported \(count) messages into \(destinationName).", bundle: .module)
-        }
-        return String(
-            localized: "Imported \(count) messages into \(destinationName) with \(parseErrorCount) parse warnings.",
-            bundle: .module
-        )
+        let message = String(localized: "\(count) messages are now in “\(destinationName)”.", bundle: .module)
+        guard parseErrorCount > 0 else { return message }
+        return message + " " + String(localized: "\(parseErrorCount) couldn't be read.", bundle: .module)
     }
 
     private func reloadFoldersAfterSidebarMutation() async {
@@ -7814,7 +7810,7 @@ public struct BrevMailRootView: View {
             rootStatus = MailRootStatus(
                 message: error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
                     .isEmpty ? String(localized: "Couldn't retry sync.", bundle: .module) : error.localizedDescription,
-                actionTitle: String(localized: "Retry", bundle: .module)
+                actionTitle: String(localized: "Try Again", bundle: .module)
             )
         }
     }
@@ -9033,10 +9029,7 @@ public struct BrevMailRootView: View {
                 )
                 if !result.limitedMessageIDs.isEmpty {
                     rootStatus = MailRootStatus(
-                        message: String(
-                            localized: "Only this message was snoozed because it has no usable reply identifiers.",
-                            bundle: .module
-                        ),
+                        message: WorkflowUndoText.snoozedWithoutConversation(1),
                         tone: .info
                     )
                 }
@@ -11847,69 +11840,31 @@ enum QuickSweepOutcomeToastPolicy {
         firstProviderError: String?
     ) -> MailRootEphemeralToast? {
         let failedCount = missingDestinationCount + providerFailureCount
-        if failedCount > 0 {
-            let message: String
-            if movedCount > 0 {
-                if missingUndoCount > 0 {
-                    message = String(
-                        format: String(
-                            localized: "Cleaned up %d messages, but %d could not be moved. Undo is unavailable for %d moved message(s) because the provider did not return an undo receipt.",
-                            bundle: .module
-                        ),
-                        movedCount,
-                        failedCount,
-                        missingUndoCount
-                    )
-                } else {
-                    message = String(
-                        format: String(
-                            localized: "Cleaned up %d messages, but %d could not be moved.",
-                            bundle: .module
-                        ),
-                        movedCount,
-                        failedCount
-                    )
-                }
-            } else if providerFailureCount > 0, missingDestinationCount == 0 {
-                message = String(
-                    format: String(
-                        localized: "Quick sweep failed while moving %d messages: %@",
-                        bundle: .module
-                    ),
-                    providerFailureCount,
-                    firstProviderError ?? String(localized: "Unknown error.", bundle: .module)
-                )
-            } else if missingDestinationCount > 0, providerFailureCount == 0 {
-                message = String(
-                    localized: "Quick sweep could not move the selected messages because the destination folder was unavailable.",
-                    bundle: .module
-                )
-            } else {
-                message = String(
-                    format: String(
-                        localized: "Quick sweep could not move %d messages because of unavailable folders and provider errors.",
-                        bundle: .module
-                    ),
-                    failedCount
-                )
-            }
+        guard failedCount > 0 || (movedCount > 0 && missingUndoCount > 0) else { return nil }
+        guard movedCount > 0 else {
+            let reason = missingDestinationCount > 0
+                ? String(localized: "The account has no folder for them.", bundle: .module)
+                : firstProviderError
             return MailRootEphemeralToast(
-                message: message,
-                tone: movedCount > 0 ? .warning : .danger
+                message: [String(localized: "Couldn't clean up \(failedCount) messages.", bundle: .module), reason]
+                    .compactMap { $0 }.joined(separator: " "),
+                tone: .danger
             )
         }
-        if movedCount > 0, missingUndoCount > 0 {
-            let message = String(
-                format: String(
-                    localized: "Cleaned up %d messages, but Undo is unavailable for %d moved message(s) because the provider did not return an undo receipt.",
-                    bundle: .module
-                ),
-                movedCount,
-                missingUndoCount
-            )
-            return MailRootEphemeralToast(message: message, tone: .warning)
+        var sentences: [String] = []
+        if failedCount > 0 {
+            sentences.append(String(
+                localized: "Cleaned up \(movedCount) messages, but \(failedCount) couldn't be moved.", bundle: .module
+            ))
+            if missingUndoCount > 0 {
+                sentences.append(String(localized: "\(missingUndoCount) can't be undone.", bundle: .module))
+            }
+        } else {
+            sentences.append(String(
+                localized: "Cleaned up \(movedCount) messages, but \(missingUndoCount) can't be undone.", bundle: .module
+            ))
         }
-        return nil
+        return MailRootEphemeralToast(message: sentences.joined(separator: " "), tone: .warning)
     }
 }
 

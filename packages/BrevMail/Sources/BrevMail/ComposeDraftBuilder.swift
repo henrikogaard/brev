@@ -768,7 +768,7 @@ enum ComposeDraftRecoveryNotice: Equatable {
     var message: String {
         switch self {
         case .recovered:
-            String(localized: "Draft recovered from a previous session.", bundle: .module)
+            String(localized: "Brev kept this draft from last time.", bundle: .module)
         case .notReopened:
             String(localized: "Your last draft couldn't be reopened here. Any saved copy is still in Drafts.", bundle: .module)
         case .sendStoppedInBackground:

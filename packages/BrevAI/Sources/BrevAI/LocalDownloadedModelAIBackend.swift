@@ -43,7 +43,7 @@ public struct DefaultLocalModelInferenceRuntime: LocalModelInferenceRuntime {
     /// Plain-language localized message explaining why local model downloads are gated on unsupported platforms.
     public static var platformUnsupportedMessage: String {
         String(
-            localized: "Downloaded local models currently require a Mac. Use Apple Intelligence or a configured provider on this device.",
+            localized: "Downloaded models only run on a Mac. Choose Apple Intelligence or another AI service on this device.",
             bundle: .module
         )
     }
@@ -128,7 +128,7 @@ public struct DefaultLocalModelInferenceRuntime: LocalModelInferenceRuntime {
         }) else {
             throw AIBackendError.unavailable(
                 String(
-                    localized: "The downloaded model weights are verified on this device, but no compatible local inference runtime is installed yet.",
+                    localized: "The model is downloaded, but this Mac needs llama-cli to run it.",
                     bundle: .module
                 )
             )
@@ -201,7 +201,7 @@ public struct DefaultLocalModelInferenceRuntime: LocalModelInferenceRuntime {
                         continuation.resume(
                             throwing: AIBackendError.unavailable(
                                 String(
-                                    localized: "The local model runtime failed to generate a response: \(error.localizedDescription)",
+                                    localized: "The model on this device couldn't answer: \(error.localizedDescription)",
                                     bundle: .module
                                 )
                             )
@@ -256,7 +256,7 @@ public struct DefaultLocalModelInferenceRuntime: LocalModelInferenceRuntime {
                         continuation.resume(
                             throwing: AIBackendError.unavailable(
                                 String(
-                                    localized: "The local model runtime failed to generate a response: \(detail)",
+                                    localized: "The model on this device couldn't answer: \(detail)",
                                     bundle: .module
                                 )
                             )
@@ -441,7 +441,7 @@ private struct PrivatePromptFiles: Sendable {
             guard mkdir(directoryURL.path, 0o700) == 0 else {
                 throw AIBackendError.unavailable(
                     String(
-                        localized: "Could not prepare private temporary prompt files for local inference.",
+                        localized: "Brev couldn't start the AI on this device. Check that there is free space, and try again.",
                         bundle: .module
                     )
                 )
@@ -454,7 +454,7 @@ private struct PrivatePromptFiles: Sendable {
                 try? FileManager.default.removeItem(at: directoryURL)
                 throw AIBackendError.unavailable(
                     String(
-                        localized: "Could not prepare private temporary prompt files for local inference.",
+                        localized: "Brev couldn't start the AI on this device. Check that there is free space, and try again.",
                         bundle: .module
                     )
                 )
@@ -497,7 +497,7 @@ private struct PrivatePromptFiles: Sendable {
         guard fd >= 0 else {
             throw AIBackendError.unavailable(
                 String(
-                    localized: "Could not prepare private temporary prompt files for local inference.",
+                    localized: "Brev couldn't start the AI on this device. Check that there is free space, and try again.",
                     bundle: .module
                 )
             )
@@ -704,7 +704,7 @@ public struct LocalDownloadedModelAIBackend: AIBackend {
         else {
             throw AIBackendError.unavailable(
                 String(
-                    localized: "Download a local model in Settings before running on-device AI.",
+                    localized: "Download a model in Settings → AI Writer first.",
                     bundle: .module
                 )
             )

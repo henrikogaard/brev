@@ -92,22 +92,22 @@ public enum PIMEventSyncError: Error, Sendable, Hashable, LocalizedError {
         switch self {
         case .cursorExpired:
             return String(
-                localized: "The sync checkpoint expired; a full refresh is needed.",
+                localized: "Brev has to download everything again. Sync once more.",
                 bundle: .module
             )
         case .authenticationRequired:
             return String(
-                localized: "The source rejected its credential. Reconnect it in Settings.",
+                localized: "The server didn't accept the saved sign-in. Connect the account again in Settings → Accounts.",
                 bundle: .module
             )
         case .transportFailed:
             return String(
-                localized: "The server could not be reached. Check the connection and try again.",
+                localized: "Brev couldn't reach the server. Check the connection and try again.",
                 bundle: .module
             )
         case .invalidResponse:
             return String(
-                localized: "The provider returned an unexpected response. Try syncing again.",
+                localized: "The server sent an answer Brev didn't expect. Sync again.",
                 bundle: .module
             )
         case .unsupportedServer:
@@ -117,7 +117,7 @@ public enum PIMEventSyncError: Error, Sendable, Hashable, LocalizedError {
             )
         case .unsupportedKind:
             return String(
-                localized: "This source does not provide calendars.",
+                localized: "This account doesn't offer calendars.",
                 bundle: .module
             )
         }

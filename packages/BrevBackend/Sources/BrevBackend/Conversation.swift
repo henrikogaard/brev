@@ -139,9 +139,12 @@ public enum ConversationLookupError: Error, LocalizedError, Sendable {
     case consentRequired
     public var errorDescription: String? {
         switch self {
-        case .foreignSource: String(localized: "Related messages belong to a different mailbox.", bundle: .module)
+        case .foreignSource: String(localized: "These messages belong to another mailbox.", bundle: .module)
         case .invalidSnapshot: String(localized: "The conversation changed. Load related messages again.", bundle: .module)
-        case .invalidMetadata: String(localized: "Some reply headers could not be interpreted safely.", bundle: .module)
+        case .invalidMetadata: String(
+                localized: "Brev couldn't tell which messages belong to this conversation.",
+                bundle: .module
+            )
         case .consentRequired: String(
                 localized: "Loading related messages needs your permission for this mailbox.",
                 bundle: .module

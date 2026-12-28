@@ -1078,7 +1078,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                !visitedPageTokens.insert(pageToken).inserted {
                 throw MailBackendError.backendSpecific(
                     message: String(
-                        localized: "The mail server repeated a page of messages. Refresh the mailbox and try again.",
+                        localized: "The mail server sent the same messages twice. Refresh the mailbox and try again.",
                         bundle: .module
                     )
                 )
@@ -2828,7 +2828,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         guard !drafts.isEmpty, let store = draftStagingStore else { return }
         let accountID = account.id
         let failure = MailBackendError.backendSpecific(message: String(
-            localized: "The draft could not be saved locally. Try again.", bundle: .module
+            localized: "Brev couldn't save the message on this device. Try again.", bundle: .module
         ))
         try await scheduledEditingLifetime.perform {
             for draft in drafts {
@@ -3621,23 +3621,26 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             switch isUnverifiable ? .draftChanged : $0.reviewReason {
             case .draftChanged: error = ScheduledSendEditingError.draftChanged.errorDescription
             case .draftUnavailable: error = String(
-                    localized: "The local draft is unavailable. Restore it before retrying, or cancel the schedule.",
+                    localized: "Brev can't find this message any more, so it wasn't sent.",
                     bundle: .module
                 )
             case .deliveryUncertain: error = String(
-                    localized: "The message may have been delivered. Check Sent before retrying.",
+                    localized: "This message may already be sent. Look in Sent before you send it again.",
                     bundle: .module
                 )
             case .retryLimit: error = String(
-                    localized: "Automatic retries stopped. Review account settings before trying again.",
+                    localized: "Brev couldn't send this message and has stopped trying. Check the account's settings, then send it again.",
                     bundle: .module
                 )
             case nil:
                 error = state == .needsReview ? String(
-                    localized: "Delivery may have been interrupted. Check Sent before retrying.",
+                    localized: "Sending was interrupted. Look in Sent before you send it again.",
                     bundle: .module
                 )
-                    : ($0.nextAttemptAt == nil ? nil : String(localized: "Delivery failed. Waiting to retry.", bundle: .module))
+                    : ($0.nextAttemptAt == nil ? nil : String(
+                        localized: "Not sent yet. Brev tries again by itself.",
+                        bundle: .module
+                    ))
             }
             let summary = summaries[$0.draftID]
             return PendingScheduledSend(draftID: $0.draftID, scheduledFor: $0.scheduledFor, subject: summary?.subject ?? "",
@@ -4150,11 +4153,13 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     /// Returns the account's replay failures for the Settings review list.
     public func replayConflicts(for sourceID: MailSourceID) async -> [ReplayConflict] {
         let conflicts = await (try? syncConflicts(for: sourceID)) ?? []
+        guard !conflicts.isEmpty else { return [] }
+        let folders = await (try? cachedFolders(in: sourceID)) ?? []
         return conflicts.map {
             ReplayConflict(
                 id: $0.id,
                 folderName: account.emailAddress,
-                operationDescription: $0.mutation.kind.operationDescription,
+                operationDescription: $0.mutation.kind.operationDescription(in: folders),
                 failureReason: $0.message,
                 detectedAt: $0.detectedAt
             )
@@ -4275,7 +4280,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                    !visitedPageTokens.insert(pageToken).inserted {
                     throw MailBackendError.backendSpecific(
                         message: String(
-                            localized: "The mail server repeated a page of messages. Refresh the mailbox and try again.",
+                            localized: "The mail server sent the same messages twice. Refresh the mailbox and try again.",
                             bundle: .module
                         )
                     )
@@ -4437,13 +4442,16 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             throw MailBackendError.notSupported(capabilities)
         }
         guard localSearchIndex != nil else {
-            let message = String(localized: "Local search index storage is unavailable.", bundle: .module)
+            let message = String(
+                localized: "Brev can't open its mail storage on this device. Restart Brev and try again.",
+                bundle: .module
+            )
             await state.recordIndexingFailed(message)
             throw MailBackendError.backendSpecific(message: message)
         }
         guard await state.beginIndexingIfIdle() else {
             throw MailBackendError.backendSpecific(
-                message: String(localized: "Mail download is already running.", bundle: .module)
+                message: String(localized: "Brev is already downloading mail.", bundle: .module)
             )
         }
         do {
@@ -4464,6 +4472,13 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         }
     }
 
+    private static var incompleteDownloadMessage: String {
+        String(
+            localized: "Brev couldn't save all of the mail on this device. Check that there is free space, and try again.",
+            bundle: .module
+        )
+    }
+
     private func validateSearchIndexRebuild(_ summary: SearchIndexRebuildSummary) async throws {
         guard summary.indexedMessageCount > 0,
               let metrics = await localSearchIndex?.metrics(for: account)
@@ -4472,15 +4487,12 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
               metrics.searchDocumentCount >= summary.indexedMessageCount
         else {
             throw MailBackendError.backendSpecific(
-                message: String(localized: "Local search index rebuild did not persist all indexed messages.", bundle: .module)
+                message: Self.incompleteDownloadMessage
             )
         }
         guard metrics.cachedBodyCount >= summary.cachedBodyMessageIDs.count else {
             throw MailBackendError.backendSpecific(
-                message: String(
-                    localized: "Local search index rebuild did not persist all cached message bodies.",
-                    bundle: .module
-                )
+                message: Self.incompleteDownloadMessage
             )
         }
         for messageID in summary.cachedBodyMessageIDs {
@@ -4489,10 +4501,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                 account: account
             ) != nil else {
                 throw MailBackendError.backendSpecific(
-                    message: String(
-                        localized: "Local search index rebuild did not persist all cached message bodies.",
-                        bundle: .module
-                    )
+                    message: Self.incompleteDownloadMessage
                 )
             }
         }
@@ -4506,10 +4515,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         ) ?? []
         guard results.contains(where: { $0.id == validationHeader.id }) else {
             throw MailBackendError.backendSpecific(
-                message: String(
-                    localized: "Local search index rebuild did not make indexed messages searchable.",
-                    bundle: .module
-                )
+                message: String(localized: "The downloaded mail can't be searched yet. Try again.", bundle: .module)
             )
         }
     }
@@ -4555,7 +4561,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         try validateSourceID(sourceID)
         guard await state.beginLocalResetIfIdle() else {
             throw MailBackendError.backendSpecific(
-                message: String(localized: "Mail download is already running.", bundle: .module)
+                message: String(localized: "Brev is already downloading mail.", bundle: .module)
             )
         }
         await clearLocalCaches()
@@ -5341,7 +5347,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                 mutation: mutation,
                 reason: .targetMissing,
                 message: String(
-                    localized: "“\(mutation.kind.operationDescription)” could not be applied: the folder was resynced (its message IDs changed), so the original messages can no longer be located.",
+                    localized: "The folder was changed on the server, and Brev can't find the messages any more.",
                     bundle: .module
                 )
             ))
@@ -6104,7 +6110,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             return (
                 0,
                 String(
-                    localized: "Couldn't read pending mail changes: \(Self.userFacingDescription(for: error))",
+                    localized: "Brev couldn't read the changes that are waiting: \(Self.userFacingDescription(for: error))",
                     bundle: .module
                 )
             )
@@ -6121,7 +6127,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             return (
                 0,
                 String(
-                    localized: "Couldn't read pending mail conflict records: \(Self.userFacingDescription(for: error))",
+                    localized: "Brev couldn't read the changes that failed: \(Self.userFacingDescription(for: error))",
                     bundle: .module
                 )
             )
@@ -6403,19 +6409,14 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             return description
         }
         let description = error.localizedDescription
-        return description.isEmpty ? String(localized: "Unknown error.", bundle: .module) : description
+        return description.isEmpty ? String(localized: "Something went wrong.", bundle: .module) : description
     }
 
     private static func mutationConflictDescription(
         for conflicts: [MutationConflict]
     ) -> String {
-        let sorted = conflicts.sorted { $0.detectedAt > $1.detectedAt }
-        let firstMessage = sorted.first?.message
-            ?? String(localized: "Review the queued mail action.", bundle: .module)
-        return String(
-            localized: "\(conflicts.count) queued mail changes needs review: \(firstMessage)",
-            bundle: .module
-        )
+        let newestMessage = conflicts.max { $0.detectedAt < $1.detectedAt }?.message ?? ""
+        return String(localized: "\(conflicts.count) changes weren't made. \(newestMessage)", bundle: .module)
     }
 
     private static func idleUnsupportedKey(accountID: String) -> String {

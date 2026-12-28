@@ -123,7 +123,7 @@ enum ComposeAttachmentImport {
 
     private static func attachmentReadErrorMessage(filename: String, error: any Error) -> String {
         let reason = localizedMessage(for: error, fallback: String(localized: "Unknown error.", bundle: .module))
-        return String(localized: "Couldn't attach \"\(filename)\": \(reason)", bundle: .module)
+        return String(localized: "Couldn't attach “\(filename)”: \(reason)", bundle: .module)
     }
 
     /// Maximum attachment size accepted on import (25 MB), bounding memory use
@@ -132,7 +132,7 @@ enum ComposeAttachmentImport {
 
     static func attachmentBudgetExceededMessage(filename: String) -> String {
         String(
-            localized: "Couldn't attach \"\(filename)\": the total attachments exceed the 25 MB limit.",
+            localized: "Couldn't attach “\(filename)”: the total attachments exceed the 25 MB limit.",
             bundle: .module
         )
     }

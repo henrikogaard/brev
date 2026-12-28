@@ -367,7 +367,7 @@ public final class TasksBrowsingModel {
             selectedTaskID = nil
             deepLinkNotice = String(
                 localized:
-                "That task is no longer synced. It may have been deleted or its tasks source removed.",
+                "This task is no longer in Brev. It may have been deleted, or its list removed.",
                 bundle: .module
             )
             return
@@ -423,7 +423,7 @@ public final class TasksBrowsingModel {
         } else {
             lastError = String(
                 localized:
-                "Couldn't read the cache for \(failedSources.formatted(.list(type: .and))).",
+                "Couldn't read what is saved for \(failedSources.formatted(.list(type: .and))).",
                 bundle: .module
             )
         }
@@ -478,7 +478,7 @@ public final class TasksBrowsingModel {
 
     func sourceName(for sourceID: PIMSource.ID) -> String {
         sources.first { $0.id == sourceID }?.displayName
-            ?? String(localized: "Disconnected source", bundle: .module)
+            ?? String(localized: "Not connected", bundle: .module)
     }
 
     // MARK: - Helpers

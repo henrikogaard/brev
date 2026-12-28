@@ -1656,8 +1656,8 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
 
         private func insertDefaultTable() {
             let headers = [
-                String(localized: "Header 1", bundle: .module),
-                String(localized: "Header 2", bundle: .module)
+                String(localized: "Heading 1", bundle: .module),
+                String(localized: "Heading 2", bundle: .module)
             ]
             let rows = [[
                 String(localized: "Cell 1", bundle: .module),
@@ -2845,8 +2845,8 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
             )
             let tableAttr = ComposeRichHTMLAttributedBuilder.makeTableAttributedString(
                 headers: [
-                    String(localized: "Header 1", bundle: .module),
-                    String(localized: "Header 2", bundle: .module)
+                    String(localized: "Heading 1", bundle: .module),
+                    String(localized: "Heading 2", bundle: .module)
                 ],
                 rows: [[
                     String(localized: "Cell 1", bundle: .module),

@@ -682,10 +682,13 @@ public struct MessageDetailView: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try MessagePrintExportRenderer.exportPDF(header: header, body: messageBody, to: url)
-            attachmentController.saveToast = "Exported PDF"
+            attachmentController.saveToast = String(localized: "PDF saved", bundle: .module)
         } catch {
             attachmentController.error = MessageDetailInlineStatus(
-                message: "PDF export failed: \(error.localizedDescription)",
+                message: String(
+                    localized: "Couldn't create the PDF. \(error.localizedDescription)",
+                    bundle: .module
+                ),
                 tone: .danger,
                 isDismissible: true,
                 lineLimit: nil
@@ -701,7 +704,10 @@ public struct MessageDetailView: View {
             exportShareURL = url
         } catch {
             attachmentController.error = MessageDetailInlineStatus(
-                message: "PDF export failed: \(error.localizedDescription)",
+                message: String(
+                    localized: "Couldn't create the PDF. \(error.localizedDescription)",
+                    bundle: .module
+                ),
                 tone: .danger,
                 isDismissible: true,
                 lineLimit: nil
@@ -731,7 +737,7 @@ public struct MessageDetailView: View {
                 )
             } catch {
                 attachmentController.error = MessageDetailInlineStatus(
-                    message: String(localized: "EML export failed: \(error.localizedDescription)", bundle: .module),
+                    message: String(localized: "Couldn't export the message. \(error.localizedDescription)", bundle: .module),
                     tone: .danger,
                     isDismissible: true,
                     lineLimit: nil
@@ -2463,11 +2469,7 @@ public struct MessageDetailView: View {
         Group {
             switch presentation {
             case .error(let errorMessage):
-                MessageDetailStatusView(
-                    status: MessageDetailPresentation.bodyLoadErrorStatus(errorMessage)
-                ) {
-                    reloadAttempt &+= 1
-                }
+                MessageBodyErrorView(message: errorMessage) { reloadAttempt &+= 1 }
             case .loading:
                 BrevSkeletonText(lineCount: MessageBodyPlaceholderMetrics.lineCount)
                     .padding(.vertical, BrevSpacing.sm)
@@ -3495,32 +3497,38 @@ private struct MessageDetailBodyLoadTimeoutError: LocalizedError {
     }
 }
 
-struct MessageDetailStatusView: View {
-    @Environment(\.brevTheme) private var theme
-    let status: MessageDetailStatus
-    let onAction: (() -> Void)?
+/// Takes the message's place when it can't be loaded.
+struct MessageBodyErrorView: View {
+    let message: String
+    let onRetry: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            Image(systemName: status.icon)
-                .font(.system(size: 24, weight: .light))
-                .foregroundStyle(theme.danger.color)
-            Text(status.title)
-                .brevFont(.headline)
-                .foregroundStyle(theme.textPrimary.color)
-            Text(status.subtitle)
-                .brevFont(.body)
-                .foregroundStyle(theme.textTertiary.color)
-                .fixedSize(horizontal: false, vertical: true)
-            if let actionTitle = status.actionTitle,
-               let onAction {
-                Button(actionTitle, action: onAction)
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(theme.accent.color)
-            }
-        }
-        .padding(.vertical, BrevSpacing.md)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        let status = MessageDetailPresentation.bodyLoadErrorStatus(message)
+        BrevEmptyState(
+            title: status.title,
+            message: status.subtitle,
+            systemImage: status.icon,
+            actionTitle: status.actionTitle,
+            onAction: onRetry
+        )
+        .frame(minHeight: 260)
+    }
+}
+
+/// A problem with one part of the message, between the parts that work.
+struct MessageDetailStatusView: View {
+    let status: MessageDetailStatus
+    let onAction: () -> Void
+
+    var body: some View {
+        BrevInlineStatus(
+            message: status.notice,
+            tone: .danger,
+            actionTitle: status.actionTitle,
+            onAction: onAction,
+            lineLimit: nil
+        )
+        .brevInlineStatusPlacement(.form)
     }
 }
 

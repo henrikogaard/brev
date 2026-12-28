@@ -127,7 +127,7 @@ struct GoogleDriveSaveSheet: View {
             Button(String(localized: "Close", bundle: .module), action: cancelAndDismiss)
                 .keyboardShortcut(.cancelAction)
         case .retry:
-            Button(String(localized: "Retry", bundle: .module)) {
+            Button(String(localized: "Try Again", bundle: .module)) {
                 model.start()
             }
             .buttonStyle(.borderedProminent)

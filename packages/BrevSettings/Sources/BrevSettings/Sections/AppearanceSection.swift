@@ -247,8 +247,8 @@ struct AppearanceSection: View {
         }
         .pickerStyle(.menu)
         .tint(theme.textSecondary.color)
-        .id(String(localized: "Accent source", bundle: .module))
-        .accessibilityLabel(String(localized: "Accent source", bundle: .module))
+        .id(String(localized: "Accent", bundle: .module))
+        .accessibilityLabel(String(localized: "Accent", bundle: .module))
         if AppearanceAccentChoice(themeSettings) == .source(.custom) {
             ColorPicker(
                 String(localized: "Accent color", bundle: .module),
@@ -311,13 +311,13 @@ struct AppearanceSection: View {
         VStack(alignment: .trailing, spacing: BrevSpacing.sm) {
             HStack(spacing: BrevSpacing.sm) {
                 accentSample
-                Picker(String(localized: "Accent source", bundle: .module), selection: accentSourceBinding) {
+                Picker(String(localized: "Accent", bundle: .module), selection: accentSourceBinding) {
                     accentOptions
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
                 .fixedSize()
-                .id(String(localized: "Accent source", bundle: .module))
+                .id(String(localized: "Accent", bundle: .module))
             }
 
             if AppearanceAccentChoice(themeSettings) == .source(.custom) {

@@ -41,7 +41,8 @@ public actor AnthropicMessagesBackend: AIBackend {
         let profilePart = profileID.map { "#\($0)" } ?? ""
         identifier = "anthropic-\(baseURL.absoluteString)#\(modelID)\(profilePart)"
         displayName = providerName
-        self.transparencyLabel = transparencyLabel ?? "Sent to: \(providerName)"
+        self.transparencyLabel = transparencyLabel
+            ?? String(localized: "Sent to: \(providerName)", bundle: .module)
         self.baseURL = baseURL
         self.apiKey = apiKey
         self.modelID = modelID

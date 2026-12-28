@@ -48,7 +48,7 @@ struct MailRootChromeStatusPolicyTests {
     @Test("offline outranks root warning when online auth is not required")
     func offlineOutranksRootWarning() {
         let chrome = MailRootChromeStatusPolicy.resolve(
-            rootStatus: MailRootStatus(message: "Couldn't refresh.", tone: .warning, actionTitle: "Retry"),
+            rootStatus: MailRootStatus(message: "Couldn't refresh.", tone: .warning, actionTitle: "Try Again"),
             isOnline: false,
             importHealth: nil,
             folderSyncProgress: nil
@@ -71,7 +71,7 @@ struct MailRootChromeStatusPolicyTests {
         let progress = MailSyncProgress(completed: 2, total: 10)
 
         let chrome = MailRootChromeStatusPolicy.resolve(
-            rootStatus: MailRootStatus(message: "Couldn't refresh.", tone: .warning, actionTitle: "Retry"),
+            rootStatus: MailRootStatus(message: "Couldn't refresh.", tone: .warning, actionTitle: "Try Again"),
             isOnline: true,
             importHealth: health,
             folderSyncProgress: progress

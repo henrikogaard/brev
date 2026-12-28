@@ -29,27 +29,27 @@ public enum PIMTaskSyncServiceError: Error, Sendable, Hashable, LocalizedError {
         switch self {
         case .unknownSource:
             return String(
-                localized: "The source no longer exists.",
+                localized: "This account is no longer connected.",
                 bundle: .module
             )
         case .sourceNotReady:
             return String(
-                localized: "Reconnect the source before syncing.",
+                localized: "Connect the account again before you sync.",
                 bundle: .module
             )
         case .missingCredential:
             return String(
-                localized: "The source has no stored credential. Reconnect it first.",
+                localized: "Brev has no saved sign-in for this account. Connect the account again in Settings → Accounts.",
                 bundle: .module
             )
         case .googleAuthorizationUnavailable:
             return String(
-                localized: "Google authorization is unavailable in this session.",
+                localized: "Brev can't use your Google sign-in right now. Restart Brev and try again.",
                 bundle: .module
             )
         case .unsupportedKind:
             return String(
-                localized: "This source does not provide task lists.",
+                localized: "This account doesn't offer task lists.",
                 bundle: .module
             )
         }

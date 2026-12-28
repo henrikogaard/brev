@@ -24,14 +24,15 @@ struct MailBackendErrorTests {
 
     @Test("common backend errors have readable descriptions")
     func commonBackendErrorsHaveReadableDescriptions() {
-        #expect(MailBackendError.notConnected.localizedDescription == "Mail backend is not connected.")
+        #expect(MailBackendError.notConnected.localizedDescription == "This account isn't connected.")
         #expect(MailBackendError.authenticationRequired.localizedDescription == "Sign in again to continue.")
-        #expect(MailBackendError.notFound(id: "m1").localizedDescription == "Couldn't find m1.")
+        #expect(MailBackendError.notFound(id: "m1")
+            .localizedDescription == "Brev can't find this any more. It may have been moved or deleted.")
         #expect(
             MailBackendError.permissionDenied(message: "Provider permission denied.").localizedDescription
                 == "The mail server didn't allow this action. Provider permission denied."
         )
-        #expect(MailBackendError.quotaExceeded.localizedDescription == "Mailbox quota exceeded.")
+        #expect(MailBackendError.quotaExceeded.localizedDescription == "This mailbox is full.")
         #expect(MailBackendError.network(underlying: "offline").localizedDescription == "Network error: offline")
     }
 

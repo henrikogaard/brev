@@ -118,8 +118,8 @@ struct MessageContextMenuPresentation: Equatable, Sendable {
 public enum MessageCommandPresentation {
     static func archiveTitle(count: Int) -> String {
         String(
-            localized: "Archive %lld messages",
-            defaultValue: count == 1 ? "Archive \(count) message" : "Archive \(count) messages",
+            localized: "Archive %lld Messages",
+            defaultValue: count == 1 ? "Archive \(count) Message" : "Archive \(count) Messages",
             bundle: .module
         )
     }
@@ -294,7 +294,7 @@ public enum MessageCommandPresentation {
         ),
         .init(
             action: .setJunk,
-            title: "Report Junk / Not Junk",
+            title: "Report Spam / Not Spam",
             enabledCondition: "junk API or spam/inbox fallback folder exists",
             wiring: .visible(
                 handler: "setJunk",
@@ -427,8 +427,8 @@ public enum MessageCommandPresentation {
     ) -> String? {
         let isInSpam = currentFolder?.role == .spam
         let title = isInSpam
-            ? String(localized: "Not Junk", bundle: .module)
-            : String(localized: "Report Junk", bundle: .module)
+            ? String(localized: "Not Spam", bundle: .module)
+            : String(localized: "Report Spam", bundle: .module)
         if capabilities.contains(.junkAPI) {
             return title
         }

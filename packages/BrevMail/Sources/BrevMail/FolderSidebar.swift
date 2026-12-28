@@ -601,11 +601,11 @@ public struct FolderSidebar: View {
     }
 
     #if os(macOS)
-    /// The Assistant row: always one glance from the top, like Inbox (#306).
+    /// The Ask Brev row: always one glance from the top, like Inbox (#306).
     private func assistantRow(_ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             sidebarActionRow(
-                title: String(localized: "Assistant", bundle: .module),
+                title: String(localized: "Ask Brev", bundle: .module),
                 isSelected: navigation.isAssistantSelected,
                 leading: {
                     Image(systemName: "sparkles")

@@ -43,7 +43,7 @@ final class MailboxChatController: ObservableObject {
     typealias Search = MailboxChatSearch
     typealias ActionExecute = MailboxChatActionExecute
 
-    nonisolated static let localActionProviderLabel = "Local planner"
+    nonisolated static let localActionProviderLabel = OnDeviceAIPlatformLabel.transparencyLabel
 
     @Published private(set) var turns: [MailboxChatTurnKind]
     @Published private(set) var isSending = false
@@ -201,19 +201,11 @@ final class MailboxChatController: ObservableObject {
             focusedFolder: focusedFolder
         )
         if nextKey != sessionPartitionKey {
-            cancel()
-            turns = []
-            actionConfirmations = [:]
+            startOver()
             if let chipChoice,
                chipChoice.context.scope(for: chipChoice.kind) != scope || chipChoice.context.sourceID != sourceID {
                 self.chipChoice = nil
             }
-            agentHistory = []
-            hasReadUntrustedContentInPartition = false
-            pendingToolCallsByCardID = [:]
-            pendingToolCallOrder = []
-            memoryUndoReceiptsByMutationID = [:]
-            conversationResetEpoch &+= 1
             sessionPartitionKey = nextKey
         }
         self.scope = scope
@@ -237,6 +229,20 @@ final class MailboxChatController: ObservableObject {
         self.undoQueue = undoQueue
         self.onScheduleFollowUpReminder = onScheduleFollowUpReminder
         self.search = search
+    }
+
+    /// Clears the conversation and everything it remembers. What was already
+    /// approved is done and stays done.
+    func startOver() {
+        cancel()
+        turns = []
+        actionConfirmations = [:]
+        agentHistory = []
+        hasReadUntrustedContentInPartition = false
+        pendingToolCallsByCardID = [:]
+        pendingToolCallOrder = []
+        memoryUndoReceiptsByMutationID = [:]
+        conversationResetEpoch &+= 1
     }
 
     func send(
@@ -306,7 +312,7 @@ final class MailboxChatController: ObservableObject {
 
         guard let aiBackend else {
             turns.append(.error(
-                text: "Mailbox chat is not connected for this account yet.",
+                text: AIWriterDisclosure.noServiceMessage,
                 providerLabel: MailboxChatProviderLabelPolicy.localError()
             ))
             return
@@ -387,7 +393,7 @@ final class MailboxChatController: ObservableObject {
                 guard !headers.isEmpty else {
                     let emptyText = starterIntent == .whoHasntReplied
                         ? String(
-                            localized: "I couldn't find any recent cached sent messages without a cached reply yet.",
+                            localized: "I couldn't find any recent mail from you without a reply on this device.",
                             bundle: .module
                         )
                         : MailboxChatScopeSearchPolicy.emptySearchMessage(
@@ -429,7 +435,7 @@ final class MailboxChatController: ObservableObject {
                 return nil
             } catch {
                 let message = error.localizedDescription.isEmpty
-                    ? "Mailbox chat couldn't answer right now."
+                    ? String(localized: "Brev couldn't answer. Try again.", bundle: .module)
                     : error.localizedDescription
                 return .error(
                     text: message,
@@ -459,7 +465,7 @@ final class MailboxChatController: ObservableObject {
         }
         guard let executeAction else {
             turns.append(.error(
-                text: String(localized: "Mailbox actions aren't available for this mailbox yet.", bundle: .module),
+                text: String(localized: "Brev can't change mail in this mailbox from here.", bundle: .module),
                 providerLabel: MailboxChatProviderLabelPolicy.localError()
             ))
             return
@@ -489,7 +495,7 @@ final class MailboxChatController: ObservableObject {
             } catch {
                 guard sessionPartitionKey == startPartition else { return }
                 let message = error.localizedDescription.isEmpty
-                    ? "Mailbox action couldn't finish right now."
+                    ? String(localized: "Brev couldn't finish that. Try again.", bundle: .module)
                     : error.localizedDescription
                 turns.append(.error(
                     text: message,
@@ -518,7 +524,7 @@ final class MailboxChatController: ObservableObject {
     func stageArchiveCards(_ cards: [AssistantConversationCard]) {
         guard executeAction != nil else {
             turns.append(.clarification(
-                text: String(localized: "Mailbox actions aren't available for this mailbox yet.", bundle: .module),
+                text: String(localized: "Brev can't change mail in this mailbox from here.", bundle: .module),
                 providerLabel: MailboxChatProviderLabelPolicy.localClarification()
             ))
             return
@@ -582,7 +588,7 @@ final class MailboxChatController: ObservableObject {
         }
         guard executeAction != nil else {
             turns.append(.clarification(
-                text: String(localized: "Mailbox actions aren't available for this mailbox yet.", bundle: .module),
+                text: String(localized: "Brev can't change mail in this mailbox from here.", bundle: .module),
                 providerLabel: MailboxChatProviderLabelPolicy.localClarification()
             ))
             return
@@ -889,7 +895,7 @@ final class MailboxChatController: ObservableObject {
                     return .receiptFilingReview(receiptFiling, accountID: accountID, providerLabel: providerLabel)
                 }
                 return .clarification(
-                    text: String(localized: "I couldn't find enough local context to answer that yet.", bundle: .module),
+                    text: String(localized: "I couldn't find enough mail on this device to answer that.", bundle: .module),
                     providerLabel: MailboxChatProviderLabelPolicy.localClarification()
                 )
             } catch is CancellationError {
@@ -901,7 +907,7 @@ final class MailboxChatController: ObservableObject {
                 guard activeRequestGeneration == generation else { return nil }
                 removeStreamingPlaceholders()
                 let errText = error.localizedDescription.isEmpty
-                    ? String(localized: "Mailbox chat couldn't answer right now.", bundle: .module)
+                    ? String(localized: "Brev couldn't answer. Try again.", bundle: .module)
                     : error.localizedDescription
                 return .error(
                     text: errText,
@@ -1323,7 +1329,7 @@ final class MailboxChatController: ObservableObject {
                 if result.failedCount > 0, result.movedCount > 0 {
                     turns.append(.clarification(
                         text: String(
-                            localized: "Filed \(result.movedCount) receipts to \(proposal.targetFolder.name); \(result.failedCount) could not be moved.",
+                            localized: "Moved \(result.movedCount) receipts to \(proposal.targetFolder.name); \(result.failedCount) could not be moved.",
                             bundle: .module
                         ),
                         providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()
@@ -1334,14 +1340,14 @@ final class MailboxChatController: ObservableObject {
                         : ""
                     turns.append(.clarification(
                         text: String(
-                            localized: "Filed \(result.movedCount) receipts to \(proposal.targetFolder.name).",
+                            localized: "Moved \(result.movedCount) receipts to \(proposal.targetFolder.name).",
                             bundle: .module
                         ) + undoSuffix,
                         providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()
                     ))
                 } else {
                     turns.append(.error(
-                        text: String(localized: "Could not move receipts right now.", bundle: .module),
+                        text: String(localized: "Brev couldn't move the receipts. Try again.", bundle: .module),
                         providerLabel: MailboxChatProviderLabelPolicy.localError()
                     ))
                 }
@@ -1539,11 +1545,11 @@ final class MailboxChatController: ObservableObject {
     private var scopeUnavailableMessage: String {
         switch scope {
         case .sender:
-            "Select a message to ask about this sender."
+            String(localized: "Select a message to ask about its sender.", bundle: .module)
         case .folder:
-            "Select a folder to ask about its messages."
+            String(localized: "Open a folder to ask about its mail.", bundle: .module)
         case .account:
-            "Select an account mailbox to ask about its messages."
+            String(localized: "Choose an account to ask about its mail.", bundle: .module)
         }
     }
 }

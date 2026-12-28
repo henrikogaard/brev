@@ -112,6 +112,9 @@ public enum GmailAccountConfigurationStoreError: Error, Sendable, Equatable, Loc
 
     /// Safe user-facing error text.
     public var errorDescription: String? {
-        String(localized: "The Gmail account configuration is invalid.", bundle: .module)
+        String(
+            localized: "The settings for this Gmail account are damaged. Remove the account and add it again.",
+            bundle: .module
+        )
     }
 }

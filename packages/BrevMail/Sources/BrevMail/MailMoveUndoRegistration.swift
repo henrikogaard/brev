@@ -151,8 +151,8 @@ enum MailUndoableDelete {
 /// Junk classification uses a provider reversal or a source-owned fallback move.
 enum MailJunkUndo {
     static func description(_ isJunk: Bool) -> String {
-        isJunk ? String(localized: "Reported Junk", bundle: .module)
-            : String(localized: "Marked Not Junk", bundle: .module)
+        isJunk ? String(localized: "Reported as spam", bundle: .module)
+            : String(localized: "Marked as not spam", bundle: .module)
     }
 
     static func perform(_ isJunk: Bool, header: MessageHeader, folders: [Folder],

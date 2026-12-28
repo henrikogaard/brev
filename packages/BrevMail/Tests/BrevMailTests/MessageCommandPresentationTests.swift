@@ -109,12 +109,12 @@ struct MessageCommandPresentationTests {
             currentFolder: inbox,
             capabilities: [],
             folders: [inbox, spam]
-        ) == "Report Junk")
+        ) == "Report Spam")
         #expect(MessageCommandPresentation.junkActionTitle(
             currentFolder: spam,
             capabilities: [],
             folders: [inbox, spam]
-        ) == "Not Junk")
+        ) == "Not Spam")
         #expect(MessageCommandPresentation.junkActionTitle(
             currentFolder: inbox,
             capabilities: [],
@@ -185,7 +185,7 @@ struct MessageCommandPresentationTests {
             canOpenInNewWindow: true,
             canArchive: true,
             canMove: true,
-            junkActionTitle: "Report Junk",
+            junkActionTitle: "Report Spam",
             canBlockSender: true,
             canDelete: true,
             canPrint: true,
@@ -234,7 +234,7 @@ struct MessageCommandPresentationTests {
                 canOpenInNewWindow: true,
                 canArchive: true,
                 canMove: true,
-                junkActionTitle: "Report Junk",
+                junkActionTitle: "Report Spam",
                 canBlockSender: true,
                 canDelete: true
             ).action(.addNote)?.title
@@ -258,7 +258,7 @@ struct MessageCommandPresentationTests {
                 canOpenInNewWindow: true,
                 canArchive: true,
                 canMove: true,
-                junkActionTitle: "Report Junk",
+                junkActionTitle: "Report Spam",
                 canBlockSender: true,
                 canDelete: true
             ).action(.downloadOffline)?.title
@@ -485,7 +485,7 @@ struct MessageCommandPresentationTests {
             canArchive: true,
             canMove: true,
             canFileLocally: true,
-            junkActionTitle: "Report Junk",
+            junkActionTitle: "Report Spam",
             canBlockSender: true,
             canDelete: true,
             canPrint: true,

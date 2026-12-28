@@ -517,7 +517,7 @@ public final class PIMSourceSettingsModel {
             else {
                 lastError = String(
                     localized:
-                    "Editing is unavailable in this session.",
+                    "Brev can't turn on editing right now. Restart Brev and try again.",
                     bundle: .module
                 )
                 return

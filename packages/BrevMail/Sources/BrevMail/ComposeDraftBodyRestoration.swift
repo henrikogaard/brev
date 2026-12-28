@@ -306,7 +306,7 @@ enum ComposeDraftBodyRestoration {
 
     static var unsupportedMessage: String {
         String(
-            localized: "This draft's formatting cannot be restored safely in the current editor mode. Close this window to leave the original unchanged.",
+            localized: "This draft has formatting that Brev can't edit. Close this window to leave the draft as it is.",
             bundle: .module
         )
     }

@@ -104,7 +104,7 @@ struct ComposeBodyEditorAppearanceIOSTests {
                 let expectedQuote = UIColor(appearance.editorTheme.textTertiary.color)
 
                 // Default body text, formatted runs, and table cells adapt with > 4.5:1 contrast.
-                for word in ["Testing", "Bold", "Italic", "Both", "Link", "Header 1", "Cell 1"] {
+                for word in ["Testing", "Bold", "Italic", "Both", "Link", "Heading 1", "Cell 1"] {
                     let loc = Self.range(word, in: editor.text).location
                     let fg = try #require(storage.attribute(.foregroundColor, at: loc, effectiveRange: nil) as? UIColor)
                     #expect(Self.colorsMatch(fg, expectedText))

@@ -150,7 +150,7 @@ struct MessageCommandCompactLayoutTests {
             canOpenInNewWindow: false,
             canArchive: true,
             canMove: true,
-            junkActionTitle: "Report Junk",
+            junkActionTitle: "Report Spam",
             canBlockSender: true,
             canDelete: true,
             canReply: canReply,

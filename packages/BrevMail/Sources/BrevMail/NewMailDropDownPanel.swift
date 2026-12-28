@@ -283,11 +283,7 @@ struct NewMailDropDownPanelView: View {
             .padding(BrevSpacing.xs)
         }
         .frame(width: 380)
-        .background(theme.bgSecondary.color, in: RoundedRectangle(cornerRadius: BrevRadius.lg))
-        .overlay {
-            RoundedRectangle(cornerRadius: BrevRadius.lg)
-                .strokeBorder(theme.border.color.opacity(0.65), lineWidth: 0.75)
-        }
+        .brevFloatingPanelSurface()
         .onHover(perform: onHoverChanged)
     }
 

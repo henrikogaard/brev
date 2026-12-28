@@ -406,7 +406,7 @@ final class GoogleDriveEventSaveModel {
         guard canPresentPicker else {
             guard lifetime.isCurrent(token) else { return }
             errorMessage = String(
-                localized: "The Google picker is not configured in this build.",
+                localized: "This version of Brev can't show your Google Drive files.",
                 bundle: .module
             )
             return
@@ -577,9 +577,9 @@ enum GoogleDriveEventSaveError: Error, LocalizedError, Equatable {
         case .pickerAuthorizationRequired:
             String(localized: "Confirm the attachment in Google's picker before saving.", bundle: .module)
         case .sourceUnavailable:
-            String(localized: "The calendar source changed before saving finished.", bundle: .module)
+            String(localized: "The calendar changed before the event was saved.", bundle: .module)
         case .serviceUnavailable:
-            String(localized: "Google Drive is unavailable in this session.", bundle: .module)
+            String(localized: "Google Drive isn't available right now. Restart Brev and try again.", bundle: .module)
         }
     }
 }

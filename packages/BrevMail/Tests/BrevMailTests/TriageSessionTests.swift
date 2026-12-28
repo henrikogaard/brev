@@ -461,7 +461,7 @@ struct TriageSessionTests {
             "Snoozed until tomorrow",
             "Skipped",
             "All caught up",
-            "You reviewed every conversation in this queue.",
+            "You've gone through every conversation.",
             "esc",
         ]
         for key in requiredKeys {

@@ -53,8 +53,14 @@ public enum BrevFont: Sendable, Hashable, CaseIterable {
         case .body: return .system(.body, design: design)
         case .callout: return .system(.callout, design: design)
         case .subheadline: return .system(.subheadline, design: design).weight(.medium)
+        #if os(macOS)
+        // The Mac's own footnote and caption are 10 points, which is hard to
+        // read. 11 points is the size the system uses for small controls.
+        case .footnote, .caption: return .system(.subheadline, design: design)
+        #else
         case .footnote: return .system(.footnote, design: design)
         case .caption: return .system(.caption, design: design)
+        #endif
         }
     }
 }
@@ -95,9 +101,7 @@ extension BrevFont {
         case .headline: .headline
         case .body: .body
         case .callout: .callout
-        case .subheadline: .subheadline
-        case .footnote: .footnote
-        case .caption: .caption1
+        case .subheadline, .footnote, .caption: .subheadline
         }
         let weight: Font.Weight = switch self {
         case .largeTitle, .title, .headline: .semibold

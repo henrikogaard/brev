@@ -32,9 +32,12 @@ public enum CalDAVCredentialStoreError: Error, LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .keychain:
-            return String(localized: "Couldn't access the CalDAV credential in Keychain.", bundle: .module)
+            return String(localized: "Brev couldn't read the password from the keychain.", bundle: .module)
         case .invalidData:
-            return String(localized: "The CalDAV credential stored in Keychain is unreadable.", bundle: .module)
+            return String(
+                localized: "The password in the keychain can't be read. Connect the account again in Settings → Accounts.",
+                bundle: .module
+            )
         }
     }
 }

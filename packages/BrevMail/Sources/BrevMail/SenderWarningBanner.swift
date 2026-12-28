@@ -90,7 +90,7 @@ private struct SenderWarningBannerCard: View {
     private func title(for warning: SenderAuthWarning) -> String {
         switch warning {
         case .dmarcFail, .dmarcFailAndDisplayNameMismatch:
-            return String(localized: "The sender’s domain could not be verified", bundle: .module)
+            return String(localized: "The sender couldn’t be confirmed", bundle: .module)
         case .displayNameMismatch:
             return String(localized: "The name and sender domain don’t match", bundle: .module)
         case .lookAlikeDomain(let expected):
@@ -103,14 +103,14 @@ private struct SenderWarningBannerCard: View {
         switch warning {
         case .dmarcFail, .dmarcFailAndDisplayNameMismatch:
             String(
-                localized: "The authentication header reports a DMARC failure. Check the address before replying.",
+                localized: "This mail may not come from the address it shows. Check the address before you reply.",
                 bundle: .module
             )
         case .displayNameMismatch:
-            String(localized: "The display name mentions a different domain from the sender’s address.", bundle: .module)
+            String(localized: "The name mentions another domain than the sender’s address.", bundle: .module)
         case .lookAlikeDomain:
             String(
-                localized: "The name or domain resembles a familiar sender. Check the spelling before replying.",
+                localized: "The name or address looks like someone you know. Check the spelling before you reply.",
                 bundle: .module
             )
         }

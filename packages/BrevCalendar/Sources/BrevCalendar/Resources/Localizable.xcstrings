@@ -1,75 +1,13 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    "An earlier offline change to this item conflicted with the server. Resolve it before retrying.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "An earlier offline change to this item conflicted with the server. Resolve it before retrying."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "En tidligere frakoblet endring på dette elementet er i konflikt med serveren. Løs den før du prøver igjen."
-          }
-        }
-      }
-    },
-    "Calendar editing is unavailable in this session.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Calendar editing is unavailable in this session."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kalenderredigering er ikke tilgjengelig i denne økten."
-          }
-        }
-      }
-    },
     "Connecting…": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kobler til…"
-          }
-        }
-      }
-    },
-    "Contact editing is unavailable in this session.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Contact editing is unavailable in this session."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kontaktredigering er ikke tilgjengelig i denne økten."
-          }
-        }
-      }
-    },
-    "Couldn't access the CalDAV credential in Keychain.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kunne ikke hente CalDAV-legitimasjonen i Nøkkelringen."
+            "value": "Kobler til …"
           }
         }
       }
@@ -96,50 +34,6 @@
         }
       }
     },
-    "Editing needs a fresh Google grant. Reconnect the calendar in Settings.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Redigering krever en ny Google-tillatelse. Koble til kalenderen på nytt i Innstillinger."
-          }
-        }
-      }
-    },
-    "Editing needs a fresh Google grant. Reconnect the contacts source in Settings.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Redigering krever en ny Google-tillatelse. Koble til kontaktkilden på nytt i Innstillinger."
-          }
-        }
-      }
-    },
-    "Editing needs a fresh Google grant. Reconnect the task source in Settings.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Redigering krever en ny Google-tillatelse. Koble til oppgavekilden på nytt i Innstillinger."
-          }
-        }
-      }
-    },
-    "Editing needs a fresh grant. Reconnect the source in Settings.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Redigering krever en ny tillatelse. Koble til kilden på nytt i Innstillinger."
-          }
-        }
-      }
-    },
     "Enter a valid email address or server URL.": {
       "extractionState": "manual",
       "localizations": {
@@ -151,127 +45,6 @@
         }
       }
     },
-    "Google Calendar could not be reached. Check the connection and try again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Google Kalender kunne ikke nås. Kontroller tilkoblingen og prøv igjen."
-          }
-        }
-      }
-    },
-    "Google Calendar returned a response Brev could not use.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Google Kalender returnerte et svar Brev ikke kunne bruke."
-          }
-        }
-      }
-    },
-    "Google Contacts could not be reached. Check the connection and try again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Google Kontakter kunne ikke nås. Kontroller tilkoblingen og prøv igjen."
-          }
-        }
-      }
-    },
-    "Google Contacts returned a response Brev could not use.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Google Kontakter returnerte et svar Brev ikke kunne bruke."
-          }
-        }
-      }
-    },
-    "Google Tasks could not be reached. Check the connection and try again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Google Tasks kunne ikke nås. Kontroller tilkoblingen og prøv igjen."
-          }
-        }
-      }
-    },
-    "Google Tasks returned a response Brev could not use.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Google Tasks returnerte et svar Brev ikke kunne bruke."
-          }
-        }
-      }
-    },
-    "Google authorization is unavailable in this session.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Google-autorisasjon er ikke tilgjengelig i denne økten."
-          }
-        }
-      }
-    },
-    "Google could not be reached. Check the connection and try again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Google kunne ikke nås. Kontroller tilkoblingen og prøv igjen."
-          }
-        }
-      }
-    },
-    "Google rejected the account's authorization. Reconnect the source to grant access again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Google avviste kontoens autorisasjon. Koble til kilden på nytt for å gi tilgang igjen."
-          }
-        }
-      }
-    },
-    "Google returned an unexpected response. Try refreshing again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Google returnerte et uventet svar. Prøv å oppdatere igjen."
-          }
-        }
-      }
-    },
-    "No calendar or contacts service was found at this address. Enter the server URL manually.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fant ingen kalender- eller kontakttjeneste på denne adressen. Skriv inn server-URL-en manuelt."
-          }
-        }
-      }
-    },
     "Ready": {
       "extractionState": "manual",
       "localizations": {
@@ -279,28 +52,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Klar"
-          }
-        }
-      }
-    },
-    "Reconnect the source before refreshing its collections.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Koble til kilden på nytt før du oppdaterer samlingene."
-          }
-        }
-      }
-    },
-    "Reconnect the source before syncing.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Koble til kilden på nytt før du synkroniserer."
           }
         }
       }
@@ -322,46 +73,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Synkroniserer…"
-          }
-        }
-      }
-    },
-    "Task editing is unavailable in this session.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Task editing is unavailable in this session."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Oppgaveredigering er ikke tilgjengelig i denne økten."
-          }
-        }
-      }
-    },
-    "The CalDAV credential stored in Keychain is unreadable.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "CalDAV-legitimasjonen lagret i Nøkkelringen er uleselig."
-          }
-        }
-      }
-    },
-    "The collection no longer exists on this source.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Samlingen finnes ikke lenger på denne kilden."
+            "value": "Synkroniserer …"
           }
         }
       }
@@ -405,39 +117,6 @@
         }
       }
     },
-    "The provider returned a response Brev could not use.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Leverandøren returnerte et svar Brev ikke kunne bruke."
-          }
-        }
-      }
-    },
-    "The provider returned an unexpected response. Try syncing again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Leverandøren returnerte et uventet svar. Prøv å synkronisere igjen."
-          }
-        }
-      }
-    },
-    "The server could not be reached. Check the connection and try again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Serveren kunne ikke nås. Kontroller tilkoblingen og prøv igjen."
-          }
-        }
-      }
-    },
     "The server does not support calendar sync.": {
       "extractionState": "manual",
       "localizations": {
@@ -471,116 +150,6 @@
         }
       }
     },
-    "The server redirects to a different host. Enter that server address manually.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Serveren omdirigerer til en annen vert. Skriv inn den serveradressen manuelt."
-          }
-        }
-      }
-    },
-    "The server rejected the stored credential. Reconnect the source in Settings.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Serveren avviste den lagrede legitimasjonen. Koble til kilden på nytt i Innstillinger."
-          }
-        }
-      }
-    },
-    "The server rejected these credentials. Check the username and password or token.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Serveren avviste legitimasjonen. Kontroller brukernavnet og passordet eller tokenet."
-          }
-        }
-      }
-    },
-    "The server returned a response Brev could not use.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Serveren returnerte et svar Brev ikke kunne bruke."
-          }
-        }
-      }
-    },
-    "The server's certificate could not be verified. The connection was not made.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Serverens sertifikat kunne ikke verifiseres. Tilkoblingen ble ikke opprettet."
-          }
-        }
-      }
-    },
-    "The source has no stored credential. Reconnect it first.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kilden har ingen lagret legitimasjon. Koble den til på nytt først."
-          }
-        }
-      }
-    },
-    "The source no longer exists.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kilden finnes ikke lenger."
-          }
-        }
-      }
-    },
-    "The source rejected its credential. Reconnect it in Settings.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kilden avviste legitimasjonen sin. Koble den til på nytt i Innstillinger."
-          }
-        }
-      }
-    },
-    "The sync checkpoint expired; a full refresh is needed.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Synkroniseringskontrollpunktet utløp. En full oppdatering er nødvendig."
-          }
-        }
-      }
-    },
-    "This address book has no writable address.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Denne adresseboken har ingen skrivbar adresse."
-          }
-        }
-      }
-    },
     "This address book is read-only.": {
       "extractionState": "manual",
       "localizations": {
@@ -588,17 +157,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Denne adresseboken er skrivebeskyttet."
-          }
-        }
-      }
-    },
-    "This calendar has no writable address.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Denne kalenderen har ingen skrivbar adresse."
           }
         }
       }
@@ -669,72 +227,6 @@
         }
       }
     },
-    "This server does not support CalDAV or CardDAV.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Denne serveren støtter ikke CalDAV eller CardDAV."
-          }
-        }
-      }
-    },
-    "This server requires a secure HTTPS connection.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Denne serveren krever en sikker HTTPS-tilkobling."
-          }
-        }
-      }
-    },
-    "This source does not provide calendars.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Denne kilden tilbyr ikke kalendere."
-          }
-        }
-      }
-    },
-    "This source does not provide contacts.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Denne kilden tilbyr ikke kontakter."
-          }
-        }
-      }
-    },
-    "This source does not provide task lists.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Denne kilden tilbyr ikke oppgavelister."
-          }
-        }
-      }
-    },
-    "This source does not support editing.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Denne kilden støtter ikke redigering."
-          }
-        }
-      }
-    },
     "This task changed on the server. Sync, then try again.": {
       "extractionState": "manual",
       "localizations": {
@@ -746,17 +238,6 @@
         }
       }
     },
-    "This task list has no writable address.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Denne oppgavelisten har ingen skrivbar adresse."
-          }
-        }
-      }
-    },
     "This task list is read-only.": {
       "extractionState": "manual",
       "localizations": {
@@ -764,23 +245,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Denne oppgavelisten er skrivebeskyttet."
-          }
-        }
-      }
-    },
-    "The Google API this source uses (Calendar, People, or Tasks) is not enabled for Brev's sign-in project. Enable it in Google Cloud Console — reconnecting cannot fix this.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The Google API this source uses (Calendar, People, or Tasks) is not enabled for Brev's sign-in project. Enable it in Google Cloud Console — reconnecting cannot fix this."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Google-API-et denne kilden bruker (Calendar, People eller Tasks), er ikke slått på for innloggingsprosjektet til Brev. Slå det på i Google Cloud Console. Dette kan ikke løses ved å koble til på nytt."
           }
         }
       }
@@ -836,23 +300,6 @@
         }
       }
     },
-    "The server rejected the change (%@).": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The server rejected the change (%@)."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Serveren avviste endringen (%@)."
-          }
-        }
-      }
-    },
     "Limited access": {
       "extractionState": "manual",
       "localizations": {
@@ -900,6 +347,548 @@
           "stringUnit": {
             "state": "translated",
             "value": "Kunne ikke synkronisere"
+          }
+        }
+      }
+    },
+    "This was also changed on the server while you were offline. Choose which version to keep first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This was also changed on the server while you were offline. Choose which version to keep first."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dette ble også endret på serveren mens du var uten nett. Velg hvilken versjon du vil beholde først."
+          }
+        }
+      }
+    },
+    "Brev can't change calendars right now. Restart Brev and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev can't change calendars right now. Restart Brev and try again."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kan ikke endre kalendere akkurat nå. Start Brev på nytt, og prøv igjen."
+          }
+        }
+      }
+    },
+    "Brev can't change contacts right now. Restart Brev and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev can't change contacts right now. Restart Brev and try again."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kan ikke endre kontakter akkurat nå. Start Brev på nytt, og prøv igjen."
+          }
+        }
+      }
+    },
+    "Brev can't change tasks right now. Restart Brev and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev can't change tasks right now. Restart Brev and try again."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kan ikke endre oppgaver akkurat nå. Start Brev på nytt, og prøv igjen."
+          }
+        }
+      }
+    },
+    "Brev couldn't read the password from the keychain.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke lese passordet fra Nøkkelringen."
+          }
+        }
+      }
+    },
+    "The password in the keychain can't be read. Connect the account again in Settings → Accounts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Passordet i Nøkkelringen kan ikke leses. Koble til kontoen på nytt i Innstillinger → Kontoer."
+          }
+        }
+      }
+    },
+    "Brev no longer has permission to change your Google calendar. Connect the account again in Settings → Accounts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev har ikke lenger tillatelse til å endre Google-kalenderen din. Koble til kontoen på nytt i Innstillinger → Kontoer."
+          }
+        }
+      }
+    },
+    "Brev no longer has permission to change your Google contacts. Connect the account again in Settings → Accounts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev har ikke lenger tillatelse til å endre Google-kontaktene dine. Koble til kontoen på nytt i Innstillinger → Kontoer."
+          }
+        }
+      }
+    },
+    "Brev no longer has permission to change your Google tasks. Connect the account again in Settings → Accounts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev har ikke lenger tillatelse til å endre Google-oppgavene dine. Koble til kontoen på nytt i Innstillinger → Kontoer."
+          }
+        }
+      }
+    },
+    "Brev no longer has permission to make changes here. Connect the account again in Settings → Accounts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev har ikke lenger tillatelse til å gjøre endringer her. Koble til kontoen på nytt i Innstillinger → Kontoer."
+          }
+        }
+      }
+    },
+    "Brev couldn't reach Google Calendar. Check the connection and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev fikk ikke kontakt med Google Kalender. Sjekk tilkoblingen, og prøv igjen."
+          }
+        }
+      }
+    },
+    "Brev couldn't reach Google Contacts. Check the connection and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev fikk ikke kontakt med Google Kontakter. Sjekk tilkoblingen, og prøv igjen."
+          }
+        }
+      }
+    },
+    "Brev couldn't reach Google Tasks. Check the connection and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev fikk ikke kontakt med Google Oppgaver. Sjekk tilkoblingen, og prøv igjen."
+          }
+        }
+      }
+    },
+    "Brev couldn't reach Google. Check the connection and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev fikk ikke kontakt med Google. Sjekk tilkoblingen, og prøv igjen."
+          }
+        }
+      }
+    },
+    "Brev couldn't reach the server. Check the connection and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev fikk ikke kontakt med serveren. Sjekk tilkoblingen, og prøv igjen."
+          }
+        }
+      }
+    },
+    "Google Calendar sent an answer Brev couldn't use.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Kalender sendte et svar Brev ikke kunne bruke."
+          }
+        }
+      }
+    },
+    "Google Contacts sent an answer Brev couldn't use.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Kontakter sendte et svar Brev ikke kunne bruke."
+          }
+        }
+      }
+    },
+    "Google Tasks sent an answer Brev couldn't use.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Oppgaver sendte et svar Brev ikke kunne bruke."
+          }
+        }
+      }
+    },
+    "The server sent an answer Brev couldn't use.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren sendte et svar Brev ikke kunne bruke."
+          }
+        }
+      }
+    },
+    "The server sent an answer Brev didn't expect. Sync again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren sendte et svar Brev ikke ventet. Synkroniser på nytt."
+          }
+        }
+      }
+    },
+    "Google sent an answer Brev didn't expect. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google sendte et svar Brev ikke ventet. Prøv igjen."
+          }
+        }
+      }
+    },
+    "Brev can't use your Google sign-in right now. Restart Brev and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kan ikke bruke Google-innloggingen din akkurat nå. Start Brev på nytt, og prøv igjen."
+          }
+        }
+      }
+    },
+    "Google no longer gives Brev access. Connect the account again in Settings → Accounts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google gir ikke lenger Brev tilgang. Koble til kontoen på nytt i Innstillinger → Kontoer."
+          }
+        }
+      }
+    },
+    "Connect the account again before you refresh it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koble til kontoen på nytt før du oppdaterer den."
+          }
+        }
+      }
+    },
+    "Connect the account again before you sync.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koble til kontoen på nytt før du synkroniserer."
+          }
+        }
+      }
+    },
+    "This calendar or list no longer exists.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne kalenderen eller listen finnes ikke lenger."
+          }
+        }
+      }
+    },
+    "The server sends Brev on to another address. Enter that address yourself.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren sender Brev videre til en annen adresse. Skriv inn den adressen selv."
+          }
+        }
+      }
+    },
+    "The server didn't accept the saved password. Connect the account again in Settings → Accounts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren godtok ikke det lagrede passordet. Koble til kontoen på nytt i Innstillinger → Kontoer."
+          }
+        }
+      }
+    },
+    "The server didn't accept the sign-in. Check the username and the password or token.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren godtok ikke innloggingen. Sjekk brukernavnet og passordet eller tokenet."
+          }
+        }
+      }
+    },
+    "Brev has no saved sign-in for this account. Connect the account again in Settings → Accounts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev har ingen lagret innlogging for denne kontoen. Koble til kontoen på nytt i Innstillinger → Kontoer."
+          }
+        }
+      }
+    },
+    "This account is no longer connected.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne kontoen er ikke lenger tilkoblet."
+          }
+        }
+      }
+    },
+    "The server didn't accept the saved sign-in. Connect the account again in Settings → Accounts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren godtok ikke den lagrede innloggingen. Koble til kontoen på nytt i Innstillinger → Kontoer."
+          }
+        }
+      }
+    },
+    "Brev has to download everything again. Sync once more.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev må laste ned alt på nytt. Synkroniser en gang til."
+          }
+        }
+      }
+    },
+    "This address book can't be changed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne adresseboken kan ikke endres."
+          }
+        }
+      }
+    },
+    "This calendar can't be changed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne kalenderen kan ikke endres."
+          }
+        }
+      }
+    },
+    "This task list can't be changed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne oppgavelisten kan ikke endres."
+          }
+        }
+      }
+    },
+    "This account doesn't offer calendars.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne kontoen tilbyr ikke kalendere."
+          }
+        }
+      }
+    },
+    "This account doesn't offer contacts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne kontoen tilbyr ikke kontakter."
+          }
+        }
+      }
+    },
+    "This account doesn't offer task lists.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne kontoen tilbyr ikke oppgavelister."
+          }
+        }
+      }
+    },
+    "Brev can't change anything in this account.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kan ikke endre noe i denne kontoen."
+          }
+        }
+      }
+    },
+    "This server has no calendars or contacts that Brev can use.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne serveren har ingen kalendere eller kontakter Brev kan bruke."
+          }
+        }
+      }
+    },
+    "The address must start with https://.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adressen må begynne med https://."
+          }
+        }
+      }
+    },
+    "Brev found no calendars or contacts at this address. Enter the server's own address.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev fant ingen kalendere eller kontakter på denne adressen. Skriv inn serverens egen adresse."
+          }
+        }
+      }
+    },
+    "The server's certificate can't be trusted, so Brev didn't connect.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sertifikatet til serveren kan ikke stoles på, så Brev koblet ikke til."
+          }
+        }
+      }
+    },
+    "This Google service isn't turned on for this version of Brev. Connecting again won't help.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Google service isn't turned on for this version of Brev. Connecting again won't help."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne Google-tjenesten er ikke slått på for denne versjonen av Brev. Det hjelper ikke å koble til på nytt."
+          }
+        }
+      }
+    },
+    "The server refused the change (%@).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server refused the change (%@)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren avviste endringen (%@)."
           }
         }
       }

@@ -206,7 +206,7 @@ enum IMAPAccountSetupPresentation {
         bundle: .module
     )
     static let discoveryUnavailableMessage = String(
-        localized: "Automatic settings discovery is not available in this build. Enter IMAP and SMTP settings manually.",
+        localized: "This version of Brev can't look up the settings. Enter the mail servers yourself.",
         bundle: .module
     )
     static let manualFallbackMessage = String(
@@ -218,7 +218,7 @@ enum IMAPAccountSetupPresentation {
         bundle: .module
     )
     static let connectionTestUnavailableMessage = String(
-        localized: "Connection testing is not available in this build.",
+        localized: "This version of Brev can't test the connection.",
         bundle: .module
     )
     static let serverStepSubtitle = String(
@@ -322,21 +322,18 @@ enum IMAPAccountSetupPresentation {
         case .xoauth2:
             if !oauthAvailable {
                 return String(
-                    localized: "OAuth2 sign-in is unavailable. Choose Password or App Password only if your provider supports it.",
+                    localized: "Brev can't open the provider's sign-in page. Choose Password or App password instead.",
                     bundle: .module
                 )
             }
-            return oauthWarning(
-                provider: providerKind(forEmailAddress: state.emailAddress),
-                componentLabel: unsupported.label
-            )
+            return oauthWarning(provider: providerKind(forEmailAddress: state.emailAddress))
         case .encryptedPassword:
             return String(
-                localized: "\(unsupported.label) uses encrypted-password challenge authentication, which Brev does not support yet. Change it to Password or App Password over TLS/STARTTLS before adding the account.",
+                localized: "\(unsupported.label) is set to an encrypted password, which Brev can't use yet. Choose Password or App password instead.",
                 bundle: .module
             )
         case .none:
-            return String(localized: "Accounts without authentication are not supported.", bundle: .module)
+            return String(localized: "Brev can't use a mail server without a password.", bundle: .module)
         case .password, .appPassword:
             return nil
         }
@@ -344,7 +341,7 @@ enum IMAPAccountSetupPresentation {
 
     static func credentialWarning(_ state: State) -> String? {
         if state.password.unicodeScalars.contains(where: { $0.value == 0 }) {
-            return String(localized: "Password or app password contains an invalid character.", bundle: .module)
+            return String(localized: "The password contains a character that can't be used.", bundle: .module)
         }
         return nil
     }
@@ -384,7 +381,7 @@ enum IMAPAccountSetupPresentation {
         guard templates.contains(where: hasUnsafeUsernameTemplateCharacters) else {
             return nil
         }
-        return String(localized: "username templates cannot contain line breaks or invalid characters.", bundle: .module)
+        return String(localized: "A username can't contain line breaks.", bundle: .module)
     }
 
     static func setupRequest(
@@ -484,9 +481,9 @@ enum IMAPAccountSetupPresentation {
             guard isOAuthSetupAvailable else {
                 return OAuthAction(
                     provider: .google,
-                    title: String(localized: "Google sign-in not available", bundle: .module),
+                    title: String(localized: "Google sign-in isn't available", bundle: .module),
                     isEnabled: false,
-                    helpText: String(localized: "OAuth sign-in is not available in this build.", bundle: .module)
+                    helpText: String(localized: "This version of Brev can't open the provider's sign-in page.", bundle: .module)
                 )
             }
             let isEnabled = configuration.canStartGoogleOAuth
@@ -494,7 +491,7 @@ enum IMAPAccountSetupPresentation {
                 provider: .google,
                 title: isEnabled
                     ? String(localized: "Sign in with Google", bundle: .module)
-                    : String(localized: "Google sign-in not configured", bundle: .module),
+                    : String(localized: "Google sign-in isn't available", bundle: .module),
                 isEnabled: isEnabled,
                 helpText: isEnabled
                     ? String(
@@ -502,7 +499,7 @@ enum IMAPAccountSetupPresentation {
                         bundle: .module
                     )
                     : String(
-                        localized: "A platform-specific Google OAuth client ID is needed before Brev can open Google sign-in. Configure a Desktop client for macOS or an iOS client with its reversed callback in Google Cloud Console, then rebuild Brev.",
+                        localized: "This version of Brev can't sign in with Google. Use an app password instead.",
                         bundle: .module
                     )
             )
@@ -510,18 +507,18 @@ enum IMAPAccountSetupPresentation {
             guard isOAuthSetupAvailable || isNativeMicrosoftGraphAvailable else {
                 return OAuthAction(
                     provider: .microsoft,
-                    title: String(localized: "Microsoft sign-in not available", bundle: .module),
+                    title: String(localized: "Microsoft sign-in isn't available", bundle: .module),
                     isEnabled: false,
-                    helpText: String(localized: "OAuth sign-in is not available in this build.", bundle: .module)
+                    helpText: String(localized: "This version of Brev can't open the provider's sign-in page.", bundle: .module)
                 )
             }
             guard configuration.canStartMicrosoftOAuth else {
                 return OAuthAction(
                     provider: .microsoft,
-                    title: String(localized: "Microsoft sign-in not configured", bundle: .module),
+                    title: String(localized: "Microsoft sign-in isn't available", bundle: .module),
                     isEnabled: false,
                     helpText: String(
-                        localized: "This build is missing the Microsoft OAuth client ID. Use a build with Microsoft sign-in configured.",
+                        localized: "This version of Brev can't sign in with Microsoft.",
                         bundle: .module
                     )
                 )
@@ -576,7 +573,7 @@ enum IMAPAccountSetupPresentation {
             )
         default:
             return String(
-                localized: "This provider expects a provider-generated app password. Enter that app password here, not your normal mailbox password.",
+                localized: "This provider wants an app password instead of your normal password. You create one on its website.",
                 bundle: .module
             )
         }
@@ -606,7 +603,7 @@ enum IMAPAccountSetupPresentation {
     static func setupFailureMessage(forSessionSignInError message: String) -> String {
         if message == MailBackendError.authenticationRequired.localizedDescription {
             return String(
-                localized: "The server rejected these credentials. Check the email address and app password, then try again.",
+                localized: "The server didn't accept the email address or password. Check them and try again. Some services need an app password.",
                 bundle: .module
             )
         }
@@ -627,13 +624,13 @@ enum IMAPAccountSetupPresentation {
         }
         if case IMAPClientError.authenticationFailed = error {
             return String(
-                localized: "IMAP authentication failed. Check the email address and app password, then try again.",
+                localized: "The incoming mail server didn't accept the sign-in. Check the email address and password, then try again. Some services need an app password.",
                 bundle: .module
             )
         }
         if case SMTPClientError.authenticationFailed = error {
             return String(
-                localized: "SMTP authentication failed. Check the email address and app password, then try again.",
+                localized: "The outgoing mail server didn't accept the sign-in. Check the email address and password, then try again. Some services need an app password.",
                 bundle: .module
             )
         }
@@ -695,24 +692,21 @@ enum IMAPAccountSetupPresentation {
         }
     }
 
-    private static func oauthWarning(
-        provider: OAuthGuidanceProvider,
-        componentLabel: String
-    ) -> String {
+    private static func oauthWarning(provider: OAuthGuidanceProvider) -> String {
         switch provider {
         case .microsoft:
-            return String(
-                localized: "\(componentLabel) uses Microsoft OAuth2. Prefer Sign in with Microsoft when this build has a Microsoft OAuth client ID. Manual password IMAP/SMTP setup is usually blocked for Outlook and Microsoft 365 mailboxes.",
+            String(
+                localized: "Outlook and Microsoft 365 accounts sign in on Microsoft’s own page. Go back and choose Microsoft.",
                 bundle: .module
             )
         case .google:
-            return String(
-                localized: "\(componentLabel) uses Google OAuth2. Prefer Sign in with Google when this build has a Google OAuth client ID, or use a Google app password from a 2-Step Verification-enabled account.",
+            String(
+                localized: "Gmail accounts sign in on Google’s own page. Go back and choose Google, or use an app password.",
                 bundle: .module
             )
         case .generic:
-            return String(
-                localized: "\(componentLabel) uses OAuth2. Prefer Sign in with Google or Microsoft when configured for this build, or use an IMAP/SMTP app password if your provider supports one.",
+            String(
+                localized: "This account signs in on the provider’s own page, which Brev can’t open. Use an app password if the provider offers one.",
                 bundle: .module
             )
         }

@@ -192,7 +192,9 @@ enum NewMailNotificationPolicy {
 
         if showPreviews {
             let senderName = correspondent.displayName
-            let visibleSubject = trimmedSubject.isEmpty ? "New message" : trimmedSubject
+            let visibleSubject = trimmedSubject.isEmpty
+                ? String(localized: "(No subject)", bundle: .module)
+                : trimmedSubject
 
             userInfo["senderName"] = senderName
             userInfo["subject"] = visibleSubject
@@ -212,8 +214,9 @@ enum NewMailNotificationPolicy {
         }
 
         return NewMailNotificationContentPayload(
-            title: "New mail",
-            body: folderName.map { "In \($0)" } ?? "Inbox has new mail",
+            title: String(localized: "New mail", bundle: .module),
+            body: folderName.map { String(localized: "In \($0)", bundle: .module) }
+                ?? String(localized: "Open Brev to read it.", bundle: .module),
             threadIdentifier: resolvedThreadIdentifier,
             categoryIdentifier: categoryIdentifier,
             userInfo: userInfo,

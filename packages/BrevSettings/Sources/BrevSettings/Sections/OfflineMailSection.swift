@@ -249,7 +249,7 @@ struct OfflineMailSection: View {
                 value: item.bytes.map(MailStorageInfo.formattedSize) ?? Self.measuring
             ) {
                 if item.part == .attachmentText {
-                    SettingsOverflowMenu(
+                    BrevOverflowMenu(
                         label: String(localized: "Actions for \(item.part.title)", bundle: .module)
                     ) {
                         Button(String(localized: "Read Again", bundle: .module), systemImage: "arrow.clockwise") {

@@ -113,7 +113,7 @@ public enum IMAPOAuthLoginFlow {
               let outgoing = profile.outgoing else {
             throw MailBackendError.backendSpecific(
                 message: String(
-                    localized: "Brev could not find OAuth IMAP/SMTP settings for this account.",
+                    localized: "Brev couldn't find the mail servers for this account.",
                     bundle: .module
                 )
             )

@@ -333,7 +333,7 @@ struct BrevApp: App {
                 }
             } message: {
                 Text(
-                    "One or more accounts couldn't be restored. Open Settings → Accounts to update credentials or remove the affected account."
+                    "Brev couldn't connect all your accounts again. Sign in to them again or remove them in Settings → Accounts."
                 )
             }
             .alert(item: Binding<SignInCodeLinkConfirmation?>(
@@ -978,7 +978,7 @@ extension AppSession {
             .compactMap { $0.keyWindow ?? $0.windows.first }
             .first
         guard let window else {
-            throw MailBackendError.backendSpecific(message: String(localized: "OAuth sign-in needs an active window."))
+            throw MailBackendError.backendSpecific(message: String(localized: "Open a Brev window before you sign in."))
         }
         return window
     }

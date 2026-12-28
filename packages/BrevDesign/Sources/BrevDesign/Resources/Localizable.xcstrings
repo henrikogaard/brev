@@ -23,17 +23,6 @@
         }
       }
     },
-    "Split the inbox locally into People, bundled Updates, and All.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Del innboksen lokalt i Folk, samlede oppdateringer og Alle."
-          }
-        }
-      }
-    },
     "1 line": {
       "extractionState": "manual",
       "localizations": {
@@ -100,17 +89,6 @@
         }
       }
     },
-    "Apple San Francisco": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apple San Francisco"
-          }
-        }
-      }
-    },
     "Attachments first": {
       "extractionState": "manual",
       "localizations": {
@@ -122,17 +100,6 @@
         }
       }
     },
-    "Bottom": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nederst"
-          }
-        }
-      }
-    },
     "Categories": {
       "extractionState": "manual",
       "localizations": {
@@ -140,17 +107,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Kategorier"
-          }
-        }
-      }
-    },
-    "Code-like alignment": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kodelignende justering"
           }
         }
       }
@@ -206,17 +162,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Lukk"
-          }
-        }
-      }
-    },
-    "Editorial message reading": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Redaksjonell lesing av meldinger"
           }
         }
       }
@@ -551,17 +496,6 @@
         }
       }
     },
-    "Read a conversation top to bottom, oldest reply first.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Les en samtale fra topp til bunn, eldste svar først."
-          }
-        }
-      }
-    },
     "Reading and compose": {
       "extractionState": "manual",
       "localizations": {
@@ -569,28 +503,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Lesing og skriving"
-          }
-        }
-      }
-    },
-    "Reading pane below the message list.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lesepanelet under meldingslisten."
-          }
-        }
-      }
-    },
-    "Reading pane to the right of the message list.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lesepanelet til høyre for meldingslisten."
           }
         }
       }
@@ -628,17 +540,6 @@
         }
       }
     },
-    "Show a short total and unread summary.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vis et kort sammendrag av totalt antall og uleste."
-          }
-        }
-      }
-    },
     "Show flagged/starred messages at the top.": {
       "extractionState": "manual",
       "localizations": {
@@ -650,17 +551,6 @@
         }
       }
     },
-    "Show folder, shown, total, unread, pinned, and loaded counts.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vis antall for mappe, viste, totalt, uleste, festede og lastede."
-          }
-        }
-      }
-    },
     "Show messages with attachments at the top.": {
       "extractionState": "manual",
       "localizations": {
@@ -668,17 +558,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Vis meldinger med vedlegg øverst."
-          }
-        }
-      }
-    },
-    "Show one normal inbox without classification tabs.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vis én vanlig innboks uten klassifiserings­faner."
           }
         }
       }
@@ -701,17 +580,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Vis de nyeste meldingene øverst."
-          }
-        }
-      }
-    },
-    "Show the most recent reply at the top of the conversation.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vis det nyeste svaret øverst i samtalen."
           }
         }
       }
@@ -760,17 +628,6 @@
         }
       }
     },
-    "Side": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Til høyre"
-          }
-        }
-      }
-    },
     "Sidebar": {
       "extractionState": "manual",
       "localizations": {
@@ -789,17 +646,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Liten"
-          }
-        }
-      }
-    },
-    "Softer interface text": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mykere grensesnittekst"
           }
         }
       }
@@ -833,17 +679,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sorter alfabetisk etter emnelinje."
-          }
-        }
-      }
-    },
-    "Sort messages locally into Primary, Transactions, Updates, Promotions, and Other.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sorter meldinger lokalt i Primær, Transaksjoner, Oppdateringer, Kampanjer og Annet."
           }
         }
       }

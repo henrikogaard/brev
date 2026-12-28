@@ -1122,13 +1122,15 @@ struct ThreadMessageCard: View {
                 ?? String(data: data, encoding: .isoLatin1),
                 let parsed = ICSParser.parseFirstEvent(from: raw)
             else {
-                inviteLoadErrorMessage = "Brev couldn't parse this calendar invite."
+                inviteLoadErrorMessage = MessageDetailPresentation
+                    .inviteParseErrorStatus(filename: attachment.name).notice
                 parsedInvite = nil
                 calendarInviteEvent = nil
                 return
             }
             guard let displayEvent = CalendarInviteDisplayEvent.makeCalendarEvent(from: parsed) else {
-                inviteLoadErrorMessage = "Brev couldn't parse this calendar invite."
+                inviteLoadErrorMessage = MessageDetailPresentation
+                    .inviteParseErrorStatus(filename: attachment.name).notice
                 parsedInvite = nil
                 calendarInviteEvent = nil
                 return
@@ -1140,7 +1142,7 @@ struct ThreadMessageCard: View {
         } catch is CancellationError {
             // Task cancelled — normal during scroll off-screen.
         } catch {
-            inviteLoadErrorMessage = "Couldn't load calendar invite."
+            inviteLoadErrorMessage = String(localized: "Couldn't load calendar invite", bundle: .module)
             parsedInvite = nil
             calendarInviteEvent = nil
         }
@@ -1213,7 +1215,7 @@ struct ThreadMessageCard: View {
             failedInviteResponse = response
             inviteResponseErrorMessage = MessageDetailPresentation
                 .inviteResponseErrorStatus(for: error)
-                .subtitle
+                .notice
             finishInviteResponse(request)
         }
     }
@@ -1395,7 +1397,10 @@ private struct ThreadCalendarInviteCard: View {
             if let organizer = event.organizer {
                 inviteDetailRow(
                     symbolName: "person",
-                    text: "Organizer: \(organizer.name ?? organizer.email)"
+                    text: String(
+                        localized: "Organizer: \(organizer.name ?? organizer.email)",
+                        bundle: .module
+                    )
                 )
             }
 
@@ -1461,7 +1466,7 @@ private struct ThreadCalendarInviteCard: View {
                     }
                 }
             } else if let failedResponse {
-                BrevButton("Retry", style: .secondary, bundle: .module) {
+                BrevButton("Try Again", style: .secondary, bundle: .module) {
                     onRetry(failedResponse)
                 }
                 .disabled(isResponding || isBlocked)

@@ -273,7 +273,7 @@ struct MailSearchScopeRow: View {
 
     var body: some View {
         BrevSegmentedControl(
-            String(localized: "Search folder scope", bundle: .module), selection: $scope,
+            String(localized: "Folders to search", bundle: .module), selection: $scope,
             segments: [
                 .init(String(localized: "Current mailbox", bundle: .module), value: MailSearchMailboxScope.currentMailbox),
                 .init(String(localized: "All mailboxes", bundle: .module), value: .allMailboxes)

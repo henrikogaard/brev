@@ -115,29 +115,29 @@ public enum ChatGPTOAuthFlowError: Error, LocalizedError, Equatable, Sendable {
         case .missingClientID:
             #if os(macOS)
             return String(
-                localized: "Sign in with ChatGPT is not configured in this build. You can use an OpenAI API key, or connect your local Codex CLI once the local agent bridge is enabled.",
+                localized: "This version of Brev can't sign in with ChatGPT. Use an OpenAI API key, or add Codex as an agent.",
                 bundle: .module
             )
             #else
             return String(
-                localized: "Sign in with ChatGPT is not configured in this build. You can use an OpenAI API key, OpenCode, or OpenRouter instead.",
+                localized: "This version of Brev can't sign in with ChatGPT. Use an OpenAI API key, OpenCode or OpenRouter instead.",
                 bundle: .module
             )
             #endif
         case .userCancelled:
             return String(localized: "ChatGPT sign-in was cancelled.", bundle: .module)
         case .stateMismatch:
-            return String(localized: "ChatGPT sign-in returned an unexpected security state.", bundle: .module)
+            return String(localized: "The ChatGPT sign-in was interrupted. Try again.", bundle: .module)
         case .missingCodeInCallback:
-            return String(localized: "ChatGPT did not return an authorization code.", bundle: .module)
+            return String(localized: "ChatGPT didn't complete the sign-in. Try again.", bundle: .module)
         case .authorizationFailed(let error):
-            return String(localized: "ChatGPT rejected sign-in (\(error)).", bundle: .module)
+            return String(localized: "ChatGPT refused the sign-in (\(error)).", bundle: .module)
         case .tokenExchangeFailed(let code):
-            return String(localized: "ChatGPT rejected the token exchange (HTTP \(code)).", bundle: .module)
+            return String(localized: "ChatGPT didn't complete the sign-in (error \(code)).", bundle: .module)
         case .malformedTokenResponse:
-            return String(localized: "ChatGPT returned an unreadable token response.", bundle: .module)
+            return String(localized: "ChatGPT sent an answer Brev can't read.", bundle: .module)
         case .presentationContextUnavailable:
-            return String(localized: "Brev could not open the ChatGPT sign-in sheet.", bundle: .module)
+            return String(localized: "Brev couldn't open the ChatGPT sign-in page.", bundle: .module)
         }
     }
 }

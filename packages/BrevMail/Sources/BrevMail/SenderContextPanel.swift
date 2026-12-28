@@ -134,10 +134,10 @@ struct SenderContextPanel: View {
 
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            Text("No local history yet", bundle: .module)
+            Text("No other messages", bundle: .module)
                 .brevFont(.headline)
                 .foregroundStyle(theme.textPrimary.color)
-            Text("This sender has no cached messages beyond the current selection.", bundle: .module)
+            Text("There is no other mail from this sender on this device.", bundle: .module)
                 .brevFont(.caption)
                 .foregroundStyle(theme.textSecondary.color)
         }

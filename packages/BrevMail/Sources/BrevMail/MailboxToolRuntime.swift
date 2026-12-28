@@ -3140,7 +3140,7 @@ public final class MailboxToolRuntime {
         let foldersByID = Dictionary(uniqueKeysWithValues: folders.map { ($0.id, $0) })
         let sourceID = await (try? backend.currentMailbox()).map { backend.sourceID(for: $0) }
             ?? MailSourceID(accountID: backend.account.id, mailboxID: backend.account.id)
-        let label = String(localized: "Filed receipts to \(proposal.targetFolder.name)", bundle: .module)
+        let label = String(localized: "Moved receipts to \(proposal.targetFolder.name)", bundle: .module)
 
         var movedCount = 0
         var failedCount = 0

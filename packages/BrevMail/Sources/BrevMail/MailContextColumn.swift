@@ -111,7 +111,7 @@ struct MailContextColumn: View {
         // it also takes the rule that had to sit under it, and gives the sender
         // block the top of the column.
         //
-        // Sender and Mailbox chat are tabs rather than a split (#405): each gets
+        // Sender and Ask Brev are tabs rather than a split (#405): each gets
         // the full height, and the chat no longer starts in a sliver under a
         // long sender history.
         VStack(spacing: 0) {
@@ -153,7 +153,7 @@ struct MailContextColumn: View {
         }
     }
 
-    /// Mount Mailbox chat lazily once visited and keep it alive so switching
+    /// Mount Ask Brev lazily once visited and keep it alive so switching
     /// back to Sender preserves the field and scroll state without updating
     /// the hidden chat panel on every arrow-key selection step (#269).
     private var selectedTabContent: some View {
@@ -215,7 +215,7 @@ struct MailContextColumn: View {
                             onScheduleFollowUpReminder: onScheduleFollowUpReminder
                         )
                     } else {
-                        unconfiguredChatState
+                        AssistantSetupState(reason: .missingBackend, onOpenSettings: onOpenSettings, onTurnOn: {})
                     }
                 } else {
                     Color.clear
@@ -235,30 +235,6 @@ struct MailContextColumn: View {
             .allowsHitTesting(isSelected)
             .disabled(!isSelected)
             .accessibilityHidden(!isSelected)
-    }
-
-    /// The Mailbox chat tab before an AI provider is set up: what is missing
-    /// and the one action that fixes it (#405). The tab above already names
-    /// the panel, so the state does not repeat "Mailbox chat" as a title.
-    private var unconfiguredChatState: some View {
-        VStack(spacing: BrevSpacing.md) {
-            Image(systemName: "sparkles")
-                .brevFont(.largeTitle)
-                .foregroundStyle(theme.textTertiary.color)
-                .accessibilityHidden(true)
-            Text("Mailbox chat needs an AI provider for this account.", bundle: .module)
-                .brevFont(.body)
-                .foregroundStyle(theme.textSecondary.color)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            if let onOpenSettings {
-                BrevButton(verbatim: String(localized: "Set Up Provider…", bundle: .module)) {
-                    onOpenSettings()
-                }
-            }
-        }
-        .padding(.horizontal, BrevSpacing.xl)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func senderCacheKey(for header: MessageHeader) -> SenderContextCacheKey? {
@@ -353,7 +329,7 @@ private struct SenderContextTabPane: View {
     }
 
     /// The foot of the Sender tab: a one-line field, level with the reader's
-    /// reply field, that opens Mailbox chat (#405). It gives the column a
+    /// reply field, that opens Ask Brev (#405). It gives the column a
     /// bottom edge the way Canary's "Ask me anything" field does, instead of
     /// ending wherever the sender's recent mail runs out.
     private var askEntry: some View {
@@ -385,7 +361,7 @@ private struct SenderContextTabPane: View {
         .padding(.horizontal, BrevSpacing.md)
         .padding(.vertical, BrevSpacing.sm)
         .accessibilityLabel(prompt)
-        .accessibilityHint(String(localized: "Opens Mailbox chat", bundle: .module))
+        .accessibilityHint(String(localized: "Opens Ask Brev", bundle: .module))
     }
 
     private var senderLoadTaskID: String {
@@ -441,7 +417,7 @@ private struct SenderContextTabPane: View {
             loadBox.cachedRenderState = nil
             let next = SenderContextPanelState.failed(
                 selectedHeader,
-                String(localized: "No backend is available for the current selection.", bundle: .module)
+                String(localized: "This account isn't connected.", bundle: .module)
             )
             if senderPanelState != next { senderPanelState = next }
             return
@@ -541,7 +517,7 @@ enum MailContextColumnTab: String, CaseIterable, Identifiable, Sendable {
     var title: String {
         switch self {
         case .sender: String(localized: "Sender", bundle: .module)
-        case .chat: String(localized: "Mailbox chat", bundle: .module)
+        case .chat: String(localized: "Ask Brev", bundle: .module)
         }
     }
 }

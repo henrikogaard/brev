@@ -265,7 +265,7 @@ public final class GoogleDriveFeature {
                 throw MailBackendError.backendSpecific(
                     message: String(
                         localized:
-                        "Google Drive is unavailable in this session.",
+                        "Google Drive isn't available right now. Restart Brev and try again.",
                         bundle: .module
                     )
                 )

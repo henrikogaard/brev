@@ -45,13 +45,13 @@ struct LocalOnlyDraftActionTests {
         if reader {
             return MessageCommandPresentation.readerMenu(
                 for: header, isSnoozed: false, isDone: false, canArchive: true, canMove: true, canCopyToFolder: true,
-                canFileLocally: true, junkActionTitle: "Report Junk", canBlockSender: false, canDelete: true,
+                canFileLocally: true, junkActionTitle: "Report Spam", canBlockSender: false, canDelete: true,
                 extendedCapabilities: .messageCopy
             )
         }
         return MessageCommandPresentation.contextMenu(
             for: header, isSelected: false, isPinned: false, isSnoozed: false, isDone: false, canOpenInNewWindow: false,
-            canArchive: true, canMove: true, canCopyToFolder: true, canFileLocally: true, junkActionTitle: "Report Junk",
+            canArchive: true, canMove: true, canCopyToFolder: true, canFileLocally: true, junkActionTitle: "Report Spam",
             canBlockSender: false, canDelete: true, extendedCapabilities: .messageCopy
         )
     }
