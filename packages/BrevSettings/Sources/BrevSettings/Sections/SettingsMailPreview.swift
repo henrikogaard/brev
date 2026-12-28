@@ -41,7 +41,7 @@ struct SettingsMailPreview: View {
                 Text(String(sender.prefix(1)))
                     .brevFont(.body)
                     .frame(width: avatarSize, height: avatarSize)
-                    .background(theme.bgTertiary.color, in: Circle())
+                    .background(theme.neutralFill(), in: Circle())
             }
             VStack(alignment: .leading, spacing: settings.listDensity == .compact ? BrevSpacing.xxs : BrevSpacing.xs) {
                 Text(sender)

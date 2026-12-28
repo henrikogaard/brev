@@ -51,6 +51,9 @@ struct ReaderQuickReplyBottomFade: View {
     @Environment(\.brevTheme) private var theme
     #if os(macOS)
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    private static let fadeHeight = BrevSpacing.md
+    #else
+    private static let fadeHeight = BrevSpacing.xl
     #endif
 
     var body: some View {
@@ -67,19 +70,23 @@ struct ReaderQuickReplyBottomFade: View {
             // The iPhone reader folds the dock away. Its empty footer must not
             // leave a lone band of fade across the message.
             GeometryReader { proxy in
+                // The text is gone where the dock starts, so none of it shows between the glass controls.
                 LinearGradient(
-                    colors: [
-                        Color.clear,
-                        theme.bgPrimary.color.opacity(0.85)
+                    stops: [
+                        .init(color: Color.clear, location: 0),
+                        .init(
+                            color: theme.bgPrimary.color.opacity(0.95),
+                            location: min(1, Self.fadeHeight / max(1, proxy.size.height))
+                        )
                     ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                .opacity(proxy.size.height > BrevSpacing.md + 1 ? 1 : 0)
+                .opacity(proxy.size.height > Self.fadeHeight + 1 ? 1 : 0)
             }
             #endif
         }
-        .padding(.top, -BrevSpacing.md)
+        .padding(.top, -Self.fadeHeight)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }

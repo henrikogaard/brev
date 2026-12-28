@@ -461,6 +461,14 @@ struct ThreadInlineChildRow: View {
                         displayName: header.from.name,
                         size: ThreadInlineChildRowPresentation.childAvatarSize(density: density)
                     )
+                    #if os(iOS)
+                    // The initials' circle can have the selection's own colour.
+                    .overlay {
+                        if isHighlighted {
+                            Circle().strokeBorder(selectionPalette.detail.color.opacity(0.45), lineWidth: 1)
+                        }
+                    }
+                    #endif
                     .accessibilityHidden(true)
                 }
             }
