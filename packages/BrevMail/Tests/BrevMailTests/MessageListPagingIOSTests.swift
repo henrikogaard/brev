@@ -79,7 +79,7 @@ struct MessageListPagingIOSTests {
     @available(iOS 18, *)
     private static func notice(for error: any Error) throws -> [TextPrint] {
         let status = MessageListStatusBannerState()
-        status.setMutationError(MessageListPresentation.loadMoreErrorStatus(for: error))
+        status.setMutationError(MessageListPresentation.refreshErrorStatus(for: error))
         let recorder = TextRecorder()
         let window = PhoneList.window(
             MessageListMutationErrorBanner(statusState: status, onRetry: {}).recordingText(in: recorder)
