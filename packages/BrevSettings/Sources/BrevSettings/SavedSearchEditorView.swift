@@ -275,7 +275,7 @@ private struct SmartViewConditionRow: View {
             SettingsEditorEntry {
                 // One after the other as in a sentence, as long as both fit.
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: -BrevSpacing.sm) { fieldPicker; comparisonPicker }
+                    HStack(spacing: -BrevSpacing.sm) { fieldPicker; comparisonPicker }.fixedSize()
                     VStack(alignment: .leading, spacing: 0) { fieldPicker; comparisonPicker }
                 }
                 .pickerStyle(.menu)

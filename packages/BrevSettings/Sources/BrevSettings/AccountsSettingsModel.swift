@@ -270,6 +270,12 @@ final class AccountsSettingsModel {
         await loadConflicts(of: account)
     }
 
+    /// Whether Brev can try a refused change of the account again. With some
+    /// providers it can't, and the user has to make the change anew.
+    func canRetryChanges(of account: BrevAccount) -> Bool {
+        backend(account.id)?.extensionService(SyncHealthRepairing.self) != nil
+    }
+
     /// Tries one refused change again, or all of them for `nil`. A change that
     /// goes through leaves the list; only the backend can confirm that.
     /// - Returns: Why trying again was not possible.

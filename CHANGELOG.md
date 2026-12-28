@@ -196,6 +196,7 @@ All notable changes to Brev are documented here.
 - Settings shows the same folder names as the sidebar.
 - On iPhone and iPad, the form for a Smart View has the same layout as the one for a rule, and the examples in empty fields are easier to read.
 - On iPhone and iPad, a button in Settings that you can't use yet is gray, and **Reading pane** shows only where there is room for one.
+- **Try Again** for a change that didn't go through, and **Download All Mail Now** under Storage, show only for accounts where they work. On Gmail, the first did nothing and the second was always gray.
 - Mail that you import from Settings goes to On My Mac, and **Import** in the File menu offers only accounts that can take it. Local mail from a backup shows at once.
 - Settings says when the system has blocked Contacts and takes you to the right place. Before, the switch did nothing.
 - To pause a calendar, contacts or task service, turn off **Sync automatically**. You can also remove it and keep a copy on this device. The separate **Disconnect** is gone.

@@ -123,11 +123,13 @@ struct StorageDetailsSection: View {
                 }
             }
             #endif
-            SettingsButton(Self.downloadTitle) { Task { await model.run(.downloadAllMail) } }
-                .disabled(!model.canRunActions)
-            SettingsButtonSpacer()
-            SettingsButton(Self.resetTitle, style: settingsDestructiveStyle) { isConfirmingReset = true }
-                .disabled(!model.canRunActions)
+            if model.canDownloadAgain {
+                SettingsButton(Self.downloadTitle) { Task { await model.run(.downloadAllMail) } }
+                    .disabled(!model.canRunActions)
+                SettingsButtonSpacer()
+                SettingsButton(Self.resetTitle, style: settingsDestructiveStyle) { isConfirmingReset = true }
+                    .disabled(!model.canRunActions)
+            }
         }
     }
 

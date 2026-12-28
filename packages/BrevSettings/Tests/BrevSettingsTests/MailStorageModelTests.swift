@@ -89,4 +89,16 @@ struct MailStorageModelTests {
             #expect(model.note == nil)
         }
     }
+
+    @Test("a provider that fetches mail only as needed has nothing to download again")
+    func nothingToDownload() async throws {
+        let mailbox = Mailbox(id: "me", email: Self.account.emailAddress, displayName: "Me")
+        let service = SampleMailBackend(Self.account, mailboxes: [mailbox])
+        try await withModel(MockBackend(account: Self.account, automaticDeliveryEnabled: false)) { model, _ in
+            #expect(model.canDownloadAgain && model.canRunActions)
+            await model.open(Self.account, backend: service)
+            #expect(!model.canDownloadAgain && !model.canRunActions)
+            #expect(model.note == nil)
+        }
+    }
 }

@@ -216,6 +216,18 @@ struct AccountsSettingsModelTests {
         await model.dismissAllConflicts(of: Self.home)
         #expect(model.conflicts[Self.home.id] == [])
     }
+
+    @Test("trying a refused change again is offered only where Brev can do it")
+    func tryingAgain() {
+        let server: any MailBackend = MockBackend(account: Self.home, automaticDeliveryEnabled: false)
+        let other: any MailBackend = workServer
+        let model = AccountsSettingsModel(
+            accounts: [Self.home, Self.work], currentAccountID: Self.home.id, settingsStore: store, actions: .init(),
+            backend: { $0 == Self.home.id ? server : other }
+        )
+        #expect(model.canRetryChanges(of: Self.home))
+        #expect(!model.canRetryChanges(of: Self.work))
+    }
 }
 
 /// Waits until something that runs in a task of its own has happened.

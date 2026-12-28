@@ -67,9 +67,9 @@ final class MailStorageModel {
             attachmentIndexBytes = nil
         }
         if account?.id != self.account?.id || note?.isProblem == true { note = nil }
+        if account?.id != self.account?.id || self.backend !== backend { sourceID = nil }
         self.account = account
         self.backend = backend
-        sourceID = nil
         searchesAttachments = account.map { attachmentConsentStore.isEnabled(accountID: $0.id) } ?? false
         if let backend {
             do {
@@ -80,6 +80,7 @@ final class MailStorageModel {
             } catch {
                 // Without the mailbox nothing can be downloaded again. Say why the buttons are off.
                 if self.backend === backend {
+                    sourceID = nil
                     note = Note(
                         message: String(localized: "Brev can't reach this mailbox.", bundle: .module).explained(by: error),
                         isProblem: true
@@ -153,9 +154,14 @@ final class MailStorageModel {
 
     // MARK: Downloading
 
+    /// Whether the mail of this account can be downloaded on request at all.
+    /// Some providers fetch it only as needed.
+    var canDownloadAgain: Bool { backend?.extensionService(SyncHealthRepairing.self) != nil }
+
+    /// Whether that can start right now.
     var canRunActions: Bool {
         MailStorageActionAvailability.canRun(
-            hasRepairService: backend?.extensionService(SyncHealthRepairing.self) != nil,
+            hasRepairService: canDownloadAgain,
             hasSourceID: sourceID != nil,
             isActionRunning: activeAction != nil,
             syncHealthState: health?.state,

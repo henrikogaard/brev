@@ -31,10 +31,17 @@ struct FailedChangesSection: View {
     static let title = String(localized: "Changes that didn't go through", bundle: .module)
     private static let retryTitle = String(localized: "Try Again", bundle: .module)
     private static let removeTitle = String(localized: "Remove from the List", bundle: .module)
-    private static let note = String(
-        localized: "Brev couldn't make these changes on the server. If one is a message you sent, look in Sent before you try again, so it isn't sent twice.",
-        bundle: .module
-    )
+    private var note: String {
+        canRetry
+            ? String(
+                localized: "Brev couldn't make these changes on the server. If one is a message you sent, look in Sent before you try again, so it isn't sent twice.",
+                bundle: .module
+            )
+            : String(
+                localized: "Brev couldn't make these changes on the server. Make them again if you still want them.",
+                bundle: .module
+            )
+    }
 
     /// What the account's row says about them, or nothing when all is well.
     static func summary(count: Int) -> String? {
@@ -42,10 +49,11 @@ struct FailedChangesSection: View {
     }
 
     private var changes: [ReplayConflict] { model.conflicts[account.id] ?? [] }
+    private var canRetry: Bool { model.canRetryChanges(of: account) }
 
     var body: some View {
         SectionScaffold(title: Self.title, subtitle: account.emailAddress) {
-            SettingsListGroup(subtitle: Self.note) {
+            SettingsListGroup(subtitle: note) {
                 if let problem {
                     BrevInlineStatus(
                         message: problem, tone: .danger, onDismiss: { self.problem = nil }, lineLimit: nil
@@ -92,14 +100,22 @@ struct FailedChangesSection: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
             #if os(macOS)
-            SettingsButton(Self.retryTitle) { retry(change) }
-                .disabled(!retrying.isEmpty)
-            SettingsIconButton(systemName: "trash", label: Self.removeTitle, isDestructive: true) { remove(change) }
-            #else
-            BrevOverflowMenu(label: String(localized: "Actions for \(change.operationDescription)", bundle: .module)) {
-                Button(Self.retryTitle, systemImage: "arrow.clockwise") { retry(change) }
+            if canRetry {
+                SettingsButton(Self.retryTitle) { retry(change) }
                     .disabled(!retrying.isEmpty)
-                Button(Self.removeTitle, systemImage: "trash", role: .destructive) { remove(change) }
+            }
+            removeButton(change)
+            #else
+            if canRetry {
+                BrevOverflowMenu(
+                    label: String(localized: "Actions for \(change.operationDescription)", bundle: .module)
+                ) {
+                    Button(Self.retryTitle, systemImage: "arrow.clockwise") { retry(change) }
+                        .disabled(!retrying.isEmpty)
+                    Button(Self.removeTitle, systemImage: "trash", role: .destructive) { remove(change) }
+                }
+            } else {
+                removeButton(change)
             }
             #endif
         }
@@ -110,14 +126,20 @@ struct FailedChangesSection: View {
         #endif
     }
 
+    private func removeButton(_ change: ReplayConflict) -> some View {
+        SettingsIconButton(systemName: "trash", label: Self.removeTitle, isDestructive: true) { remove(change) }
+    }
+
     @ViewBuilder
     private var allButtons: some View {
-        SettingsButton(
-            retrying.isEmpty
-                ? String(localized: "Try All Again", bundle: .module)
-                : String(localized: "Trying…", bundle: .module)
-        ) { retry(nil) }
-            .disabled(!retrying.isEmpty)
+        if canRetry {
+            SettingsButton(
+                retrying.isEmpty
+                    ? String(localized: "Try All Again", bundle: .module)
+                    : String(localized: "Trying…", bundle: .module)
+            ) { retry(nil) }
+                .disabled(!retrying.isEmpty)
+        }
         SettingsButtonSpacer()
         SettingsButton(
             String(localized: "removeAll.action", defaultValue: "Remove All…", bundle: .module),

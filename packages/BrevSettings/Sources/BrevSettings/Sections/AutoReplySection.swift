@@ -125,7 +125,8 @@ struct AutoReplyRow: View {
             },
             menuItems: { EmptyView() }
         )
-        .task { await model.load() }
+        // Not each time the page shows again: the switch would fade while the provider answers.
+        .task { if !model.isLoaded { await model.load() } }
         // The editor asks by itself while it is open.
         .accountPermissionPrompt(Binding(
             get: { isEditing ? nil : model.permission }, set: { model.permission = $0 }

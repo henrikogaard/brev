@@ -18084,6 +18084,16 @@
           }
         }
       }
+    },
+    "Brev couldn't make these changes on the server. Make them again if you still want them." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev fikk ikke gjort disse endringene på serveren. Gjør dem på nytt hvis du fortsatt vil ha dem."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
