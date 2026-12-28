@@ -16,9 +16,32 @@ import BrevThemes
 import Foundation
 import SwiftUI
 
-/// Presents the shared Google Drive save flow for event and mail attachments.
+/// Saves an attachment to a folder in Google Drive, in a sheet of its own.
 struct GoogleDriveSaveSheet: View {
-    @Environment(\.brevTheme) private var theme
+    private let steps: GoogleDriveSaveSteps
+
+    init(
+        accountID: BrevAccount.ID,
+        feature: GoogleDriveFeature,
+        payload: GoogleDriveStagedPayload,
+        onSaved: @escaping (GoogleDriveClient.File) -> Void,
+        onCancel: (() -> Void)? = nil,
+        isValid: @escaping () -> Bool = { true }
+    ) {
+        steps = GoogleDriveSaveSteps(
+            accountID: accountID, feature: feature, payload: payload,
+            onSaved: onSaved, onCancel: onCancel, isValid: isValid
+        )
+    }
+
+    var body: some View {
+        GoogleDriveSheetChrome(title: String(localized: "Save to Google Drive", bundle: .module)) { steps }
+    }
+}
+
+/// Choosing the folder and uploading. The sheet for an event's file goes on to
+/// this without opening a second sheet.
+struct GoogleDriveSaveSteps: View {
     @Environment(\.dismiss) private var dismiss
 
     private let feature: GoogleDriveFeature
@@ -46,92 +69,51 @@ struct GoogleDriveSaveSheet: View {
         )
     }
 
-    /// Compatibility initializer for callers that stage bytes directly.
-    init(
-        accountID: BrevAccount.ID,
-        feature: GoogleDriveFeature,
-        filename: String,
-        mimeType: String,
-        data: Data,
-        onSaved: @escaping (GoogleDriveClient.File) -> Void,
-        originalFileID: String? = nil,
-        isValid: @escaping () -> Bool = { true }
-    ) {
-        self.init(
-            accountID: accountID,
-            feature: feature,
-            payload: GoogleDriveStagedPayload(
-                filename: filename,
-                mimeType: mimeType,
-                bytes: data,
-                sourceFileID: originalFileID
-            ),
-            onSaved: onSaved,
-            isValid: isValid
-        )
-    }
-
-    /// Compatibility initializer for existing mail sheet call sites.
-    init(
-        account: BrevAccount,
-        feature: GoogleDriveFeature,
-        filename: String,
-        mimeType: String,
-        data: Data,
-        onSaved: @escaping (GoogleDriveClient.File) -> Void,
-        originalFileID: String? = nil,
-        isValid: @escaping () -> Bool = { true }
-    ) {
-        self.init(
-            accountID: account.id,
-            feature: feature,
-            filename: filename,
-            mimeType: mimeType,
-            data: data,
-            onSaved: onSaved,
-            originalFileID: originalFileID,
-            isValid: isValid
-        )
-    }
-
     var body: some View {
-        GoogleDriveSheetChrome(title: String(localized: "Save to Google Drive", bundle: .module)) {
-            content
-        }
-        .task { model.start() }
-        .onDisappear {
-            model.cancel()
-        }
-        .onChange(of: model.phase) { _, phase in
-            if phase == .finished {
-                dismiss()
+        GoogleDriveStep(problem: problem) { content }
+            .task { model.start() }
+            .onDisappear {
+                model.cancel()
             }
+            .onChange(of: model.phase) { _, phase in
+                if phase == .finished {
+                    dismiss()
+                }
+            }
+            .modifier(GoogleDriveConflictAlert(model: model))
+    }
+
+    /// The bar above a step. Where nothing else can be done, the page says it.
+    private var problem: String? {
+        switch model.phase {
+        case .retry, .payloadUnavailable: nil
+        default: model.errorMessage
         }
-        .modifier(GoogleDriveConflictAlert(model: model))
     }
 
     @ViewBuilder
     private var content: some View {
         switch model.phase {
         case .optIn:
-            GoogleDriveOptInPrompt(
-                accountID: model.accountID,
-                feature: feature,
-                operationOwned: true
-            ) {
-                model.enable()
-            }
+            GoogleDriveOptInPrompt(isEnabling: feature.isEnabling) { model.enable() }
         case .working:
-            ProgressView()
+            GoogleDriveProgress()
         case .payloadUnavailable:
-            Button(String(localized: "Close", bundle: .module), action: cancelAndDismiss)
-                .keyboardShortcut(.cancelAction)
+            BrevEmptyState(
+                title: String(localized: "The file is no longer here", bundle: .module),
+                message: model.errorMessage,
+                systemImage: "doc.badge.ellipsis",
+                actionTitle: String(localized: "Close", bundle: .module),
+                onAction: cancelAndDismiss
+            )
         case .retry:
-            Button(String(localized: "Try Again", bundle: .module)) {
-                model.start()
-            }
-            .buttonStyle(.borderedProminent)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            BrevEmptyState(
+                title: String(localized: "The file wasn't saved", bundle: .module),
+                message: model.errorMessage,
+                systemImage: "exclamationmark.triangle",
+                actionTitle: String(localized: "Try Again", bundle: .module),
+                onAction: { model.start() }
+            )
         case .picking(let accessToken):
             let pickerToken = model.pickerOperationToken
             GoogleDrivePickerView(
@@ -153,36 +135,12 @@ struct GoogleDriveSaveSheet: View {
                 }
             )
             .id(pickerToken)
-        case .uploading:
-            VStack(spacing: BrevSpacing.md) {
-                if let progress = model.progress {
-                    ProgressView(value: progress)
-                        .frame(maxWidth: 240)
-                } else {
-                    ProgressView()
-                }
-                Text(
-                    "Uploading \(model.payload.filename ?? "")…",
-                    bundle: .module
-                )
-                .brevFont(.body)
-                .foregroundStyle(theme.textSecondary.color)
-                Button(String(localized: "Cancel", bundle: .module)) {
-                    cancelAndDismiss()
-                }
-                .buttonStyle(.bordered)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        case .conflict:
-            ProgressView()
-        case .finished:
-            ProgressView()
-        }
-        if let error = model.errorMessage {
-            Text(error)
-                .brevFont(.caption)
-                .foregroundStyle(theme.danger.color)
-                .padding(BrevSpacing.sm)
+        case .uploading, .conflict, .finished:
+            GoogleDriveProgress(
+                title: model.payload.filename.map { String(localized: "Saving “\($0)”…", bundle: .module) }
+                    ?? String(localized: "Saving…", bundle: .module),
+                value: model.progress
+            )
         }
     }
 
@@ -197,8 +155,9 @@ struct GoogleDriveConflictAlert: ViewModifier {
     let model: GoogleDriveSaveModel
 
     func body(content: Content) -> some View {
-        content.alert(
-            String(localized: "A file with this name exists", bundle: .module),
+        let filename = model.payload.filename ?? ""
+        return content.alert(
+            String(localized: "“\(filename)” is already in this folder", bundle: .module),
             isPresented: Binding(
                 get: { model.conflict != nil },
                 set: { _ in }
@@ -220,10 +179,7 @@ struct GoogleDriveConflictAlert: ViewModifier {
                 model.cancelConflict()
             }
         } message: {
-            Text(
-                "Choose “Keep Both” to save a copy without changing the existing file.",
-                bundle: .module
-            )
+            Text("Keep both to save this one with a new name.", bundle: .module)
         }
     }
 }

@@ -22,10 +22,8 @@ import SwiftUI
 /// attachment on the event draft. Calendar attachments are links by
 /// design — providers store a URL, never the bytes.
 struct GoogleDriveEventAttachSheet: View {
-    @Environment(\.brevTheme) private var theme
     @Environment(\.dismiss) private var dismiss
 
-    private let accountID: BrevAccount.ID
     private let feature: GoogleDriveFeature
     /// Receives the link attachment built from the pick.
     private let onAttach: (PIMEventAttachment) -> Void
@@ -38,7 +36,6 @@ struct GoogleDriveEventAttachSheet: View {
         feature: GoogleDriveFeature,
         onAttach: @escaping (PIMEventAttachment) -> Void
     ) {
-        self.accountID = accountID
         self.feature = feature
         self.onAttach = onAttach
         _model = State(initialValue: GoogleDriveAttachModel(accountID: accountID, feature: feature))
@@ -46,27 +43,17 @@ struct GoogleDriveEventAttachSheet: View {
 
     var body: some View {
         GoogleDriveSheetChrome(title: String(localized: "Attach from Google Drive", bundle: .module)) {
-            VStack(spacing: 0) {
-                content
-                if let errorMessage = model.errorMessage {
-                    Text(errorMessage)
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.danger.color)
-                        .padding(BrevSpacing.sm)
-                }
-            }
+            GoogleDriveStep(problem: model.errorMessage) { content }
         }
         .task { await model.start() }
     }
 
     @ViewBuilder
     private var content: some View {
-        if model.step == .optIn {
-            GoogleDriveOptInPrompt(
-                accountID: accountID,
-                feature: feature,
-                operationOwned: true
-            ) {
+        if model.step == .starting {
+            GoogleDriveProgress()
+        } else if model.step == .optIn {
+            GoogleDriveOptInPrompt(isEnabling: feature.isEnabling) {
                 Task { await model.enable() }
             }
         } else if let accessToken = model.accessToken {

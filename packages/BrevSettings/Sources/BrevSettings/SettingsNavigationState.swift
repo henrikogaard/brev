@@ -42,8 +42,7 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
     case aiWriter
     /// VIP senders and follow-up reminders.
     case vipAndReminders
-    /// Sets of mailboxes to switch between. Only the Mac has this as a page;
-    /// iPhone and iPad open a sheet from the mailbox list.
+    /// Sets of mailboxes to switch between.
     case profiles
     /// Saved search conditions, sidebar visibility, and display order.
     case smartViews
@@ -147,17 +146,9 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
         switch self {
         case .updates, .developer, .agentAccess:
             return .capabilityGated
-        case .profiles:
-            #if os(macOS)
-            return .shipped
-            #else
-            return .capabilityGated
-            #endif
-        case .security:
-            return .shipped
         case .accounts, .appearance, .mailboxView, .signature, .compose,
-             .templates, .vipAndReminders, .smartViews, .rules, .autoReply,
-             .mailStorage, .importExport, .preferenceSync, .privacy,
+             .templates, .vipAndReminders, .profiles, .smartViews, .rules, .autoReply,
+             .mailStorage, .importExport, .preferenceSync, .privacy, .security,
              .notifications, .aiWriter, .about:
             return .shipped
         case .calendarContacts, .folderSync:

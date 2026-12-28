@@ -15,9 +15,8 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
-#if os(macOS)
 /// The profiles a person has made. Each shows a chosen set of mailboxes in the
-/// sidebar and Unified Inbox. iPhone and iPad have their own sheet for this.
+/// mailbox list and Unified Inbox.
 struct MailProfilesSection: View {
     @AppStorage(MailProfileStorage.storageKey) private var storedProfiles = ""
     @State private var editing: MailProfile?
@@ -66,9 +65,9 @@ struct MailProfilesSection: View {
                     .disabled(mailboxes.isEmpty)
                 }
                 if mailboxes.isEmpty {
-                    SettingsEmptyNote(String(
-                        localized: "Open the mail window to choose mailboxes for a profile.",
-                        bundle: .module
+                    SettingsEmptyNote(settingsText(
+                        mac: String(localized: "Open the mail window to choose mailboxes for a profile.", bundle: .module),
+                        phone: String(localized: "Add an account to choose mailboxes for a profile.", bundle: .module)
                     ))
                 }
             }
@@ -123,76 +122,86 @@ struct MailProfileEditorSheet: View {
     }
 
     var body: some View {
-        BrevDialog(
-            isNew ? String(localized: "New Profile", bundle: .module) : String(localized: "Edit Profile", bundle: .module),
-            systemImage: "person.crop.rectangle.stack"
+        SettingsEditorFrame(
+            title: isNew
+                ? String(localized: "New Profile", bundle: .module)
+                : String(localized: "Edit Profile", bundle: .module),
+            systemImage: "person.crop.rectangle.stack",
+            width: 440,
+            canSave: draft.isValidForSaving,
+            onCancel: { dismiss() },
+            onSave: {
+                onSave(draft)
+                dismiss()
+            }
         ) {
-            VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-                BrevFormField(String(localized: "Name", bundle: .module)) {
-                    BrevTextField(
-                        String(localized: "Profile name", bundle: .module),
-                        text: $draft.name,
-                        prompt: String(localized: "Work, for example", bundle: .module)
-                    )
-                }
-                BrevFormField(
-                    String(localized: "Mailboxes", bundle: .module),
-                    note: draft.sourceIDs.isEmpty
-                        ? String(localized: "Choose at least one mailbox.", bundle: .module)
-                        : String(localized: "These appear in the sidebar and Unified Inbox.", bundle: .module)
-                ) {
-                    VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                        ForEach(mailboxes) { mailbox in
-                            Toggle(isOn: membership(of: mailbox.id)) {
-                                HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
-                                    // Level with the checkbox and the name.
-                                    SettingsAccountBadge(mailbox: mailbox, diameter: SettingsLayout.symbolWidth)
-                                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
-                                    VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                                        Text(verbatim: mailbox.profileTitle)
-                                            .brevFont(.body)
-                                            .foregroundStyle(theme.textPrimary.color)
-                                        Text(verbatim: mailbox.mailbox.email)
-                                            .brevFont(.footnote)
-                                            .foregroundStyle(theme.textSecondary.color)
-                                            .lineLimit(1)
-                                            .truncationMode(.middle)
-                                    }
-                                }
-                            }
-                            .toggleStyle(.checkbox)
-                        }
-                    }
-                    .padding(.vertical, BrevSpacing.xs)
-                }
-                if !missingIDs.isEmpty {
-                    BrevInlineStatus(
-                        message: String(
-                            localized: "\(missingIDs.count) mailboxes in this profile are not connected right now.",
-                            bundle: .module
-                        ),
-                        actionTitle: String(localized: "Remove Them", bundle: .module),
-                        onAction: {
-                            let missing = Set(missingIDs)
-                            draft.sourceIDs.removeAll { missing.contains($0) }
-                        },
-                        lineLimit: nil
-                    )
+            SettingsEditorField(String(localized: "Name", bundle: .module)) {
+                SettingsEditorTextField(
+                    label: String(localized: "Profile name", bundle: .module),
+                    text: $draft.name,
+                    prompt: String(localized: "Work, for example", bundle: .module)
+                )
+            }
+            SettingsEditorField(String(localized: "Mailboxes", bundle: .module), note: mailboxesNote) {
+                ForEach(mailboxes) { mailbox in
+                    Toggle(isOn: membership(of: mailbox.id)) { label(of: mailbox) }
+                    #if os(macOS)
+                        .toggleStyle(.checkbox)
+                    #endif
                 }
             }
-        } footer: {
-            BrevDialogActions(
-                cancelTitle: String(localized: "Cancel", bundle: .module),
-                confirmTitle: String(localized: "Save", bundle: .module),
-                canConfirm: draft.isValidForSaving,
-                onCancel: { dismiss() },
-                onConfirm: {
-                    onSave(draft)
-                    dismiss()
-                }
-            )
+            if !missingIDs.isEmpty { missingNotice }
         }
-        .brevDialogSize(width: 440, maxHeight: 560)
+    }
+
+    private var mailboxesNote: String {
+        guard !draft.sourceIDs.isEmpty else {
+            return String(localized: "Choose at least one mailbox.", bundle: .module)
+        }
+        return settingsText(
+            mac: String(localized: "These appear in the sidebar and Unified Inbox.", bundle: .module),
+            phone: String(localized: "These appear in the mailbox list and Unified Inbox.", bundle: .module)
+        )
+    }
+
+    private func label(of mailbox: SettingsMailbox) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
+            // Level with the checkbox and the name.
+            SettingsAccountBadge(mailbox: mailbox, diameter: SettingsLayout.symbolWidth)
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
+            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                Text(verbatim: mailbox.profileTitle)
+                    .brevFont(.body)
+                    .foregroundStyle(theme.textPrimary.color)
+                if mailbox.profileTitle != mailbox.mailbox.email {
+                    Text(verbatim: mailbox.mailbox.email)
+                        .brevFont(.footnote)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+        }
+    }
+
+    private var missingNotice: some View {
+        let notice = BrevInlineStatus(
+            message: String(
+                localized: "\(missingIDs.count) mailboxes in this profile are not connected right now.",
+                bundle: .module
+            ),
+            actionTitle: String(localized: "Remove Them", bundle: .module),
+            onAction: {
+                let missing = Set(missingIDs)
+                draft.sourceIDs.removeAll { missing.contains($0) }
+            },
+            lineLimit: nil
+        )
+        #if os(macOS)
+        return notice
+        #else
+        return Section { notice.brevInlineStatusPlacement(.row) }
+        #endif
     }
 
     private var missingIDs: [MailSourceID] {
@@ -215,6 +224,47 @@ private extension SettingsMailbox {
     /// The mailbox's own name, or its address when it has none.
     var profileTitle: String {
         mailbox.displayName.isEmpty ? mailbox.email : mailbox.displayName
+    }
+}
+
+#if os(iOS)
+/// The profiles page by itself, for the mailbox list on iPhone and iPad. It
+/// saves every change at once, so there is nothing to cancel.
+public struct MailProfilesSheet: View {
+    @Environment(\.brevTheme) private var theme
+    private let context: SettingsMailboxContext
+    private let settingsStore: SettingsPersistenceStore
+    private let onClose: () -> Void
+
+    /// Creates the page.
+    /// - Parameters:
+    ///   - context: The mailboxes a profile can show.
+    ///   - settingsStore: Where the profiles are kept.
+    ///   - onClose: Takes the sheet away.
+    public init(
+        context: SettingsMailboxContext,
+        settingsStore: SettingsPersistenceStore = .standard,
+        onClose: @escaping () -> Void
+    ) {
+        self.context = context
+        self.settingsStore = settingsStore
+        self.onClose = onClose
+    }
+
+    /// The page with Done in its bar.
+    public var body: some View {
+        NavigationStack {
+            MailProfilesSection(mailboxes: context.mailboxes, settingsStore: settingsStore)
+                .environment(\.settingsAccountSources, context.colorOrder)
+                .navigationTitle(String(localized: "Profiles", bundle: .module))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(String(localized: "Done", bundle: .module), action: onClose)
+                    }
+                }
+        }
+        .tint(theme.semanticAccent.color)
     }
 }
 #endif

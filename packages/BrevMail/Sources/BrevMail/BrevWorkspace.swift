@@ -266,6 +266,8 @@ struct BrevSectionSwitcher: View {
     static let railWidth: CGFloat = 44 + 2 * BrevSpacing.xxs
     /// The height of the horizontal track, which the dock's own button matches.
     static let trackHeight: CGFloat = 44 + 2 * BrevSpacing.xs
+    /// The horizontal track with the space around it.
+    static let dockHeight = trackHeight + 2 * BrevSpacing.sm
     static let maximumWidth: CGFloat = 420
     private static let buttonHeight: CGFloat = 44
     private let symbolSize: CGFloat = 19
@@ -402,16 +404,22 @@ extension View {
     }
 }
 #else
+/// Where the window shows its sections.
 enum WorkspaceDockPlacement {
-    case bottom, systemEdge, side
+    /// A row below everything else, on phones and on an iPad in portrait.
+    case bottom
+    /// A rail along the Duo's system edge.
+    case systemEdge
+    /// At the bottom of the leading column, as on the Mac. An iPad in landscape
+    /// has neither the height for a row nor a side to give away.
+    case column
 
     static func resolve(size: CGSize, isPad: Bool, division: MailPaneDivisionOrientation?) -> Self {
         if let division {
             // Keep the upper edge free for a Live Activity, status and four message actions.
             return division == .vertical && size.height >= 620 ? .systemEdge : .bottom
         }
-        // Leave room for two readable columns beside a dedicated iPad rail.
-        if isPad, size.width >= 900, size.height >= 320, size.width > size.height { return .side }
+        if isPad, size.width >= 900, size.height >= 320, size.width > size.height { return .column }
         return .bottom
     }
 }
@@ -421,11 +429,13 @@ enum WorkspaceDockPlacement {
 /// under the controls instead of being cut off.
 struct BottomControlsSurface: View {
     @Environment(\.brevTheme) private var theme
+    /// The surface of the pane that the controls lie over.
+    var role = WindowSurfaceRole.content
 
     private static let feather = BrevSpacing.lg
 
     var body: some View {
-        BrevWindowSurfaceBackground(role: .content)
+        BrevWindowSurfaceBackground(role: role)
             .mask {
                 VStack(spacing: 0) {
                     LinearGradient(
@@ -452,10 +462,11 @@ struct WorkspaceDockAction {
     let isEnabled: Bool
     let perform: () -> Void
 
-    /// The Duo's system edge has no room for a sixth target below its status
-    /// and message actions, so New Message stays in the list's toolbar there.
+    /// The Duo's system edge has no room for a sixth target below its status and
+    /// message actions, and a sidebar holds only the sections. New Message stays in
+    /// the list's toolbar there.
     static func fits(_ placement: WorkspaceDockPlacement) -> Bool {
-        placement != .systemEdge
+        placement == .bottom
     }
 }
 
@@ -465,7 +476,7 @@ struct WorkspaceDockButton: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let action: WorkspaceDockAction
-    var size = BrevSectionSwitcher.trackHeight
+    private let size = BrevSectionSwitcher.trackHeight
 
     var body: some View {
         Button(action: action.perform) {
@@ -507,6 +518,44 @@ extension View {
     ) -> some View {
         modifier(WorkspaceDock(selection: selection, placement: placement, action: action))
     }
+
+    /// Shows the window's sections at the bottom of this column while it is the leading one
+    /// and `WorkspaceDockPlacement.column` applies. The rows can scroll clear of them.
+    func workspaceColumnDock(visible: Bool, surface: WindowSurfaceRole = .content) -> some View {
+        modifier(WorkspaceColumnDock(visible: visible, surface: surface))
+    }
+}
+
+extension EnvironmentValues {
+    /// The window's sections while they belong at the bottom of its leading column.
+    @Entry var workspaceColumnSections: Binding<BrevSection>?
+}
+
+private struct WorkspaceColumnDock: ViewModifier {
+    /// The same in every section, so the buttons stay put when one of them is pressed.
+    private static let width: CGFloat = 250
+
+    @Environment(\.workspaceColumnSections) private var sections
+    @State private var height = BrevSectionSwitcher.dockHeight
+    let visible: Bool
+    let surface: WindowSurfaceRole
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaPadding(.bottom, visible && sections != nil ? height : 0)
+            .overlay {
+                if visible, let sections {
+                    BrevSectionSwitcher(selection: sections)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                        .frame(maxWidth: Self.width)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background { BottomControlsSurface(role: surface) }
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                        // Typing leaves the sections behind the keyboard, like a system tab bar.
+                        .ignoresSafeArea(.keyboard, edges: .bottom)
+                }
+            }
+    }
 }
 
 private struct WorkspaceDock: ViewModifier {
@@ -516,16 +565,10 @@ private struct WorkspaceDock: ViewModifier {
     @State private var searching = false
 
     func body(content: Content) -> some View {
-        // Keep both navigation stacks mounted while rotating or editing. Only iPad
-        // needs extra space. On Duo the native action strip already has a gutter.
+        // Keep both navigation stacks mounted while rotating or editing.
         VStack(spacing: 0) {
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.trailing, placement == .side ? BrevSectionSwitcher.railWidth + 2 * BrevSpacing.md : 0)
-                .background {
-                    if placement == .side {
-                        BrevWindowSurfaceBackground(role: .content).ignoresSafeArea()
-                    }
-                }
+                .environment(\.workspaceColumnSections, placement == .column ? selection : nil)
             if let selection, placement == .bottom, !searching {
                 bottomDock(selection)
                     .frame(maxWidth: .infinity)
@@ -535,19 +578,13 @@ private struct WorkspaceDock: ViewModifier {
         .onPreferenceChange(WorkspaceSearchPresented.self) { searching = $0 }
         .overlay {
             // Phone search can raise the rail into the system toolbar when the keyboard appears.
-            if let selection, placement != .bottom, !searching {
-                // The button sits above the rail, so the sections stay put when it comes and goes.
-                VStack(spacing: BrevSpacing.md) {
-                    if let action, WorkspaceDockAction.fits(placement) {
-                        WorkspaceDockButton(action: action, size: BrevSectionSwitcher.railWidth)
-                    }
-                    BrevSectionSwitcher(selection: selection, vertical: true)
-                }
-                .padding(.trailing, placement == .systemEdge ? BrevSpacing.xl : BrevSpacing.md)
-                // The Duo gutter extends past the bottom home indicator inset.
-                .padding(.bottom, placement == .systemEdge ? BrevSpacing.md : BrevSpacing.xxl)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                .ignoresSafeArea(.container, edges: placement == .systemEdge ? [.trailing, .bottom] : .trailing)
+            if let selection, placement == .systemEdge, !searching {
+                BrevSectionSwitcher(selection: selection, vertical: true)
+                    .padding(.trailing, BrevSpacing.xl)
+                    // The Duo gutter extends past the bottom home indicator inset.
+                    .padding(.bottom, BrevSpacing.md)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .ignoresSafeArea(.container, edges: [.trailing, .bottom])
             }
         }
     }

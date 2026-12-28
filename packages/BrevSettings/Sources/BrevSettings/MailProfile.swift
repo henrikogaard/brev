@@ -85,12 +85,6 @@ public enum MailProfileStorage {
     }
 }
 
-/// Which way a profile moves in the list.
-public enum MailProfileMoveDirection: Sendable {
-    case up
-    case down
-}
-
 /// Which profiles exist, which one is active and what it shows.
 public enum MailProfileSelectionPolicy {
     /// The built-in profile followed by the valid custom ones.
@@ -148,32 +142,6 @@ public enum MailProfileSelectionPolicy {
               !profile.isSystem
         else { return nil }
         return Set(profile.sourceIDs)
-    }
-
-    /// Moves a custom profile one step in the list.
-    public static func moveCustomProfile(
-        id: MailProfile.ID,
-        direction: MailProfileMoveDirection,
-        in profiles: [MailProfile]
-    ) -> [MailProfile] {
-        guard let index = profiles.firstIndex(where: { $0.id == id }),
-              !profiles[index].isSystem
-        else {
-            return profiles
-        }
-        let destinationIndex: Int
-        switch direction {
-        case .up:
-            destinationIndex = index - 1
-        case .down:
-            destinationIndex = index + 1
-        }
-        guard profiles.indices.contains(destinationIndex) else {
-            return profiles
-        }
-        var movedProfiles = profiles
-        movedProfiles.swapAt(index, destinationIndex)
-        return movedProfiles
     }
 
     private static func orderedUnique(_ sourceIDs: [MailSourceID]) -> [MailSourceID] {

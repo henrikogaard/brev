@@ -197,6 +197,7 @@ public struct SettingsView: View {
 
     public var body: some View {
         settingsContent
+            .environment(\.settingsAccountSources, accountSourceOrder)
             .brevDesktopSizing()
             .defaultAppStorage(settingsStore.defaults)
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -796,12 +797,7 @@ public struct SettingsView: View {
         case .vipAndReminders:
             VIPAndRemindersSection(settingsStore: settingsStore, backendProvider: backendProvider)
         case .profiles:
-            #if os(macOS)
             MailProfilesSection(mailboxes: mailboxContext.mailboxes, settingsStore: settingsStore)
-            #else
-            // Not in the iOS section list: the mailbox list opens its own sheet.
-            EmptyView()
-            #endif
         case .smartViews:
             SmartViewsSection(mailboxes: mailboxContext.mailboxes, settingsStore: settingsStore)
         case .rules:
@@ -947,7 +943,6 @@ public struct SettingsView: View {
                     .environment(\.settingsSearchTarget, searchTarget)
                 #if os(macOS)
                     .environment(\.settingsTabNamesPane, sections.count > 1)
-                    .environment(\.settingsAccountSources, accountSourceOrder)
                 #endif
             }
         }
@@ -958,6 +953,7 @@ public struct SettingsView: View {
     private func sectionTabs(category: SettingsCategory, sections: [SettingsSection]) -> some View {
         SettingsChipPicker(label: category.title, options: sections, title: \.title, selection: selectedSection)
     }
+    #endif
 
     /// Accounts in the mail sidebar's order, so each keeps its colour here;
     /// the account list's own order until the mail window has loaded.
@@ -966,7 +962,6 @@ public struct SettingsView: View {
             ? accounts.map { MailSourceID(accountID: $0.id, mailboxID: "") }
             : mailboxContext.colorOrder
     }
-    #endif
 
     private var selectedSection: Binding<SettingsSection> {
         Binding(

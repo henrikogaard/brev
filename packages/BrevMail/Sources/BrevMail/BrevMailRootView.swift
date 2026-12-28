@@ -2436,6 +2436,8 @@ public struct BrevMailRootView: View {
                         assistantDestinationPane
                         #if os(macOS)
                         .padding(.bottom, switcherInset(in: .assistant))
+                        #else
+                        .workspaceColumnDock(visible: dockColumn == .assistant)
                         #endif
                         #if os(macOS) && compiler(>=6.2)
                         .brevMailFallbackToolbar { sidebarToggleToolbar(in: .assistant) }
@@ -2515,7 +2517,9 @@ public struct BrevMailRootView: View {
                     sidebarPane
                 } detail: {
                     bottomReadingPane
-                    #if os(macOS)
+                    #if os(iOS)
+                    .workspaceColumnDock(visible: dockColumn == .list)
+                    #else
                     .padding(.bottom, switcherInset(in: .list))
                     // VSplitView includes both sidebar insets in its fitting
                     // width. Let the outer detail column set the width once.
@@ -2918,6 +2922,7 @@ public struct BrevMailRootView: View {
                 switcherWidth = width
             }
         #else
+            .workspaceColumnDock(visible: dockColumn == .sidebar, surface: .sidebar)
             .brevMailPaneSurface(.sidebar)
         #endif
         #if os(iOS)
@@ -4166,6 +4171,7 @@ public struct BrevMailRootView: View {
         if navigation.isHomeSelected {
             todayPage
                 .padding(.trailing, messageListHingeTrailingClearance)
+                .workspaceColumnDock(visible: dockColumn == .list && mailSplitColumnCount == 3)
                 .brevMailPaneSurface(.messageList)
                 .navigationTitle(Text("Home", bundle: .module))
                 .navigationBarTitleDisplayMode(.inline)
@@ -4303,6 +4309,7 @@ public struct BrevMailRootView: View {
         }
         #if os(iOS)
         .padding(.trailing, messageListHingeTrailingClearance)
+        .workspaceColumnDock(visible: dockColumn == .list && mailSplitColumnCount == 3)
         #else
         .padding(.bottom, mailSplitColumnCount == 3 || showsStandaloneBrowser ? switcherInset(in: .list) : 0)
         .workspaceDockBoundary(visible: sidebarToggleHost == .list)
@@ -4621,7 +4628,6 @@ public struct BrevMailRootView: View {
         return recipient?.displayName ?? recipientEmail
     }
 
-    #if os(macOS)
     /// Columns in the current split view, for the sidebar toggle's states.
     private var mailSplitColumnCount: Int {
         if showsStandaloneBrowser { return 2 }
@@ -4631,6 +4637,18 @@ public struct BrevMailRootView: View {
         )
     }
 
+    #if os(iOS)
+    /// The column that shows the sections on an iPad in landscape: the leftmost one on screen.
+    private var dockColumn: MailRootSidebarToggleHost {
+        MailRootSidebarTogglePolicy.host(
+            for: splitViewVisibility,
+            columnCount: mailSplitColumnCount,
+            isAssistantSelected: navigation.isAssistantSelected
+        )
+    }
+    #endif
+
+    #if os(macOS)
     private var isMailSidebarHidden: Bool {
         MailRootSidebarTogglePolicy.isSidebarHidden(splitViewVisibility, columnCount: mailSplitColumnCount)
     }
@@ -7250,13 +7268,11 @@ public struct BrevMailRootView: View {
             .brevSheetAppearance(theme)
         #if os(iOS)
         case .profiles:
-            MailProfileManagementSheet(
-                availableSources: sourceSections,
-                customProfiles: customProfiles,
-                onSave: { profiles in
-                    saveMailProfiles(profiles)
-                },
-                onClose: onClose
+            // Every change is saved at once; `customProfileStorage` tells this view.
+            MailProfilesSheet(
+                context: settingsMailboxContext,
+                settingsStore: settingsStore,
+                onClose: { onClose?() }
             )
             .brevSheetAppearance(theme)
         #endif
@@ -9208,19 +9224,6 @@ public struct BrevMailRootView: View {
 
     private func selectMailProfile(_ profileID: MailProfile.ID) {
         activeProfileID = MailProfileSelectionPolicy.selectedProfileID(profileID, profiles: profiles)
-        applyActiveProfileSelection()
-    }
-
-    private func saveMailProfiles(_ profiles: [MailProfile]) {
-        let normalizedProfiles = MailProfileSelectionPolicy.normalizedCustomProfiles(
-            profiles,
-            availableSourceIDs: enabledSourceSections.map(\.id)
-        )
-        customProfileStorage = MailProfileStorage.encode(normalizedProfiles)
-        // Reconcile navigation against the saved membership in this same turn;
-        // AppStorage's onChange callback does not run until a later view update.
-        cachedCustomProfiles = normalizedProfiles
-        activeProfileID = normalizedActiveProfileID
         applyActiveProfileSelection()
     }
 

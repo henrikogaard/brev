@@ -37,18 +37,20 @@ enum MessageAttachmentCardPresentation {
 struct AttachmentTypeTile: View {
     @Environment(\.brevTheme) private var theme
     #if os(macOS)
-    @ScaledMetric(relativeTo: .callout) private var side: CGFloat = 32
+    @ScaledMetric(relativeTo: .callout) private var fullSide: CGFloat = 32
     #else
-    @ScaledMetric(relativeTo: .callout) private var side: CGFloat = 40
+    @ScaledMetric(relativeTo: .callout) private var fullSide: CGFloat = 40
     #endif
     let filename: String
+    /// Smaller than on a card, for a row with one line.
+    var side: CGFloat?
     /// Swaps shades, so the tile stays visible on a card that is lit up.
     var isOnHighlight = false
 
     var body: some View {
         Image(systemName: MessageAttachmentsSection.fileTypeSymbol(for: filename))
             .foregroundStyle(theme.textSecondary.color)
-            .frame(width: side, height: side)
+            .frame(width: side ?? fullSide, height: side ?? fullSide)
             .background(
                 RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous)
                     .fill(isOnHighlight ? theme.bgSecondary.color : theme.bgTertiary.color)

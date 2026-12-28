@@ -28,7 +28,7 @@ struct ComposeCopyLocalizationTests {
         "Cc/Bcc",
         "Save the current message as a template\nto reuse it in future conversations.",
         "Your last draft couldn't be reopened here. Any saved copy is still in Drafts.",
-        "Remind me if no reply in 3 days",
+        "Remind Me If No Reply in 3 Days",
         "Quoted message preserved",
         "Kept intact when saving or sending",
         "Show quoted message",

@@ -156,7 +156,6 @@ enum ComposeToolbarAction: Equatable, Sendable, Hashable {
     case format
     case signature
     case templates
-    case messageOptions
     case security
     case aiWriter
     case editorAppearance
@@ -179,10 +178,8 @@ enum ComposeToolbarAction: Equatable, Sendable, Hashable {
             return String(localized: "Signature", bundle: .module)
         case .templates:
             return String(localized: "Templates", bundle: .module)
-        case .messageOptions:
-            return String(localized: "Message Options", bundle: .module)
         case .security:
-            return String(localized: "Message Security", bundle: .module)
+            return String(localized: "Encryption", bundle: .module)
         case .aiWriter:
             return String(localized: "AI Writer", bundle: .module)
         case .editorAppearance:
@@ -196,24 +193,18 @@ enum ComposeToolbarAction: Equatable, Sendable, Hashable {
         case .send:
             return String(localized: "Send", bundle: .module)
         case .discardDraft:
-            return String(localized: "Discard Draft", bundle: .module)
+            return String(localized: "Delete Draft", bundle: .module)
         case .moreActions:
             return String(localized: "Compose actions", bundle: .module)
         }
     }
-}
 
-struct ComposeToolbarActionLayout: Equatable, Sendable {
-    let primaryActions: [ComposeToolbarAction]
-    let utilityActions: [ComposeToolbarAction]
-    let overflowActions: [ComposeToolbarAction]
-
-    var moreActionsAccessibilityLabel: String {
-        ComposeToolbarAction.moreActions.accessibilityLabel
-    }
-
-    var moreActionsAccessibilityValue: String {
-        overflowActions.map(\.accessibilityLabel).joined(separator: ", ")
+    /// The action in a menu, with "…" when it asks or opens something first.
+    var menuTitle: String {
+        switch self {
+        case .templates, .discardDraft: accessibilityLabel.askingFirst
+        default: accessibilityLabel
+        }
     }
 }
 
@@ -268,44 +259,6 @@ enum ComposePresentation {
         isInteractionBlocked: Bool
     ) -> Bool {
         hasCapability && !isInteractionBlocked
-    }
-
-    static func toolbarActionLayout(for platform: ComposeLayoutPlatform) -> ComposeToolbarActionLayout {
-        switch platform {
-        case .compactIOS, .compactIOSAccessibility, .regularIOS:
-            ComposeToolbarActionLayout(
-                primaryActions: [.close, .scheduleSend, .send],
-                utilityActions: [.attach, .format, .moreActions],
-                overflowActions: [
-                    .templates,
-                    .signature,
-                    .messageOptions,
-                    .format,
-                    .security,
-                    .aiWriter,
-                    .saveDraft,
-                    .scheduleSend,
-                    .discardDraft
-                ]
-            )
-        case .macOS:
-            ComposeToolbarActionLayout(
-                primaryActions: [.attach, .format, .send, .scheduleSend, .moreActions],
-                utilityActions: [],
-                overflowActions: [
-                    .templates,
-                    .signature,
-                    .messageOptions,
-                    .security,
-                    .aiWriter,
-                    .editorAppearance,
-                    .preview,
-                    .saveDraft,
-                    .scheduleSend,
-                    .discardDraft
-                ],
-            )
-        }
     }
 
     static func title(isReplying: Bool, isForwarding: Bool) -> String {

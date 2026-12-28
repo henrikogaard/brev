@@ -66,18 +66,18 @@ struct ComposeLaterButtonView: View {
         .disabled(!isEnabled)
         .accessibilityLabel(
             isScheduled
-                ? String(localized: "Edit scheduled send", bundle: .module)
+                ? String(localized: "Change send time", bundle: .module)
                 : String(localized: "Later", bundle: .module)
         )
         .accessibilityAddTraits(isScheduled ? .isSelected : [])
         .help(
             isScheduled
-                ? String(localized: "Edit scheduled send", bundle: .module)
+                ? String(localized: "Change send time", bundle: .module)
                 : ComposeToolbarAction.scheduleSend.accessibilityLabel
         )
         .composeLargeContentViewer(
             isScheduled
-                ? String(localized: "Edit scheduled send", bundle: .module)
+                ? String(localized: "Change send time", bundle: .module)
                 : String(localized: "Later", bundle: .module),
             systemImage: isScheduled ? "clock.fill" : "clock"
         )

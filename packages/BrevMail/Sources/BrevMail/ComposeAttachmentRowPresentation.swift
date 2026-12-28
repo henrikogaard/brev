@@ -13,6 +13,7 @@
 import BrevDesign
 import BrevThemes
 import Foundation
+import ImageIO
 #if os(macOS)
 import Quartz
 #else
@@ -23,6 +24,7 @@ import SwiftUI
 struct ComposeAttachmentRowPresentation: Equatable {
     let filename: String
     let formattedSize: String
+    /// What went wrong, if something did.
     let statusText: String?
     let retryButtonTitle: String?
     let removeAccessibilityLabel: String
@@ -31,20 +33,10 @@ struct ComposeAttachmentRowPresentation: Equatable {
         ComposeAttachmentRowPresentation(
             filename: attachment.filename,
             formattedSize: attachment.formattedSize,
-            statusText: statusText(for: attachment),
+            statusText: ComposeAttachmentUploadState.statusText(for: attachment),
             retryButtonTitle: ComposeAttachmentUploadState.retryActionTitle(for: attachment),
             removeAccessibilityLabel: String(localized: "Remove \(attachment.filename)", bundle: .module)
         )
-    }
-
-    private static func statusText(for attachment: PendingAttachment) -> String? {
-        if let statusText = ComposeAttachmentUploadState.statusText(for: attachment) {
-            return statusText
-        }
-        if attachment.uploadedAttachmentID != nil {
-            return String(localized: "Ready to send", bundle: .module)
-        }
-        return nil
     }
 }
 
@@ -55,6 +47,47 @@ extension PendingAttachment {
             AttachmentShareStaging.pruneStaleStaging()
             return try AttachmentShareStaging.stageForShare(data: data, filename: filename, mimeType: mimeType)
         }.value
+    }
+
+    /// Whether this is a picture, also when the text can't show its format as it is.
+    var isImage: Bool { mimeType.lowercased().hasPrefix("image/") }
+
+    /// A small version of an image, at most `pixels` on its long side.
+    func thumbnail(pixels: Int) async -> CGImage? {
+        guard isImage else { return nil }
+        let data = data
+        return await Task.detached(priority: .utility) {
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: pixels,
+            ] as CFDictionary)
+        }.value
+    }
+}
+
+/// The image itself, or a symbol for another kind of file.
+private struct ComposeAttachmentTile: View {
+    let attachment: PendingAttachment
+    let side: CGFloat
+    @State private var picture: CGImage?
+
+    var body: some View {
+        Group {
+            if let picture {
+                Image(decorative: picture, scale: 1)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: side, height: side)
+                    .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous))
+            } else {
+                AttachmentTypeTile(filename: attachment.filename, side: side)
+            }
+        }
+        // Sharp on every screen, and filled when the image is not square.
+        .task(id: attachment.id) { picture = await attachment.thumbnail(pixels: Int(side * 6)) }
     }
 }
 
@@ -69,26 +102,31 @@ struct ComposeAttachmentRows: View {
     var forwarded: [ComposeForwardedFiles.File] = []
     var retryForwarded: (ComposeForwardedFiles.File) -> Void = { _ in }
     var removeForwarded: (ComposeForwardedFiles.File) -> Void = { _ in }
+    /// Puts the attached images in the text; nil when it can't show them.
+    var moveImagesIntoText: (([PendingAttachment]) -> Void)?
     @State private var selectedID: UUID?
     @State private var previewURL: URL?
 
-    private var previewHeight: CGFloat {
-        #if os(iOS)
-        44
-        #else
-        28
-        #endif
-    }
+    #if os(iOS)
+    private static let rowHeight: CGFloat = 44
+    private static let tileSide: CGFloat = 32
+    private static let horizontalInset = BrevSpacing.lg
+    #else
+    private static let rowHeight: CGFloat = 28
+    private static let tileSide: CGFloat = 22
+    private static let horizontalInset = BrevSpacing.xl
+    #endif
 
     var body: some View {
         // A max-height frame around the whole group consumes that height even for one file.
-        Group {
+        VStack(alignment: .leading, spacing: 0) {
             if attachments.count + forwarded.count <= 3 {
                 rows.fixedSize(horizontal: false, vertical: true)
             } else {
                 ScrollView { rows }
-                    .frame(height: previewHeight * 3 + BrevSpacing.xs * 2)
+                    .frame(height: Self.rowHeight * 3 + BrevSpacing.xs * 2)
             }
+            moveIntoTextButton
         }
         .padding(.vertical, BrevSpacing.xs)
         #if os(macOS)
@@ -168,8 +206,7 @@ struct ComposeAttachmentRows: View {
                             selectedID = att.id
                         } label: {
                             HStack(spacing: BrevSpacing.sm) {
-                                Image(systemName: att.mimeType.hasPrefix("image/") ? "photo" : "doc")
-                                    .foregroundStyle(theme.textSecondary.color)
+                                ComposeAttachmentTile(attachment: att, side: Self.tileSide)
                                 Text(presentation.filename)
                                     .brevFont(.body)
                                     .foregroundStyle(theme.textPrimary.color)
@@ -180,10 +217,8 @@ struct ComposeAttachmentRows: View {
                                     .foregroundStyle(theme.textSecondary.color)
                                     .fixedSize()
                                 Spacer(minLength: 0)
-                                Image(systemName: "eye")
-                                    .foregroundStyle(theme.textSecondary.color)
                             }
-                            .frame(minHeight: previewHeight)
+                            .frame(minHeight: Self.rowHeight)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -202,24 +237,35 @@ struct ComposeAttachmentRows: View {
                     if let statusText = presentation.statusText {
                         Text(statusText)
                             .brevFont(.caption)
-                            .foregroundStyle(att.uploadErrorMessage == nil ? theme.success.color : theme.danger.color)
-                            .padding(.leading, BrevSpacing.xl)
+                            .foregroundStyle(theme.danger.color)
+                            .padding(.leading, Self.tileSide + BrevSpacing.sm)
                     }
                 }
-                #if os(macOS)
-                .padding(.horizontal, BrevSpacing.xl)
-                #else
-                .padding(.horizontal, BrevSpacing.lg)
-                #endif
             }
-            ForEach(forwarded) { file in
-                forwardedRow(file)
-                #if os(macOS)
-                    .padding(.horizontal, BrevSpacing.xl)
-                #else
-                    .padding(.horizontal, BrevSpacing.lg)
-                #endif
+            ForEach(forwarded) { forwardedRow($0) }
+        }
+        .padding(.horizontal, Self.horizontalInset)
+    }
+
+    /// All images at once: a message rarely has some in the text and some not.
+    @ViewBuilder
+    private var moveIntoTextButton: some View {
+        let images = attachments.filter(\.isImage)
+        if let moveImagesIntoText, !images.isEmpty {
+            Button {
+                moveImagesIntoText(images)
+            } label: {
+                Label(
+                    String(localized: "Put \(images.count) Images in the Text", bundle: .module),
+                    systemImage: "text.below.photo"
+                )
+                .brevFont(.callout)
+                .foregroundStyle(theme.semanticAccent.color)
+                .frame(minHeight: Self.rowHeight)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .padding(.horizontal, Self.horizontalInset)
         }
     }
 
@@ -229,10 +275,12 @@ struct ComposeAttachmentRows: View {
                 if file.errorMessage == nil {
                     ProgressView()
                         .controlSize(.small)
+                        .frame(width: Self.tileSide)
                         .accessibilityLabel(String(localized: "Loading attachments…", bundle: .module))
                 } else {
                     Image(systemName: "exclamationmark.triangle")
                         .foregroundStyle(theme.danger.color)
+                        .frame(width: Self.tileSide)
                         .accessibilityHidden(true)
                 }
                 Text(file.filename)
@@ -253,12 +301,12 @@ struct ComposeAttachmentRows: View {
                 }
                 removeButton(String(localized: "Remove \(file.filename)", bundle: .module)) { removeForwarded(file) }
             }
-            .frame(minHeight: previewHeight)
+            .frame(minHeight: Self.rowHeight)
             if let errorMessage = file.errorMessage {
                 Text(errorMessage)
                     .brevFont(.caption)
                     .foregroundStyle(theme.danger.color)
-                    .padding(.leading, BrevSpacing.xl)
+                    .padding(.leading, Self.tileSide + BrevSpacing.sm)
             }
         }
     }

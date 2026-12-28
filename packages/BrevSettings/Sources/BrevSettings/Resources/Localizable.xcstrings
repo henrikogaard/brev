@@ -17412,6 +17412,40 @@
           }
         }
       }
+    },
+    "Add an account to choose mailboxes for a profile.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add an account to choose mailboxes for a profile."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Legg til en konto for å velge postkasser til en profil."
+          }
+        }
+      }
+    },
+    "These appear in the mailbox list and Unified Inbox.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These appear in the mailbox list and Unified Inbox."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disse vises i postkasselisten og Samlet innboks."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

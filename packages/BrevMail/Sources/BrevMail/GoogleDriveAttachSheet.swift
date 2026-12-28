@@ -32,48 +32,39 @@ struct GoogleDriveAttachSheet: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.dismiss) private var dismiss
 
-    private let account: BrevAccount
     private let feature: GoogleDriveFeature
-    /// Receives the user's choice; the caller performs the download,
-    /// export, or link insert.
-    private let onAttach: (GoogleDriveAttachResult) -> Void
+    /// Carries out the user's choice: the download, the export or the link.
+    /// The sheet stays until it is done, so the message can't be sent without it.
+    private let onAttach: (GoogleDriveAttachResult) async -> Void
+    /// The choice that is being carried out.
+    @State private var attaching: Task<Void, Never>?
     @State private var model: GoogleDriveAttachModel
 
     init(
         account: BrevAccount,
         feature: GoogleDriveFeature,
-        onAttach: @escaping (GoogleDriveAttachResult) -> Void
+        onAttach: @escaping (GoogleDriveAttachResult) async -> Void
     ) {
-        self.account = account
         self.feature = feature
         self.onAttach = onAttach
         _model = State(initialValue: GoogleDriveAttachModel(accountID: account.id, feature: feature))
     }
 
     var body: some View {
-        GoogleDriveSheetChrome(title: String(localized: "Google Drive", bundle: .module)) {
-            VStack(spacing: 0) {
-                content
-                if let errorMessage = model.errorMessage {
-                    Text(errorMessage)
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.danger.color)
-                        .padding(BrevSpacing.sm)
-                }
-            }
+        GoogleDriveSheetChrome(title: String(localized: "Attach from Google Drive", bundle: .module)) {
+            GoogleDriveStep(problem: model.errorMessage) { content }
         }
         .task { await model.start() }
+        .onDisappear { attaching?.cancel() }
     }
 
     @ViewBuilder
     private var content: some View {
         switch model.step {
+        case .starting:
+            GoogleDriveProgress()
         case .optIn:
-            GoogleDriveOptInPrompt(
-                account: account,
-                feature: feature,
-                operationOwned: true
-            ) {
+            GoogleDriveOptInPrompt(isEnabling: feature.isEnabling) {
                 Task { await model.enable() }
             }
         case .picking:
@@ -91,55 +82,82 @@ struct GoogleDriveAttachSheet: View {
                 )
             }
         case .chosen(let pick):
-            chosenStep(pick)
+            if attaching == nil {
+                GoogleDriveChosenFile(pick: pick, onChoose: attach) { model.pickAgain() }
+            } else {
+                GoogleDriveProgress(title: String(localized: "Getting “\(pick.name)”…", bundle: .module))
+            }
         }
     }
 
-    /// The explicit per-file choice the issue requires: download as a
-    /// real attachment (with an export format for workspace files) or
-    /// insert the Drive link.
-    private func chosenStep(_ pick: GoogleDrivePick) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.md) {
-            Label(pick.name, systemImage: "doc")
-                .brevFont(.body)
-                .foregroundStyle(theme.textPrimary.color)
-                .lineLimit(2)
-            if pick.isFolder {
-                Text(
-                    "Folders cannot be attached. Pick a file instead.",
-                    bundle: .module
-                )
-                .brevFont(.caption)
-                .foregroundStyle(theme.warning.color)
-            }
-            ForEach(Array(GoogleDriveAttachModel.choices(for: pick).enumerated()), id: \.offset) { _, choice in
-                Button {
-                    onAttach(choice)
-                    dismiss()
-                } label: {
-                    choiceLabel(choice)
+    private func attach(_ choice: GoogleDriveAttachResult) {
+        attaching = Task {
+            await onAttach(choice)
+            guard !Task.isCancelled else { return }
+            dismiss()
+        }
+    }
+}
+
+/// The explicit choice for one file: a copy of it, in a format when Google has
+/// to convert it, or a link to it in Drive.
+struct GoogleDriveChosenFile: View {
+    @Environment(\.brevTheme) private var theme
+    let pick: GoogleDrivePick
+    let onChoose: (GoogleDriveAttachResult) -> Void
+    let onPickAgain: () -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: BrevSpacing.lg) {
+                HStack(spacing: BrevSpacing.md) {
+                    AttachmentTypeTile(filename: pick.name)
+                    Text(verbatim: pick.name)
+                        .brevFont(.headline)
+                        .foregroundStyle(theme.textPrimary.color)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                    Spacer(minLength: BrevSpacing.sm)
+                    BrevButton(
+                        verbatim: String(localized: "Choose Another", bundle: .module).askingFirst,
+                        style: .secondary,
+                        size: .compact,
+                        action: onPickAgain
+                    )
+                    .fixedSize()
                 }
+                if pick.isFolder {
+                    BrevInlineStatus(
+                        message: String(localized: "A folder can't be attached, but you can add a link to it.", bundle: .module),
+                        lineLimit: nil
+                    )
+                    .brevInlineStatusPlacement(.form)
+                }
+                GoogleDriveChoiceList(choices: GoogleDriveAttachModel.choices(for: pick).map(row))
             }
-            Spacer()
-            Button {
-                model.pickAgain()
-            } label: {
-                Text("Pick a different file", bundle: .module)
-            }
+            .padding(BrevSpacing.lg)
         }
-        .padding(BrevSpacing.lg)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    @ViewBuilder
-    private func choiceLabel(_ choice: GoogleDriveAttachResult) -> some View {
+    private func row(_ choice: GoogleDriveAttachResult) -> GoogleDriveChoiceList.Choice {
         switch choice {
         case .attachFile(_, let export?):
-            Label(export.label, systemImage: "arrow.down.doc")
+            .init(
+                title: String(localized: "Attach as \(export.label)", bundle: .module),
+                systemImage: "paperclip"
+            ) { onChoose(choice) }
         case .attachFile(_, nil):
-            Label(String(localized: "Download and Attach", bundle: .module), systemImage: "arrow.down.doc")
+            .init(
+                title: String(localized: "Attach a Copy", bundle: .module),
+                detail: String(localized: "The file is sent with the message.", bundle: .module),
+                systemImage: "paperclip"
+            ) { onChoose(choice) }
         case .attachLink:
-            Label(String(localized: "Insert Link", bundle: .module), systemImage: "link")
+            .init(
+                title: String(localized: "Insert Link", bundle: .module),
+                detail: String(localized: "Only people with access in Google Drive can open it.", bundle: .module),
+                systemImage: "link"
+            ) { onChoose(choice) }
         }
     }
 }

@@ -42,7 +42,7 @@ enum ComposeInlineImagePolicy {
     /// User-facing error shown when an inline image is rejected for unsupported format.
     static var unsupportedFormatMessage: String {
         String(
-            localized: "Only PNG, JPEG, GIF, and WebP images can be inserted inline.",
+            localized: "Only PNG, JPEG, GIF and WebP images can go in the text. Attach it as a file instead.",
             bundle: .module
         )
     }
@@ -50,7 +50,15 @@ enum ComposeInlineImagePolicy {
     /// User-facing error shown when an inline image exceeds per-image or aggregate byte caps.
     static var sizeLimitExceededMessage: String {
         String(
-            localized: "That image exceeds the inline image size limit.",
+            localized: "This image is too large for the text. Attach it as a file instead.",
+            bundle: .module
+        )
+    }
+
+    /// Shown when the cursor is somewhere else than when the image was chosen.
+    static var textChangedMessage: String {
+        String(
+            localized: "The text changed while the image was loading. Insert the image again.",
             bundle: .module
         )
     }

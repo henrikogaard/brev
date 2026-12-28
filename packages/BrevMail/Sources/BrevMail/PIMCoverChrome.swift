@@ -167,6 +167,7 @@ struct PIMNavigation<Sidebar: View, ListColumn: View, Detail: View>: View {
         if !hasSources {
             NavigationStack {
                 list()
+                    .workspaceColumnDock(visible: onDismiss == nil)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { done }
             }
@@ -233,6 +234,7 @@ struct PIMNavigation<Sidebar: View, ListColumn: View, Detail: View>: View {
                     if showList { Divider() }
                     NavigationStack {
                         detail()
+                            .workspaceColumnDock(visible: !showList && onDismiss == nil)
                             .navigationBarTitleDisplayMode(.inline)
                             .toolbar {
                                 if hasSelection {
@@ -275,6 +277,7 @@ struct PIMNavigation<Sidebar: View, ListColumn: View, Detail: View>: View {
             .scrollContentBackground(.hidden)
             .frame(maxWidth: usesAdaptiveColumns && layout != .calendarGrid ? 760 : .infinity)
             .frame(maxWidth: .infinity)
+            .workspaceColumnDock(visible: onDismiss == nil)
             .brevMailPaneSurface(.content)
             .searchable(
                 text: $searchText, isPresented: $searchPresented, placement: toolbar.placement,

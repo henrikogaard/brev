@@ -1954,7 +1954,7 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
             panel.canChooseFiles = true
             panel.canChooseDirectories = false
             panel.prompt = String(localized: "Insert", bundle: .module)
-            panel.message = String(localized: "Choose an image to insert inline.", bundle: .module)
+            panel.message = String(localized: "Choose an image for the text.", bundle: .module)
 
             guard panel.runModal() == .OK, let url = panel.url else { return }
 
@@ -1970,10 +1970,7 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
                           registry.pendingImport == request, inlineImageRegistry === registry else { return }
                     // A slow cloud file must never replace a newer selection.
                     guard editor.selectedRange() == originalSelection, editor.string == originalText else {
-                        onInlineImageRejected?(String(
-                            localized: "The selection changed. Insert the image again.",
-                            bundle: .module
-                        ))
+                        onInlineImageRejected?(ComposeInlineImagePolicy.textChangedMessage)
                         return
                     }
                     insertInlineImage(data: image.data, mimeType: image.mimeType, preview: image.preview)

@@ -146,9 +146,9 @@ enum MessageTaskCreationError: LocalizedError, Equatable {
         case .remindersUnavailable:
             String(localized: "Apple Reminders is unavailable.", bundle: .module)
         case .remindersAccessDenied:
-            String(localized: "Brev does not have permission to create reminders.", bundle: .module)
+            String(localized: "Brev isn't allowed to create reminders.", bundle: .module)
         case .unsupportedTarget:
-            String(localized: "This task handoff target is unavailable.", bundle: .module)
+            String(localized: "Brev can't save tasks there.", bundle: .module)
         case .providerWriteFailed(let message):
             message
         }

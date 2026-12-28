@@ -237,28 +237,36 @@ struct PIMNativeChromeSnapshotTests {
         )
     }
 
-    @Test("A wide iPad centers the dock with New Message beside it, or above the side rail", arguments: [false, true])
+    @Test("An iPad centers the dock with New Message beside it, or keeps the sections in the left column",
+          arguments: [false, true])
     func composeBesideWideDock(landscape: Bool) {
         let size = landscape ? CGSize(width: 1194, height: 420) : CGSize(width: 834, height: 420)
         let host = UIHostingController(
-            rootView: Self.dockedRows(placement: landscape ? .side : .bottom)
+            rootView: Self.dockedRows(placement: landscape ? .column : .bottom)
                 .brevTheme(.paper)
                 .background(BrevTheme.paper.bgPrimary.color.ignoresSafeArea())
         )
         host.overrideUserInterfaceStyle = .light
         assertSnapshot(
             of: host, as: .image(size: size, traits: .init(displayScale: 2)),
-            named: landscape ? "rail" : "wide",
+            named: landscape ? "column" : "wide",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }
 
     private static func dockedRows(placement: WorkspaceDockPlacement) -> some View {
-        List(0 ..< 30, id: \.self) { row in
-            Text(verbatim: "Mailbox \(row + 1)").listRowBackground(Color.clear)
+        HStack(spacing: 0) {
+            List(0 ..< 30, id: \.self) { row in
+                Text(verbatim: "Mailbox \(row + 1)").listRowBackground(Color.clear)
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .workspaceColumnDock(visible: true)
+            if placement == .column {
+                Divider()
+                Color.clear.frame(width: 850)
+            }
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
         .workspaceDock(
             selection: .constant(.mail), placement: placement,
             action: WorkspaceDockAction(title: "Compose", symbol: "square.and.pencil", isEnabled: true, perform: {})
@@ -416,7 +424,7 @@ struct PIMNativeChromeSnapshotTests {
         let division = hinge ? CGRect(x: 332, y: 0, width: 5, height: size.height) : nil
         directorySnapshot(
             observation: HingeDivisionObservation(containerSize: size, divisionRect: division),
-            named: hinge ? "duo" : "ipad", dock: hinge ? nil : .side
+            named: hinge ? "duo" : "ipad", dock: hinge ? nil : .column
         )
     }
 

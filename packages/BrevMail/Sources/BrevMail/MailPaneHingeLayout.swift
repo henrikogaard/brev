@@ -508,7 +508,8 @@ struct MailHingePanes<Mailbox: View, Reader: View>: View {
                     if drawer != nil { BrevWindowSurfaceBackground(role: .content).ignoresSafeArea() }
                 }
                 .overlay(alignment: .trailing) {
-                    if drawer != nil { Divider().ignoresSafeArea() }
+                    // On its own a divider lies flat. In a stack it stands along the edge.
+                    if drawer != nil { HStack(spacing: 0) { Divider() }.ignoresSafeArea() }
                 }
                 .offset(x: hidesList ? (drawer ?? 0) * (direction == .rightToLeft ? 1 : -1) : 0)
                 .zIndex(drawer == nil ? 0 : 1)

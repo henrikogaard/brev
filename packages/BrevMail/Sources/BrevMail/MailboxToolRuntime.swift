@@ -1552,13 +1552,7 @@ public final class MailboxToolRuntime {
                         undoDescription = label
                     } else if missingUndoCount > 0 {
                         warnings.append(
-                            String(
-                                format: String(
-                                    localized: "Undo is unavailable for %d moved message(s) because the provider queued the move.",
-                                    bundle: .module
-                                ),
-                                missingUndoCount
-                            )
+                            String(localized: "\(missingUndoCount) moved messages can't be undone.", bundle: .module)
                         )
                     }
                 } else {

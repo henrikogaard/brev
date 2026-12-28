@@ -262,7 +262,7 @@ public struct MessageDetailView: View {
     ///   - isWorkBlocked: Whether the owner currently blocks general message work.
     ///   - isMutationWorkBlocked: Whether the owner currently blocks mutations.
     ///   - canFileLocally: Whether local-folder filing is available in the owning workspace.
-    ///   - closeWindow: Standalone-window close action; enables the in-content action bar.
+    ///   - closeWindow: Closes a window that holds only this message; the reader then brings its own actions.
     public init(
         backend: any MailBackend,
         sourceID: MailSourceID? = nil,
@@ -425,17 +425,19 @@ public struct MessageDetailView: View {
     @ViewBuilder
     private var readerStageBody: some View {
         if let header {
-            if showsWindowActionBar {
+            #if os(macOS)
+            if closeWindow != nil {
                 VStack(spacing: 0) {
                     windowActionBar(for: header)
                     messageContent(for: header)
-                    #if os(macOS)
                     detachedReplyButton(for: header)
-                    #endif
                 }
             } else {
                 messageContent(for: header)
             }
+            #else
+            messageContent(for: header)
+            #endif
         } else {
             placeholder
         }
@@ -1067,6 +1069,9 @@ public struct MessageDetailView: View {
                 // `BrevMailRootView.toolbarDetail` delegates the iOS overflow
                 // menu here so iPad and unfolded iPhone Duo never stack two
                 // "More message actions" buttons.
+                if closeWindow != nil {
+                    detachedToolbar(for: header)
+                }
                 if CompactReaderChromePolicy.showsReaderOverflowMenu(platform: .iOS) {
                     ToolbarItem(placement: .primaryAction) {
                         Menu {
@@ -1407,11 +1412,57 @@ public struct MessageDetailView: View {
         }
     }
 
-    /// Whether to render the in-content action bar — true only for the standalone
-    /// (detached) message window, which has no surrounding navigation toolbar.
-    private var showsWindowActionBar: Bool { closeWindow != nil }
+    #if os(iOS)
+    /// The buttons that the main window shows over its reader. The menu beside them has the rest.
+    @ToolbarContentBuilder
+    private func detachedToolbar(for header: MessageHeader) -> some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Menu {
+                windowActionButton(
+                    String(localized: "Reply All", bundle: .module),
+                    systemImage: "arrowshape.turn.up.left.2", command: .replyAll, header: header
+                )
+                windowActionButton(
+                    String(localized: "Forward", bundle: .module),
+                    systemImage: "arrowshape.turn.up.right", command: .forward, header: header
+                )
+            } label: {
+                Label(String(localized: "Reply", bundle: .module), systemImage: "arrowshape.turn.up.left")
+                    .labelStyle(.iconOnly)
+            } primaryAction: {
+                readerCommandAction?(.init(command: .reply, header: header, sourceID: sourceID))
+            }
+            .disabled(areActionsBlocked)
+        }
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+        }
+        #endif
+        ToolbarItemGroup(placement: .primaryAction) {
+            windowActionButton(
+                String(localized: "Archive", bundle: .module),
+                systemImage: "archivebox", command: .archive, header: header
+            )
+            windowActionButton(
+                String(localized: "Delete", bundle: .module),
+                systemImage: "trash", command: .delete, header: header
+            )
+        }
+    }
 
-    @ViewBuilder
+    private func windowActionButton(
+        _ title: String, systemImage: String, command: DetachedMessageCommand, header: MessageHeader
+    ) -> some View {
+        Button {
+            readerCommandAction?(.init(command: command, header: header, sourceID: sourceID))
+        } label: {
+            Label(title, systemImage: systemImage)
+        }
+        .disabled(areActionsBlocked)
+    }
+    #else
+    /// The actions of a message in its own window, which has no toolbar.
     private func windowActionBar(for header: MessageHeader) -> some View {
         HStack(spacing: BrevSpacing.xs) {
             windowActionButton(
@@ -1489,11 +1540,7 @@ public struct MessageDetailView: View {
                 Image(systemName: "ellipsis.circle")
                     .font(.system(size: 14))
                     .foregroundStyle(theme.textSecondary.color)
-                #if os(iOS)
-                    .frame(minWidth: 44, minHeight: 44)
-                #else
                     .frame(width: 30, height: 24)
-                #endif
                     .contentShape(Rectangle())
             }
             .menuStyle(.borderlessButton)
@@ -1506,7 +1553,6 @@ public struct MessageDetailView: View {
         .overlay(alignment: .bottom) { BrevDivider() }
     }
 
-    #if os(macOS)
     /// Use the detached command owner so a reply cannot accidentally follow the main window selection.
     @ViewBuilder
     private func detachedReplyButton(for header: MessageHeader) -> some View {
@@ -1540,7 +1586,6 @@ public struct MessageDetailView: View {
             .padding(.vertical, BrevSpacing.sm)
         }
     }
-    #endif
 
     private func windowActionButton(
         _ title: String,
@@ -1554,11 +1599,7 @@ public struct MessageDetailView: View {
             Image(systemName: systemImage)
                 .font(.system(size: 14))
                 .foregroundStyle(theme.textSecondary.color)
-            #if os(iOS)
-                .frame(minWidth: 44, minHeight: 44)
-            #else
                 .frame(width: 30, height: 24)
-            #endif
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1566,6 +1607,7 @@ public struct MessageDetailView: View {
         .accessibilityLabel(title)
         .disabled(areActionsBlocked)
     }
+    #endif
 
     private func messageSecurityAnalysis(for header: MessageHeader) -> MessageSecurityAnalysis {
         let key = MessageDetailRenderMemo.SecurityKey(
