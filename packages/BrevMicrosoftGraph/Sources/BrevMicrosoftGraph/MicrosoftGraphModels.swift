@@ -170,33 +170,18 @@ public enum MicrosoftGraphDateParser {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractional.date(from: trimmed) {
-            return date
-        }
-
-        let standard = ISO8601DateFormatter()
-        standard.formatOptions = [.withInternetDateTime]
-        if let date = standard.date(from: trimmed) {
+        if let date = ISO8601Time.date(from: trimmed) {
             return date
         }
 
         // Microsoft Graph occasionally returns 7-digit fractional seconds (.1234567Z)
         // which older Foundation ISO8601DateFormatter builds reject if >3 fractional digits.
-        if let normalized = truncateFractionalSecondsToMilliseconds(trimmed),
-           let date = fractional.date(from: normalized) {
-            return date
-        }
-        return nil
+        return truncateFractionalSecondsToMilliseconds(trimmed).flatMap(ISO8601Time.date)
     }
 
     /// Formats a `Date` as an ISO 8601 UTC timestamp string suitable for Graph queries.
     public static func format(_ date: Date) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        return formatter.string(from: date)
+        ISO8601Time.string(from: date)
     }
 
     private static func truncateFractionalSecondsToMilliseconds(_ value: String) -> String? {
