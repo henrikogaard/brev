@@ -6,8 +6,9 @@ the suites in `.github/snapshots/ios.txt` on GitHub's `xcode-27` runner with
 Xcode 27.2, iOS 27.2 and an iPhone 17 Pro simulator that the job creates, the
 setup most references were recorded on. It fixes the test language and region
 to `en` / `en_US` so host locale settings cannot change dates, number formatting
-or localized controls. The job never records. It uploads the expected, actual
-and difference image of every mismatch as `ios-pixel-mismatches`.
+or localized controls. The job never changes a reference. It uploads the expected,
+actual and difference image of every mismatch as `ios-pixel-mismatches`, and the
+picture of a test that has no reference yet.
 
 The job becomes a gate when every mismatch has been explained and the
 maintainer has accepted the references. Until then, a red job means "look at
