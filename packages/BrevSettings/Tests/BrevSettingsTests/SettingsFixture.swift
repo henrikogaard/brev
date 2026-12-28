@@ -215,8 +215,14 @@ final class SettingsFixture {
         _ place: SettingsPlace, theme: BrevTheme = .brevMonoLight, model: AIAssistantsModel? = nil, row: String? = nil
     ) -> NSHostingController<some View> {
         // A page on its own leaves room for the sidebar, so it is as wide as in Settings.
-        let view = sampled(place, model: model ?? assistants()).map { AnyView($0.padding(.leading, Self.sidebarWidth)) }
-            ?? AnyView(settings(at: place, theme: theme))
+        let view = sampled(place, model: model ?? assistants()).map { page in
+            AnyView(page
+                .padding(.leading, Self.sidebarWidth)
+                // Settings puts a way back above the title of a page that another one opens.
+                .environment(\.settingsBackLink, place.path.isEmpty ? nil : SettingsBackLink(
+                    title: place.page.title, action: {}
+                )))
+        } ?? AnyView(settings(at: place, theme: theme))
         return Self.host(view
             .environment(SettingsNavigationState(selected: .accounts, availability: .allVisible))
             .environment(\.settingsAccountSources, Self.mailboxes.map(\.id))
