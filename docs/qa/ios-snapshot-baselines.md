@@ -473,3 +473,46 @@ selecting in search results depend on the running app.
 `testListActionsStayWithinReach` covers them on iPhone. The iPad sidebar that
 closes and the place of Undo were checked in a rendered build on iPad Pro
 11-inch.
+
+### One look for every surface (2026-12-28)
+
+Xcode 27.2, iOS 27.2, iPhone 17 Pro, en_US. Compared the BrevMail and
+BrevSettings selections in `.github/snapshots/ios.txt` with the references
+from `4163cf72e`. 104 of them changed, for the reasons below, and 78
+matched. A second comparison without recording passed.
+
+- Settings has ten pages, and every page and form uses the shared rows and
+  groups: `SettingsFormSnapshotTests`, `CompactSettingsRowSnapshotTests`,
+  `BrevSettingsSnapshotTests` submission-error, and settingsCategories,
+  organizerPicker and accountPicker in `PhoneMailboxSnapshotTests`.
+- The accent marks what a page is there for. Cancel, Edit, "…" and the other
+  buttons in the bars have the color of the text: `ComposeViewSnapshotTests`,
+  `ComposeNativeSheetsSnapshotTests`, `NativeUtilitySheetsSnapshotTests`,
+  `SnoozePickerSnapshotTests`, the directories and sections in
+  `PIMNativeChromeSnapshotTests`, and favorites, folder appearance and the
+  bar above selected search results.
+- Forms name a field above it and show an example in it, with the theme's
+  placeholder color: `ComposeNativeSheetsSnapshotTests`,
+  `NativeUtilitySheetsSnapshotTests` and `BrevSettingsSnapshotTests`.
+- Times stand in the order they come, and Schedule Send, Snooze and Follow Up
+  share one page: `ComposeNativeSheetsSnapshotTests` scheduleSendSheet and
+  `SnoozePickerSnapshotTests`.
+- Calendar, Contacts and Tasks say what is missing and offer one button:
+  `PIMRootViewSnapshotTests` and noSources in `PIMNativeChromeSnapshotTests`.
+  Task rows and the page of a task show their facts as pairs.
+- Lists, search and notices use one status line, and the assistant starts
+  with examples: `PhoneMailboxSnapshotTests`, `PhoneMessageListSnapshotTests`,
+  `MessageDetailViewSnapshotTests` body-load-error and
+  `RelatedConversationFootnoteSnapshotTests` partial.
+
+68 references are new. They cover the pages below the ten in Settings, AI, the
+forms for a rule, a template and a Smart View, Follow Up, an AI suggestion, the
+Outbox, profiles, the services of an account, and what the reader shows above a
+message, in light and dark and at the largest text size where it matters.
+`compactItems` replaces `compactRows`, and `notices` replaces the four pictures
+of the import banner.
+
+The colors in the bars, the section buttons that stay behind the keyboard on
+iPad, the narrow section names with the iPad on its side and the large text
+sizes were also checked in the running app, on iPhone 17 Pro and iPad Pro
+11-inch simulators.
