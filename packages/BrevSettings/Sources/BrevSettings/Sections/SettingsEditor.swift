@@ -134,13 +134,21 @@ struct SettingsEditorTextField: View {
     let label: String
     @Binding var text: String
     var prompt: String?
+    /// Hides what is typed, for a password.
+    var isSecure = false
 
     var body: some View {
         #if os(macOS)
-        BrevTextField(label, text: $text, prompt: prompt)
+        BrevTextField(label, text: $text, prompt: prompt, isSecure: isSecure)
         #else
-        TextField(label, text: $text, prompt: Text(verbatim: prompt ?? label))
-            .accessibilityLabel(Text(verbatim: label))
+        Group {
+            if isSecure {
+                SecureField(label, text: $text, prompt: Text(verbatim: prompt ?? label))
+            } else {
+                TextField(label, text: $text, prompt: Text(verbatim: prompt ?? label))
+            }
+        }
+        .accessibilityLabel(Text(verbatim: label))
         #endif
     }
 }

@@ -971,28 +971,6 @@
         }
       }
     },
-    "No trusted encryption material is available for %@.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Intet betrodd krypteringsmateriale er tilgjengelig for %@."
-          }
-        }
-      }
-    },
-    "No trusted signing identity is available for %@.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ingen betrodd signeringsidentitet er tilgjengelig for %@."
-          }
-        }
-      }
-    },
     "OAuth2 token refresh failed (HTTP %lld).": {
       "extractionState": "manual",
       "localizations": {
@@ -2602,6 +2580,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "Importert %@"
+          }
+        }
+      }
+    },
+    "You have no certificate for %@, so the message can’t be signed. Add it in Settings → Encryption, or turn off signing.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You have no certificate for %@, so the message can’t be signed. Add it in Settings → Encryption, or turn off signing."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du har ikke noe sertifikat for %@, så meldingen kan ikke signeres. Legg det til i Innstillinger → Kryptering, eller slå av signering."
+          }
+        }
+      }
+    },
+    "There’s no certificate for %@, so the message can’t be encrypted. Add it in Settings → Encryption, or turn off encryption.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There’s no certificate for %@, so the message can’t be encrypted. Add it in Settings → Encryption, or turn off encryption."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Det finnes ikke noe sertifikat for %@, så meldingen kan ikke krypteres. Legg det til i Innstillinger → Kryptering, eller slå av kryptering."
           }
         }
       }

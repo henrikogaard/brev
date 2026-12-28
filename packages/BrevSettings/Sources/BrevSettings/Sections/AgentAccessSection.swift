@@ -14,50 +14,28 @@ import BrevBackend
 import BrevDesign
 import BrevThemes
 import SwiftUI
-#if canImport(AppKit)
-import AppKit
-#endif
 
-/// macOS-only **Settings → Agent access** pane for local MCP mail access (ADR-0095, #305).
+/// Titles that settings search needs on every platform.
+enum AgentAccessText {
+    static let title = String(localized: "Agent Access", bundle: .module)
+    static let switchTitle = String(localized: "Let agents on this Mac read mail", bundle: .module)
+    static let scopeTitle = String(localized: "What agents can read", bundle: .module)
+    static let toolsTitle = String(localized: "What agents can do", bundle: .module)
+    static let connectTitle = String(localized: "Connect an agent", bundle: .module)
+    static let activityTitle = String(localized: "Activity", bundle: .module)
+}
+
+#if os(macOS)
+/// Lets AI agents on this Mac use the mail Brev has downloaded (ADR-0095, #305).
+/// While it is off the page is the switch and what it means.
 struct AgentAccessSection: View {
-    enum AuditFilter: String, CaseIterable, Identifiable {
-        case all
-        case allowed
-        case approved
-        case rejected
-
-        var id: String { rawValue }
-
-        var title: String {
-            switch self {
-            case .all:
-                String(localized: "All events", bundle: .module)
-            case .allowed:
-                String(localized: "Allowed", bundle: .module)
-            case .approved:
-                String(localized: "Approved", bundle: .module)
-            case .rejected:
-                String(localized: "Denied / Blocked", bundle: .module)
-            }
-        }
-
-        func matches(_ outcome: AgentAccessAuditOutcome) -> Bool {
-            switch self {
-            case .all: true
-            case .allowed: outcome == .allowed
-            case .approved: outcome == .approved
-            case .rejected: outcome.isRejected
-            }
-        }
-    }
-
     @Environment(\.brevTheme) private var theme
     @State private var settings: AgentAccessSettings
-    @State private var auditEntries: [AgentAccessAuditEntry]
-    @State private var selectedFilter: AuditFilter = .all
-    @State private var selectedClientFormat: AgentAccessClientFormat = .json
-    @State private var visibleAuditLimit = 25
-    @State private var copiedConfig = false
+    @State private var entries: [AgentAccessAuditEntry]
+    @State private var clientFormat: AgentAccessClientFormat = .json
+    @State private var hasCopied = false
+    @State private var showsTools = false
+    @State private var showsActivity = false
 
     private let settingsStore: SettingsPersistenceStore
     private let auditStore: AgentAccessAuditLogStore
@@ -81,373 +59,217 @@ struct AgentAccessSection: View {
         self.socketPath = socketPath
         self.onSettingsChanged = onSettingsChanged
         _settings = State(initialValue: AgentAccessSettings.load(from: settingsStore.defaults))
-        _auditEntries = State(initialValue: auditStore.entries())
+        _entries = State(initialValue: auditStore.entries())
     }
+
+    /// The page shows the newest; the rest are one press away.
+    private static let recentCount = 4
 
     var body: some View {
         SectionScaffold(
-            title: String(localized: "Agent access", bundle: .module),
+            title: AgentAccessText.title,
             subtitle: String(
-                localized: "Let AI agents on this Mac, such as Claude or Codex, search and read your downloaded mail. Every change they want to make waits for your approval.",
+                localized: "For AI agents such as Claude or Codex. An agent may send what it reads to its own AI provider.",
                 bundle: .module
             )
         ) {
             SettingsGroupStack {
-                masterAccessGroup
-                    .id(String(localized: "Access for AI agents", bundle: .module))
-                accountScopeGroup
-                optionalReadScopesGroup
-                exposedToolsGroup
-                    .id(String(localized: "What agents can do", bundle: .module))
-                clientSnippetGroup
-                auditLogGroup
-                    .id(String(localized: "Activity log", bundle: .module))
+                switchGroup
+                if settings.isEnabled {
+                    scopeGroup
+                    toolsGroup
+                    connectGroup
+                }
+                // Turning access off does not hide what happened before.
+                if settings.isEnabled || !entries.isEmpty { activityGroup }
             }
-            .onReceive(NotificationCenter.default.publisher(for: .brevAgentAccessAuditLogDidChange)) { _ in
-                auditEntries = auditStore.entries()
-            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .brevAgentAccessAuditLogDidChange)) { _ in
+            entries = auditStore.entries()
+        }
+        .sheet(isPresented: $showsActivity) {
+            AgentActivitySheet(entries: entries, locale: settingsStore.clockLocale(for: .current), onClear: {
+                auditStore.clear()
+                entries = []
+            }, onClose: { showsActivity = false })
         }
     }
 
-    private var masterAccessGroup: some View {
-        SettingsGroup(
-            title: String(localized: "Access for AI agents", bundle: .module),
-            subtitle: String(
-                localized: "This choice stays on this Mac. It is not in iCloud or in backups.",
-                bundle: .module
-            ),
-            symbolName: "terminal"
-        ) {
-            SettingsToggleRow(
-                symbolName: "bolt.shield",
-                title: String(localized: "Allow local agents to access mail", bundle: .module),
-                subtitle: String(
-                    localized: "Works only for your user on this Mac, while Brev is open. Nothing can connect over the network.",
-                    bundle: .module
-                ),
-                isOn: masterBinding
-            )
-
-            SettingsInfoCallout(
-                symbolName: "exclamationmark.shield",
-                message: String(
-                    localized: "An agent may send the mail it reads to its own AI provider. Turn on only the accounts you are willing to share.",
-                    bundle: .module
-                ),
-                tone: .warning
-            )
-        }
-    }
-
-    private var accountScopeGroup: some View {
-        SettingsGroup(
-            title: String(localized: "Allowed accounts", bundle: .module),
-            subtitle: String(
-                localized: "Agents cannot see accounts that are off.",
-                bundle: .module
-            ),
-            symbolName: "person.2"
-        ) {
-            if accounts.isEmpty {
-                Text("Add a mail account to grant per-account local agent access.", bundle: .module)
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textSecondary.color)
-            } else {
-                SettingsRowStack(spacing: BrevSpacing.sm) {
-                    ForEach(accounts) { account in
-                        SettingsToggleRow(
-                            symbolName: "envelope",
-                            title: account.displayName.isEmpty ? account.emailAddress : account.displayName,
-                            subtitle: account.emailAddress,
-                            isOn: accountBinding(for: account.id),
-                            isEnabled: settings.isEnabled,
-                            account: account
-                        )
-                    }
+    private var switchGroup: some View {
+        SettingsGroup(title: "", subtitle: "", symbolName: "bolt.shield") {
+            SettingsRowStack {
+                SettingsToggleRow(
+                    symbolName: "bolt.shield",
+                    title: AgentAccessText.switchTitle,
+                    subtitle: String(
+                        localized: "Only while Brev is open, and only for you. Nothing can connect over the network.",
+                        bundle: .module
+                    ),
+                    isOn: binding(\.isEnabled)
+                )
+                if settings.isEnabled, !accounts.contains(where: { settings.isAccountEnabled($0.id) }) {
+                    BrevInlineStatus(
+                        message: String(localized: "Turn on an account below. Until then agents see no mail.", bundle: .module),
+                        tone: .info,
+                        lineLimit: nil
+                    )
+                    .settingsStatusPlacement()
                 }
             }
         }
     }
 
-    private var optionalReadScopesGroup: some View {
-        SettingsGroup(
-            title: String(localized: "Calendar, tasks and memory", bundle: .module),
-            subtitle: String(
-                localized: "Brev's own Assistant can always read these. Turn them on to let other agents read them too.",
-                bundle: .module
-            ),
-            symbolName: "slider.horizontal.3"
-        ) {
-            SettingsRowStack(spacing: BrevSpacing.sm) {
+    private var scopeGroup: some View {
+        SettingsGroup(title: AgentAccessText.scopeTitle, subtitle: "", symbolName: "eye") {
+            SettingsRowStack {
+                ForEach(accounts) { account in
+                    SettingsToggleRow(
+                        symbolName: "envelope",
+                        title: account.displayName.isEmpty ? account.emailAddress : account.displayName,
+                        subtitle: account.displayName.isEmpty ? "" : account.emailAddress,
+                        isOn: Binding(
+                            get: { settings.enabledAccountIDs.contains(account.id) },
+                            set: { isOn in change { $0.setAccount(account.id, enabled: isOn) } }
+                        ),
+                        account: account
+                    )
+                }
                 SettingsToggleRow(
                     symbolName: "calendar",
-                    title: String(localized: "Read calendar and tasks", bundle: .module),
-                    subtitle: String(
-                        localized: "Events, free times, conflicts and tasks.",
-                        bundle: .module
-                    ),
-                    isOn: calendarAndTasksBinding,
-                    isEnabled: settings.isEnabled
+                    title: String(localized: "Calendar and tasks", bundle: .module),
+                    subtitle: "",
+                    isOn: binding(\.allowCalendarAndTasksRead)
                 )
                 SettingsToggleRow(
                     symbolName: "brain",
-                    title: String(localized: "Read Agent Memory", bundle: .module),
-                    subtitle: String(
-                        localized: "What the Assistant remembers about your preferences. Other agents cannot change it.",
-                        bundle: .module
-                    ),
-                    isOn: agentMemoryBinding,
-                    isEnabled: settings.isEnabled
+                    title: String(localized: "What the Assistant remembers", bundle: .module),
+                    subtitle: String(localized: "Agents can read it but not change it.", bundle: .module),
+                    isOn: binding(\.allowAgentMemoryRead)
                 )
             }
         }
     }
 
-    private var exposedToolsGroup: some View {
-        SettingsGroup(
-            title: String(localized: "What agents can do", bundle: .module),
-            subtitle: String(
-                localized: "Agents can never send or delete mail, or change accounts, passwords or settings.",
-                bundle: .module
-            ),
-            symbolName: "wrench.and.screwdriver"
-        ) {
-            SettingsRowStack(spacing: BrevSpacing.sm) {
-                ForEach(AgentAccessToolSpec.exposedTools(for: settings)) { tool in
-                    HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
-                        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                            Text(tool.name)
-                                .font(.system(.callout, design: .monospaced))
-                                .foregroundStyle(theme.textPrimary.color)
-                            Text(tool.summary)
-                                .brevFont(.footnote)
-                                .foregroundStyle(theme.textSecondary.color)
-                        }
-                        Spacer(minLength: BrevSpacing.sm)
-                        Text(tool.permission.badgeTitle)
-                            .brevFont(.caption)
-                            .foregroundStyle(badgeColor(for: tool.permission))
-                        #if os(macOS)
-                            .padding(.horizontal, BrevSpacing.sm)
-                            .padding(.vertical, BrevSpacing.xxs)
-                            .background(Capsule().fill(theme.bgTertiary.color))
-                        #else
-                            .padding(.horizontal, BrevSpacing.xs)
-                            .padding(.vertical, 3)
-                            .background(theme.bgSecondary.color)
-                            .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
-                        #endif
-                    }
-                }
+    // MARK: What they can do
+
+    private var toolsGroup: some View {
+        SettingsGroup(title: AgentAccessText.toolsTitle, subtitle: "", symbolName: "wrench.and.screwdriver") {
+            SettingsRowStack {
+                SettingsRowLabel(
+                    symbolName: "checkmark.circle",
+                    title: String(localized: "Search and read downloaded mail", bundle: .module),
+                    subtitle: String(localized: "Without asking. Sign-in codes are left out.", bundle: .module)
+                )
+                SettingsRowLabel(
+                    symbolName: "hand.raised",
+                    title: String(localized: "Archive messages, move them and save drafts", bundle: .module),
+                    subtitle: String(localized: "Brev asks you every time.", bundle: .module)
+                )
+                SettingsRowLabel(
+                    symbolName: "nosign",
+                    title: String(localized: "Send or delete mail, or change accounts and settings", bundle: .module),
+                    subtitle: String(localized: "Never.", bundle: .module)
+                )
+                BrevDivider()
+                let tools = AgentAccessToolSpec.exposedTools(for: settings)
+                SettingsDisclosureRow(
+                    symbolName: "terminal",
+                    title: String(localized: "Tool names", bundle: .module),
+                    count: tools.count,
+                    isExpanded: $showsTools
+                )
+                if showsTools { toolTable(tools) }
             }
         }
     }
 
-    /// The accent is too faint on the macOS capsule in several themes.
-    private func badgeColor(for permission: AgentAccessToolPermission) -> Color {
-        guard permission == .approvalRequired else { return theme.textSecondary.color }
-        #if os(macOS)
-        return theme.textPrimary.color
-        #else
-        return theme.accent.color
-        #endif
+    private func toolTable(_ tools: [AgentAccessToolSpec]) -> some View {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: BrevSpacing.lg, verticalSpacing: BrevSpacing.xs) {
+            ForEach(tools) { tool in
+                GridRow {
+                    Text(verbatim: tool.name)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(theme.textPrimary.color)
+                        .textSelection(.enabled)
+                    Text(verbatim: tool.summary)
+                        .brevFont(.callout)
+                        .foregroundStyle(theme.textSecondary.color)
+                }
+            }
+        }
+        .settingsStackedControl()
     }
 
-    private var clientSnippetGroup: some View {
-        SettingsGroup(
-            title: String(localized: "Connect an agent", bundle: .module),
-            subtitle: String(
-                localized: "Copy this into the settings of Claude, Codex or Cursor. The method is called MCP.",
-                bundle: .module
-            ),
+    // MARK: Connect
+
+    private var connectGroup: some View {
+        let snippet = AgentAccessSocketConfiguration.clientConfigSnippet(
+            for: clientFormat, helperPath: helperPath, socketPath: socketPath
+        )
+        return SettingsGroup(
+            title: AgentAccessText.connectTitle,
+            subtitle: String(localized: "Paste this into the agent’s MCP settings.", bundle: .module),
             symbolName: "doc.on.clipboard"
         ) {
-            let snippet = AgentAccessSocketConfiguration.clientConfigSnippet(
-                for: selectedClientFormat,
-                helperPath: helperPath,
-                socketPath: socketPath
-            )
-            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                #if os(macOS)
+            HStack(spacing: BrevSpacing.sm) {
                 SettingsChipPicker(
-                    label: String(localized: "Client format", bundle: .module),
+                    label: String(localized: "Agent", bundle: .module),
                     options: AgentAccessClientFormat.allCases,
                     title: \.title,
-                    selection: $selectedClientFormat
+                    selection: $clientFormat
                 )
-                #else
-                BrevSegmentedControl(
-                    String(localized: "Client format", bundle: .module), selection: $selectedClientFormat,
-                    segments: AgentAccessClientFormat.allCases.map { BrevSegment($0.title, value: $0) }
-                )
-                #endif
-
-                Text(snippet)
-                    .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(theme.textPrimary.color)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(BrevSpacing.sm)
-                    .background(theme.bgSecondary.color)
-                    .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md))
-
+                Spacer(minLength: BrevSpacing.sm)
                 SettingsButton(
-                    copiedConfig
-                        ? String(localized: "Copied snippet", bundle: .module)
-                        : String(localized: "Copy snippet", bundle: .module),
-                    style: .secondary
+                    hasCopied ? String(localized: "Copied", bundle: .module) : String(localized: "Copy", bundle: .module),
+                    systemImage: hasCopied ? "checkmark" : "doc.on.doc"
                 ) {
-                    copySnippet(snippet)
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(snippet, forType: .string)
+                    hasCopied = true
                 }
             }
-            .onChange(of: selectedClientFormat) { _, _ in
-                copiedConfig = false
-            }
+            .onChange(of: clientFormat) { hasCopied = false }
+            Text(verbatim: snippet)
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(theme.textPrimary.color)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(BrevSpacing.md)
+                .settingsInlineSurface(cornerRadius: BrevRadius.md)
         }
     }
 
-    private var auditLogGroup: some View {
+    // MARK: Activity
+
+    private var activityGroup: some View {
         SettingsGroup(
-            title: String(localized: "Activity log", bundle: .module),
-            subtitle: String(
-                localized: "The last 1,000 requests, kept on this Mac without message text or sign-in codes.",
-                bundle: .module
-            ),
+            title: AgentAccessText.activityTitle,
+            subtitle: String(localized: "Kept on this Mac, without the text of your mail.", bundle: .module),
             symbolName: "list.bullet.clipboard"
         ) {
-            VStack(alignment: .leading, spacing: BrevSpacing.md) {
-                HStack(spacing: BrevSpacing.sm) {
-                    #if os(macOS)
-                    SettingsChipPicker(
-                        label: String(localized: "Filter", bundle: .module),
-                        options: AuditFilter.allCases,
-                        title: \.title,
-                        selection: $selectedFilter
-                    )
-                    #else
-                    BrevSegmentedControl(
-                        String(localized: "Filter", bundle: .module), selection: $selectedFilter,
-                        segments: AuditFilter.allCases.map { BrevSegment($0.title, value: $0) }
-                    )
-                    #endif
-
-                    Spacer(minLength: BrevSpacing.sm)
-
-                    SettingsButton(String(localized: "Clear log", bundle: .module), style: .secondary) {
-                        auditStore.clear()
-                        auditEntries = []
-                        visibleAuditLimit = 25
-                    }
-                    .disabled(auditEntries.isEmpty)
+            if entries.isEmpty {
+                SettingsEmptyNote(String(localized: "No agent has asked for anything yet.", bundle: .module))
+            } else {
+                SettingsList(Array(entries.prefix(Self.recentCount))) {
+                    AgentActivityRow(entry: $0, locale: settingsStore.clockLocale(for: .current))
                 }
-                .onChange(of: selectedFilter) { _, _ in
-                    visibleAuditLimit = 25
-                }
-
-                let filtered = auditEntries.filter { selectedFilter.matches($0.outcome) }
-                if filtered.isEmpty {
-                    Text("No local agent requests recorded yet.", bundle: .module)
-                        .brevFont(.footnote)
-                        .foregroundStyle(theme.textSecondary.color)
-                } else {
-                    SettingsRowStack(spacing: BrevSpacing.xs) {
-                        ForEach(filtered.prefix(visibleAuditLimit)) { entry in
-                            auditEntryRow(entry)
-                        }
-                    }
-                    if filtered.count > visibleAuditLimit {
-                        SettingsButton(
-                            String(
-                                format: String(localized: "Show more (%lld remaining)", bundle: .module),
-                                Int64(filtered.count - visibleAuditLimit)
-                            ),
-                            style: .secondary
-                        ) {
-                            visibleAuditLimit += 50
-                        }
+                SettingsButtonRow {
+                    SettingsButton(String(localized: "showAll.action", defaultValue: "Show All…", bundle: .module)) {
+                        showsActivity = true
                     }
                 }
             }
         }
     }
 
-    private func auditEntryRow(_ entry: AgentAccessAuditEntry) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-            HStack(spacing: BrevSpacing.xs) {
-                Text(entry.toolName)
-                    .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(theme.textPrimary.color)
-                Text("·")
-                    .foregroundStyle(theme.textSecondary.color)
-                Text(entry.clientName)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
-                Spacer(minLength: BrevSpacing.xs)
-                Text(entry.outcome.displayTitle)
-                    .brevFont(.caption)
-                    .foregroundStyle(entry.outcome.isRejected ? theme.textSecondary.color : theme.accent.color)
-            }
-            if !entry.parameterSummary.isEmpty {
-                Text(entry.parameterSummary)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .lineLimit(2)
-            }
-        }
-        .padding(BrevSpacing.xs)
-        .background(theme.bgSecondary.color)
-        .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
+    private func change(_ edit: (inout AgentAccessSettings) -> Void) {
+        edit(&settings)
+        settings.save(to: settingsStore.defaults)
+        onSettingsChanged(settings)
     }
 
-    private var masterBinding: Binding<Bool> {
-        Binding(
-            get: { settings.isEnabled },
-            set: { newValue in
-                settings.isEnabled = newValue
-                settings.save(to: settingsStore.defaults)
-                onSettingsChanged(settings)
-            }
-        )
-    }
-
-    private func accountBinding(for accountID: String) -> Binding<Bool> {
-        Binding(
-            get: { settings.enabledAccountIDs.contains(accountID) },
-            set: { newValue in
-                settings.setAccount(accountID, enabled: newValue)
-                settings.save(to: settingsStore.defaults)
-                onSettingsChanged(settings)
-            }
-        )
-    }
-
-    private var calendarAndTasksBinding: Binding<Bool> {
-        Binding(
-            get: { settings.allowCalendarAndTasksRead },
-            set: { newValue in
-                settings.allowCalendarAndTasksRead = newValue
-                settings.save(to: settingsStore.defaults)
-                onSettingsChanged(settings)
-            }
-        )
-    }
-
-    private var agentMemoryBinding: Binding<Bool> {
-        Binding(
-            get: { settings.allowAgentMemoryRead },
-            set: { newValue in
-                settings.allowAgentMemoryRead = newValue
-                settings.save(to: settingsStore.defaults)
-                onSettingsChanged(settings)
-            }
-        )
-    }
-
-    private func copySnippet(_ snippet: String) {
-        #if canImport(AppKit)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(snippet, forType: .string)
-        #endif
-        copiedConfig = true
+    private func binding(_ keyPath: WritableKeyPath<AgentAccessSettings, Bool>) -> Binding<Bool> {
+        Binding(get: { settings[keyPath: keyPath] }, set: { isOn in change { $0[keyPath: keyPath] = isOn } })
     }
 }
+#endif

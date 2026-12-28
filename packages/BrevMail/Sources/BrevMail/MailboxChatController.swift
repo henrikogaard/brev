@@ -319,7 +319,7 @@ final class MailboxChatController: ObservableObject {
             guard allowed else {
                 turns.append(.clarification(
                     text: String(
-                        localized: "Agent access is disabled for this account in Settings → AI & Agents.",
+                        localized: "Agents can’t read this account’s mail. You can change that in Settings → Privacy & Security → Agent Access.",
                         bundle: .module
                     ),
                     providerLabel: MailboxChatProviderLabelPolicy.localClarification()

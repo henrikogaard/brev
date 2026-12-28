@@ -81,20 +81,9 @@ public enum UpdateCheckCadence: String, CaseIterable, Identifiable, Sendable, Co
 
     var title: String {
         switch self {
-        case .oncePerLaunch: return String(localized: "Once per launch", bundle: .module)
-        case .weekly: return String(localized: "Weekly", bundle: .module)
-        case .manual: return String(localized: "Manual", bundle: .module)
-        }
-    }
-
-    var subtitle: String {
-        switch self {
-        case .oncePerLaunch:
-            return String(localized: "Look for updates each time Brev opens.", bundle: .module)
-        case .weekly:
-            return String(localized: "Look for updates about once a week.", bundle: .module)
-        case .manual:
-            return String(localized: "Only check when you choose Check for Updates.", bundle: .module)
+        case .oncePerLaunch: return String(localized: "Each time Brev opens", bundle: .module)
+        case .weekly: return String(localized: "Once a week", bundle: .module)
+        case .manual: return String(localized: "Only when I ask", bundle: .module)
         }
     }
 
@@ -123,13 +112,21 @@ public enum UpdateRing: String, Sendable, Codable, CaseIterable {
         }
     }
 
-    /// One-line description shown under the ring name in Settings.
-    public var subtitle: String {
+    /// The link to it in the other ring's Settings.
+    var downloadTitle: String {
+        switch self {
+        case .stable: return String(localized: "Get Brev Stable", bundle: .module)
+        case .nightly: return String(localized: "Get Brev Nightly", bundle: .module)
+        }
+    }
+
+    /// What someone gets by downloading it.
+    var subtitle: String {
         switch self {
         case .stable:
-            return String(localized: "Tested releases.", bundle: .module)
+            return String(localized: "A separate app, with tested versions only.", bundle: .module)
         case .nightly:
-            return String(localized: "A new test version every night. Expect rough edges.", bundle: .module)
+            return String(localized: "A separate app, with a new test version every night. Expect rough edges.", bundle: .module)
         }
     }
 

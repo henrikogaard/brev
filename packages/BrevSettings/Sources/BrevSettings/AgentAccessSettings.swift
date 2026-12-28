@@ -127,20 +127,10 @@ public struct AgentAccessSettings: Equatable, Sendable {
     }
 }
 
-/// Permission tier shown in Settings → Agent access for each MCP tool (ADR-0095).
+/// Permission tier of each MCP tool (ADR-0095).
 public enum AgentAccessToolPermission: String, Equatable, Sendable {
     case read
     case approvalRequired
-
-    /// Localized badge label displayed next to the tool.
-    public var badgeTitle: String {
-        switch self {
-        case .read:
-            String(localized: "Read", bundle: .module)
-        case .approvalRequired:
-            String(localized: "Approval required in Brev", bundle: .module)
-        }
-    }
 }
 
 /// Read-only specification of one tool exposed by the local MCP server (ADR-0095).
@@ -148,6 +138,7 @@ public struct AgentAccessToolSpec: Identifiable, Equatable, Sendable {
     public var id: String { name }
     public let name: String
     public let permission: AgentAccessToolPermission
+    /// What it does, in a few plain words.
     public let summary: String
 
     public init(name: String, permission: AgentAccessToolPermission, summary: String) {
@@ -162,49 +153,37 @@ public struct AgentAccessToolSpec: Identifiable, Equatable, Sendable {
             AgentAccessToolSpec(
                 name: "list_accounts",
                 permission: .read,
-                summary: String(localized: "Lists opaque IDs and labels for accounts you enabled above.", bundle: .module)
+                summary: String(localized: "See the accounts you turned on", bundle: .module)
             ),
             AgentAccessToolSpec(
                 name: "list_folders",
                 permission: .read,
-                summary: String(localized: "Lists folder names, roles, and unread counts from local state.", bundle: .module)
+                summary: String(localized: "See folders and unread counts", bundle: .module)
             ),
             AgentAccessToolSpec(
                 name: "search_messages",
                 permission: .read,
-                summary: String(
-                    localized: "Searches locally cached mail only (up to 50 headers per call; never hits the network).",
-                    bundle: .module
-                )
+                summary: String(localized: "Search downloaded mail", bundle: .module)
             ),
             AgentAccessToolSpec(
                 name: "read_message",
                 permission: .read,
-                summary: String(
-                    localized: "Reads sanitized plain text, basic headers, and attachment filenames for one cached message.",
-                    bundle: .module
-                )
+                summary: String(localized: "Read a message", bundle: .module)
             ),
             AgentAccessToolSpec(
                 name: "archive_messages",
                 permission: .approvalRequired,
-                summary: String(localized: "Archives up to 25 messages after you click Approve in Brev.", bundle: .module)
+                summary: String(localized: "Archive messages", bundle: .module)
             ),
             AgentAccessToolSpec(
                 name: "label_messages",
                 permission: .approvalRequired,
-                summary: String(
-                    localized: "Moves up to 25 messages to a non-Trash, non-Spam folder after you click Approve in Brev.",
-                    bundle: .module
-                )
+                summary: String(localized: "Move messages to a folder", bundle: .module)
             ),
             AgentAccessToolSpec(
                 name: "create_draft",
                 permission: .approvalRequired,
-                summary: String(
-                    localized: "Saves a plain-text draft for your review after you click Approve in Brev (never sends mail).",
-                    bundle: .module
-                )
+                summary: String(localized: "Save a draft", bundle: .module)
             )
         ]
     }
@@ -216,7 +195,7 @@ public struct AgentAccessToolSpec: Identifiable, Equatable, Sendable {
             AgentAccessToolSpec(
                 name: "get_cache_coverage",
                 permission: .read,
-                summary: String(localized: "Reports local offline cache coverage for an opted-in account.", bundle: .module)
+                summary: String(localized: "See how much mail is downloaded", bundle: .module)
             ),
             at: 2
         )
@@ -224,10 +203,7 @@ public struct AgentAccessToolSpec: Identifiable, Equatable, Sendable {
             AgentAccessToolSpec(
                 name: "read_thread",
                 permission: .read,
-                summary: String(
-                    localized: "Reads a bounded chronological cached thread with sign-in codes redacted.",
-                    bundle: .module
-                )
+                summary: String(localized: "Read a conversation", bundle: .module)
             ),
             at: 5
         )
@@ -235,10 +211,7 @@ public struct AgentAccessToolSpec: Identifiable, Equatable, Sendable {
             AgentAccessToolSpec(
                 name: "read_attachment_text",
                 permission: .read,
-                summary: String(
-                    localized: "Reads locally indexed attachment text for accounts with attachment indexing enabled (up to 16 KiB per excerpt, Trash/Spam excluded; never downloads attachments).",
-                    bundle: .module
-                )
+                summary: String(localized: "Read the text in an attachment", bundle: .module)
             ),
             at: 6
         )
@@ -247,25 +220,22 @@ public struct AgentAccessToolSpec: Identifiable, Equatable, Sendable {
                 AgentAccessToolSpec(
                     name: "list_calendar_events",
                     permission: .read,
-                    summary: String(localized: "Lists cached calendar events within a date range (read-only).", bundle: .module)
+                    summary: String(localized: "See calendar events", bundle: .module)
                 ),
                 AgentAccessToolSpec(
                     name: "find_scheduling_conflicts",
                     permission: .read,
-                    summary: String(
-                        localized: "Detects overlapping meetings and duplicate bookings across calendars.",
-                        bundle: .module
-                    )
+                    summary: String(localized: "Find overlapping meetings", bundle: .module)
                 ),
                 AgentAccessToolSpec(
                     name: "find_free_slots",
                     permission: .read,
-                    summary: String(localized: "Suggests open working-hours slots based on cached events.", bundle: .module)
+                    summary: String(localized: "Find free time", bundle: .module)
                 ),
                 AgentAccessToolSpec(
                     name: "list_tasks",
                     permission: .read,
-                    summary: String(localized: "Lists cached tasks and due dates (read-only).", bundle: .module)
+                    summary: String(localized: "See tasks", bundle: .module)
                 ),
             ])
         }
@@ -274,10 +244,7 @@ public struct AgentAccessToolSpec: Identifiable, Equatable, Sendable {
                 AgentAccessToolSpec(
                     name: "read_user_memory",
                     permission: .read,
-                    summary: String(
-                        localized: "Reads non-sensitive facts from Brev's encrypted Agent Memory (read-only; external agents cannot write memory).",
-                        bundle: .module
-                    )
+                    summary: String(localized: "Read what the Assistant remembers", bundle: .module)
                 )
             )
         }
@@ -295,23 +262,23 @@ public enum AgentAccessAuditOutcome: String, Codable, CaseIterable, Equatable, S
     case blockedAccount = "blocked_account"
     case rateLimited = "rate_limited"
 
-    /// Localized label shown in the Settings → Agent access audit log.
+    /// Localized label shown in the Settings → Agent Access audit log.
     public var displayTitle: String {
         switch self {
         case .allowed:
             String(localized: "Allowed", bundle: .module)
         case .approved:
-            String(localized: "Approved", bundle: .module)
+            String(localized: "Approved by you", bundle: .module)
         case .denied:
-            String(localized: "Denied", bundle: .module)
+            String(localized: "You said no", bundle: .module)
         case .timedOut:
-            String(localized: "Timed out", bundle: .module)
+            String(localized: "No answer from you", bundle: .module)
         case .blockedDisabled:
-            String(localized: "Blocked (disabled)", bundle: .module)
+            String(localized: "Refused: access was off", bundle: .module)
         case .blockedAccount:
-            String(localized: "Blocked (account)", bundle: .module)
+            String(localized: "Refused: account is off", bundle: .module)
         case .rateLimited:
-            String(localized: "Rate limited", bundle: .module)
+            String(localized: "Refused: too many requests", bundle: .module)
         }
     }
 
@@ -463,7 +430,7 @@ public final class AgentAccessAuditLogStore: @unchecked Sendable {
     }
 }
 
-/// Client configuration snippet format shown in Settings → Agent access.
+/// Client configuration snippet format shown in Settings → Agent Access.
 public enum AgentAccessClientFormat: String, CaseIterable, Identifiable, Sendable {
     case json
     case codexTOML
@@ -473,8 +440,8 @@ public enum AgentAccessClientFormat: String, CaseIterable, Identifiable, Sendabl
     /// Short picker label for this client format.
     public var title: String {
         switch self {
-        case .json: String(localized: "Claude / Cursor (JSON)", bundle: .module)
-        case .codexTOML: String(localized: "Codex CLI (TOML)", bundle: .module)
+        case .json: String(localized: "Claude and Cursor", bundle: .module)
+        case .codexTOML: "Codex"
         }
     }
 }

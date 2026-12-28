@@ -71,7 +71,7 @@ The Mac menu shows inboxes from the visible profile and honors unread badge pref
 ## iCloud Key-Value Preference Sync
 
 - Opt-in (`Settings → Sync & Storage → Preferences`), off by default, syncing only allowlisted lightweight preferences (snoozes, done markers, VIPs, inbox category overrides, pins, blocked senders, follow-up reminders, signatures, templates, smart mailboxes, compose/sidebar preferences) via `NSUbiquitousKeyValueStore`.
-- Remote absence never deletes local state. Mail content, credentials, and device-local security consents (sign-in codes, local MCP Agent access) are **never** synced.
+- Remote absence never deletes local state. Mail content, credentials, and device-local security consents (sign-in codes, local MCP Agent Access) are **never** synced.
 
 ## Local Development & Isolated Mock QA
 

@@ -669,7 +669,7 @@ public final class LocalMCPBroker {
             return errorResponse(
                 id: id,
                 code: -32001,
-                message: "Agent access is disabled in Brev Settings → Agent access."
+                message: "Agent access is disabled in Brev Settings → Privacy & Security → Agent Access."
             )
         }
 
@@ -1309,7 +1309,7 @@ public final class LocalMCPBroker {
             return errorResponse(
                 id: id,
                 code: -32001,
-                message: "Calendar & Tasks access for external agents is turned off in Brev Settings → Agent access."
+                message: "Calendar & Tasks access for external agents is turned off in Brev Settings → Privacy & Security → Agent Access."
             )
         }
         guard let start = Self.parseISO8601Date(arguments["start"] as? String),
@@ -1388,7 +1388,7 @@ public final class LocalMCPBroker {
             return errorResponse(
                 id: id,
                 code: -32001,
-                message: "Calendar & Tasks access for external agents is turned off in Brev Settings → Agent access."
+                message: "Calendar & Tasks access for external agents is turned off in Brev Settings → Privacy & Security → Agent Access."
             )
         }
         guard let start = Self.parseISO8601Date(arguments["start"] as? String),
@@ -1489,7 +1489,7 @@ public final class LocalMCPBroker {
             return errorResponse(
                 id: id,
                 code: -32001,
-                message: "Calendar & Tasks access for external agents is turned off in Brev Settings → Agent access."
+                message: "Calendar & Tasks access for external agents is turned off in Brev Settings → Privacy & Security → Agent Access."
             )
         }
         guard let start = Self.parseISO8601Date(arguments["start"] as? String),
@@ -1601,7 +1601,7 @@ public final class LocalMCPBroker {
             return errorResponse(
                 id: id,
                 code: -32001,
-                message: "Calendar & Tasks access for external agents is turned off in Brev Settings → Agent access."
+                message: "Calendar & Tasks access for external agents is turned off in Brev Settings → Privacy & Security → Agent Access."
             )
         }
         let includeCompleted = arguments["include_completed"] as? Bool ?? false
@@ -1675,7 +1675,7 @@ public final class LocalMCPBroker {
             return errorResponse(
                 id: id,
                 code: -32001,
-                message: "Agent memory sharing for external agents is turned off in Brev Settings → Agent access."
+                message: "Agent memory sharing for external agents is turned off in Brev Settings → Privacy & Security → Agent Access."
             )
         }
         let category: AgentMemoryCategory?

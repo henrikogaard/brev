@@ -135,20 +135,25 @@ struct SettingsGroup<Content: View>: View {
         }
         #else
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                if !title.isEmpty {
-                    Text(title)
-                        .id(title)
-                        .brevFont(.headline, desktopSize: SettingsLayout.groupTitleSize)
-                        .foregroundStyle(theme.textPrimary.color)
-                        .accessibilityAddTraits(.isHeader)
+            if !title.isEmpty || !subtitle.isEmpty {
+                VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                    if !title.isEmpty {
+                        Text(title)
+                            .id(title)
+                            .brevFont(.headline, desktopSize: SettingsLayout.groupTitleSize)
+                            .foregroundStyle(theme.textPrimary.color)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    if !subtitle.isEmpty {
+                        Text(subtitle)
+                            .brevFont(.callout)
+                            .foregroundStyle(theme.textSecondary.color)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
-                if !subtitle.isEmpty {
-                    Text(subtitle)
-                        .brevFont(.callout)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                // A heading starts something new; cards without one belong
+                // together and sit closer.
+                .padding(.top, BrevSpacing.sm)
             }
 
             VStack(alignment: .leading, spacing: interfaceDensity.desktopSpacing(BrevSpacing.md)) {
@@ -171,7 +176,7 @@ struct SettingsGroupStack<Content: View>: View {
         #if os(iOS)
         Group { content }
         #else
-        VStack(alignment: .leading, spacing: BrevSpacing.xl) { content }
+        VStack(alignment: .leading, spacing: BrevSpacing.lg) { content }
         #endif
     }
 }
@@ -1092,6 +1097,35 @@ struct SettingsPageRow: View {
                         .foregroundStyle(theme.textSecondary.color)
                 }
                 Image(systemName: "chevron.forward")
+                #if os(iOS)
+                    .font(.footnote.weight(.semibold))
+                #else
+                    .brevFont(.caption)
+                #endif
+                    .foregroundStyle(theme.textTertiary.color)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A row that opens a web page, marked with an arrow so nobody is surprised to land in the browser.
+struct SettingsLinkRow: View {
+    @Environment(\.brevTheme) private var theme
+    let symbolName: String
+    let title: String
+    var subtitle = ""
+    let destination: URL
+
+    var body: some View {
+        Link(destination: destination) {
+            HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
+                SettingsRowLabel(symbolName: symbolName, title: title, subtitle: subtitle)
+                Spacer(minLength: BrevSpacing.sm)
+                Image(systemName: "arrow.up.right")
                 #if os(iOS)
                     .font(.footnote.weight(.semibold))
                 #else

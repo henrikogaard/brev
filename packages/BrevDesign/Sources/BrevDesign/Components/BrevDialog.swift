@@ -112,17 +112,22 @@ public struct BrevDialog<Content: View, Footer: View>: View {
             Spacer(minLength: BrevSpacing.sm)
             if let onClose {
                 BrevIconButton(
-                    systemName: "xmark.circle.fill",
+                    systemName: "xmark",
                     accessibilityLabel: "Close",
                     bundle: .module,
-                    iconSize: 18,
+                    iconSize: 13,
+                    macHitSize: 26,
                     action: onClose
                 )
                 .keyboardShortcut(.cancelAction)
+                // The mark, not its larger target, ends where the content ends.
+                .padding(.trailing, -6)
             }
         }
+        // The same height with a tall symbol, a subtitle or neither.
+        .frame(minHeight: 32)
         .padding(.horizontal, BrevSpacing.lg)
-        .padding(.vertical, BrevSpacing.md)
+        .padding(.vertical, BrevSpacing.sm)
     }
 }
 

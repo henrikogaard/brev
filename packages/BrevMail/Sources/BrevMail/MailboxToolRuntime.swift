@@ -2548,7 +2548,7 @@ public final class MailboxToolRuntime {
             return all.filter { allowedAccountIDs.contains($0.account.id) }
         case .externalAgent(let settings):
             guard settings.isEnabled else {
-                throw MailboxToolError.disabled("Agent access is disabled in Brev Settings → Agent access.")
+                throw MailboxToolError.disabled("Agent access is disabled in Brev Settings → Privacy & Security → Agent Access.")
             }
             return backendsProvider().filter { settings.isAccountEnabled($0.account.id) }
         }
@@ -2581,11 +2581,11 @@ public final class MailboxToolRuntime {
             return
         case .externalAgent(let settings):
             guard settings.isEnabled else {
-                throw MailboxToolError.disabled("Agent access is disabled in Brev Settings → Agent access.")
+                throw MailboxToolError.disabled("Agent access is disabled in Brev Settings → Privacy & Security → Agent Access.")
             }
             guard settings.canReadCalendarAndTasks else {
                 throw MailboxToolError.disabled(
-                    "Calendar & Tasks access for external agents is turned off in Brev Settings → Agent access."
+                    "Calendar & Tasks access for external agents is turned off in Brev Settings → Privacy & Security → Agent Access."
                 )
             }
         }
@@ -2597,11 +2597,11 @@ public final class MailboxToolRuntime {
             return
         case .externalAgent(let settings):
             guard settings.isEnabled else {
-                throw MailboxToolError.disabled("Agent access is disabled in Brev Settings → Agent access.")
+                throw MailboxToolError.disabled("Agent access is disabled in Brev Settings → Privacy & Security → Agent Access.")
             }
             guard settings.canReadAgentMemory else {
                 throw MailboxToolError.disabled(
-                    "Agent memory sharing for external agents is turned off in Brev Settings → Agent access."
+                    "Agent memory sharing for external agents is turned off in Brev Settings → Privacy & Security → Agent Access."
                 )
             }
         }

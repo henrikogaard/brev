@@ -36,7 +36,7 @@ struct SectionScaffold<Content: View>: View {
         @ViewBuilder content: () -> Content
     ) {
         self.title = title
-        self.subtitle = subtitle
+        self.subtitle = subtitle.flatMap { $0.isEmpty ? nil : $0 }
         self.titleAccessory = titleAccessory
         self.content = content()
     }

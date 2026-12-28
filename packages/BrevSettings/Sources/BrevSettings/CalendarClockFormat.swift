@@ -44,3 +44,12 @@ public enum CalendarClockFormat: String, CaseIterable, Sendable {
         return Locale(components: components)
     }
 }
+
+extension SettingsPersistenceStore {
+    /// The locale to write times in on settings pages, so they look the way
+    /// the user reads times everywhere else in Brev.
+    func clockLocale(for locale: Locale) -> Locale {
+        let format = defaults.string(forKey: CalendarClockFormat.key).flatMap(CalendarClockFormat.init(rawValue:))
+        return (format ?? .system).locale(for: locale)
+    }
+}

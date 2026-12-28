@@ -330,7 +330,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "KI-innstillinger"
+            "value": "AI-innstillinger"
           }
         }
       }
@@ -12974,28 +12974,6 @@
         }
       }
     },
-    "No trusted encryption identities available.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ingen betrodde krypterings­identiteter tilgjengelige."
-          }
-        }
-      }
-    },
-    "No trusted signing identities available.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ingen betrodde signerings­identiteter tilgjengelige."
-          }
-        }
-      }
-    },
     "No unsubscribe request is sent until you choose one of these actions.": {
       "extractionState": "manual",
       "localizations": {
@@ -22022,23 +22000,6 @@
         }
       }
     },
-    "Agent access is disabled for this account in Settings → AI & Agents.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agent access is disabled for this account in Settings → AI & Agents."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agenttilgang er slått av for denne kontoen i Innstillinger → AI og agenter."
-          }
-        }
-      }
-    },
     "Confirm": {
       "extractionState": "manual",
       "localizations": {
@@ -27668,6 +27629,91 @@
           "stringUnit": {
             "state": "translated",
             "value": "Fortsett med bare e-post"
+          }
+        }
+      }
+    },
+    "You have no certificate to sign with. Add yours in Settings → Encryption, or turn off signing.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You have no certificate to sign with. Add yours in Settings → Encryption, or turn off signing."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du har ikke noe sertifikat å signere med. Legg det til i Innstillinger → Kryptering, eller slå av signering."
+          }
+        }
+      }
+    },
+    "You have no certificates to encrypt with. Add them in Settings → Encryption, or turn off encryption.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You have no certificates to encrypt with. Add them in Settings → Encryption, or turn off encryption."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du har ingen sertifikater å kryptere med. Legg dem til i Innstillinger → Kryptering, eller slå av kryptering."
+          }
+        }
+      }
+    },
+    "To sign, add your certificate in Settings → Encryption.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To sign, add your certificate in Settings → Encryption."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Legg til sertifikatet ditt i Innstillinger → Kryptering for å signere."
+          }
+        }
+      }
+    },
+    "To encrypt, add certificates in Settings → Encryption.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To encrypt, add certificates in Settings → Encryption."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Legg til sertifikater i Innstillinger → Kryptering for å kryptere."
+          }
+        }
+      }
+    },
+    "Agents can’t read this account’s mail. You can change that in Settings → Privacy & Security → Agent Access.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agents can’t read this account’s mail. You can change that in Settings → Privacy & Security → Agent Access."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agenter kan ikke lese e-posten i denne kontoen. Det kan du endre i Innstillinger → Personvern og sikkerhet → Agenttilgang."
           }
         }
       }

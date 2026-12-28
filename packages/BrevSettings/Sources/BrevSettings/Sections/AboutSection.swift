@@ -16,6 +16,7 @@ import Foundation
 import SwiftUI
 
 struct AboutSectionInfoRow: Equatable {
+    let symbolName: String
     let label: String
     let value: String
 }
@@ -24,7 +25,6 @@ enum AboutSectionPresentation {
     static let authorName = "Henrik Øgård"
     /// The company that provides Brev. The terms and the privacy policy name the same one.
     static let providerName = "Ogard Labs AS"
-    static let repositoryDisplayName = "henrikogaard/brev"
     static let repositoryURL = URL(string: "https://github.com/henrikogaard/brev")!
     static let privacyURL = URL(string: "https://github.com/henrikogaard/brev/blob/main/PRIVACY.md")!
     static let newIssueURL = URL(string: "https://github.com/henrikogaard/brev/issues/new/choose")!
@@ -51,7 +51,6 @@ enum AboutSectionPresentation {
         return "\(short) (\(build))"
     }
 
-    #if os(macOS)
     /// The name this build goes by, such as "Brev Nightly".
     static func appName(bundleIdentifier: String?, infoDictionary: [String: Any]?) -> String {
         guard isApp(bundleIdentifier) else { return "Brev" }
@@ -59,24 +58,37 @@ enum AboutSectionPresentation {
             ?? infoDictionary?["CFBundleName"] as? String ?? "Brev"
     }
 
-    /// The icon from the Dock, or nothing where another program hosts the view.
+    /// The icon from the Dock or the Home Screen, or nothing where another program hosts the view.
+    #if os(macOS)
     @MainActor
-    static func appIcon(bundleIdentifier: String?) -> NSImage? {
+    static func appIcon(bundleIdentifier: String?, infoDictionary _: [String: Any]?) -> NSImage? {
         isApp(bundleIdentifier) ? NSApplication.shared.applicationIconImage : nil
     }
+    #else
+    static func appIcon(bundleIdentifier: String?, infoDictionary: [String: Any]?) -> UIImage? {
+        guard isApp(bundleIdentifier),
+              let icons = infoDictionary?["CFBundleIcons"] as? [String: Any],
+              let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
+              let files = primary["CFBundleIconFiles"] as? [String]
+        else { return nil }
+        return files.last.flatMap(UIImage.init(named:))
+    }
+    #endif
 
     private static func isApp(_ bundleIdentifier: String?) -> Bool {
         guard let bundleIdentifier else { return false }
         return !bundleIdentifier.hasPrefix("com.apple.")
     }
-    #endif
 
-    static func infoRows(version: String) -> [AboutSectionInfoRow] {
+    static var infoRows: [AboutSectionInfoRow] {
         [
-            AboutSectionInfoRow(label: String(localized: "Version", bundle: .module), value: version),
-            AboutSectionInfoRow(label: String(localized: "License", bundle: .module), value: "MIT"),
-            AboutSectionInfoRow(label: String(localized: "Author", bundle: .module), value: authorName),
-            AboutSectionInfoRow(label: String(localized: "Provided by", bundle: .module), value: providerName)
+            AboutSectionInfoRow(symbolName: "person", label: String(localized: "Author", bundle: .module), value: authorName),
+            AboutSectionInfoRow(
+                symbolName: "building.2", label: String(localized: "Provided by", bundle: .module), value: providerName
+            ),
+            AboutSectionInfoRow(
+                symbolName: "checkmark.seal", label: String(localized: "License", bundle: .module), value: "MIT"
+            )
         ]
     }
 }
@@ -86,7 +98,6 @@ struct AboutSection: View {
     #if os(macOS)
     @State private var showsLicenses = false
     #endif
-    @Environment(\.openURL) private var openURL
 
     private var version: String {
         AboutSectionPresentation.displayVersion(
@@ -97,88 +108,58 @@ struct AboutSection: View {
 
     var body: some View {
         SectionScaffold(title: String(localized: "About", bundle: .module)) {
-            VStack(alignment: .leading, spacing: Self.blockSpacing) {
-                #if os(macOS)
+            SettingsGroupStack {
                 identity
-                #endif
-                VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                    ForEach(infoRows, id: \.label) { item in
-                        row(label: item.label, value: item.value)
-                        Rectangle().fill(theme.separator.color).frame(height: 1)
-                    }
-                    linkRow(
-                        label: String(localized: "Repository", bundle: .module),
-                        title: AboutSectionPresentation.repositoryDisplayName,
-                        destination: AboutSectionPresentation.repositoryURL
-                    )
-                    #if os(macOS)
-                    Rectangle().fill(theme.separator.color).frame(height: 1)
-                    linkRow(
-                        label: String(localized: "Privacy promise", bundle: .module),
-                        title: "PRIVACY.md",
-                        destination: AboutSectionPresentation.privacyURL
-                    )
-                    #endif
-                }
-                .settingsGroupedSurface()
-
-                SettingsButtonRow {
-                    SettingsButton("Report a Problem", bundle: .module) {
-                        openURL(AboutSectionPresentation.newIssueURL)
-                    }
-                    #if os(macOS)
-                    SettingsButton("Third-Party Licenses", bundle: .module) {
-                        showsLicenses = true
-                    }
-                    #endif
-                }
-
-                #if os(iOS)
-                Text("Brev is free software. You can read the source code and the privacy promise on GitHub.", bundle: .module)
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .padding(.top, BrevSpacing.sm)
-                #endif
+                linksGroup
+                factsGroup
             }
         }
         #if os(macOS)
-        .sheet(isPresented: $showsLicenses) { ThirdPartyLicensesSheet() }
+        .sheet(isPresented: $showsLicenses) { ThirdPartyLicensesSheet { showsLicenses = false } }
         #endif
     }
 
-    #if os(macOS)
-    private static let blockSpacing = BrevSpacing.lg
-    #else
-    private static let blockSpacing = BrevSpacing.sm
-    #endif
-
-    /// The Mac shows the version beside the icon instead of in the list.
-    private var infoRows: [AboutSectionInfoRow] {
-        let rows = AboutSectionPresentation.infoRows(version: version)
-        #if os(macOS)
-        return Array(rows.dropFirst())
-        #else
-        return rows
-        #endif
+    private var linksGroup: some View {
+        SettingsGroup(title: "", subtitle: "", symbolName: "link") {
+            SettingsRowStack {
+                SettingsLinkRow(
+                    symbolName: "exclamationmark.bubble",
+                    title: String(localized: "Report a Problem", bundle: .module),
+                    destination: AboutSectionPresentation.newIssueURL
+                )
+                SettingsLinkRow(
+                    symbolName: "hand.raised",
+                    title: String(localized: "Privacy promise", bundle: .module),
+                    destination: AboutSectionPresentation.privacyURL
+                )
+                SettingsLinkRow(
+                    symbolName: "chevron.left.forwardslash.chevron.right",
+                    title: String(localized: "Source code", bundle: .module),
+                    destination: AboutSectionPresentation.repositoryURL
+                )
+                #if os(macOS)
+                SettingsPageRow(symbolName: "doc.text", title: ThirdPartyLicensesSheet.title) { showsLicenses = true }
+                #endif
+            }
+        }
     }
 
-    #if os(macOS)
-    private var identity: some View {
-        HStack(alignment: .center, spacing: BrevSpacing.lg) {
-            Group {
-                if let icon = AboutSectionPresentation.appIcon(bundleIdentifier: Bundle.main.bundleIdentifier) {
-                    Image(nsImage: icon).resizable()
-                } else {
-                    Image(systemName: "envelope.fill")
-                        .resizable()
-                        .scaledToFit()
-                        .foregroundStyle(theme.accent.color)
-                        .padding(BrevSpacing.md)
+    private var factsGroup: some View {
+        SettingsGroup(title: "", subtitle: "", symbolName: "info.circle") {
+            SettingsRowStack {
+                ForEach(AboutSectionPresentation.infoRows, id: \.label) { row in
+                    SettingsValueRow(symbolName: row.symbolName, title: row.label, value: row.value)
                 }
             }
-            .frame(width: 72, height: 72)
-            .accessibilityHidden(true)
+        }
+    }
 
+    /// The icon, the name and the version, as About windows show them.
+    private var identity: some View {
+        HStack(alignment: .center, spacing: BrevSpacing.lg) {
+            icon
+                .frame(width: 64, height: 64)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 Text(verbatim: AboutSectionPresentation.appName(
                     bundleIdentifier: Bundle.main.bundleIdentifier, infoDictionary: Bundle.main.infoDictionary
@@ -186,48 +167,35 @@ struct AboutSection: View {
                 .brevFont(.title)
                 .foregroundStyle(theme.textPrimary.color)
                 Text(String(localized: "about.version", defaultValue: "Version \(version)", bundle: .module))
-                    .brevFont(.callout)
+                    .settingsListDetail()
                     .foregroundStyle(theme.textSecondary.color)
                     .textSelection(.enabled)
-                Text("Free software for reading and writing mail.", bundle: .module)
-                    .brevFont(.callout)
-                    .foregroundStyle(theme.textSecondary.color)
             }
         }
-        .accessibilityElement(children: .contain)
-    }
-    #endif
-
-    private func row(label: String, value: String) -> some View {
-        HStack {
-            Text(label)
-                .brevFont(.subheadline)
-                .foregroundStyle(theme.textSecondary.color)
-            Spacer()
-            Text(value)
-                .brevFont(.subheadline)
-                .foregroundStyle(theme.textPrimary.color)
-        }
+        .accessibilityElement(children: .combine)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        #if os(iOS)
+            .listRowBackground(Color.clear)
+        #endif
     }
 
-    private func linkRow(label: String, title: String, destination: URL) -> some View {
-        HStack {
-            Text(label)
-                .brevFont(.subheadline)
-                .foregroundStyle(theme.textSecondary.color)
-            Spacer()
-            Link(destination: destination) {
-                HStack(spacing: BrevSpacing.xxs) {
-                    Text(title)
-                    #if os(macOS)
-                    Image(systemName: "arrow.up.right")
-                        .imageScale(.small)
-                        .accessibilityHidden(true)
-                    #endif
-                }
-                .brevFont(.subheadline)
+    @ViewBuilder
+    private var icon: some View {
+        if let image = AboutSectionPresentation.appIcon(
+            bundleIdentifier: Bundle.main.bundleIdentifier, infoDictionary: Bundle.main.infoDictionary
+        ) {
+            #if os(macOS)
+            Image(nsImage: image).resizable()
+            #else
+            Image(uiImage: image).resizable()
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            #endif
+        } else {
+            Image(systemName: "envelope.fill")
+                .resizable()
+                .scaledToFit()
                 .foregroundStyle(theme.accent.color)
-            }
+                .padding(BrevSpacing.sm)
         }
     }
 }
@@ -236,29 +204,24 @@ struct AboutSection: View {
 /// Licence text for software that ships inside the Mac app.
 struct ThirdPartyLicensesSheet: View {
     @Environment(\.brevTheme) private var theme
-    @Environment(\.dismiss) private var dismiss
+    let onClose: () -> Void
+
+    static let title = String(localized: "Third-Party Licenses", bundle: .module)
 
     var body: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.md) {
-            Text("Brev uses Sparkle to install updates.", bundle: .module)
-                .brevFont(.headline)
-                .foregroundStyle(theme.textPrimary.color)
-            ScrollView {
-                Text(verbatim: AboutSectionPresentation.sparkleLicense ?? "")
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            HStack {
-                Spacer()
-                SettingsButton("Done", bundle: .module) { dismiss() }
-                    .keyboardShortcut(.defaultAction)
-            }
+        BrevDialog(
+            Self.title,
+            subtitle: String(localized: "Brev uses Sparkle to install updates.", bundle: .module),
+            systemImage: "doc.text",
+            onClose: onClose
+        ) {
+            Text(verbatim: AboutSectionPresentation.sparkleLicense ?? "")
+                .brevFont(.callout)
+                .foregroundStyle(theme.textSecondary.color)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(BrevSpacing.lg)
-        .frame(width: 560, height: 480)
-        .background(theme.bgPrimary.color)
+        .brevDialogSize(width: 560)
     }
 }
 #endif

@@ -816,11 +816,9 @@ public struct SettingsView: View {
                 backendProvider: backendProvider
             )
         case .autoReply:
-            VacationResponderSection(
-                settingsStore: settingsStore,
-                accounts: accounts,
-                backendProvider: backendProvider
-            )
+            AutoReplySection(settingsStore: settingsStore, accounts: accounts) {
+                backendProvider($0)?.extensionService(AutoReplyManaging.self)
+            }
         case .folderSync, .mailStorage:
             OfflineMailSection(
                 scope: mailboxScope,
@@ -842,12 +840,14 @@ public struct SettingsView: View {
                 onLocalFoldersChanged: onLocalFoldersChanged
             )
         case .security:
-            SecuritySection(settingsStore: settingsStore)
+            EncryptionSection(settingsStore: settingsStore)
         case .agentAccess:
-            AgentAccessSection(
-                settingsStore: settingsStore,
-                accounts: accounts
-            )
+            #if os(macOS)
+            AgentAccessSection(settingsStore: settingsStore, accounts: accounts)
+            #else
+            // Agents run on the Mac.
+            EmptyView()
+            #endif
         case .preferenceSync:
             PreferenceSyncSection(settingsStore: settingsStore)
         case .privacy:

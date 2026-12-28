@@ -52,7 +52,7 @@ Optional provider capabilities extend `MailBackend` through `backend.extensionSe
 
 ## Settings Surface (`BrevSettings`)
 
-Settings lives in its own SPM package shared between macOS (`Settings` window + in-window sheet) and iOS (grouped push navigation), organized by user task: Accounts & Connections, Appearance, Mailboxes & Reading, Writing, Notifications, Rules & Organisation, Privacy & Security, Sync & Storage, and About & Updates. Section visibility is driven by platform capabilities so macOS-only panels (e.g. local MCP Agent access) stay hidden on iOS.
+Settings lives in its own SPM package shared between macOS (`Settings` window + in-window sheet) and iOS (grouped push navigation), organized by user task: Accounts & Connections, Appearance, Mailboxes & Reading, Writing, Notifications, Rules & Organisation, Privacy & Security, Sync & Storage, and About & Updates. Section visibility is driven by platform capabilities so macOS-only panels (e.g. local MCP Agent Access) stay hidden on iOS.
 
 ## UI Extension Plugin API (`BrevPlugins`)
 

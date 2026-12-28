@@ -53,4 +53,4 @@ Workflow state (snoozes, done markers, no-reply follow-up reminders, pins, VIPs,
 ## Settings & Account Backup (`.brevbackup`)
 
 - Versioned JSON backup format with schema validation, pre-import preview, and explicit merge vs. replace modes.
-- **Security boundary:** Passwords, OAuth tokens, AI API keys, and device-local security consents (sign-in code detection, local MCP Agent access) are **excluded** from portable backups so restoring a backup on another Mac never silently transfers credentials or broadens access.
+- **Security boundary:** Passwords, OAuth tokens, AI API keys, and device-local security consents (sign-in code detection, local MCP Agent Access) are **excluded** from portable backups so restoring a backup on another Mac never silently transfers credentials or broadens access.

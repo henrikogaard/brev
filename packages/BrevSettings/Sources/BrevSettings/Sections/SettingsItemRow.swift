@@ -71,6 +71,9 @@ struct SettingsItemRow<Leading: View, Trailing: View, MenuItems: View>: View {
 
     private let title: String
     private let detail: String
+    private let needsAttention: Bool
+    private let editTitle: String
+    private let editSymbol: String
     private let onEdit: (() -> Void)?
     private let deleteTitle: String
     private let deleteQuestion: String?
@@ -83,6 +86,9 @@ struct SettingsItemRow<Leading: View, Trailing: View, MenuItems: View>: View {
     /// - Parameters:
     ///   - title: The item's name.
     ///   - detail: What it does, on up to two lines under the name.
+    ///   - needsAttention: The detail says why the item does not work.
+    ///   - editTitle: "Edit…", or the word that fits an item that only opens.
+    ///   - editSymbol: Goes with `editTitle`.
     ///   - onEdit: Opens the item. A press on the row and "Edit…" do this.
     ///   - deleteTitle: "Delete", or the word that fits better.
     ///   - deleteQuestion: Asked first, for something that takes work to make again.
@@ -93,6 +99,9 @@ struct SettingsItemRow<Leading: View, Trailing: View, MenuItems: View>: View {
     init(
         title: String,
         detail: String = "",
+        needsAttention: Bool = false,
+        editTitle: String = String(localized: "edit.action", defaultValue: "Edit…", bundle: .module),
+        editSymbol: String = "pencil",
         onEdit: (() -> Void)? = nil,
         deleteTitle: String = String(localized: "Delete", bundle: .module),
         deleteQuestion: String? = nil,
@@ -103,6 +112,9 @@ struct SettingsItemRow<Leading: View, Trailing: View, MenuItems: View>: View {
     ) {
         self.title = title
         self.detail = detail
+        self.needsAttention = needsAttention
+        self.editTitle = editTitle
+        self.editSymbol = editSymbol
         self.onEdit = onEdit
         self.deleteTitle = deleteTitle
         self.deleteQuestion = deleteQuestion
@@ -158,7 +170,7 @@ struct SettingsItemRow<Leading: View, Trailing: View, MenuItems: View>: View {
                 if !detail.isEmpty {
                     Text(verbatim: detail)
                         .brevFont(.callout)
-                        .foregroundStyle(theme.textSecondary.color)
+                        .foregroundStyle((needsAttention ? theme.warning : theme.textSecondary).color)
                         .lineLimit(2)
                 }
             }
@@ -175,11 +187,7 @@ struct SettingsItemRow<Leading: View, Trailing: View, MenuItems: View>: View {
         if onEdit != nil || moves != nil || MenuItems.self != EmptyView.self {
             SettingsOverflowMenu(label: String(localized: "Actions for \(title)", bundle: .module)) {
                 if let onEdit {
-                    Button(
-                        String(localized: "edit.action", defaultValue: "Edit…", bundle: .module),
-                        systemImage: "pencil",
-                        action: onEdit
-                    )
+                    Button(editTitle, systemImage: editSymbol, action: onEdit)
                 }
                 menuItems
                 if let moves {

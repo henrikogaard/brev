@@ -11,7 +11,6 @@
  */
 
 import BrevDesign
-import BrevThemes
 import SwiftUI
 
 public struct SettingsUpdateActions {
@@ -46,10 +45,11 @@ public enum GitHubReleaseCheckPolicy {
     public static let shouldRunOnSettingsOpen = false
 }
 
+/// Which version this is, when Brev looks for a new one, and where the other kind of version is.
 struct UpdatesSection: View {
-    @Environment(\.brevTheme) private var theme
     @State private var settings: UpdateSettings
-    @State private var githubUpdateState: GitHubUpdateState = .idle
+    @State private var githubUpdateState: GitHubUpdateState
+    @Environment(\.openURL) private var openURL
 
     private let settingsStore: SettingsPersistenceStore
     private let updateActions: SettingsUpdateActions
@@ -58,29 +58,39 @@ struct UpdatesSection: View {
     /// Build-time release ring (ADR-0080); read-only in the UI.
     private let ring: UpdateRing
 
+    static let versionTitle = String(localized: "Installed version", bundle: .module)
+    static let scheduleTitle = String(localized: "Check for updates", bundle: .module)
+
     init(
         settingsStore: SettingsPersistenceStore = .standard,
         updateActions: SettingsUpdateActions = .unavailable,
         installedVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0",
-        ring: UpdateRing = .stable
+        ring: UpdateRing = .stable,
+        initialCheck: GitHubUpdateState = .idle
     ) {
         self.settingsStore = settingsStore
         self.updateActions = updateActions
         self.installedVersion = installedVersion
         self.ring = ring
         _settings = State(initialValue: settingsStore.updateSettings())
+        _githubUpdateState = State(initialValue: initialCheck)
+    }
+
+    /// Names the server that is asked, since every check leaves this Mac.
+    private var subtitle: String {
+        updateActions.isManualCheckAvailable
+            ? String(localized: "Brev looks for new versions at henrikogaard.github.io.", bundle: .module)
+            : String(
+                localized: "This copy can’t update itself. Check Now asks api.github.com for the newest version and installs nothing.",
+                bundle: .module
+            )
     }
 
     var body: some View {
-        SectionScaffold(
-            title: String(localized: "Updates", bundle: .module),
-            subtitle: updateActions.isManualCheckAvailable
-                ? String(localized: "Choose how Brev keeps itself up to date.", bundle: .module)
-                : nil
-        ) {
+        SectionScaffold(title: String(localized: "Updates", bundle: .module), subtitle: subtitle) {
             SettingsGroupStack {
-                automaticUpdatesGroup
-                versionTypeGroup
+                versionGroup
+                otherRingGroup
             }
         }
         .task {
@@ -89,161 +99,72 @@ struct UpdatesSection: View {
         }
     }
 
-    private var automaticUpdatesGroup: some View {
-        SettingsGroup(
-            title: String(localized: "Automatic updates", bundle: .module),
-            subtitle: updateActions.isManualCheckAvailable
-                ? String(localized: "Choose when Brev looks for a new version.", bundle: .module)
-                : String(localized: "This copy of Brev can't update itself.", bundle: .module),
-            symbolName: "clock.arrow.circlepath"
-        ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
+    private var versionGroup: some View {
+        SettingsGroup(title: "", subtitle: "", symbolName: "clock.arrow.circlepath") {
+            SettingsRowStack {
+                SettingsValueRow(
+                    symbolName: "app.badge.checkmark", title: Self.versionTitle, value: "\(installedVersion) · \(ring.title)"
+                ) {
+                    SettingsButton(
+                        githubUpdateState == .checking
+                            ? String(localized: "Checking…", bundle: .module)
+                            : String(localized: "Check Now", bundle: .module)
+                    ) {
+                        if updateActions.isManualCheckAvailable {
+                            updateActions.performManualCheckIfAvailable()
+                        } else {
+                            Task { await runGitHubCheck(forced: true) }
+                        }
+                    }
+                    .disabled(githubUpdateState == .checking)
+                }
+                checkResult
                 if updateActions.isManualCheckAvailable {
-                    scheduledCheckRows
-                } else {
-                    githubCheckRows
+                    SettingsPickerRow(
+                        symbolName: "timer", title: Self.scheduleTitle, subtitle: "", selection: binding(for: \.cadence)
+                    ) {
+                        ForEach(UpdateCheckCadence.allCases) { Text(verbatim: $0.title).tag($0) }
+                    }
                 }
             }
         }
     }
 
+    /// What the check at GitHub found. A copy that updates itself shows this in its own window.
     @ViewBuilder
-    private var scheduledCheckRows: some View {
-        SettingsPickerRow(
-            symbolName: "timer",
-            title: String(localized: "Update checks", bundle: .module),
-            subtitle: settings.cadence.subtitle,
-            selection: binding(for: \.cadence)
-        ) {
-            ForEach(UpdateCheckCadence.allCases) { cadence in
-                Text(cadence.title).tag(cadence)
-            }
-        }
-
-        SettingsInfoCallout(
-            symbolName: "network",
-            message: String(
-                localized: "Update checks contact henrikogaard.github.io.",
-                bundle: .module
-            ),
-            tone: .info
-        )
-
-        SettingsButtonRow {
-            SettingsButton(
-                String(localized: "Check for Updates", bundle: .module),
-                systemImage: "arrow.triangle.2.circlepath"
-            ) {
-                updateActions.performManualCheckIfAvailable()
-            }
-        }
-        .settingsStackedControl()
-    }
-
-    /// The fallback check for a copy that cannot update itself: the GitHub
-    /// release feed, run only when the user chooses it.
-    @ViewBuilder
-    private var githubCheckRows: some View {
-        SettingsRowLabel(
-            symbolName: "arrow.down.circle.dotted",
-            title: String(localized: "Latest release", bundle: .module),
-            subtitle: String(
-                localized: "See whether a newer version is listed on GitHub. Nothing is installed.",
-                bundle: .module
-            )
-        )
-        // Where a search for "Update checks" lands in a copy without a schedule.
-        .id(String(localized: "Update checks", bundle: .module))
-
-        githubUpdateStateView
-            .settingsStackedControl()
-
-        SettingsButtonRow {
-            SettingsButton(
-                githubUpdateState == .checking ? String(localized: "Checking…", bundle: .module) : String(
-                    localized: "Check Now",
-                    bundle: .module
-                ),
-                systemImage: "arrow.triangle.2.circlepath"
-            ) {
-                Task { await runGitHubCheck(forced: true) }
-            }
-            .disabled(githubUpdateState == .checking)
-        }
-        .settingsStackedControl()
-
-        SettingsInfoCallout(
-            symbolName: "network",
-            message: String(
-                localized: "Checks api.github.com for the latest Brev release. Only runs when you choose Check now.",
-                bundle: .module
-            ),
-            tone: .info
-        )
-    }
-
-    private var versionTypeGroup: some View {
-        SettingsGroup(
-            title: String(localized: "Version type", bundle: .module),
-            subtitle: String(
-                localized: "Stable and Nightly are separate apps. Download the other one to switch.",
-                bundle: .module
-            ),
-            symbolName: "shippingbox"
-        ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
-                SettingsRowLabel(symbolName: "shippingbox", title: ring.title, subtitle: ring.subtitle)
-
-                Link(destination: ring.otherRingDownloadURL) {
-                    Label(otherRingLinkTitle, systemImage: "arrow.down.circle")
-                        .brevFont(.body)
-                        .foregroundStyle(theme.semanticAccent.color)
-                }
-                .settingsStackedControl()
-            }
-        }
-    }
-
-    private var otherRingLinkTitle: String {
-        switch ring {
-        case .stable:
-            return String(localized: "Get Brev Nightly", bundle: .module)
-        case .nightly:
-            return String(localized: "Get Brev Stable", bundle: .module)
-        }
-    }
-
-    @ViewBuilder
-    private var githubUpdateStateView: some View {
+    private var checkResult: some View {
         switch githubUpdateState {
-        case .idle:
+        case .idle, .checking:
             EmptyView()
-        case .checking:
-            HStack(spacing: BrevSpacing.sm) {
-                ProgressView().controlSize(.small)
-                Text("Checking for updates…", bundle: .module)
-                    .brevFont(.body)
-                    .foregroundStyle(theme.textSecondary.color)
-            }
-        case .upToDate(let version):
-            Label(String(localized: "Brev \(version) is up to date.", bundle: .module), systemImage: "checkmark.circle.fill")
-                .brevFont(.body)
-                .foregroundStyle(theme.success.color)
-        case .updateAvailable(let latest, let url, _):
-            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                Label(String(localized: "Brev \(latest) is available.", bundle: .module), systemImage: "arrow.down.circle.fill")
-                    .brevFont(.subheadline)
-                    .foregroundStyle(theme.semanticAccent.color)
-                if let url {
-                    Link(String(localized: "View release notes →", bundle: .module), destination: url)
-                        .brevFont(.body)
-                        .foregroundStyle(theme.semanticAccent.color)
-                }
-            }
+        case .upToDate:
+            BrevInlineStatus(message: String(localized: "This is the newest version.", bundle: .module), tone: .success)
+                .settingsStatusPlacement()
+        case .updateAvailable(let latest, let page, _):
+            BrevInlineStatus(
+                message: String(localized: "Brev \(latest) is available.", bundle: .module),
+                tone: .info,
+                actionTitle: page == nil ? nil : String(localized: "Open Download Page", bundle: .module),
+                onAction: page.map { page in { openURL(page) } }
+            )
+            .settingsStatusPlacement()
         case .failed(let message):
-            Label(message, systemImage: "exclamationmark.triangle")
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
+            BrevInlineStatus(
+                message: String(localized: "Couldn’t check for updates. \(message)", bundle: .module), tone: .warning,
+                lineLimit: nil
+            )
+            .settingsStatusPlacement()
+        }
+    }
+
+    private var otherRingGroup: some View {
+        let other: UpdateRing = ring == .stable ? .nightly : .stable
+        return SettingsGroup(title: "", subtitle: "", symbolName: "shippingbox") {
+            SettingsLinkRow(
+                symbolName: "arrow.down.circle",
+                title: other.downloadTitle,
+                subtitle: other.subtitle,
+                destination: ring.otherRingDownloadURL
+            )
         }
     }
 

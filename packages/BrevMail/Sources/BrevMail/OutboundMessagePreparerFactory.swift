@@ -60,7 +60,7 @@ public enum OutboundMessagePreparerFactory {
 /// Resolves S/MIME (CMS) key material from the local Keychain key store for the
 /// outbound engine. Local-only — no directory lookups
 /// (`docs/design/privacy-and-security.md`). Only `.trusted` `.smime` records
-/// with the required capability are eligible (fail-closed before use).
+/// that have not expired and have the required capability are eligible (fail-closed before use).
 ///
 /// Signing material is a PKCS#12 blob (certificate + private key); recipient
 /// encryption material is either a DER certificate or a PKCS#12 from which the
@@ -159,7 +159,7 @@ struct KeychainSMIMEResolver: SMIMEIdentityResolving {
         _ record: SecurityKeyMaterialSettings.Record,
         capability: Capability
     ) -> Bool {
-        guard record.family == .smime, record.trust == .trusted else { return false }
+        guard record.family == .smime, record.isUsable() else { return false }
         switch capability {
         case .signing:
             return record.canSign && record.hasPrivateMaterial

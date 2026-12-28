@@ -40,7 +40,7 @@ account:
 | Gmail vacation responder and filter settings | `gmail.googleapis.com` | Only for a Gmail API account, when you open or save Settings → Auto-Reply or server rules, or choose Block Sender. Brev reads and changes your Gmail vacation responder (text, dates) and filters (criteria, actions, and the blocked sender's address). Block Sender also moves that sender's current Inbox mail to Spam. Reads use your existing mail permission; the first change asks you to grant Google's extra Gmail settings permission (`gmail.settings.basic`), and nothing is requested until you confirm that prompt |
 | JMAP Bearer / API token and RFC 8620/8621 mail requests | Your selected JMAP server over strict HTTPS (e.g., `api.fastmail.com` or your self-hosted Stalwart/Cyrus server) | For a JMAP account: to discover the JMAP session (`/.well-known/jmap` or explicit HTTPS session URL), sync mailboxes and messages via batched JSON and state deltas, stream live `EventSource` state updates, search, download/upload blobs, and send mail after you add the account. Tokens stay in Keychain and are stripped on cross-origin redirects |
 | Microsoft OAuth token and Microsoft Graph mail requests | `graph.microsoft.com` | For a Microsoft 365 (Graph) account: to load profile metadata, mail folders, messages, conversations, bodies, raw RFC 822 source (`$value`) and attachments; run Graph `$search`; synchronize folder and message deltas; manage Exchange categories and explicitly added shared mailboxes; find the standard folders (such as Deleted Items) by name; save drafts, including reply drafts that Microsoft 365 creates from the message you answer; and send mail after you add the account. Tokens stay in Keychain and are stripped on cross-origin redirects |
-| Update check | `henrikogaard.github.io` (appcast and release notes), `github.com` / `objects.githubusercontent.com` (DMG download) | Direct-download macOS builds of either release ring only; checks the signed Sparkle appcast using Settings -> About & Updates -> Updates cadence |
+| Update check | `henrikogaard.github.io` (appcast and release notes), `github.com` / `objects.githubusercontent.com` (DMG download) | Direct-download macOS builds of either release ring only; checks the signed Sparkle appcast as often as you choose under Settings → About & Updates → Updates → Check for updates |
 
 For standards-first IMAP/SMTP setup, Brev first checks built-in
 provider profiles. If discovery is needed, DNS SRV probes use only the
@@ -946,7 +946,7 @@ ACP backends, off by default, automatically reset after each send or scope,
 account, context, or backend change, invalidated immediately if indexing consent
 is revoked mid-turn, and never inferred from free text). External ACP and
 standalone MCP sessions access `read_attachment_text` separately under
-**Settings → Privacy & Security → Agent access** plus per-account local
+**Settings → Privacy & Security → Agent Access** plus per-account local
 attachment indexing consent.
 Brev does not run cloud mailbox chat in the background, widen searches to the
 mail server implicitly, persist chat answers as mailbox metadata, send mail
@@ -1392,7 +1392,7 @@ TCP or UDP ports and makes no network requests of its own.
 
 - **Off by default:** The master switch, every per-account switch, and separate
   read-only toggles for cached Calendar & Tasks and shared Agent Memory under
-  **Settings → Privacy & Security → Agent access** default to off, stay on this
+  **Settings → Privacy & Security → Agent Access** default to off, stay on this
   Mac only, and are excluded from `.brevbackup` exports and iCloud preference
   sync.
 - **Bounded scope:** Mail read tools (`list_accounts`, `list_folders`,
@@ -1439,18 +1439,18 @@ TCP or UDP ports and makes no network requests of its own.
   empty `0700` scratch directory, receive only `brev-mcp` as their MCP server,
   and any inbound permission, filesystem, or terminal request is automatically
   denied fail-closed.
-- **External client boundary:** When you enable Agent access and connect a local
+- **External client boundary:** When you turn on Agent Access and connect a local
   tool such as Claude Code or Codex CLI, mail returned by Brev leaves Brev to
   that local tool and may then be sent to that tool's configured model provider
   under its privacy policy.
 - **Local audit log:** Every request (allowed, approved, denied, or blocked) is
   recorded in a local, backup-excluded 1,000-entry log you can review or clear
-  at any time in **Settings → Privacy & Security → Agent access**. Audit entries
+  at any time in **Settings → Privacy & Security → Agent Access**. Audit entries
   never store raw message or draft bodies, sign-in codes, or unresolved
   caller-supplied IDs.
 
-**How to disable:** Settings → Privacy & Security → Agent access → turn off
-**Allow local agents to access Brev** (or turn off individual accounts).
+**How to disable:** Settings → Privacy & Security → Agent Access → turn off
+**Let agents on this Mac read mail** (or turn off individual accounts).
 Defaults to off.
 
 ## On-device Spotlight search (opt-in, local-only)

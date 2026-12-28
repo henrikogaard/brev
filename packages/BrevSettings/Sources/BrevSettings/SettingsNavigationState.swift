@@ -91,7 +91,7 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
         case .profiles: return String(localized: "Profiles", bundle: .module)
         case .smartViews: return String(localized: "Smart Views", bundle: .module)
         case .rules: return String(localized: "Rules", bundle: .module)
-        case .autoReply: return String(localized: "Auto-Reply", bundle: .module)
+        case .autoReply: return AutoReplySection.title
         case .folderSync, .mailStorage: return OfflineMailSection.title
         case .calendarContacts: return String(localized: "Calendar, Contacts & Tasks", bundle: .module)
         case .preferenceSync: return String(localized: "iCloud Sync", bundle: .module)
@@ -100,9 +100,9 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
                 mac: String(localized: "Import & Backup", bundle: .module),
                 phone: String(localized: "Export & Backup", bundle: .module)
             )
-        case .security: return String(localized: "Security", bundle: .module)
+        case .security: return EncryptionSection.title
         case .privacy: return String(localized: "Privacy", bundle: .module)
-        case .agentAccess: return String(localized: "Agent access", bundle: .module)
+        case .agentAccess: return AgentAccessText.title
         case .notifications: return String(localized: "Notifications", bundle: .module)
         case .updates: return String(localized: "Updates", bundle: .module)
         case .aiWriter: return String(localized: "AI Writer", bundle: .module)
@@ -203,7 +203,7 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
             #else
             return ["theme", "dark mode", "light mode", "color", "icon"] + CalendarClockFormat.searchTerms
             #endif
-        case .notifications: return ["alerts", "badges", "sounds"]
+        case .notifications: return ["alerts", "badges", "sounds", "banner", "mute", "menu bar", "startup", "tone"]
         case .mailboxView:
             #if os(macOS)
             return ["inbox", "message list", "reading pane", "sidebar"]
@@ -218,16 +218,16 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
         case .profiles: return ["work", "personal", "mailboxes", "switch", "workspace", "sidebar"]
         case .smartViews: return ["saved search", "conditions", "filter", "display order", "hide", "sidebar"]
         case .rules: return ["filters", "automation", "sieve"]
-        case .autoReply: return ["vacation", "out of office"]
+        case .autoReply: return ["automatic reply", "vacation", "out of office", "away", "holiday"]
         case .folderSync, .mailStorage:
             return ["folders", "download", "offline", "retention", "storage", "cache", "disk", "index", "reset"]
         case .importExport: return ["archive", "move mail", "mbox", "eml", "maildir", "restore"]
         case .preferenceSync: return ["icloud", "sync preferences", "settings sync", "devices"]
         case .privacy: return ["remote images", "tracking", "avatars", "sender images"]
-        case .security: return ["encryption", "certificates", "keys", "smime"]
+        case .security: return ["security", "signing", "certificates", "keys", "smime", "p12"]
         case .agentAccess: return ["mcp", "agent", "claude", "codex", "cursor", "audit log", "socket"]
         case .developer: return ["debug", "diagnostics"]
-        case .updates: return ["version", "download"]
+        case .updates: return ["version", "download", "nightly", "stable"]
         case .about: return ["license", "credits", "version"]
         }
     }

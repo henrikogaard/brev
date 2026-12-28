@@ -273,7 +273,7 @@ enum BrevMCPHelperCLI {
             "id": requestID,
             "error": [
                 "code": -32001,
-                "message": "Brev is not running or Agent access is turned off in Settings → Agent access."
+                "message": "Brev is not running or Agent access is turned off in Settings → Privacy & Security → Agent Access."
             ]
         ]
         return try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])

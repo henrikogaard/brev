@@ -15,22 +15,7 @@ import Foundation
 import SwiftUI
 
 enum ComposeSecurityPresentation {
-    static func menuHelpText(
-        isSigningEnabled: Bool,
-        isEncryptionEnabled: Bool
-    ) -> String {
-        if isSigningEnabled, isEncryptionEnabled {
-            return "Signing and encryption enabled"
-        }
-        if isSigningEnabled {
-            return "Signing enabled"
-        }
-        if isEncryptionEnabled {
-            return "Encryption enabled"
-        }
-        return "Security options"
-    }
-
+    /// Why a message that has to be signed or encrypted cannot be sent.
     static func missingKeyWarning(
         isSigningEnabled: Bool,
         hasTrustedSigningIdentity: Bool,
@@ -38,10 +23,16 @@ enum ComposeSecurityPresentation {
         hasTrustedEncryptionIdentity: Bool
     ) -> String? {
         if isSigningEnabled, !hasTrustedSigningIdentity {
-            return "Signing is enabled, but no trusted local signing identity is available."
+            return String(
+                localized: "You have no certificate to sign with. Add yours in Settings → Encryption, or turn off signing.",
+                bundle: .module
+            )
         }
         if isEncryptionEnabled, !hasTrustedEncryptionIdentity {
-            return "Encryption is enabled, but no trusted local encryption identity is available."
+            return String(
+                localized: "You have no certificates to encrypt with. Add them in Settings → Encryption, or turn off encryption.",
+                bundle: .module
+            )
         }
         return nil
     }

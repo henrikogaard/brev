@@ -16,10 +16,6 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
-#if canImport(Contacts)
-import Contacts
-#endif
-
 /// What Brev fetches from the internet for a message, and what of the mail
 /// others on this device can see.
 struct PrivacySection: View {
@@ -30,14 +26,17 @@ struct PrivacySection: View {
     @State private var spotlightSettings: SpotlightIndexingSettings
     @State private var isShowingPrivacyOnboarding = false
     @State private var showsAllowedSenders = false
+    @State private var contacts: ContactsAccess
 
     private let settingsStore: SettingsPersistenceStore
     private let onAIProviderConfigurationChanged: () async -> Void
 
     init(
         settingsStore: SettingsPersistenceStore = .standard,
+        contacts: ContactsAccess? = nil,
         onAIProviderConfigurationChanged: @escaping () async -> Void = {}
     ) {
+        _contacts = State(initialValue: contacts ?? ContactsAccess())
         self.settingsStore = settingsStore
         self.onAIProviderConfigurationChanged = onAIProviderConfigurationChanged
         _avatarSettings = State(initialValue: settingsStore.avatarPrivacySettings())
@@ -236,6 +235,7 @@ struct PrivacySection: View {
                     String(localized: "Looked up on this device.", bundle: .module),
                     \.useContacts
                 )
+                if avatarSettings.useContacts { ContactsAccessNotice(access: contacts) }
                 pictureRow(
                     "number.circle", Self.gravatarTitle,
                     String(localized: "Asks gravatar.com, with the address in scrambled form.", bundle: .module),
@@ -298,22 +298,10 @@ struct PrivacySection: View {
         let preferences = avatarSettings.avatarPreferences
         Task {
             await AvatarResolver.shared.updatePreferences(preferences)
-            guard turnedOnContacts, await requestContactsAccessFromExplicitSettingsAction() else { return }
+            guard turnedOnContacts, await contacts.request() else { return }
             // Senders looked up without access are cached with initials for a week.
             await AvatarResolver.shared.clearCache()
         }
-    }
-
-    /// Asks for Contacts access unless the user has already answered. Returns whether Brev may read Contacts.
-    private func requestContactsAccessFromExplicitSettingsAction() async -> Bool {
-        #if canImport(Contacts)
-        if CNContactStore.authorizationStatus(for: .contacts) == .notDetermined {
-            _ = try? await CNContactStore().requestAccess(for: .contacts)
-        }
-        return CNContactStore.authorizationStatus(for: .contacts) == .authorized
-        #else
-        return false
-        #endif
     }
 
     private func changeMailbox(_ change: (inout MailboxViewSettings) -> Void) {
