@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Brev Nightly changelog</title><link>https://henrikogaard.github.io/brev/</link><description>Brev update feed</description><language>en</language><item><title>0.3.0-nightly.20261227</title><pubDate>Mon, 28 Dec 2026 00:20:48 GMT</pubDate><sparkle:version>2026122723</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261227</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description><![CDATA[<pre>Nightly build of main at feaa5cff05b9e02af912973411cac8ba602513b3.
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Brev Nightly changelog</title><link>https://henrikogaard.github.io/brev/</link><description>Brev update feed</description><language>en</language><item><title>0.3.0-nightly.20261228</title><pubDate>Mon, 28 Dec 2026 18:52:01 GMT</pubDate><sparkle:version>2026122818</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261228</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description><![CDATA[<pre>Nightly build of main at ba9f5b8e5524b65718aeff6c6cefbe751d5560ac.
+
+- feat: open Settings in the mail window, use the AI apps on your Mac and start faster (#541) (ba9f5b8e)</pre>]]></description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261228.dmg" length="50623709" type="application/octet-stream" sparkle:edSignature="N8Ec9WgdcMGJ8wEAW233JSxcmsyN3GiZVocOYTL9I7QMaO2N3QbNCwwC4oerobFsTKZQyRvXxl+Sdidl/qHUAA==" /></item><item><title>0.3.0-nightly.20261227</title><pubDate>Mon, 28 Dec 2026 00:20:48 GMT</pubDate><sparkle:version>2026122723</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261227</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at feaa5cff05b9e02af912973411cac8ba602513b3.
 
 - feat(mac): polish every desktop surface and fix an AI Sidebar freeze (#538) (feaa5cff)
 - fix(settings): keep Settings open when a form or dialog opens on iPhone and iPad (#539) (abaed612)
 - feat(mail): give the iPhone reader one bar and more room for the text (#537) (8a2c35cd)
 - feat(mail): add sender-aware replies, message links and meeting shortcuts (#536) (fbf22f3d)
-- Document Brev mailbox backups, local storage and iCloud settings (#535) (79e38226)</pre>]]></description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261227.dmg" length="49444353" type="application/octet-stream" sparkle:edSignature="B2lNcXPl9gU9T7l1zFhWVhng8saNNrZbZvsKVePwQJ3CK9Gpa3oYuGZiQyAzQ+KHGH21EkfYCWN5zPs9C8rBBw==" /></item><item><title>0.3.0-nightly.20261226</title><pubDate>Sun, 27 Dec 2026 00:16:19 GMT</pubDate><sparkle:version>2026122623</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261226</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 7fe1bd6ec26f66c0d9aca0d4264e237a3d891047.
+- Document Brev mailbox backups, local storage and iCloud settings (#535) (79e38226)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261227.dmg" length="49444353" type="application/octet-stream" sparkle:edSignature="B2lNcXPl9gU9T7l1zFhWVhng8saNNrZbZvsKVePwQJ3CK9Gpa3oYuGZiQyAzQ+KHGH21EkfYCWN5zPs9C8rBBw==" /></item><item><title>0.3.0-nightly.20261226</title><pubDate>Sun, 27 Dec 2026 00:16:19 GMT</pubDate><sparkle:version>2026122623</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261226</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 7fe1bd6ec26f66c0d9aca0d4264e237a3d891047.
 
 - fix: prevent iOS reader message-text stalls and the Compose opening freeze (#534) (7fe1bd6e)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261226.dmg" length="49031598" type="application/octet-stream" sparkle:edSignature="zKnAe39C+eNTfpxCJor9H/ZIRDSY1/BmLt4mfzXFh1qH8ayoqbYjbg3evVtJwRTvyuXViIbEEVIObAsEPomJDg==" /></item><item><title>0.3.0-nightly.20261225</title><pubDate>Sat, 26 Dec 2026 00:12:43 GMT</pubDate><sparkle:version>2026122523</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261225</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 7e03559d5a5364a508dbd3173cb04a4c94d85b9f.
 
@@ -209,53 +211,4 @@
 - test(sign-in-codes): re-record settings snapshots with the after-use picker (#239) (d7970e8a)
 - fix(sign-in-codes): gate after-use on a real open, carry the mail source, finish before iOS completion (#239) (41d8a308)
 - feat(sign-in-codes): choose what happens to the message after using a code or link (#239) (3ca9049e)
-- docs: refresh Brev screenshots and product overview for Mac, iPhone and iPad (fe6216eb)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261217.dmg" length="46905469" type="application/octet-stream" sparkle:edSignature="biZW9g43RkVqX0Zv1UinA41Fuz3r5K1gcRGxEIMFQE41TrRyP7hPBc+rY8GQ8wrRvyfCvvF2XxcaFgtsF2uoDQ==" /></item><item><title>0.3.0-nightly.20261216</title><pubDate>Thu, 17 Dec 2026 00:38:26 GMT</pubDate><sparkle:version>2026121623</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261216</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 6746ec14072dffee83c3bcec2852ef480a4c66eb.
-
-- Merge pull request #477 from henrikogaard/fix/duo-navigation-editing (6746ec14)
-- fix: keep Duo navigation clear and offer editing on connected services (8af7b4cb)
-- Merge pull request #470 from henrikogaard/fix/compose-recipients (5ebcdf59)
-- test(ci): retry temporary installer mount failures on a fresh copy (22cc7334)
-- fix(compose): avoid deadlock during recipient history updates (8bff61e0)
-- fix(compose): restore recipient suggestions and discard drafts safely (62b09633)
-- Merge pull request #469 from henrikogaard/fix/live-resize-list-crash (196759cf)
-- test(ai): wait for the host to close the replaced ACP bridge socket (0aba53fe)
-- fix(mail): stop the AI Sidebar animation from crashing the message list on Mac (647c7335)
-- Merge pull request #468 from henrikogaard/fix/duo-reader-space (934c79ff)
-- docs: group phone search verification with the other iOS workspace entries (0292ff6d)
-- Merge pull request #465 from henrikogaard/fix/docs-match-code (f36a7138)
-- Merge remote-tracking branch 'origin/main' into fix/docs-match-code (3cdc7c06)
-- Merge pull request #464 from henrikogaard/feature/auto-reply-subject (b13a58c0)
-- Merge remote-tracking branch 'origin/main' into feature/auto-reply-subject (8697185e)
-- Merge pull request #463 from henrikogaard/feature/create-folders-and-labels (10918405)
-- fix(mail): keep New Label's create and apply under one mutation (cddc5ea3)
-- Merge remote-tracking branch 'origin/main' into feature/create-folders-and-labels (af4e6808)
-- Merge pull request #462 from henrikogaard/fix/gmail-live-qa (5260b33f)
-- Merge remote-tracking branch 'origin/main' into fix/gmail-live-qa (e1e797c6)
-- fix(ios): match phone search to the reader and reclaim the mode bar space (0d15249c)
-- feat(ios): place modes beside wide readers and collapse phone search (e7f439d4)
-- Merge remote-tracking branch 'origin/main' into fix/docs-match-code (e21bc1ec)
-- Merge remote-tracking branch 'origin/main' into feature/auto-reply-subject (aaef5ed7)
-- fix(ios): give the unfolded Duo reader more width and height (a20f2b27)
-- test(mail): gate the English prompt titles on compiled catalogs (ae062454)
-- Merge remote-tracking branch 'origin/main' into feature/create-folders-and-labels (d918bbd3)
-- docs(worklog): record the fourth live Gmail run (b3f17db9)
-- docs(worklog): record the live re-run of folder and label creation (6b5439fd)
-- docs: record the junk and Block Sender fixes from the third live run (a3a5f6ba)
-- fix(mail): show Gmail label names in the Labels menu (58e0e535)
-- fix(mail): reload the sidebar after every folder change (a225cc20)
-- fix(mail): block the sender the confirmation showed (a5f91678)
-- fix(gmail): report junk without adding and removing Spam in one call (71f299a4)
-- Merge remote-tracking branch 'origin/main' into feature/auto-reply-subject (86d87512)
-- Merge remote-tracking branch 'origin/main' into feature/create-folders-and-labels (6bbbb247)
-- Merge remote-tracking branch 'origin/main' into fix/gmail-live-qa (c0125c31)
-- docs(gmail): describe the Trash block filter in providers.md and the service (cbfb4698)
-- docs(worklog): record the second live Gmail run (025800e2)
-- fix(gmail): block senders with a filter Gmail accepts (016f8f63)
-- fix(gmail): treat labels created or renamed in Brev as user labels (ed0617b0)
-- docs: align AGENTS.md and the S/MIME claim with the code (8850e600)
-- chore(gmail): add an opt-in live Gmail smoke script (9405dc3b)
-- feat(mail): create top-level folders and labels (ccab3613)
-- feat(settings): Auto-Reply subject and provider-supported options (cd17e073)
-- refactor(gmail): make a missing Gmail API call a build error (b546c8f2)
-- fix(gmail): delete nested labels with their parent label (bb3d4bed)
-- fix(gmail): send mail and list filters on real Gmail accounts (31f2ceba)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261216.dmg" length="47174414" type="application/octet-stream" sparkle:edSignature="5fRmuUqMU59whO3gsdai6Dkom//lA7QyLvrBivfHR9lo+EMj+/k7cuqWApv2cmYwaLP6oDPWLrQlHwUwZ/APBg==" /></item></channel></rss>
+- docs: refresh Brev screenshots and product overview for Mac, iPhone and iPad (fe6216eb)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261217.dmg" length="46905469" type="application/octet-stream" sparkle:edSignature="biZW9g43RkVqX0Zv1UinA41Fuz3r5K1gcRGxEIMFQE41TrRyP7hPBc+rY8GQ8wrRvyfCvvF2XxcaFgtsF2uoDQ==" /></item></channel></rss>
