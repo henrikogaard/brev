@@ -366,6 +366,9 @@ private struct SettingsReorderableRow: ViewModifier {
 /// moving a row in a list.
 struct SettingsButton: View {
     @Environment(\.brevTheme) private var theme
+    #if os(iOS)
+    @Environment(\.isEnabled) private var isEnabled
+    #endif
 
     private enum Title {
         case verbatim(String)
@@ -431,6 +434,8 @@ struct SettingsButton: View {
         }
         .buttonStyle(.borderless)
         .foregroundStyle(style == .destructive ? theme.danger.color : theme.accent.color)
+        // iOS doesn't fade a button that has a colour of its own.
+        .brevDisabledFade(!isEnabled, opacity: 0.5)
         .settingsConfirmation(confirmationTitle, confirm: confirmTitle, isPresented: $isConfirming, action: action)
         #else
         let size: BrevButtonSize = style == .primary ? .regular : .compact
