@@ -20,6 +20,10 @@ import XCTest
 /// Elements without a usable name or trait fail the test.
 @MainActor
 final class MailWalkthroughUITests: XCTestCase {
+    /// Dark, chosen in Brev. From the command line XCTest leaves the simulator light, whatever
+    /// `XCUIDevice.appearance` is set to.
+    private static let darkMode = ["-appearance.themeMode", "alwaysDark"]
+
     private struct Labels {
         var accounts = "Accounts"
         var allInboxes = "All Inboxes"
@@ -363,14 +367,13 @@ final class MailWalkthroughUITests: XCTestCase {
     }
 
     func testScreensInDark() throws {
-        useDarkMode()
-        try walkScreens(prefix: "dark")
+        try walkScreens(prefix: "dark", arguments: Self.darkMode)
+        try assertScreenIsDark()
     }
 
     /// The main button of a sheet is off until something changes. The gallery shows it both ways.
     func testThemeGalleryInDark() throws {
-        useDarkMode()
-        try openSettings(page: "Appearance")
+        try openSettings(page: "Appearance", arguments: Self.darkMode)
         XCTAssertTrue(app.navigationBars["Appearance"].waitForExistence(timeout: 10), "Appearance does not open")
         try capture("dark-appearance")
 
@@ -383,6 +386,7 @@ final class MailWalkthroughUITests: XCTestCase {
         app.buttons["Carbon"].firstMatch.tap()
         XCTAssertTrue(gallery.buttons["Apply"].isEnabled, "Apply is off with a new theme chosen")
         try capture("dark-themes-chosen")
+        try assertScreenIsDark()
         gallery.buttons["Cancel"].tap()
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 10), "The theme gallery does not close")
         assertEveryElementIsNamed()
@@ -390,15 +394,9 @@ final class MailWalkthroughUITests: XCTestCase {
 
     // MARK: - Steps
 
-    /// Brev follows the device until the user chooses a mode.
-    private func useDarkMode() {
-        XCUIDevice.shared.appearance = .dark
-        addTeardownBlock { @MainActor in XCUIDevice.shared.appearance = .light }
-    }
-
     /// Starts Brev in English and opens a page in Settings.
-    private func openSettings(page: String) throws {
-        launch()
+    private func openSettings(page: String, arguments: [String] = []) throws {
+        launch(arguments: arguments)
         try showMailboxes()
         app.buttons["Settings"].firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 15), "Settings does not open")
@@ -412,9 +410,10 @@ final class MailWalkthroughUITests: XCTestCase {
     private func walkScreens(
         prefix: String,
         language: String = "en",
-        labels: Labels = Labels()
+        labels: Labels = Labels(),
+        arguments: [String] = []
     ) throws {
-        launch(language: language)
+        launch(language: language, arguments: arguments)
         try showMailboxes()
         XCTAssertTrue(app.buttons[labels.allInboxes].firstMatch.exists)
         try capture("\(prefix)-mailboxes")
@@ -628,6 +627,17 @@ final class MailWalkthroughUITests: XCTestCase {
     private static func isAuditTimeout(_ error: any Error) -> Bool {
         let error = error as NSError
         return error.domain == "com.apple.xcode.xctest.accessibilityAudit" && error.code == -56
+    }
+
+    private func assertScreenIsDark() throws {
+        let picture = try XCTUnwrap(app.screenshot().image.cgImage)
+        let onePixel = try XCTUnwrap(CGContext(
+            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 1,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ))
+        onePixel.draw(picture, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let brightness = try XCTUnwrap(onePixel.data).load(as: UInt8.self)
+        XCTAssertLessThan(brightness, 100, "Brev is not dark")
     }
 
     private func attach(_ attachment: XCTAttachment, name: String) {
