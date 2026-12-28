@@ -109,7 +109,7 @@ All notable changes to Brev are documented here.
 - On iPad, the buttons for Mail, Calendar, Contacts and Tasks stay behind the keyboard while you write. With the iPad on its side, they stand under the left column. A message in a window of its own has one toolbar and one title. The sidebar closes when you choose a mailbox with the iPad upright. Undo appears in the message column instead of over the list, and the menu of an open message is as short as on iPhone.
 - On iPhone and iPad, an empty message shows where to write, and the buttons at the top of the compose window are larger and clearer.
 - On iPhone, the menu at the top of an open message is shorter. It leaves out what the bar already shows and keeps rarely used actions under **More**.
-- On iPhone and iPad, a single message starts with its subject, as a conversation does.
+- On iPhone and iPad, a single message starts with its subject, as a conversation does. Both stand in the same place, so the text no longer moves when you step from one to the other.
 - On iPhone and iPad, the gray lines in a message that is opening stay until the text is there, instead of leaving an empty space first.
 - Opening a conversation on iPhone no longer freezes Brev when the phone is very busy.
 - Opening another message or conversation after going back on iPhone always loads its text, and expanding an earlier reply in a conversation keeps the newer replies visible below it.

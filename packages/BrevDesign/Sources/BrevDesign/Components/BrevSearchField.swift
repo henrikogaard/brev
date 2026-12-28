@@ -338,6 +338,7 @@ public struct BrevSearchField: View {
                 .textFieldStyle(.plain)
                 .brevFont(.body)
                 .foregroundStyle(theme.textPrimary.color)
+                .accessibilityLabel(Text(verbatim: prompt))
                 .focused(isFocused)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()

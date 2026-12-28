@@ -559,6 +559,7 @@ struct ReaderQuickReplyBar: View {
             prompt: Text(placeholder).foregroundStyle(theme.textSecondary.color),
             axis: .vertical
         )
+        .accessibilityLabel(placeholder)
         .focused($isReplyFocused)
         .onChange(of: hiddenByDrawer) { _, hidden in
             if hidden { isReplyFocused = false }

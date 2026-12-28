@@ -2253,7 +2253,8 @@ public struct FolderSidebar: View {
     ) -> some View {
         HStack(spacing: folderLabelSpacing) {
             if showSidebarIcons {
-                leading()
+                // A symbol with a checkmark would make VoiceOver call the row selected.
+                leading().accessibilityHidden(true)
             }
             Text(verbatim: title)
                 .brevFont(.body, desktopSize: sidebarType.folder)
@@ -3514,6 +3515,8 @@ private struct MailboxListRow<Accessory: View>: View {
                     .brevFont(.body)
                     .foregroundStyle(iconTint)
                     .frame(width: iconWidth)
+                    // A symbol with a checkmark would make VoiceOver call the row selected.
+                    .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 Text(verbatim: title)

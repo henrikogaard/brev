@@ -1126,7 +1126,8 @@ public struct MessageDetailView: View {
                 .frame(maxWidth: .infinity, alignment: .top)
         } else {
             content()
-                .padding(layout.contentPadding)
+                .padding([.horizontal, .bottom], layout.contentPadding)
+                .padding(.top, layout.contentTopPadding)
                 .frame(maxWidth: layout.maximumContentWidth, alignment: .leading)
                 .padding(.horizontal, layout.outerHorizontalPadding)
                 .padding(.vertical, layout.outerVerticalPadding)

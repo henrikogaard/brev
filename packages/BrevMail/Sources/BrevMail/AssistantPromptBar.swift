@@ -96,6 +96,7 @@ struct AssistantPromptBar: View {
             }
             .textFieldStyle(.plain)
             .labelsHidden()
+            .accessibilityLabel(Text(verbatim: prompt))
             .lineLimit(1 ... 6)
             .brevFont(.body)
             .foregroundStyle(theme.textPrimary.color)

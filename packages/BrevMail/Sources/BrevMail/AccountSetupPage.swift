@@ -287,28 +287,15 @@ struct AccountSetupField: View {
         #else
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
             AccountSetupFieldLabel(title: title)
-            field
+            BrevFormTextField(prompt, text: $text, name: title, isSecure: isSecure)
                 .textFieldStyle(.plain)
                 .brevFont(.body)
-                .foregroundStyle(theme.textPrimary.color)
                 .padding(.horizontal, BrevSpacing.md)
                 .frame(minHeight: 48)
                 .accountSetupFieldSurface(theme: theme)
         }
         #endif
     }
-
-    #if os(iOS)
-    @ViewBuilder
-    private var field: some View {
-        let prompt = Text(verbatim: prompt).foregroundStyle(theme.placeholderText.color)
-        if isSecure {
-            SecureField(title, text: $text, prompt: prompt)
-        } else {
-            TextField(title, text: $text, prompt: prompt)
-        }
-    }
-    #endif
 }
 
 /// The name above a field on iOS. The field carries the same name for

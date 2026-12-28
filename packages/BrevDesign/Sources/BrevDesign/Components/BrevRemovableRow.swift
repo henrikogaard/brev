@@ -51,6 +51,8 @@ public struct BrevRemovableRow<Content: View>: View {
             content
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
+        // The line below starts here for every entry. The system would look for a text to start at.
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
     }
     #else
     public var body: some View {

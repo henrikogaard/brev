@@ -23,6 +23,7 @@ public struct BrevFormTextField: View {
     private let placeholder: String
     private let name: String
     private let axis: Axis
+    private let isSecure: Bool
     @Binding private var text: String
 
     /// Creates a field from already-localized text.
@@ -31,22 +32,33 @@ public struct BrevFormTextField: View {
     ///   - text: What is typed.
     ///   - name: The field's name for VoiceOver, when the placeholder isn't one.
     ///   - axis: `.vertical` lets the field grow with its text.
-    public init(_ placeholder: String, text: Binding<String>, name: String? = nil, axis: Axis = .horizontal) {
+    ///   - isSecure: Hides what is typed, for passwords and tokens.
+    public init(
+        _ placeholder: String, text: Binding<String>, name: String? = nil, axis: Axis = .horizontal,
+        isSecure: Bool = false
+    ) {
         self.placeholder = placeholder
         self.name = name ?? placeholder
         self.axis = axis
+        self.isSecure = isSecure
         _text = text
     }
 
     public var body: some View {
-        TextField(
-            name,
-            text: $text,
-            prompt: Text(verbatim: placeholder).foregroundStyle(theme.placeholderText.color),
-            axis: axis
-        )
-        .foregroundStyle(theme.textPrimary.color)
-        .accessibilityLabel(Text(verbatim: name))
+        field
+            .foregroundStyle(theme.textPrimary.color)
+            // The title of a field with a placeholder is never read aloud.
+            .accessibilityLabel(Text(verbatim: name))
+    }
+
+    @ViewBuilder
+    private var field: some View {
+        let prompt = Text(verbatim: placeholder).foregroundStyle(theme.placeholderText.color)
+        if isSecure {
+            SecureField(name, text: $text, prompt: prompt)
+        } else {
+            TextField(name, text: $text, prompt: prompt, axis: axis)
+        }
     }
 }
 #endif

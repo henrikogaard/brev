@@ -42,6 +42,7 @@ struct SchedulePhraseField: View {
         let row = HStack(spacing: BrevSpacing.xs) {
             TextField(title, text: text, prompt: Text(verbatim: title).foregroundStyle(theme.placeholderText.color))
                 .foregroundStyle(theme.textPrimary.color)
+                .accessibilityLabel(Text(verbatim: title))
             if phrase.isPending {
                 clearButton
             }

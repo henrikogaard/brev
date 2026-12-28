@@ -353,12 +353,15 @@ public struct CalendarEventDetailView: View {
 
     private func answer(_ rsvp: PIMEventPerson.RSVP) -> some View {
         HStack(spacing: BrevSpacing.xs) {
-            switch rsvp {
-            case .accepted: Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.success.color)
-            case .declined: Image(systemName: "xmark.circle.fill").foregroundStyle(theme.danger.color)
-            case .tentative: Image(systemName: "questionmark.circle.fill").foregroundStyle(theme.warning.color)
-            case .needsAction, .delegated, .unknown: EmptyView()
+            Group {
+                switch rsvp {
+                case .accepted: Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.success.color)
+                case .declined: Image(systemName: "xmark.circle.fill").foregroundStyle(theme.danger.color)
+                case .tentative: Image(systemName: "questionmark.circle.fill").foregroundStyle(theme.warning.color)
+                case .needsAction, .delegated, .unknown: EmptyView()
+                }
             }
+            .accessibilityHidden(true)
             Text(CalendarEventPresentation.rsvpText(for: rsvp))
                 .foregroundStyle(theme.textSecondary.color)
         }

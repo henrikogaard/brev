@@ -235,11 +235,10 @@ struct AssistantPhraseField: View {
         #if os(macOS)
         return BrevTextField(name, text: $text, prompt: phrase)
         #else
-        return TextField(name, text: $text, prompt: Text(verbatim: phrase).foregroundStyle(theme.placeholderText.color))
+        return BrevFormTextField(phrase, text: $text, name: name)
             .textFieldStyle(.plain)
             .textInputAutocapitalization(.characters)
             .brevFont(.body)
-            .foregroundStyle(theme.textPrimary.color)
             .padding(.horizontal, BrevSpacing.md)
             .frame(minHeight: BrevHitTarget.minimum)
             .accountSetupFieldSurface(theme: theme)

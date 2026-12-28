@@ -211,6 +211,7 @@ public struct MoveToSheet: View {
                 text: $newFolderName,
                 prompt: Text("New folder name", bundle: .module).foregroundStyle(theme.textSecondary.color)
             )
+            .accessibilityLabel(Text("New folder name", bundle: .module))
             .onSubmit(submitNewFolder)
             .brevFont(.body)
             Button(action: submitNewFolder) {

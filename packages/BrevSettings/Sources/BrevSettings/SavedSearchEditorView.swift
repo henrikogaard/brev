@@ -97,8 +97,9 @@ public struct SavedSearchEditorView: View {
     private var deleteButton: some View {
         Group {
             #if os(iOS)
-            Button(String(localized: "Delete Smart View", bundle: .module).askingFirst, role: .destructive) {
-                confirmsDelete = true
+            Button(role: .destructive) { confirmsDelete = true } label: {
+                Text(verbatim: String(localized: "Delete Smart View", bundle: .module).askingFirst)
+                    .foregroundStyle(theme.danger.color)
             }
             #else
             BrevButton(
@@ -366,13 +367,9 @@ private struct SmartViewConditionRow: View {
     private var daysField: some View {
         HStack(spacing: BrevSpacing.sm) {
             #if os(iOS)
-            TextField(
-                Self.daysName,
-                text: $condition.value,
-                prompt: Text(verbatim: "7").foregroundStyle(theme.placeholderText.color)
-            )
-            .keyboardType(.numberPad)
-            .fixedSize()
+            BrevFormTextField("7", text: $condition.value, name: Self.daysName)
+                .keyboardType(.numberPad)
+                .fixedSize()
             #else
             BrevTextField(Self.daysName, text: $condition.value, prompt: "7")
                 .frame(width: 64)

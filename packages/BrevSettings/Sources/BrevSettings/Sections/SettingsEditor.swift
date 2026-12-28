@@ -241,15 +241,13 @@ struct SettingsEditorEntry<Choice: View, Value: View>: View {
 /// Text that belongs to a choice: what a condition looks for, or what an
 /// action needs to know.
 struct SettingsEditorValueField: View {
-    @Environment(\.brevTheme) private var theme
     /// Says what to type, and names the field.
     let prompt: String
     @Binding var text: String
 
     var body: some View {
         #if os(iOS)
-        TextField(prompt, text: $text, prompt: Text(verbatim: prompt).foregroundStyle(theme.placeholderText.color))
-            .foregroundStyle(theme.textPrimary.color)
+        BrevFormTextField(prompt, text: $text)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
         #else

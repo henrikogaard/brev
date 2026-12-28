@@ -404,14 +404,10 @@ public struct ThreadConversationView: View {
         MailDenseChromeDynamicType.compactRange
     }
 
-    #if os(macOS)
-    /// The width a single message gets, so a thread doesn't change the line length.
+    /// The width a single message gets, so a conversation doesn't change the line length.
     private static let columnWidth: CGFloat = 760
-    #else
-    private static let columnWidth: CGFloat = 840
-    #endif
 
-    /// The left edge of the subject, the notes under it and the cards. On iPhone
+    /// The left edge of the subject, the notes under it and the cards. On iPhone and iPad
     /// it is the edge a single message uses, see `MessageReaderLayoutPolicy`.
     private static let edgePadding: CGFloat = {
         #if os(iOS)
@@ -558,6 +554,8 @@ public struct ThreadConversationView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let quickReplyFooter {
                     quickReplyFooter
+                        // The bar already supplies one standard horizontal inset.
+                        .padding(.horizontal, Self.edgePadding - BrevSpacing.md)
                         .frame(maxWidth: Self.columnWidth)
                         .frame(maxWidth: .infinity)
                         .padding(.leading, readerHingeInsets.leading)

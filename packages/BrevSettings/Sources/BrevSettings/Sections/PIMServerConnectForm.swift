@@ -236,14 +236,11 @@ struct PIMSourceConnectSheet: View {
                     Section { kindPicker }
                 }
                 Section {
-                    TextField(
-                        addressTitle, text: address,
-                        prompt: Text(verbatim: addressPrompt).foregroundStyle(theme.placeholderText.color)
-                    )
-                    .keyboardType(.emailAddress)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .focused($isAddressFocused)
+                    BrevFormTextField(addressPrompt, text: address, name: addressTitle)
+                        .keyboardType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .focused($isAddressFocused)
                 } header: {
                     heading(addressTitle)
                 } footer: {
@@ -258,10 +255,9 @@ struct PIMSourceConnectSheet: View {
                 }
                 if kind == nil {
                     Section {
-                        TextField(
-                            String(localized: "Name (optional)", bundle: .module), text: $form.displayName,
-                            prompt: Text("For example Nextcloud", bundle: .module)
-                                .foregroundStyle(theme.placeholderText.color)
+                        BrevFormTextField(
+                            String(localized: "For example Nextcloud", bundle: .module), text: $form.displayName,
+                            name: String(localized: "Name (optional)", bundle: .module)
                         )
                     } header: {
                         heading(String(localized: "Name (optional)", bundle: .module))
@@ -371,22 +367,13 @@ struct PIMCredentialFields: View {
     var body: some View {
         switch form.credentialMode {
         case .appPassword:
-            TextField(
-                usernameTitle, text: $form.username,
-                prompt: Text(verbatim: usernameTitle).foregroundStyle(theme.placeholderText.color)
-            )
-            .textContentType(.username)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            SecureField(
-                passwordTitle, text: $form.password,
-                prompt: Text(verbatim: passwordTitle).foregroundStyle(theme.placeholderText.color)
-            )
+            BrevFormTextField(usernameTitle, text: $form.username)
+                .textContentType(.username)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            BrevFormTextField(passwordTitle, text: $form.password, isSecure: true)
         case .bearerToken:
-            SecureField(
-                tokenTitle, text: $form.bearerToken,
-                prompt: Text(verbatim: tokenTitle).foregroundStyle(theme.placeholderText.color)
-            )
+            BrevFormTextField(tokenTitle, text: $form.bearerToken, isSecure: true)
         }
         Button(otherModeTitle, action: switchMode)
             .foregroundStyle(theme.semanticAccent.color)
