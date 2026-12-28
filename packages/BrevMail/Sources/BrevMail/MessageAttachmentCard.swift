@@ -156,6 +156,9 @@ struct MessageAttachmentCard: View {
 
     @Environment(\.brevTheme) private var theme
 
+    /// Columns for a grid of cards: as many as leave room for a file name.
+    static let gridColumns = [GridItem(.adaptive(minimum: 260, maximum: 360), spacing: BrevSpacing.sm)]
+
     var body: some View {
         HStack(spacing: BrevSpacing.sm) {
             AttachmentTypeTile(filename: name, isOnHighlight: isHovered)
@@ -171,7 +174,7 @@ struct MessageAttachmentCard: View {
                     .lineLimit(1)
             }
             .accessibilityElement(children: .combine)
-            Spacer(minLength: BrevSpacing.xs)
+            Spacer(minLength: 0)
             if isDownloading {
                 ProgressView()
                     .controlSize(.small)

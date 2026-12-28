@@ -126,7 +126,7 @@ struct TimeZoneField: View {
     }
 }
 
-private struct TimeZoneList: View {
+struct TimeZoneList: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     @Binding var identifier: String
@@ -184,29 +184,70 @@ private struct TimeZoneList: View {
     #else
     private var list: some View {
         VStack(spacing: 0) {
-            BrevTextField(String(localized: "Search for a city", bundle: .module), text: $query)
-                .padding(BrevSpacing.sm)
-            BrevDivider()
+            BrevSearchField(
+                text: $query,
+                prompt: String(localized: "Search for a city", bundle: .module),
+                onCommand: { command in
+                    guard command == #selector(NSResponder.insertNewline(_:)), let match = returnPick else { return false }
+                    choose(match.id)
+                    return true
+                }
+            )
+            .padding(BrevSpacing.sm)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    let matching = matching
+                    let picked = returnPick?.id
                     ownZones
-                    if query.isEmpty { BrevDivider().padding(.vertical, BrevSpacing.xs) }
-                    ForEach(matching) { row(title: $0.city, detail: "\($0.region) · \($0.offset)", id: $0.id) }
+                    if query.isEmpty { BrevDivider().padding(BrevSpacing.xs) }
+                    ForEach(matching) {
+                        row(title: $0.city, detail: "\($0.region) · \($0.offset)", id: $0.id, isHighlighted: $0.id == picked)
+                    }
+                    if !choices.isEmpty, matching.isEmpty {
+                        BrevEmptyState(
+                            title: String(localized: "No matching cities", bundle: .module), systemImage: "magnifyingglass"
+                        )
+                    }
                 }
-                .padding(BrevSpacing.xs)
+                .padding(.horizontal, BrevSpacing.sm)
+                .padding(.bottom, BrevSpacing.sm)
             }
         }
         .background(theme.bgPrimary.color)
     }
+
+    /// What Return picks while searching: the first city in the list.
+    private var returnPick: TimeZonePresentation.Choice? {
+        query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : matching.first
+    }
+
+    private func row(title: String, detail: String?, id: String, isHighlighted: Bool = false) -> some View {
+        BrevChoiceRow(
+            title: title,
+            systemImage: "checkmark",
+            iconColor: identifier == id ? nil : .clear,
+            detail: detail,
+            isHighlighted: isHighlighted
+        ) {
+            choose(id)
+        }
+        .accessibilityValue(detail ?? "")
+        .accessibilityAddTraits(identifier == id ? .isSelected : [])
+    }
     #endif
 
+    private func choose(_ id: String) {
+        identifier = id
+        onChosen?()
+        #if os(iOS)
+        dismiss()
+        #endif
+    }
+
+    #if os(iOS)
     private func row(title: String, detail: String?, id: String) -> some View {
         Button {
-            identifier = id
-            onChosen?()
-            #if os(iOS)
-            dismiss()
-            #endif
+            choose(id)
         } label: {
             HStack(spacing: BrevSpacing.sm) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -226,14 +267,11 @@ private struct TimeZoneList: View {
                         .accessibilityHidden(true)
                 }
             }
-            #if os(macOS)
-            .padding(.horizontal, BrevSpacing.sm)
-            .padding(.vertical, BrevSpacing.xs)
-            #endif
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(identifier == id ? .isSelected : [])
     }
+    #endif
 }

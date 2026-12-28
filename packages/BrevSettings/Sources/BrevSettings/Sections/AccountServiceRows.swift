@@ -346,7 +346,7 @@ public struct AccountServicesList: View {
                 )
             }
             .buttonStyle(.plain)
-            .disabled(model.isBusyConnecting || model.isLoading)
+            .disabled(model.isBusyConnecting)
         }
     }
 }

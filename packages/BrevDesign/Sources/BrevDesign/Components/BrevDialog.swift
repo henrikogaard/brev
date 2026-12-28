@@ -185,7 +185,8 @@ public struct BrevDialogActions<Leading: View>: View {
 
     /// Creates the button row from already-localized titles.
     /// - Parameters:
-    ///   - cancelTitle: Pass `nil` when there is nothing to cancel.
+    ///   - cancelTitle: Pass `nil` when there is nothing to cancel. Escape still
+    ///     runs `onCancel`.
     ///   - confirmTitle: Names what happens, for example “Create Task”.
     ///   - isDestructive: Fills the main button with the danger role.
     ///   - canConfirm: Whether the main button can be pressed.
@@ -221,6 +222,13 @@ public struct BrevDialogActions<Leading: View>: View {
                 BrevButton(verbatim: cancelTitle, style: .secondary, action: onCancel)
                     .keyboardShortcut(.cancelAction)
                     .disabled(!canCancel)
+            } else {
+                Button("", action: onCancel)
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(!canCancel)
+                    .buttonStyle(.plain)
+                    .frame(width: 0, height: 0)
+                    .accessibilityHidden(true)
             }
             BrevButton(
                 verbatim: confirmTitle,

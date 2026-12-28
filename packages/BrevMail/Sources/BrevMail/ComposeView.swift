@@ -1031,14 +1031,18 @@ public struct ComposeView: View {
                 composeHandoffPayload
             }
             .aiConsentPrompt(isPresented: $showAIConsent, backend: aiBackend)
-            .modifier(ComposeAIPromptDraftAlert(
-                isPresented: $showAIPromptDraft,
-                prompt: $aiPromptDraftText,
-                providerLabel: aiBackend?.transparencyLabel ?? ""
-            ) { prompt in
-                guard let aiBackend else { return }
-                Task { await runAIPromptDraft(prompt, backend: aiBackend) }
-            })
+            .sheet(isPresented: $showAIPromptDraft) {
+                ComposeDescriptionSheet(
+                    description: $aiPromptDraftText,
+                    serviceLabel: aiBackend?.transparencyLabel ?? "",
+                    onWrite: {
+                        guard let aiBackend else { return }
+                        Task { await runAIPromptDraft(aiPromptDraftText, backend: aiBackend) }
+                    },
+                    onClose: { showAIPromptDraft = false }
+                )
+                .brevSheetAppearance(theme)
+            }
             .alert(item: $pendingSendGuardWarning) { warning in
                 warning.alert { startSend(bypassingSendGuard: true) }
             }
@@ -1166,6 +1170,15 @@ public struct ComposeView: View {
 
     // MARK: - Sections
 
+    #if os(macOS)
+    /// The soft shadow under the docked reply and the floating format bar. Dark
+    /// themes have light text, so a shadow in its color would glow around them:
+    /// there the border alone sets the surface apart.
+    private var floatingShadow: Color {
+        theme.textPrimary.color.opacity(theme.mode == .dark ? 0 : 0.08)
+    }
+    #endif
+
     /// Detached windows/sheets paint the full utility surface; the macOS docked
     /// inline reply floats as a crisp inset card with continuous 16 pt corners.
     @ViewBuilder
@@ -1180,12 +1193,7 @@ public struct ComposeView: View {
                     cardShape
                         .strokeBorder(theme.border.color, lineWidth: 1)
                 }
-                .shadow(
-                    color: theme.textPrimary.color.opacity(theme.mode == .dark ? 0.30 : 0.08),
-                    radius: 10,
-                    x: 0,
-                    y: 3
-                )
+                .shadow(color: floatingShadow, radius: 10, x: 0, y: 3)
                 .padding(.horizontal, BrevSpacing.md)
                 .padding(.vertical, BrevSpacing.sm)
         } else {
@@ -1286,6 +1294,7 @@ public struct ComposeView: View {
             draftRecoveryBanner
             undoSendBanner
             VStack(spacing: 0) {
+                let messageStepsAside = hostStyle == .inline && aiPreview != nil
                 VStack(spacing: 0) {
                     attachmentsList
                     bodyField
@@ -1297,10 +1306,13 @@ public struct ComposeView: View {
                         )
                 }
                 .disabled(isBusy)
+                // The fixed-height dock shows either the message or the
+                // preview (#302). The editor stays in place with its cursor.
+                .frame(height: messageStepsAside ? 0 : nil)
+                .opacity(messageStepsAside ? 0 : 1)
+                .allowsHitTesting(!messageStepsAside)
+                .accessibilityHidden(messageStepsAside)
                 aiPreviewPanel
-                    // In the fixed-height dock the preview wins the space
-                    // over the body editor (#302).
-                    .layoutPriority(hostStyle == .inline ? 1 : 0)
             }
             scheduledSendBanner
             securityUnsupportedBackendBanner
@@ -1661,55 +1673,26 @@ public struct ComposeView: View {
         )
     }
 
-    /// Quick reply starters and a "Describe your reply" field (#302). Each
+    /// A "Describe your reply" field and quick reply starters (#302). Each
     /// runs AI Writer only on click and lands in the usual AI preview, where
     /// the user chooses to use the draft or not.
     private var inlineReplyStarters: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            Image(systemName: "sparkles")
-                .foregroundStyle(theme.accent.color)
-                .accessibilityHidden(true)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: BrevSpacing.xs) {
-                    ForEach(InlineReplyStarter.presets, id: \.key) { starter in
-                        Button {
-                            startInlineReply(starter)
-                        } label: {
-                            Text(starter.title)
-                                .brevFont(.footnote)
-                                .lineLimit(1)
-                                .brevChip(selected: false)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(disabledReason(for: .replyStarter(starter)) != nil)
-                    }
-                }
-            }
-            TextField(
-                String(localized: "Describe your reply, like “yes, but next week”", bundle: .module),
-                text: $inlineReplyDescription
+        VStack(spacing: 0) {
+            InlineReplyStarterRow(
+                description: $inlineReplyDescription,
+                isEnabled: { disabledReason(for: .replyStarter($0)) == nil },
+                onStart: startInlineReply
             )
-            .textFieldStyle(.plain)
-            .brevFont(.footnote)
-            .padding(.horizontal, BrevSpacing.sm)
-            .padding(.vertical, BrevSpacing.xxs)
-            .background(Capsule().fill(theme.bgSecondary.color))
-            .frame(minWidth: 180, maxWidth: 280)
-            .onSubmit { startInlineReply(.described(inlineReplyDescription)) }
-            .disabled(disabledReason(for: .replyStarter(.described(inlineReplyDescription))) != nil)
-        }
-        .help(aiBackend?.transparencyLabel ?? "")
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.xs)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(theme.border.color).frame(height: 0.5)
+            .help(aiBackend?.transparencyLabel ?? "")
+            .padding(.horizontal, contentHorizontalInset)
+            .padding(.vertical, BrevSpacing.sm)
+            BrevDivider()
+                .padding(.leading, contentHorizontalInset)
         }
     }
 
     private func startInlineReply(_ starter: InlineReplyStarter) {
         guard let aiBackend else { return }
-        // An empty description would silently become a plain "Reply".
-        if case .described = starter, starter.guidance == nil { return }
         Task { await runAIAction(.replyStarter(starter), backend: aiBackend) }
     }
     #endif
@@ -2231,6 +2214,7 @@ public struct ComposeView: View {
         }
         #if os(macOS)
         .menuStyle(.button)
+        .menuIndicator(.hidden)
         .buttonStyle(.plain)
         .frame(width: toolbarMetrics.hitTargetSize, height: toolbarMetrics.hitTargetSize)
         #else
@@ -3599,12 +3583,7 @@ public struct ComposeView: View {
                 .background(Capsule().fill(theme.bgSecondary.color.opacity(usesGlass ? 0.36 : 1)))
                 .overlay(Capsule().strokeBorder(theme.border.color.opacity(usesGlass ? 0.45 : 1), lineWidth: 0.75))
                 .composeGlassCapsule(interactive: true)
-                .shadow(
-                    color: theme.textPrimary.color.opacity(theme.mode == .dark ? 0.28 : 0.08),
-                    radius: 8,
-                    x: 0,
-                    y: 3
-                )
+                .shadow(color: floatingShadow, radius: 8, x: 0, y: 3)
 
                 if aiAvailability.isReady {
                     Menu {
@@ -3626,12 +3605,7 @@ public struct ComposeView: View {
                     .background(Capsule().fill(theme.bgSecondary.color.opacity(usesGlass ? 0.36 : 1)))
                     .overlay(Capsule().strokeBorder(theme.border.color.opacity(usesGlass ? 0.45 : 1), lineWidth: 0.75))
                     .composeGlassCapsule(interactive: !aiWriterMenuDisabled)
-                    .shadow(
-                        color: theme.textPrimary.color.opacity(theme.mode == .dark ? 0.28 : 0.08),
-                        radius: 8,
-                        x: 0,
-                        y: 3
-                    )
+                    .shadow(color: floatingShadow, radius: 8, x: 0, y: 3)
                 }
 
                 Button {
@@ -3717,121 +3691,54 @@ public struct ComposeView: View {
     @ViewBuilder
     private var aiPreviewPanel: some View {
         if let aiPreview {
-            BrevDivider()
-            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                HStack(spacing: BrevSpacing.sm) {
-                    Image(systemName: aiPreview.action.symbolName)
-                        .symbolRenderingMode(.hierarchical)
-                        .foregroundStyle(theme.accent.color)
-                    Text(aiPreview.title)
-                        .brevFont(.headline)
-                        .foregroundStyle(theme.textPrimary.color)
-                    Spacer()
-                    Text(aiPreview.providerLabel)
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.textSecondary.color)
+            let isDocked = hostStyle == .inline
+            VStack(spacing: 0) {
+                if !isDocked {
+                    BrevDivider()
                 }
-                aiPreviewBody(aiPreview)
-                aiPreviewActions(aiPreview)
-            }
-            .padding(.horizontal, BrevSpacing.lg)
-            .padding(.vertical, BrevSpacing.md)
-            .background(
-                BrevWindowSurfaceBackground(role: .utility)
-                    .opacity(0.92)
-            )
-        }
-    }
-
-    @ViewBuilder
-    private func aiPreviewBody(_ preview: ComposeAIPreviewState) -> some View {
-        switch preview.phase {
-        case .loading:
-            HStack(spacing: BrevSpacing.sm) {
-                ProgressView()
-                    .controlSize(.small)
-                Text("Generating preview", bundle: .module)
-                    .brevFont(.subheadline)
-                    .foregroundStyle(theme.textSecondary.color)
-            }
-        case .success(let generatedText):
-            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                Text("Original", bundle: .module)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-                Text(preview.originalText)
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .lineLimit(3)
-                Text("Preview", bundle: .module)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-                    .padding(.top, BrevSpacing.xs)
-                ScrollView {
-                    Text(generatedText)
-                        .brevFont(.body)
-                        .foregroundStyle(theme.textPrimary.color)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
+                ComposeAIPreviewPanel(
+                    preview: aiPreview,
+                    isDocked: isDocked,
+                    horizontalInset: contentHorizontalInset
+                ) {
+                    aiPreviewActions(aiPreview)
                 }
-                .frame(
-                    minHeight: InlineReplyPreviewLayout.previewTextMinHeight(isInline: hostStyle == .inline),
-                    maxHeight: ComposeLayout.aiPreviewMaxHeight
-                )
             }
-        case .failure(let message):
-            BrevInlineStatus(
-                message: message,
-                tone: .danger,
-                lineLimit: 3
-            )
+            .frame(maxHeight: isDocked ? .infinity : nil, alignment: .top)
+            .background {
+                if !isDocked {
+                    BrevWindowSurfaceBackground(role: .utility)
+                        .opacity(0.92)
+                }
+            }
         }
     }
 
     private func aiPreviewActions(_ preview: ComposeAIPreviewState) -> some View {
         ObservationScope {
-            HStack(spacing: BrevSpacing.sm) {
-                if preview.generatedText != nil {
-                    Button(preview.replaceActionTitle) {
-                        applyAIPreview(.replaceTarget)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!canApplyAIPreview(preview, action: .replaceTarget))
-
-                    if preview.applyTarget == .body, bodyInsertionPoint != nil {
-                        Button(String(localized: "Insert at Cursor", bundle: .module)) {
-                            applyAIPreview(.insertAtCursor)
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(!canApplyAIPreview(preview, action: .insertAtCursor))
-                    }
-
-                    Button(String(localized: "Copy", bundle: .module)) {
-                        if let text = preview.copyText {
-                            copyToPasteboard(text)
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                }
-
-                Spacer()
-
-                Button(String(localized: "Try Again", bundle: .module)) {
-                    retryAIPreview(preview)
-                }
-                .buttonStyle(.bordered)
-                .disabled(!preview.canRetry(
+            ComposeAIPreviewActions(
+                preview: preview,
+                canReplace: canApplyAIPreview(preview, action: .replaceTarget),
+                canInsert: offersInsertAtCursor(preview)
+                    ? canApplyAIPreview(preview, action: .insertAtCursor)
+                    : nil,
+                canRetry: !isAIWorking && preview.canRetry(
                     currentBodyText: bodyText,
                     currentSelection: bodySelection,
                     currentSubject: subject
-                ) || isAIWorking)
-
-                Button(String(localized: "Cancel", bundle: .module)) {
-                    cancelAIPreview()
-                }
-                .buttonStyle(.bordered)
-            }
+                ),
+                onReplace: { applyAIPreview(.replaceTarget) },
+                onInsert: { applyAIPreview(.insertAtCursor) },
+                onCopy: { preview.copyText.map(copyToPasteboard) },
+                onRetry: { retryAIPreview(preview) },
+                onCancel: cancelAIPreview
+            )
         }
+    }
+
+    /// With nothing written yet, the main button already puts the suggestion where the text goes.
+    private func offersInsertAtCursor(_ preview: ComposeAIPreviewState) -> Bool {
+        preview.applyTarget == .body && preview.request.hasWrittenText && bodyInsertionPoint != nil
     }
 
     private var bodyAppearance: ComposeBodyAppearance {
@@ -4163,11 +4070,10 @@ public struct ComposeView: View {
             Text(verbatim: aiBackend.transparencyLabel)
         } else if let aiBackend {
             Button {
-                aiPromptDraftText = ""
                 showAIPromptDraft = true
             } label: {
                 Label(
-                    ComposeAIAction.draftFromPrompt.title,
+                    ComposeAIAction.draftFromPrompt.title.askingFirst,
                     systemImage: ComposeAIAction.draftFromPrompt.symbolName
                 )
             }
@@ -4323,7 +4229,8 @@ public struct ComposeView: View {
         let request = ComposeAIShortcutRequest(
             action: .improveWriting,
             bodyText: bodyText,
-            target: .wholeDraft
+            target: .wholeDraft,
+            written: writtenText
         )
         let preview = startAIPreview(
             action: .draftFromPrompt,
@@ -4380,7 +4287,8 @@ public struct ComposeView: View {
         let request = ComposeAIShortcutRequest(
             action: .improveWriting,
             bodyText: bodyText,
-            target: .wholeDraft
+            target: .wholeDraft,
+            written: writtenText
         )
         let preview = startAIPreview(
             action: action,
@@ -4471,7 +4379,8 @@ public struct ComposeView: View {
             return ComposeAIShortcutRequest(
                 action: shortcut,
                 bodyText: bodyText,
-                target: .wholeDraft
+                target: .wholeDraft,
+                written: writtenText
             )
         case .selection:
             guard let bodySelection else { return nil }
@@ -4547,6 +4456,7 @@ public struct ComposeView: View {
         bodyText = updatedText
         bodySelection = nil
         bodyInsertionPoint = nil
+        if aiPreview.action == .draftFromPrompt { aiPromptDraftText = "" }
         self.aiPreview = nil
     }
 
@@ -4643,11 +4553,26 @@ public struct ComposeView: View {
         )
     }
 
+    /// The message apart from the signature and the quoted message, which AI Writer leaves alone.
+    private var writtenText: ComposeWrittenText {
+        ComposeWrittenText(
+            body: bodyText,
+            quoteProtection: quoteProtection,
+            managedSignatureBody: insertedSignatureBody
+        )
+    }
+
     private func disabledReason(for action: ComposeAIAction) -> ComposeAIActionDisabledReason? {
-        ComposeAIActionAvailability.disabledReason(
+        // Rewriting the whole message needs something the person wrote, not just a quote.
+        let hasNothingToRewrite = action.scope == .wholeDraft && ComposeWrittenText.isBlank(
+            body: bodyText,
+            quoteProtection: quoteProtection,
+            managedSignatureBody: insertedSignatureBody
+        )
+        return ComposeAIActionAvailability.disabledReason(
             for: action,
             in: aiAvailability.context(
-                bodyText: bodyText,
+                bodyText: hasNothingToRewrite ? "" : bodyText,
                 selectedText: bodySelection?.selectedText,
                 hasReplyContext: replyingTo != nil
             )
@@ -6952,7 +6877,6 @@ private enum ComposeLayout {
     }
     #endif
     static let fieldAccessorySize: CGFloat = 24
-    static let aiPreviewMaxHeight: CGFloat = 180
     static let inlineCardCornerRadius: CGFloat = 16
     /// Scrollable bottom clearance reserved beneath the detached macOS
     /// bottom-floating formatting pill bar (36 pt pill + 16 pt margin + 12 pt breathing room).
@@ -6974,29 +6898,6 @@ private struct ComposeFileImporter: ViewModifier {
             allowsMultipleSelection: true
         ) { result in
             handleFilePick(result)
-        }
-    }
-}
-
-private struct ComposeAIPromptDraftAlert: ViewModifier {
-    @Binding var isPresented: Bool
-    @Binding var prompt: String
-    let providerLabel: String
-    let submit: (String) -> Void
-
-    func body(content: Content) -> some View {
-        content.alert(String(localized: "Draft with AI", bundle: .module), isPresented: $isPresented) {
-            TextField(String(localized: "Prompt", bundle: .module), text: $prompt)
-            Button(String(localized: "Draft", bundle: .module)) {
-                let prompt = prompt
-                self.prompt = ""
-                submit(prompt)
-            }
-            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
-                prompt = ""
-            }
-        } message: {
-            Text(providerLabel)
         }
     }
 }

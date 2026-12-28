@@ -55,7 +55,7 @@ enum AppSessionPresentation {
         switch platform {
         case .macOS:
             return String(
-                localized: "Mac Keychain is locked. Unlock your Mac or disable automatic login, then restart Brev.",
+                localized: "The keychain on your Mac is locked. Unlock your Mac or turn off automatic login, then open Brev again.",
                 bundle: .module
             )
         case .iOS:

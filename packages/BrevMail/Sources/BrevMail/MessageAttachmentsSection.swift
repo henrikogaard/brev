@@ -566,11 +566,7 @@ struct MessageAttachmentsSection: View {
             }
             #if os(macOS)
             // #306 slice 4: attachments as cards in an adaptive grid.
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 220, maximum: 320), spacing: BrevSpacing.sm)],
-                alignment: .leading,
-                spacing: BrevSpacing.sm
-            ) {
+            LazyVGrid(columns: MessageAttachmentCard.gridColumns, alignment: .leading, spacing: BrevSpacing.sm) {
                 ForEach(attachments) { attachment in
                     let actions = actions(for: attachment)
                     let displayName = MessageDetailPresentation.attachmentDisplayName(attachment.name)

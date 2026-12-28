@@ -28,11 +28,12 @@ struct ProactiveTriagePriorityBadge: View {
         if let label = priority.badgeLabel, let symbolName = priority.symbolName {
             HStack(spacing: 3) {
                 Image(systemName: symbolName)
-                    .font(.system(size: 9, weight: .semibold))
+                    .imageScale(.small)
                 Text(verbatim: label)
-                    .font(.system(size: 10.5, weight: .semibold))
                     .lineLimit(1)
             }
+            .brevFont(.caption)
+            .fontWeight(.semibold)
             .foregroundStyle(foregroundColor)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
@@ -112,13 +113,13 @@ struct MessageListRowTriageSnippet: View {
 
                 HStack(spacing: 3) {
                     Image(systemName: "sparkles")
-                        .font(.system(size: 9.5, weight: .medium))
+                        .imageScale(.small)
                         .foregroundStyle(isSelected ? selectionDetailColor : theme.accent.color)
                     Text(verbatim: insight.attribution)
-                        .font(fontFamily.font(size: max(10.5, captionPointSize - 1)))
                         .foregroundStyle(isSelected ? selectionDetailColor : theme.textTertiary.color)
                         .lineLimit(1)
                 }
+                .font(fontFamily.font(size: max(11, captionPointSize - 1)))
                 .accessibilityHidden(true)
             }
 

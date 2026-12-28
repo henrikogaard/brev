@@ -14,11 +14,17 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
+/// Chooses the shortcuts above the mailboxes and their order. Every change is
+/// saved at once.
 struct MailboxFavoritesEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.brevTheme) private var theme
     @Binding var data: Data
     let candidates: [MailboxFavorite]
+
+    private static let note = String(
+        localized: "Shown above your mailboxes. Drag to change the order.", bundle: .module
+    )
 
     private var preferences: MailboxFavorites { MailboxFavorites(data: data) }
     private var ordered: [MailboxFavorite] { preferences.ordered(candidates) }
@@ -50,8 +56,8 @@ struct MailboxFavoritesEditor: View {
                                     ))
                                 VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                                     Text(verbatim: favorite.title).foregroundStyle(theme.textPrimary.color)
-                                    if let subtitle = favorite.subtitle {
-                                        Text(verbatim: subtitle).brevFont(.caption)
+                                    if let detail = favorite.editorDetail {
+                                        Text(verbatim: detail).brevFont(.caption)
                                             .foregroundStyle(theme.textSecondary.color)
                                     }
                                 }
@@ -67,10 +73,10 @@ struct MailboxFavoritesEditor: View {
                         .tint(theme.accent.color)
                         .listRowBackground(theme.bgPrimary.color)
                         .listRowInsets(EdgeInsets(top: 0, leading: BrevSpacing.lg, bottom: 0, trailing: BrevSpacing.md))
-                        .accessibilityAction(named: String(localized: "Move up", bundle: .module)) {
+                        .accessibilityAction(named: String(localized: "Move Up", bundle: .module)) {
                             move(favorite, by: -1)
                         }
-                        .accessibilityAction(named: String(localized: "Move down", bundle: .module)) {
+                        .accessibilityAction(named: String(localized: "Move Down", bundle: .module)) {
                             move(favorite, by: 1)
                         }
                     }
@@ -82,10 +88,7 @@ struct MailboxFavoritesEditor: View {
                         data = updated.data
                     }
                 } footer: {
-                    Text(
-                        "Choose your shortcuts and drag to reorder. Inbox counts show unread mail; Drafts counts show all drafts.",
-                        bundle: .module
-                    )
+                    Text(verbatim: Self.note)
                 }
             }
             .environment(\.editMode, .constant(.active))
@@ -105,83 +108,116 @@ struct MailboxFavoritesEditor: View {
 
     #if os(macOS)
     private var desktopEditor: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.md) {
-            Text("Favorites", bundle: .module).brevFont(.title).fontWeight(.semibold)
-            Text(
-                "Choose your shortcuts and drag to reorder. Inbox counts show unread mail; Drafts counts show all drafts.",
-                bundle: .module
-            )
-            .brevFont(.caption).foregroundStyle(theme.textSecondary.color)
-            List {
-                ForEach(ordered) { favorite in
-                    HStack(spacing: BrevSpacing.sm) {
-                        Toggle(isOn: Binding(
-                            get: { preferences.isVisible(favorite) },
-                            set: { visible in
-                                var updated = preferences
-                                updated.setVisible(visible, id: favorite.id)
-                                data = updated.data
-                            }
-                        )) {
-                            Label {
-                                Text(verbatim: [favorite.title, favorite.subtitle].compactMap { $0 }.joined(separator: " · "))
-                                    .lineLimit(1)
-                            } icon: {
-                                Image(systemName: favorite.displaySymbol).frame(width: 18)
-                                    .foregroundStyle(favorite.appearance.tint(in: theme) ?? theme.textSecondary.color)
-                            }
-                        }
-                        .toggleStyle(.checkbox)
-                        Spacer(minLength: BrevSpacing.sm)
-                        Button { move(favorite, by: -1) } label: { Image(systemName: "chevron.up") }
-                            .buttonStyle(.borderless)
-                            .help(String(localized: "Move up", bundle: .module))
-                            .accessibilityLabel(String(localized: "Move up", bundle: .module))
-                            .disabled(favorite.id == ordered.first?.id)
-                        Button { move(favorite, by: 1) } label: { Image(systemName: "chevron.down") }
-                            .buttonStyle(.borderless)
-                            .help(String(localized: "Move down", bundle: .module))
-                            .accessibilityLabel(String(localized: "Move down", bundle: .module))
-                            .disabled(favorite.id == ordered.last?.id)
-                    }
+        BrevDialog(String(localized: "Favorites", bundle: .module), systemImage: "star") {
+            VStack(alignment: .leading, spacing: BrevSpacing.md) {
+                Text(verbatim: Self.note)
                     .brevFont(.body)
-                    .padding(.vertical, BrevSpacing.xs)
-                    .listRowBackground(theme.bgPrimary.color)
-                    .accessibilityAction(named: String(localized: "Move up", bundle: .module)) { move(favorite, by: -1) }
-                    .accessibilityAction(named: String(localized: "Move down", bundle: .module)) { move(favorite, by: 1) }
+                    .foregroundStyle(theme.textSecondary.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                VStack(spacing: 0) {
+                    ForEach(ordered) { favorite in
+                        if favorite.id != ordered.first?.id { BrevDivider() }
+                        FavoriteRow(
+                            favorite: favorite,
+                            isShown: isShown(favorite),
+                            onMoveUp: favorite.id == ordered.first?.id ? nil : { move(favorite, by: -1) },
+                            onMoveDown: favorite.id == ordered.last?.id ? nil : { move(favorite, by: 1) },
+                            onDrop: { dropped in
+                                guard let moved = ordered.first(where: { FavoriteRow.dragID($0) == dropped }) else { return }
+                                move(moved, to: favorite)
+                            }
+                        )
+                    }
                 }
-                .onMove { offsets, destination in
-                    var ids = ordered.map(\.id)
-                    ids.move(fromOffsets: offsets, toOffset: destination)
-                    var updated = preferences
-                    updated.reorder(ids)
-                    data = updated.data
-                }
+                .brevQuietSurface()
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .background(theme.bgPrimary.color, in: RoundedRectangle(cornerRadius: BrevRadius.md))
-            HStack {
-                Spacer()
-                Button(String(localized: "Done", bundle: .module)) { dismiss() }
-                    .keyboardShortcut(.defaultAction)
-            }
+        } footer: {
+            BrevDialogActions(
+                cancelTitle: nil,
+                confirmTitle: String(localized: "Done", bundle: .module),
+                onCancel: { dismiss() },
+                onConfirm: { dismiss() }
+            )
         }
-        .padding(BrevSpacing.lg)
-        .foregroundStyle(theme.textPrimary.color)
-        .background(theme.bgSecondary.color)
-        .tint(theme.accent.color)
-        .brevDesktopSizing()
-        .frame(width: 520, height: 440)
+        .brevDialogSize(width: 420, maxHeight: 600)
     }
     #endif
 
+    /// Whether a shortcut is in the sidebar.
+    private func isShown(_ favorite: MailboxFavorite) -> Binding<Bool> {
+        Binding(get: { preferences.isVisible(favorite) }, set: { isVisible in
+            var updated = preferences
+            updated.setVisible(isVisible, id: favorite.id)
+            data = updated.data
+        })
+    }
+
     private func move(_ favorite: MailboxFavorite, by offset: Int) {
-        var ids = ordered.map(\.id)
-        guard let index = ids.firstIndex(of: favorite.id), ids.indices.contains(index + offset) else { return }
-        ids.swapAt(index, index + offset)
+        guard let index = ordered.firstIndex(where: { $0.id == favorite.id }),
+              ordered.indices.contains(index + offset) else { return }
+        move(favorite, to: ordered[index + offset])
+    }
+
+    private func move(_ favorite: MailboxFavorite, to target: MailboxFavorite) {
         var updated = preferences
-        updated.reorder(ids)
+        updated.move(favorite.id, to: target.id, among: ordered.map(\.id))
         data = updated.data
     }
 }
+
+#if os(macOS)
+/// One shortcut: a switch for whether it is in the sidebar, and a menu that moves it.
+private struct FavoriteRow: View {
+    @Environment(\.brevTheme) private var theme
+    @State private var isTargeted = false
+    let favorite: MailboxFavorite
+    @Binding var isShown: Bool
+    let onMoveUp: (() -> Void)?
+    let onMoveDown: (() -> Void)?
+    /// Runs with the ``dragID(_:)`` of the row that was dropped on this one.
+    let onDrop: (String) -> Void
+
+    static func dragID(_ favorite: MailboxFavorite) -> String { "favorite." + String(describing: favorite.id) }
+
+    var body: some View {
+        HStack(spacing: BrevSpacing.sm) {
+            Toggle(isOn: $isShown) {
+                HStack(spacing: BrevSpacing.sm) {
+                    Image(systemName: favorite.displaySymbol)
+                        .foregroundStyle(favorite.appearance.tint(in: theme) ?? FolderSidebarIconTint.folderColor(
+                            for: favorite.role, isSelected: false, in: theme
+                        ))
+                        .frame(width: BrevChoiceRow.iconWidth)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                        Text(verbatim: favorite.title)
+                            .brevFont(.body)
+                            .foregroundStyle(theme.textPrimary.color)
+                        if let detail = favorite.editorDetail {
+                            Text(verbatim: detail)
+                                .brevFont(.footnote)
+                                .foregroundStyle(theme.textSecondary.color)
+                        }
+                    }
+                    .lineLimit(1)
+                }
+                // Pushes the switch to the trailing edge.
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .tint(theme.accent.color)
+            BrevOverflowMenu(label: String(localized: "Actions for \(favorite.title)", bundle: .module)) {
+                Button(String(localized: "Move Up", bundle: .module), systemImage: "arrow.up") { onMoveUp?() }
+                    .disabled(onMoveUp == nil)
+                Button(String(localized: "Move Down", bundle: .module), systemImage: "arrow.down") { onMoveDown?() }
+                    .disabled(onMoveDown == nil)
+            }
+        }
+        .padding(.horizontal, BrevSpacing.sm)
+        .padding(.vertical, BrevSpacing.sm)
+        .background(theme.selection.color.opacity(isTargeted ? 1 : 0))
+        .brevReorderableRow(id: Self.dragID(favorite), isTargeted: $isTargeted, onDrop: onDrop)
+    }
+}
+#endif

@@ -39,38 +39,43 @@ struct SchedulePhraseField: View {
             get: { phrase.text },
             set: { phrase = SchedulePhrase($0, now: now(), calendar: calendar) }
         )
+        let row = HStack(spacing: BrevSpacing.xs) {
+            TextField(title, text: text, prompt: Text(verbatim: title).foregroundStyle(theme.placeholderText.color))
+                .foregroundStyle(theme.textPrimary.color)
+            if phrase.isPending {
+                clearButton
+            }
+        }
         #if os(macOS)
-        return BrevTextField(title, text: text)
+        return row.brevTextField()
         #else
         // Always in a form or list row, which has a surface of its own.
-        return TextField(title, text: text)
+        return row
             .textFieldStyle(.plain)
             .frame(minHeight: 28)
         #endif
     }
 
+    private var clearButton: some View {
+        Button {
+            phrase = SchedulePhrase()
+        } label: {
+            Image(systemName: "xmark.circle.fill")
+                .foregroundStyle(theme.textSecondary.color)
+            #if os(iOS)
+                .frame(width: 44, height: 44)
+            #endif
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text("Clear", bundle: .module))
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            HStack(spacing: BrevSpacing.xs) {
-                field
-                    .autocorrectionDisabled()
-                    .focused($focused)
-                    .onSubmit { apply() }
-
-                if phrase.isPending {
-                    Button {
-                        phrase = SchedulePhrase()
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(theme.textSecondary.color)
-                        #if os(iOS)
-                            .frame(width: 44, height: 44)
-                        #endif
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text("Clear", bundle: .module))
-                }
-            }
+            field
+                .autocorrectionDisabled()
+                .focused($focused)
+                .onSubmit { apply() }
 
             if let date = phrase.suggestion(at: now()) {
                 ViewThatFits(in: .horizontal) {

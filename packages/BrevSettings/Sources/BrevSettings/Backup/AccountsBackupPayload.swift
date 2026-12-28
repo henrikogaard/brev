@@ -89,7 +89,7 @@ public extension Notification.Name {
 /// Restored-but-unsigned-in accounts waiting for the user to finish
 /// sign-in (ADR-0076 decision 5). Stored as a Codable list under
 /// `backup.pendingRestoredAccounts`; surfaced in Settings › Accounts as
-/// "Restored accounts — sign in to finish".
+/// "Restored from a backup".
 public final class PendingRestoredAccountsStore: @unchecked Sendable {
     public static let key = "backup.pendingRestoredAccounts"
 

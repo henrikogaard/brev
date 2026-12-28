@@ -118,7 +118,9 @@ public struct FolderSidebar: View {
     /// Mirrors the persisted saved-search store purely to trigger a re-render
     /// when the editor saves; actual data is read via `SmartMailboxSettings.load()`.
     @AppStorage(SmartMailboxSettings.storageKey) private var smartMailboxData = Data()
+    #if os(iOS)
     @State private var showsSmartViewSettings = false
+    #endif
     @State private var savedSearchEditorTarget: SavedSearchEditorTarget?
     #if os(macOS)
     /// Focus on the sidebar — while held, arrow keys drive the selection
@@ -141,6 +143,8 @@ public struct FolderSidebar: View {
     private let folderAliasPreferences: FolderAliasPreferences
     private let onSelectProfile: ((MailProfile.ID) -> Void)?
     private let onManageProfiles: (() -> Void)?
+    /// Opens the Smart Views page in Settings on macOS. iOS has a sheet of its own.
+    private let onManageSmartViews: (() -> Void)?
     private let onSwitchMailbox: ((String) -> Void)?
     private let onDropMessages: (([String], Folder) -> Void)?
     private let onDropSourceMessages: (([String], MailSourceID, Folder) -> Void)?
@@ -203,6 +207,7 @@ public struct FolderSidebar: View {
         folderAliasPreferences: FolderAliasPreferences = .defaults,
         onSelectProfile: ((MailProfile.ID) -> Void)? = nil,
         onManageProfiles: (() -> Void)? = nil,
+        onManageSmartViews: (() -> Void)? = nil,
         onSwitchMailbox: ((String) -> Void)? = nil,
         onDropMessages: (([String], Folder) -> Void)? = nil,
         onDropSourceMessages: (([String], MailSourceID, Folder) -> Void)? = nil,
@@ -242,6 +247,7 @@ public struct FolderSidebar: View {
         self.folderAliasPreferences = folderAliasPreferences
         self.onSelectProfile = onSelectProfile
         self.onManageProfiles = onManageProfiles
+        self.onManageSmartViews = onManageSmartViews
         self.onSwitchMailbox = onSwitchMailbox
         self.onDropMessages = onDropMessages
         self.onDropSourceMessages = onDropSourceMessages
@@ -463,8 +469,8 @@ public struct FolderSidebar: View {
         .sheet(isPresented: $showsFavoritesEditor) {
             MailboxFavoritesEditor(data: $favoritesData, candidates: favoriteCandidates)
         }
+        #if os(iOS)
         .sheet(isPresented: $showsSmartViewSettings) {
-            #if os(iOS)
             // A navigation-bar sheet with Done in the bar, like the
             // favorites editor, instead of an in-content button row.
             NavigationStack {
@@ -478,20 +484,8 @@ public struct FolderSidebar: View {
                     }
             }
             .tint(theme.accent.color)
-            #else
-            VStack(spacing: 0) {
-                SmartViewsSection(mailboxes: smartViewMailboxes)
-                HStack {
-                    Spacer()
-                    Button(String(localized: "Done", bundle: .module)) { showsSmartViewSettings = false }
-                        .keyboardShortcut(.defaultAction)
-                }
-                .padding(BrevSpacing.lg)
-            }
-            .background(theme.bgPrimary.color)
-            .frame(width: 680, height: 570)
-            #endif
         }
+        #endif
         .sheet(item: $savedSearchEditorTarget) { target in
             switch target {
             case .create:
@@ -1942,8 +1936,8 @@ public struct FolderSidebar: View {
                     Button(SidebarMenuTitle.newSmartView) {
                         savedSearchEditorTarget = .create
                     }
-                    Button(SidebarMenuTitle.manageSmartViews) {
-                        showsSmartViewSettings = true
+                    if let onManageSmartViews {
+                        Button(SidebarMenuTitle.manageSmartViews, action: onManageSmartViews)
                     }
                 } label: {
                     sidebarActionsLabel
@@ -1971,8 +1965,8 @@ public struct FolderSidebar: View {
             Button(SidebarMenuTitle.newSmartView) {
                 savedSearchEditorTarget = .create
             }
-            Button(SidebarMenuTitle.manageSmartViews) {
-                showsSmartViewSettings = true
+            if let onManageSmartViews {
+                Button(SidebarMenuTitle.manageSmartViews, action: onManageSmartViews)
             }
             if !showsDesktopFavoritesSection {
                 Divider()

@@ -1846,6 +1846,7 @@ struct UnifiedInboxListView: View {
                 .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
         .accessibilityLabel(String(localized: "More bulk actions", bundle: .module))
         .help(String(localized: "More bulk actions", bundle: .module))
     }

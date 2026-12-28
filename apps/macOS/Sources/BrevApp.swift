@@ -164,6 +164,7 @@ struct BrevApp: App {
                         onOpenAISettings: { openSettings(.aiWriter) },
                         onOpenAccountSettings: { openSettings(.accounts) },
                         onOpenProfileSettings: { openSettings(.profiles) },
+                        onOpenSmartViewSettings: { openSettings(.smartViews) },
                         onRequestReauthentication: { account in
                             guard session.reauthenticate(account: account) == .credentialsRequired else {
                                 return

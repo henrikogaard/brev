@@ -425,225 +425,7 @@ public struct ThreadConversationView: View {
 
     public var body: some View {
         ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    // Thread subject header
-                    if let subject = threadHeaders.last?.subject {
-                        Text(subject)
-                            .brevFont(.title, desktopSize: 26)
-                            .foregroundStyle(theme.textPrimary.color)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, Self.edgePadding)
-                        #if os(iOS)
-                            .padding(.vertical, BrevSpacing.xs)
-                        #else
-                            .padding(.top, BrevSpacing.lg)
-                            .padding(.bottom, BrevSpacing.sm)
-                        #endif
-                            .accessibilityAddTraits(.isHeader)
-                        #if os(macOS)
-                            .dynamicTypeSize(denseChromeDynamicTypeRange)
-                        #endif
-                    }
-
-                    #if os(iOS)
-                    // The phone shows the message count only: the mailbox
-                    // address is noise, and the conversation controls live in
-                    // the navigation bar's single ••• menu.
-                    participantSummary
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, Self.edgePadding)
-                        .padding(.bottom, BrevSpacing.xs)
-                    #else
-                    conversationMetadataRow
-                        .dynamicTypeSize(denseChromeDynamicTypeRange)
-                    #endif
-
-                    #if os(iOS)
-                    RelatedConversationFootnote(horizontalPadding: Self.edgePadding, bottomPadding: BrevSpacing.sm)
-                    #endif
-
-                    if let aiSummaryState = aiSummarySession.state {
-                        ThreadAISummaryPanel(
-                            state: aiSummaryState,
-                            onRetry: aiSummaryRetryAction,
-                            onClose: {
-                                manualAISummaryTask?.cancel()
-                                manualAISummaryTask = nil
-                                aiSummarySession.dismiss()
-                            }
-                        )
-                        .padding(.horizontal, Self.edgePadding)
-                        .padding(.bottom, BrevSpacing.sm)
-                    } else if let proactiveInsight = activeProactiveTriageInsight {
-                        ProactiveThreadTriageCard(insight: proactiveInsight)
-                            .padding(.horizontal, Self.edgePadding)
-                            .padding(.bottom, BrevSpacing.sm)
-                    }
-
-                    let items = windowedItems
-                    if items.count > ThreadConversationWindowPolicy.megaThreadThreshold {
-                        LazyVStack(spacing: 0) {
-                            conversationWindowRows(items)
-                        }
-                    } else {
-                        // Normal threads and default-folded mega-threads contain at most
-                        // `megaThreadThreshold` rows; `VStack` avoids an iOS 27 `LazyVStack`
-                        // culling defect where animating an earlier card's expansion can
-                        // drop visible cards below it.
-                        VStack(spacing: 0) {
-                            conversationWindowRows(items)
-                        }
-                    }
-                    if hiddenReadCount > 0 {
-                        hiddenReadMessagesFooter
-                    }
-                }
-                .environment(navigation.translation)
-                .padding(.bottom, BrevSpacing.lg)
-                .frame(maxWidth: Self.columnWidth)
-                // #306 slice 4: the capped column sits centred in a wide reader.
-                .frame(maxWidth: .infinity, alignment: .top)
-                .padding(.leading, readerHingeInsets.leading)
-                .padding(.trailing, readerHingeInsets.trailing)
-            }
-            .scrollContentBackground(.hidden)
-            .brevIOSSoftScrollEdge()
-            #if os(macOS)
-                .scrollClipDisabled()
-            #endif
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if let quickReplyFooter {
-                        quickReplyFooter
-                            .frame(maxWidth: Self.columnWidth)
-                            .frame(maxWidth: .infinity)
-                            .padding(.leading, readerHingeInsets.leading)
-                            .padding(.trailing, readerHingeInsets.trailing)
-                            .background {
-                                ReaderQuickReplyBottomFade()
-                            }
-                    } else if let readerFooter {
-                        readerFooter
-                            .padding(.leading, readerHingeInsets.leading)
-                            .padding(.trailing, readerHingeInsets.trailing)
-                            .background {
-                                ReaderQuickReplyBottomFade()
-                            }
-                    }
-                }
-            #if os(macOS)
-                .modifier(ReaderSingleKeyShortcutModifier { key in
-                    let target = visibleHeaders.first { $0.id == navigation.selectedMessageID }
-                    return key.performInReader(navigation: navigation, header: target, sourceID: sourceID) { action, header in
-                        guard readerCommandAction != nil, cardMenuPresentation(for: header).action(action)?.isEnabled == true,
-                              !isCardActionBlocked(action) else { return false }
-                        performCardMenuAction(action, for: header)
-                        return true
-                    }
-                })
-            #endif
-                .onAppear {
-                    followUpSettingsRevision &+= 1
-                    offlineRetentionRevision &+= 1
-                    let defaultID = ThreadConversationExpansionPolicy.expandedID(
-                        selectedID: navigation.readerExpansionSelectionID,
-                        in: visibleHeaders
-                    )
-                    if let defaultID {
-                        expandedMessageIDs = [defaultID]
-                    }
-                    if shouldAutoScrollToExpandedMessage, let defaultID {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                            animate {
-                                scrollToMessage(defaultID, in: proxy)
-                            }
-                        }
-                    }
-                }
-                .onReceive(NotificationCenter.default.publisher(for: .brevFollowUpDidChange)
-                    .receive(on: DispatchQueue.main)) { _ in
-                        followUpSettingsRevision &+= 1
-                }
-                .onReceive(NotificationCenter.default.publisher(
-                    for: MessageOfflineRetentionOverrideStore.didChangeNotification
-                ).receive(on: DispatchQueue.main)) { _ in
-                    offlineRetentionRevision &+= 1
-                }
-                // Re-initialise when the selected thread changes.
-                .onChange(of: conversationIdentity) { _, newIdentity in
-                    if aiSummarySession.switchConversation(to: newIdentity) {
-                        manualAISummaryTask?.cancel()
-                        manualAISummaryTask = nil
-                    }
-                    loadedPlainTextByMessageID.removeAll()
-                    cachedBodyRevision = 0
-                    revealedMegaThreadExtraCount = 0
-                    unfoldAllMegaThreadCards = false
-                    renderPool.clearConversationCaches()
-                }
-                .onDisappear {
-                    manualAISummaryTask?.cancel()
-                    manualAISummaryTask = nil
-                    aiSummarySession.cancelInFlightRequest()
-                }
-                .onChange(of: threadHeaders.first?.threadID) { _, newThreadID in
-                    guard newThreadID != nil else { return }
-                    let defaultID = ThreadConversationExpansionPolicy.expandedID(
-                        selectedID: navigation.readerExpansionSelectionID,
-                        in: visibleHeaders
-                    )
-                    animate(.easeInOut(duration: 0.15)) {
-                        expandedMessageIDs = defaultID.map { [$0] } ?? []
-                    }
-                    if shouldAutoScrollToExpandedMessage, let defaultID {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                            animate { scrollToMessage(defaultID, in: proxy) }
-                        }
-                    }
-                }
-                .onChange(of: projection.ids) { _, visibleIDs in
-                    guard !visibleIDs.isEmpty,
-                          expandedMessageIDs.isDisjoint(with: visibleIDs)
-                    else { return }
-                    let defaultID = ThreadConversationExpansionPolicy.expandedID(
-                        selectedID: navigation.readerExpansionSelectionID,
-                        in: visibleHeaders
-                    )
-                    animate(.easeInOut(duration: 0.15)) {
-                        expandedMessageIDs = defaultID.map { [$0] } ?? []
-                    }
-                }
-                .onChange(of: navigation.translation.target) { _, target in
-                    guard let target, let header = visibleHeaders.first(where: { $0.id == target.message }),
-                          target == .init(header, sourceID: sourceID, accountID: backend.account.id) else { return }
-                    expandedMessageIDs.insert(header.id)
-                    scrollToMessage(header.id, in: proxy)
-                }
-                .onChange(of: navigation.selectedMessageID) { _, _ in
-                    guard let expandedID = ThreadConversationExpansionPolicy.expandedID(
-                        selectedID: navigation.readerExpansionSelectionID,
-                        in: visibleHeaders
-                    ) else { return }
-                    animate(.easeInOut(duration: 0.15)) {
-                        if navigation.readerExpansionSelectionID == nil {
-                            expandedMessageIDs = [expandedID]
-                        } else {
-                            expandedMessageIDs.insert(expandedID)
-                        }
-                        if shouldAutoScrollToExpandedMessage {
-                            scrollToMessage(expandedID, in: proxy)
-                        }
-                    }
-                }
-                .onChange(of: aiEnabled) { _, newValue in
-                    if !newValue { triageStore?.clearAll() }
-                }
-                .onChange(of: proactiveOnDeviceTriageEnabled) { _, newValue in
-                    if !newValue { triageStore?.clearAll() }
-                }
-                .task(id: proactiveThreadTriageTaskID) {
-                    await refreshProactiveThreadTriageIfEligible()
-                }
+            keepingUp(conversation, proxy: proxy)
                 .focusedSceneValue(\.mailPrintExportActions, printExportActions)
                 .brevViewMessageHandoff(header: activeHandoffHeader, backend: backend)
             #if os(iOS)
@@ -683,6 +465,233 @@ public struct ThreadConversationView: View {
                     if let aiBackend { startManualThreadSummary(with: aiBackend) }
                 }
         }
+    }
+
+    private var conversation: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                // Thread subject header
+                if let subject = threadHeaders.last?.subject {
+                    Text(subject)
+                        .brevFont(.title, desktopSize: 26)
+                        .foregroundStyle(theme.textPrimary.color)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, Self.edgePadding)
+                    #if os(iOS)
+                        .padding(.vertical, BrevSpacing.xs)
+                    #else
+                        .padding(.top, BrevSpacing.lg)
+                        .padding(.bottom, BrevSpacing.sm)
+                    #endif
+                        .accessibilityAddTraits(.isHeader)
+                    #if os(macOS)
+                        .dynamicTypeSize(denseChromeDynamicTypeRange)
+                    #endif
+                }
+
+                #if os(iOS)
+                // The phone shows the message count only: the mailbox
+                // address is noise, and the conversation controls live in
+                // the navigation bar's single ••• menu.
+                participantSummary
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Self.edgePadding)
+                    .padding(.bottom, BrevSpacing.xs)
+                #else
+                conversationMetadataRow
+                    .dynamicTypeSize(denseChromeDynamicTypeRange)
+                #endif
+
+                #if os(iOS)
+                RelatedConversationFootnote(horizontalPadding: Self.edgePadding, bottomPadding: BrevSpacing.sm)
+                #endif
+
+                if let aiSummaryState = aiSummarySession.state {
+                    ThreadAISummaryPanel(
+                        state: aiSummaryState,
+                        onRetry: aiSummaryRetryAction,
+                        onClose: {
+                            manualAISummaryTask?.cancel()
+                            manualAISummaryTask = nil
+                            aiSummarySession.dismiss()
+                        }
+                    )
+                    .padding(.horizontal, Self.edgePadding)
+                    .padding(.bottom, BrevSpacing.sm)
+                } else if let proactiveInsight = activeProactiveTriageInsight {
+                    ProactiveThreadTriageCard(insight: proactiveInsight)
+                        .padding(.horizontal, Self.edgePadding)
+                        .padding(.bottom, BrevSpacing.sm)
+                }
+
+                let items = windowedItems
+                if items.count > ThreadConversationWindowPolicy.megaThreadThreshold {
+                    LazyVStack(spacing: 0) {
+                        conversationWindowRows(items)
+                    }
+                } else {
+                    // Normal threads and default-folded mega-threads contain at most
+                    // `megaThreadThreshold` rows; `VStack` avoids an iOS 27 `LazyVStack`
+                    // culling defect where animating an earlier card's expansion can
+                    // drop visible cards below it.
+                    VStack(spacing: 0) {
+                        conversationWindowRows(items)
+                    }
+                }
+                if hiddenReadCount > 0 {
+                    hiddenReadMessagesFooter
+                }
+            }
+            .environment(navigation.translation)
+            .padding(.bottom, BrevSpacing.lg)
+            .frame(maxWidth: Self.columnWidth)
+            // #306 slice 4: the capped column sits centred in a wide reader.
+            .frame(maxWidth: .infinity, alignment: .top)
+            .padding(.leading, readerHingeInsets.leading)
+            .padding(.trailing, readerHingeInsets.trailing)
+        }
+        .scrollContentBackground(.hidden)
+        .brevIOSSoftScrollEdge()
+        #if os(macOS)
+            .scrollClipDisabled()
+        #endif
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let quickReplyFooter {
+                    quickReplyFooter
+                        .frame(maxWidth: Self.columnWidth)
+                        .frame(maxWidth: .infinity)
+                        .padding(.leading, readerHingeInsets.leading)
+                        .padding(.trailing, readerHingeInsets.trailing)
+                        .background {
+                            ReaderQuickReplyBottomFade()
+                        }
+                } else if let readerFooter {
+                    readerFooter
+                        .padding(.leading, readerHingeInsets.leading)
+                        .padding(.trailing, readerHingeInsets.trailing)
+                        .background {
+                            ReaderQuickReplyBottomFade()
+                        }
+                }
+            }
+        #if os(macOS)
+            .modifier(ReaderSingleKeyShortcutModifier { key in
+                let target = visibleHeaders.first { $0.id == navigation.selectedMessageID }
+                return key.performInReader(navigation: navigation, header: target, sourceID: sourceID) { action, header in
+                    guard readerCommandAction != nil, cardMenuPresentation(for: header).action(action)?.isEnabled == true,
+                          !isCardActionBlocked(action) else { return false }
+                    performCardMenuAction(action, for: header)
+                    return true
+                }
+            })
+        #endif
+    }
+
+    /// Follows the selection, new messages and the settings the conversation depends on.
+    private func keepingUp(_ content: some View, proxy: ScrollViewProxy) -> some View {
+        content
+            .onAppear {
+                followUpSettingsRevision &+= 1
+                offlineRetentionRevision &+= 1
+                let defaultID = ThreadConversationExpansionPolicy.expandedID(
+                    selectedID: navigation.readerExpansionSelectionID,
+                    in: visibleHeaders
+                )
+                if let defaultID {
+                    expandedMessageIDs = [defaultID]
+                }
+                if shouldAutoScrollToExpandedMessage, let defaultID {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                        animate {
+                            scrollToMessage(defaultID, in: proxy)
+                        }
+                    }
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .brevFollowUpDidChange)
+                .receive(on: DispatchQueue.main)) { _ in
+                    followUpSettingsRevision &+= 1
+            }
+            .onReceive(NotificationCenter.default.publisher(
+                for: MessageOfflineRetentionOverrideStore.didChangeNotification
+            ).receive(on: DispatchQueue.main)) { _ in
+                offlineRetentionRevision &+= 1
+            }
+            // Re-initialise when the selected thread changes.
+            .onChange(of: conversationIdentity) { _, newIdentity in
+                if aiSummarySession.switchConversation(to: newIdentity) {
+                    manualAISummaryTask?.cancel()
+                    manualAISummaryTask = nil
+                }
+                loadedPlainTextByMessageID.removeAll()
+                cachedBodyRevision = 0
+                revealedMegaThreadExtraCount = 0
+                unfoldAllMegaThreadCards = false
+                renderPool.clearConversationCaches()
+            }
+            .onDisappear {
+                manualAISummaryTask?.cancel()
+                manualAISummaryTask = nil
+                aiSummarySession.cancelInFlightRequest()
+            }
+            .onChange(of: threadHeaders.first?.threadID) { _, newThreadID in
+                guard newThreadID != nil else { return }
+                let defaultID = ThreadConversationExpansionPolicy.expandedID(
+                    selectedID: navigation.readerExpansionSelectionID,
+                    in: visibleHeaders
+                )
+                animate(.easeInOut(duration: 0.15)) {
+                    expandedMessageIDs = defaultID.map { [$0] } ?? []
+                }
+                if shouldAutoScrollToExpandedMessage, let defaultID {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                        animate { scrollToMessage(defaultID, in: proxy) }
+                    }
+                }
+            }
+            .onChange(of: projection.ids) { _, visibleIDs in
+                guard !visibleIDs.isEmpty,
+                      expandedMessageIDs.isDisjoint(with: visibleIDs)
+                else { return }
+                let defaultID = ThreadConversationExpansionPolicy.expandedID(
+                    selectedID: navigation.readerExpansionSelectionID,
+                    in: visibleHeaders
+                )
+                animate(.easeInOut(duration: 0.15)) {
+                    expandedMessageIDs = defaultID.map { [$0] } ?? []
+                }
+            }
+            .onChange(of: navigation.translation.target) { _, target in
+                guard let target, let header = visibleHeaders.first(where: { $0.id == target.message }),
+                      target == .init(header, sourceID: sourceID, accountID: backend.account.id) else { return }
+                expandedMessageIDs.insert(header.id)
+                scrollToMessage(header.id, in: proxy)
+            }
+            .onChange(of: navigation.selectedMessageID) { _, _ in
+                guard let expandedID = ThreadConversationExpansionPolicy.expandedID(
+                    selectedID: navigation.readerExpansionSelectionID,
+                    in: visibleHeaders
+                ) else { return }
+                animate(.easeInOut(duration: 0.15)) {
+                    if navigation.readerExpansionSelectionID == nil {
+                        expandedMessageIDs = [expandedID]
+                    } else {
+                        expandedMessageIDs.insert(expandedID)
+                    }
+                    if shouldAutoScrollToExpandedMessage {
+                        scrollToMessage(expandedID, in: proxy)
+                    }
+                }
+            }
+            .onChange(of: aiEnabled) { _, newValue in
+                if !newValue { triageStore?.clearAll() }
+            }
+            .onChange(of: proactiveOnDeviceTriageEnabled) { _, newValue in
+                if !newValue { triageStore?.clearAll() }
+            }
+            .task(id: proactiveThreadTriageTaskID) {
+                await refreshProactiveThreadTriageIfEligible()
+            }
     }
 
     @ViewBuilder
@@ -1375,6 +1384,8 @@ public struct ThreadConversationView: View {
         }
         #if os(macOS)
         .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
         .accessibilityLabel(String(localized: "Conversation controls", bundle: .module))
         #else
         .accessibilityLabel(String(localized: "More message actions", bundle: .module))

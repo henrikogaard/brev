@@ -1537,6 +1537,8 @@ public struct MessageDetailView: View {
                     .contentShape(Rectangle())
             }
             .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
             .tint(theme.textSecondary.color)
             .accessibilityLabel(String(localized: "More message actions", bundle: .module))
             .help(String(localized: "More message actions", bundle: .module))

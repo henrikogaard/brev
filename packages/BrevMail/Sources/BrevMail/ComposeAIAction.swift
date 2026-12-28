@@ -61,7 +61,7 @@ enum ComposeAIAction: Equatable, Identifiable, Sendable {
     var title: String {
         switch self {
         case .draftFromPrompt:
-            return String(localized: "Draft from Prompt", bundle: .module)
+            return String(localized: "Write from Description", bundle: .module)
         case .shortcut(let action, _):
             return Self.shortcutTitle(action)
         case .draftReply:

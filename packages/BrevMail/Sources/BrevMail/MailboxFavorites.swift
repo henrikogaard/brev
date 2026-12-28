@@ -31,6 +31,13 @@ struct MailboxFavorite: Identifiable, Equatable, Sendable {
     let countDescription: String
     let isDefault: Bool
 
+    /// What the shortcut opens, for the list where people choose. In the sidebar
+    /// the inbox of a mailbox only has the mailbox's name.
+    var editorDetail: String? {
+        if let subtitle { return subtitle }
+        return id == .allInboxes ? nil : String(localized: "Inbox", bundle: .module)
+    }
+
     static func candidates(
         sections: [MailSourceSection], preferences: FolderAppearancePreferences = .init()
     ) -> [Self] {
@@ -129,5 +136,14 @@ struct MailboxFavorites: Codable, Equatable, Sendable {
 
     mutating func reorder(_ ids: [MailboxFavoriteID]) {
         order = ids + order.filter { !ids.contains($0) }
+    }
+
+    /// Gives a shortcut the place of another one. The ones between them move along.
+    mutating func move(_ id: MailboxFavoriteID, to target: MailboxFavoriteID, among ids: [MailboxFavoriteID]) {
+        guard let from = ids.firstIndex(of: id), let to = ids.firstIndex(of: target), from != to else { return }
+        var moved = ids
+        moved.remove(at: from)
+        moved.insert(id, at: to)
+        reorder(moved)
     }
 }

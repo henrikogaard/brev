@@ -18,7 +18,8 @@ import SwiftUI
 /// What the macOS reader bar shows for related-conversation lookup
 /// (ADR-0074 §8). It stays quiet until there is something to say or do: the
 /// plain cached and complete states have no sentence, Load related mail is the
-/// only idle action, and Spam and Trash is offered only after a lookup has
+/// only idle action, Try Again takes its place after a lookup that failed or
+/// missed folders, and Spam and Trash is offered only after a lookup has
 /// produced a result.
 struct RelatedConversationBarPresentation: Equatable {
     /// Non-ideal lookup states worth a sentence.
@@ -60,8 +61,7 @@ struct RelatedConversationBarPresentation: Equatable {
         var items: [Action] = []
         if remoteLoadDidFail || isPartial {
             items.append(.retry)
-        }
-        if canLoadRelated, !remoteLoadAttempted || remoteLoadDidFail {
+        } else if canLoadRelated, !remoteLoadAttempted {
             items.append(.loadRelatedMail)
         }
         let hasLookupResult = remoteLoadAttempted || isPartial || coverage == .completeForScope
@@ -166,30 +166,29 @@ struct RelatedConversationBar: View {
                 .controlSize(.small)
         } else {
             ForEach(presentation.actions, id: \.self) { action in
-                switch action {
-                case .retry:
-                    BrevButton(String(localized: "Try Again", bundle: .module), style: .tertiary) {
-                        controller.retry()
-                    }
-                case .loadRelatedMail:
-                    BrevButton(
-                        String(localized: "Load Related Mail", bundle: .module),
-                        style: .secondary
-                    ) {
-                        controller.loadRelatedMail()
-                    }
-                    .accessibilityHint(String(
-                        localized: "Looks for messages in this conversation in every folder of the account, also folders that aren't synced.",
-                        bundle: .module
-                    ))
-                case .includeSpamAndTrash:
-                    BrevButton(
-                        String(localized: "Include Spam and Trash", bundle: .module),
-                        style: .tertiary
-                    ) {
-                        controller.includeSpamAndTrash()
-                    }
-                }
+                button(for: action)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func button(for action: RelatedConversationBarPresentation.Action) -> some View {
+        switch action {
+        case .retry:
+            BrevButton("Try Again", style: .secondary, size: .compact, bundle: .module) {
+                controller.loadRelatedMail()
+            }
+        case .loadRelatedMail:
+            BrevButton("Load Related Mail", style: .secondary, size: .compact, bundle: .module) {
+                controller.loadRelatedMail()
+            }
+            .accessibilityHint(String(
+                localized: "Looks for messages in this conversation in every folder of the account, also folders that aren't synced.",
+                bundle: .module
+            ))
+        case .includeSpamAndTrash:
+            BrevButton("Include Spam and Trash", style: .secondary, size: .compact, bundle: .module) {
+                controller.includeSpamAndTrash()
             }
         }
     }

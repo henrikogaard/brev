@@ -328,8 +328,8 @@ private struct SmartViewConditionRow: View {
         #else
         BrevRemovableRow(removeLabel: String(localized: "Remove condition", bundle: .module), onRemove: onRemove) {
             HStack(spacing: BrevSpacing.sm) {
-                fieldPicker.frame(width: 160)
-                comparisonPicker.frame(width: 150)
+                fieldPicker.frame(width: 160, alignment: .leading)
+                comparisonPicker.frame(width: 150, alignment: .leading)
                 valueControl.frame(minWidth: 130, maxWidth: .infinity, alignment: .leading)
             }
         }

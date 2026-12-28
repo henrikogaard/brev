@@ -573,6 +573,9 @@ public struct BrevMailRootView: View {
     /// Opens Settings on the Profiles page from the sidebar's Manage Profiles;
     /// nil falls back to generic `onOpenSettings`. iOS has its own sheet.
     private let onOpenProfileSettings: (() -> Void)?
+    /// Opens Settings on the Smart Views page from the sidebar on macOS; nil
+    /// falls back to generic `onOpenSettings`.
+    private let onOpenSmartViewSettings: (() -> Void)?
     /// Asks the host app to start adding a mail account, from the sidebar's
     /// Accounts "+" (#306). Nil hides the button.
     private let onAddAccount: (() -> Void)?
@@ -731,6 +734,7 @@ public struct BrevMailRootView: View {
         onOpenAISettings: (() -> Void)? = nil,
         onOpenAccountSettings: (() -> Void)? = nil,
         onOpenProfileSettings: (() -> Void)? = nil,
+        onOpenSmartViewSettings: (() -> Void)? = nil,
         onRequestReauthentication: ((BrevAccount) -> Void)? = nil,
         onOpenCalendar: (() -> Void)? = nil,
         onOpenContacts: (() -> Void)? = nil,
@@ -775,6 +779,7 @@ public struct BrevMailRootView: View {
             onOpenAISettings: onOpenAISettings,
             onOpenAccountSettings: onOpenAccountSettings,
             onOpenProfileSettings: onOpenProfileSettings,
+            onOpenSmartViewSettings: onOpenSmartViewSettings,
             onRequestReauthentication: onRequestReauthentication,
             onOpenCalendar: onOpenCalendar,
             onOpenContacts: onOpenContacts,
@@ -830,6 +835,7 @@ public struct BrevMailRootView: View {
         onOpenAISettings: (() -> Void)? = nil,
         onOpenAccountSettings: (() -> Void)? = nil,
         onOpenProfileSettings: (() -> Void)? = nil,
+        onOpenSmartViewSettings: (() -> Void)? = nil,
         onRequestReauthentication: ((BrevAccount) -> Void)? = nil,
         onOpenCalendar: (() -> Void)? = nil,
         onOpenContacts: (() -> Void)? = nil,
@@ -889,6 +895,7 @@ public struct BrevMailRootView: View {
         self.onOpenAISettings = onOpenAISettings
         self.onOpenAccountSettings = onOpenAccountSettings
         self.onOpenProfileSettings = onOpenProfileSettings
+        self.onOpenSmartViewSettings = onOpenSmartViewSettings
         self.onRequestReauthentication = onRequestReauthentication
         externalCalendar = onOpenCalendar
         externalContacts = onOpenContacts
@@ -2748,6 +2755,7 @@ public struct BrevMailRootView: View {
                 navigation.presentedSheet = .profiles
                 #endif
             },
+            onManageSmartViews: onOpenSmartViewSettings ?? onOpenSettings,
             onSwitchMailbox: { id in
                 Task { await switchMailbox(to: id) }
             },
@@ -5259,6 +5267,7 @@ public struct BrevMailRootView: View {
                         } label: {
                             Image(systemName: "ellipsis.circle")
                         }
+                        .menuIndicator(.hidden)
                         .accessibilityLabel(String(localized: "More message actions", bundle: .module))
                         .help(String(localized: "More message actions", bundle: .module))
                     }
@@ -5387,6 +5396,7 @@ public struct BrevMailRootView: View {
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
+                .menuIndicator(.hidden)
                 .accessibilityLabel(String(localized: "More message actions", bundle: .module))
                 .help(String(localized: "More message actions", bundle: .module))
             }

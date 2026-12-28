@@ -257,8 +257,8 @@ public struct ContactEditorView: View {
                 PhotosPicker(selection: $pickedPhotoItem, matching: .images) {
                     Text(
                         verbatim: hasPhoto
-                            ? String(localized: "Change Photo", bundle: .module)
-                            : String(localized: "Choose Photo", bundle: .module)
+                            ? String(localized: "Change Photo…", bundle: .module)
+                            : String(localized: "Choose Photo…", bundle: .module)
                     )
                 }
                 #if os(macOS)

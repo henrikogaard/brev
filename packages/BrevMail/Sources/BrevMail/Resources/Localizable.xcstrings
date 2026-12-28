@@ -2571,23 +2571,6 @@
         }
       }
     },
-    "Add JMAP account" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Add JMAP account"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Legg til JMAP-konto"
-          }
-        }
-      }
-    },
     "Add Note…" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4793,17 +4776,6 @@
         }
       }
     },
-    "Change Photo" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bytt bilde"
-          }
-        }
-      }
-    },
     "Change Time…" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5029,17 +5001,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Velg postkasser"
-          }
-        }
-      }
-    },
-    "Choose Photo" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Velg bilde"
           }
         }
       }
@@ -5336,16 +5297,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Velg e-postleverandøren din."
-          }
-        }
-      }
-    },
-    "Choose your shortcuts and drag to reorder. Inbox counts show unread mail; Drafts counts show all drafts." : {
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Velg snarveier og dra for å endre rekkefølgen. Innbokser viser antall uleste meldinger; Utkast viser alle utkast."
           }
         }
       }
@@ -5921,23 +5872,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Koble til kontakter …"
-          }
-        }
-      }
-    },
-    "Connect Fastmail, Stalwart, Cyrus, or any standards-compliant JMAP server." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Connect Fastmail, Stalwart, Cyrus, or any standards-compliant JMAP server."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Koble til Fastmail, Stalwart, Cyrus eller en hvilken som helst standard JMAP-server."
           }
         }
       }
@@ -7891,17 +7825,6 @@
         }
       }
     },
-    "Describe your reply, like “yes, but next week”" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Beskriv svaret, for eksempel «ja, men neste uke»"
-          }
-        }
-      }
-    },
     "Deselect" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -8147,17 +8070,6 @@
         }
       }
     },
-    "Draft" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Utkast"
-          }
-        }
-      }
-    },
     "Draft Reply" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -8165,17 +8077,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Utkast til svar"
-          }
-        }
-      }
-    },
-    "Draft from Prompt" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Utkast fra instruks"
           }
         }
       }
@@ -8198,17 +8099,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Utkast lagret."
-          }
-        }
-      }
-    },
-    "Draft with AI" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Utkast med AI"
           }
         }
       }
@@ -9796,17 +9686,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Fremtidige meldinger fra denne adressen havner ikke i innboksen."
-          }
-        }
-      }
-    },
-    "Generating preview" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Genererer forhåndsvisning"
           }
         }
       }
@@ -11844,17 +11723,6 @@
         }
       }
     },
-    "Mac Keychain is locked. Unlock your Mac or disable automatic login, then restart Brev." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mac-nøkkelringen er låst. Lås opp Mac-en eller deaktiver automatisk innlogging, og start Brev på nytt."
-          }
-        }
-      }
-    },
     "Mail" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -13074,17 +12942,6 @@
         }
       }
     },
-    "Move down" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Flytt ned"
-          }
-        }
-      }
-    },
     "Move to %@" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -13188,17 +13045,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Flytt til mappe"
-          }
-        }
-      }
-    },
-    "Move up" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Flytt opp"
           }
         }
       }
@@ -15867,17 +15713,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Profil"
-          }
-        }
-      }
-    },
-    "Prompt" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ledetekst"
           }
         }
       }
@@ -23952,23 +23787,6 @@
         }
       }
     },
-    "Your password stays in Keychain. Brev connects directly to your mail provider." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Your password stays in Keychain. Brev connects directly to your mail provider."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Passordet ditt blir i Nøkkelringen. Brev kobler seg direkte til e-postleverandøren din."
-          }
-        }
-      }
-    },
     "Your reply is saved in Drafts. Open Brev to try again." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -26772,6 +26590,218 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kunne ikke koble til Google Disk."
+          }
+        }
+      }
+    },
+    "Your password stays in the keychain. Brev connects directly to your mail provider." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passordet ditt blir i Nøkkelringen. Brev kobler direkte til e-postleverandøren din."
+          }
+        }
+      }
+    },
+    "The keychain on your Mac is locked. Unlock your Mac or turn off automatic login, then open Brev again." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nøkkelringen på Mac-en er låst. Lås opp Mac-en eller slå av automatisk innlogging, og åpne Brev på nytt."
+          }
+        }
+      }
+    },
+    "Move Up" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flytt opp"
+          }
+        }
+      }
+    },
+    "Move Down" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flytt ned"
+          }
+        }
+      }
+    },
+    "No matching cities" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ingen byer samsvarer"
+          }
+        }
+      }
+    },
+    "ruleAction.markAsRead" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Merk som lest"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mark as read"
+          }
+        }
+      }
+    },
+    "ruleAction.markAsUnread" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Merk som ulest"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mark as unread"
+          }
+        }
+      }
+    },
+    "Shown above your mailboxes. Drag to change the order." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vises over postkassene dine. Dra for å endre rekkefølgen."
+          }
+        }
+      }
+    },
+    "Writing a suggestion…" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skriver et forslag …"
+          }
+        }
+      }
+    },
+    "Suggestion" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Forslag"
+          }
+        }
+      }
+    },
+    "Your request" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det du ba om"
+          }
+        }
+      }
+    },
+    "Current subject" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nåværende emne"
+          }
+        }
+      }
+    },
+    "Use This Text" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bruk denne teksten"
+          }
+        }
+      }
+    },
+    "Quick Replies" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hurtigsvar"
+          }
+        }
+      }
+    },
+    "Write from Description" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skriv ut fra beskrivelse"
+          }
+        }
+      }
+    },
+    "What should the message say?" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hva skal det stå i meldingen?"
+          }
+        }
+      }
+    },
+    "For example: thank Maya for the meeting and suggest lunch on Tuesday." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For eksempel: takk Maja for møtet og foreslå lunsj på tirsdag."
+          }
+        }
+      }
+    },
+    "Describe your reply: “yes, next week”" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beskriv svaret: «ja, neste uke»"
+          }
+        }
+      }
+    },
+    "Change Photo…" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bytt bilde …"
+          }
+        }
+      }
+    },
+    "Choose Photo…" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg bilde …"
           }
         }
       }

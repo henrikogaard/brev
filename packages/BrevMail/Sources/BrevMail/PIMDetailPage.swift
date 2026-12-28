@@ -123,16 +123,17 @@ struct PIMDetailPage<Header: View, Facts: View, MenuItems: View>: View {
     private var page: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-                HStack(alignment: .top, spacing: BrevSpacing.md) {
-                    header
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    HStack(spacing: BrevSpacing.sm) {
-                        if let onEdit {
-                            BrevButton("Edit", style: .secondary, size: .compact, bundle: .module, action: onEdit)
-                        }
-                        if hasMenu { menu }
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: BrevSpacing.md) {
+                        header
+                            .frame(idealWidth: Self.headerWidth, maxWidth: .infinity, alignment: .leading)
+                        actions
                     }
-                    .fixedSize()
+                    VStack(alignment: .leading, spacing: BrevSpacing.md) {
+                        header
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        actions
+                    }
                 }
                 facts
             }
@@ -141,6 +142,19 @@ struct PIMDetailPage<Header: View, Facts: View, MenuItems: View>: View {
             .padding(BrevSpacing.xl)
         }
         .brevInlineStatusPlacement(.form)
+    }
+
+    /// The room a name or title needs. In a narrower window the buttons go under it.
+    private static var headerWidth: CGFloat { 200 }
+
+    private var actions: some View {
+        HStack(spacing: BrevSpacing.sm) {
+            if let onEdit {
+                BrevButton("Edit", style: .secondary, size: .compact, bundle: .module, action: onEdit)
+            }
+            if hasMenu { menu }
+        }
+        .fixedSize()
     }
     #endif
 
@@ -317,7 +331,6 @@ struct PIMDetailRow<Value: View, Accessory: View>: View {
         HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.md) {
             name.frame(width: 104, alignment: .leading)
             valueText.frame(maxWidth: .infinity, alignment: .leading)
-            accessory
             if let copies {
                 Button { TextClipboard.copy(copies) } label: {
                     Image(systemName: "doc.on.doc")
@@ -329,6 +342,8 @@ struct PIMDetailRow<Value: View, Accessory: View>: View {
                 .opacity(isHovered ? 1 : 0)
                 .accessibilityHidden(true)
             }
+            // Last, so it lines up with the other rows' ends.
+            accessory
         }
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }

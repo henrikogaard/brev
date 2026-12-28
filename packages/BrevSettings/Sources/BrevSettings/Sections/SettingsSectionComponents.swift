@@ -358,9 +358,6 @@ extension SettingsList where Element: Identifiable, ID == Element.ID {
 #if os(macOS)
 /// Lets a row be dragged onto another row of the same list to take its place.
 private struct SettingsReorderableRow: ViewModifier {
-    /// Tells a settings row apart from other text that can be dropped.
-    private static let prefix = "brev.settings-row.v1:"
-
     @Environment(\.brevTheme) private var theme
     @State private var isTargeted = false
     let id: String
@@ -368,16 +365,8 @@ private struct SettingsReorderableRow: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .contentShape(Rectangle())
             .settingsRowFill(theme.selection.color.opacity(isTargeted ? 1 : 0))
-            .draggable(Self.prefix + id)
-            .dropDestination(for: String.self) { items, _ in
-                guard let item = items.first, item.hasPrefix(Self.prefix) else { return false }
-                let moved = String(item.dropFirst(Self.prefix.count))
-                guard moved != id else { return false }
-                onDrop(moved)
-                return true
-            } isTargeted: { isTargeted = $0 }
+            .brevReorderableRow(id: id, isTargeted: $isTargeted, onDrop: onDrop)
     }
 }
 #endif

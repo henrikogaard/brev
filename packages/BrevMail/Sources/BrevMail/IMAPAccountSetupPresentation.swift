@@ -230,7 +230,7 @@ enum IMAPAccountSetupPresentation {
         bundle: .module
     )
     static let keychainPrivacyNote = String(
-        localized: "Your password stays in Keychain. Brev connects directly to your mail provider.",
+        localized: "Your password stays in the keychain. Brev connects directly to your mail provider.",
         bundle: .module
     )
 
