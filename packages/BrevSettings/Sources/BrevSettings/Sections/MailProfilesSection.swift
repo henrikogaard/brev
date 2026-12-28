@@ -275,7 +275,8 @@ public struct MailProfilesSheet: View {
     /// The page with Done in its bar.
     public var body: some View {
         NavigationStack {
-            MailProfilesSection(mailboxes: context.mailboxes, settingsStore: settingsStore)
+            // The mailbox list that opens this page is only there with an account.
+            MailProfilesSection(mailboxes: context.mailboxes, hasAccounts: true, settingsStore: settingsStore)
                 .environment(\.settingsAccountSources, context.colorOrder)
                 .navigationTitle(String(localized: "Profiles", bundle: .module))
                 .navigationBarTitleDisplayMode(.inline)

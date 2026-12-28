@@ -58,11 +58,16 @@ enum TimeZonePresentation {
 
     /// Finds a zone by its city, its region or how far it is from GMT.
     static func matches(_ choice: Choice, query: String) -> Bool {
-        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = typed(query.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !query.isEmpty else { return true }
-        return [choice.city, choice.region, choice.offset].contains {
+        return [choice.city, choice.region, typed(choice.offset)].contains {
             $0.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
         }
+    }
+
+    /// Keyboards have a hyphen and no minus sign.
+    private static func typed(_ text: String) -> String {
+        text.replacingOccurrences(of: "−", with: "-")
     }
 
     private static func city(in identifier: String) -> String {

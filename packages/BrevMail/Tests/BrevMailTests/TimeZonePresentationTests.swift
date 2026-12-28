@@ -22,7 +22,7 @@ struct TimeZonePresentationTests {
     @Test("a zone is named by its city and how far it is from GMT")
     func titles() {
         #expect(TimeZonePresentation.title(for: "Europe/Oslo", at: date) == "Oslo (GMT+2)")
-        #expect(TimeZonePresentation.title(for: "America/New_York", at: date) == "New York (GMT-4)")
+        #expect(TimeZonePresentation.title(for: "America/New_York", at: date) == "New York (GMT−4)")
         #expect(TimeZonePresentation.title(for: "UTC", at: date) == "UTC")
         #expect(TimeZonePresentation.title(for: "Not/A zone", at: date) == "Not/A zone")
     }
@@ -44,5 +44,10 @@ struct TimeZonePresentationTests {
             #expect(TimeZonePresentation.matches(oslo, query: query), "\(query)")
         }
         #expect(!TimeZonePresentation.matches(oslo, query: "Bergen"))
+
+        let newYork = try #require(choices.first { $0.id == "America/New_York" })
+        for query in ["GMT-4", "GMT−4", "new york"] {
+            #expect(TimeZonePresentation.matches(newYork, query: query), "\(query)")
+        }
     }
 }
