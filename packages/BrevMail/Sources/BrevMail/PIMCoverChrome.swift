@@ -31,15 +31,10 @@ extension Binding where Value == String? {
 /// primary text colour so it passes contrast on every theme; the tint
 /// accent did not.
 struct PIMDoneButton: View {
-    @Environment(\.brevTheme) private var theme
-
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Text("Done", bundle: .module)
-                .foregroundStyle(theme.textPrimary.color)
-        }
+        Button(String(localized: "Done", bundle: .module), action: action)
     }
 }
 
@@ -93,6 +88,7 @@ struct PIMSyncButton: View {
         .disabled(!canSync)
         .help(label)
         .accessibilityLabel(label)
+        .brevBarButton()
     }
 }
 
@@ -247,6 +243,7 @@ struct PIMNavigation<Sidebar: View, ListColumn: View, Detail: View>: View {
                                         } label: {
                                             Label(String(localized: "Close", bundle: .module), systemImage: "xmark")
                                         }
+                                        .brevBarButton()
                                     }
                                 }
                                 if hasSelection, directory, wide {
@@ -256,6 +253,7 @@ struct PIMNavigation<Sidebar: View, ListColumn: View, Detail: View>: View {
                                                 : String(localized: "Show Sidebar", bundle: .module),
                                                 systemImage: "sidebar.left")
                                         }
+                                        .brevBarButton()
                                     }
                                 }
                                 if !showList { done }

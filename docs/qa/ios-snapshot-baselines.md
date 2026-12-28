@@ -138,7 +138,7 @@ from) `.github/snapshots/ios.txt`.
 | `BrevMailSnapshotTests` | Remaining folder/theme cases still have fixture text/order differences from older references (English folder names versus the older Norwegian reference). | Resolve the intended fixture semantics before refreshing the remaining cases. |
 | `BrevMailViewSnapshotTests` | UIKit tests have no committed references; first-run recording is not platform drift evidence. | Review and record deterministic iOS 27 references as a dedicated baseline change. |
 | `MessageNoteSheetSnapshotTests` | Existing references show semantic/layout differences on the current branch. | Review product intent before recording. |
-| `AllAttachmentsViewSnapshotTests`, `SavedSearchEditorViewSnapshotTests`, `MessageRawSourceSheetSnapshotTests` | No committed UIKit references. | Add reviewed references in separate focused changes. |
+| `AllAttachmentsViewSnapshotTests`, `MessageRawSourceSheetSnapshotTests` | No committed UIKit references. | Add reviewed references in separate focused changes. |
 
 `ImportProgressBannerSnapshotTests` left this table when its references were
 committed, and `ios.txt` compares it.

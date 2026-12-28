@@ -164,7 +164,7 @@ public struct ContactEditorView: View {
                 addressesSection
                 groupsSection
                 Section {
-                    TextField(String(localized: "Notes", bundle: .module), text: $draft.note, axis: .vertical)
+                    BrevFormTextField(String(localized: "Notes", bundle: .module), text: $draft.note, axis: .vertical)
                         .lineLimit(4...)
                 }
                 .brevSheetRow()
@@ -184,7 +184,7 @@ public struct ContactEditorView: View {
     }
 
     private func nameRow(_ title: String, _ text: Binding<String>, _ content: UITextContentType) -> some View {
-        TextField(title, text: text)
+        BrevFormTextField(title, text: text)
             .textContentType(content)
     }
 
@@ -214,11 +214,10 @@ public struct ContactEditorView: View {
                 } content: {
                     HStack(spacing: BrevSpacing.sm) {
                         ContactKindMenu(kinds: kinds, kind: labelBinding(for: fields, at: index))
-                        TextField(placeholder, text: valueBinding(for: fields, at: index))
+                        BrevFormTextField(placeholder, text: valueBinding(for: fields, at: index), name: title)
                             .keyboardType(keyboard)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
-                            .accessibilityLabel(Text(verbatim: title))
                     }
                 }
             }
@@ -485,13 +484,13 @@ public struct ContactEditorView: View {
                 } content: {
                     ContactKindMenu(kinds: ContactKind.address, kind: addressLabelBinding(at: index))
                 }
-                TextField(String(localized: "Street", bundle: .module), text: addressBinding(at: index, \.street))
-                TextField(
+                BrevFormTextField(String(localized: "Street", bundle: .module), text: addressBinding(at: index, \.street))
+                BrevFormTextField(
                     String(localized: "Postal code", bundle: .module), text: addressBinding(at: index, \.postalCode)
                 )
-                TextField(String(localized: "City", bundle: .module), text: addressBinding(at: index, \.city))
-                TextField(String(localized: "Region", bundle: .module), text: addressBinding(at: index, \.region))
-                TextField(String(localized: "Country", bundle: .module), text: addressBinding(at: index, \.country))
+                BrevFormTextField(String(localized: "City", bundle: .module), text: addressBinding(at: index, \.city))
+                BrevFormTextField(String(localized: "Region", bundle: .module), text: addressBinding(at: index, \.region))
+                BrevFormTextField(String(localized: "Country", bundle: .module), text: addressBinding(at: index, \.country))
             }
             addRow(String(localized: "Add address", bundle: .module)) { draft.addresses.append(PIMContactAddress()) }
         } header: {
@@ -552,7 +551,7 @@ public struct ContactEditorView: View {
             }
         } else if groupSource?.provider == .cardDAV {
             Section {
-                TextField(String(localized: "Groups", bundle: .module), text: categoriesBinding)
+                BrevFormTextField(String(localized: "Groups", bundle: .module), text: categoriesBinding)
             } footer: {
                 Text("Separate groups with commas.", bundle: .module)
                     .brevGroupCaption()
@@ -605,6 +604,7 @@ public struct ContactEditorView: View {
                 dismiss()
             }
             .disabled(editing.isSaving)
+            .brevBarButton()
         }
         ToolbarItem(placement: .confirmationAction) {
             Button(

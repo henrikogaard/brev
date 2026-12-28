@@ -40,7 +40,7 @@ enum WindowTransparencySelection: CaseIterable, Identifiable {
                    bundle: .module)
         case .fullWindows:
             String(
-                localized: "Applies to Mail, Settings, compose windows, and messages opened in separate windows.",
+                localized: "Applies to Mail, Settings, compose windows and messages opened in separate windows.",
                 bundle: .module
             )
         }

@@ -385,7 +385,6 @@ public struct SettingsView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button(String(localized: "Done", bundle: .module), action: close)
                     .accessibilityLabel(String(localized: "Close Settings", bundle: .module))
-                    .foregroundStyle(theme.textPrimary.color)
             }
         }
     }

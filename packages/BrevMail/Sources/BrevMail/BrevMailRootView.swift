@@ -4189,6 +4189,7 @@ public struct BrevMailRootView: View {
                         } label: {
                             Label(String(localized: "Home options", bundle: .module), systemImage: BrevSymbol.more)
                         }
+                        .brevBarButton()
                     }
                 }
                 .brevMailPaneColumnWidth(messageListColumnWidth)
@@ -4936,6 +4937,7 @@ public struct BrevMailRootView: View {
                 .labelStyle(.iconOnly)
         }
         .disabled(visibleRefreshTarget == nil || !canStartRefresh())
+        .brevBarButton()
         .accessibilityLabel(String(localized: "Refresh", bundle: .module))
         .help(String(localized: "Refresh", bundle: .module))
     }
@@ -5169,6 +5171,7 @@ public struct BrevMailRootView: View {
                         presentReaderReply(to: header)
                     }
                     .disabled(!canPresentCompose())
+                    .brevBarButton()
                     .accessibilityLabel(String(localized: "Reply", bundle: .module))
                     .help(MailSingleKeyShortcut.reply.help(
                         String(localized: "Reply", bundle: .module),
@@ -5199,6 +5202,7 @@ public struct BrevMailRootView: View {
                         #endif
                     }
                     .disabled(folder(role: .archive) == nil || !canStartCommandMutation())
+                    .brevBarButton()
                     .accessibilityLabel(String(localized: "Archive", bundle: .module))
                     .help(MailSingleKeyShortcut.archive.help(
                         String(localized: "Archive", bundle: .module),
@@ -5217,6 +5221,7 @@ public struct BrevMailRootView: View {
                         #endif
                     }
                     .disabled(!canStartCommandMutation())
+                    .brevBarButton()
                     .accessibilityLabel(String(localized: "Delete", bundle: .module))
                     .help(MailSingleKeyShortcut.delete.help(
                         String(localized: "Delete", bundle: .module),
@@ -5273,6 +5278,7 @@ public struct BrevMailRootView: View {
                             Image(systemName: BrevSymbol.more)
                         }
                         .menuIndicator(.hidden)
+                        .brevBarButton()
                         .accessibilityLabel(String(localized: "More message actions", bundle: .module))
                         .help(String(localized: "More message actions", bundle: .module))
                     }
@@ -5564,6 +5570,7 @@ public struct BrevMailRootView: View {
                 )
                 .labelStyle(.iconOnly)
             }
+            .brevBarButton()
             .accessibilityLabel(CompactReaderChromePolicy.backButtonAccessibilityLabel)
         }
 
@@ -5576,6 +5583,7 @@ public struct BrevMailRootView: View {
                         .labelStyle(.iconOnly)
                 }
                 .disabled(navigation.previousHeaderID == nil)
+                .brevBarButton()
                 .accessibilityLabel(String(localized: "Previous Message", bundle: .module))
 
                 Button {
@@ -5585,6 +5593,7 @@ public struct BrevMailRootView: View {
                         .labelStyle(.iconOnly)
                 }
                 .disabled(navigation.nextHeaderID == nil)
+                .brevBarButton()
                 .accessibilityLabel(String(localized: "Next Message", bundle: .module))
             }
 
@@ -5608,6 +5617,7 @@ public struct BrevMailRootView: View {
                         Spacer()
                     }
                     compactReaderBottomBarButton(action, header: header)
+                        .brevBarButton()
                 }
             }
         }
@@ -5753,6 +5763,7 @@ public struct BrevMailRootView: View {
                 .labelStyle(.iconOnly)
         }
         .disabled(!canPresentSettings())
+        .brevBarButton()
         .accessibilityLabel(String(localized: "Settings", bundle: .module))
     }
 

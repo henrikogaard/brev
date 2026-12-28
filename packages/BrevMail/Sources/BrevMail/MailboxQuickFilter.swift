@@ -266,6 +266,11 @@ struct MailboxSortControlPresentation: Equatable, Sendable {
 /// chip strip. The menu collapses every quick filter into one control, so its
 /// title has to convey how many criteria are active without listing them all.
 enum MailboxFilterMenuPresentation {
+    /// How many filters somebody has switched on. The ones that make up a smart view don't count.
+    static func activeCount(_ active: Set<MailboxQuickFilter>, lockedBySmartView locked: Set<MailboxQuickFilter>) -> Int {
+        active.subtracting(locked).count
+    }
+
     /// Menu title: the filter's own name when exactly one is active, a count
     /// when several are, and a neutral label when none are.
     static func title(

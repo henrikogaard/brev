@@ -81,6 +81,7 @@ struct FolderAppearanceEditor: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "Cancel", bundle: .module)) { dismiss() }
+                        .brevBarButton()
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(String(localized: "Save", bundle: .module), action: commit)

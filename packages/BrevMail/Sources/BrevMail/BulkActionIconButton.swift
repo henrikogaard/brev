@@ -110,6 +110,7 @@ struct MailSelectionToolbar: ToolbarContent {
             action: onToggleSelectAll
         )
         .disabled(isDisabled || (!allSelected && !canSelectAll))
+        .brevBarButton()
     }
 
     private var count: some View {
@@ -124,6 +125,7 @@ struct MailSelectionToolbar: ToolbarContent {
 
     private var cancel: some View {
         Button(String(localized: "Cancel", bundle: .module), action: onCancel)
+            .brevBarButton()
     }
 }
 

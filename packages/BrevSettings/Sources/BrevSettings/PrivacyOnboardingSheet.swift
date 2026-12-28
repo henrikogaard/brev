@@ -148,6 +148,7 @@ public struct PrivacyOnboardingSheet: View {
                 if mode == .reviewFromSettings {
                     ToolbarItem(placement: .cancellationAction) {
                         Button(String(localized: "Cancel", bundle: .module), action: onDismiss)
+                            .brevBarButton()
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {

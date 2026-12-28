@@ -338,7 +338,7 @@ public enum MessageCommandPresentation {
         ),
         .init(
             action: .createMeeting,
-            title: "Create Meeting from Message",
+            title: "Create Meeting",
             enabledCondition: "no other sheet is presented",
             wiring: .visible(
                 handler: "MessageCreateEventSheet",
@@ -354,7 +354,7 @@ public enum MessageCommandPresentation {
         ),
         .init(
             action: .createRule,
-            title: "Create Rule from Message",
+            title: "Create Rule",
             enabledCondition: "no other sheet is presented",
             wiring: .visible(
                 handler: "LocalRuleEditorSheet",
@@ -374,7 +374,7 @@ public enum MessageCommandPresentation {
         ),
         .init(
             action: .followUp,
-            title: String(localized: "Set Follow-Up Reminder", bundle: .module),
+            title: "Follow Up / Change Follow-Up",
             enabledCondition: "no other sheet is presented",
             wiring: .visible(
                 handler: "FollowUpDatePickerView",
@@ -860,13 +860,13 @@ public enum MessageCommandPresentation {
                 ),
                 .init(
                     action: .createRule,
-                    title: String(localized: "Create Rule from Message…", bundle: .module),
+                    title: String(localized: "createRule.menu", bundle: .module),
                     symbolName: "line.3.horizontal.decrease.circle",
                     isEnabled: canCreateRule
                 ),
                 .init(
                     action: .createMeeting,
-                    title: String(localized: "Create Meeting from Message…", bundle: .module),
+                    title: String(localized: "createMeeting.menu", bundle: .module),
                     symbolName: "calendar.badge.plus",
                     isEnabled: canCreateMeeting
                 ),
@@ -881,8 +881,8 @@ public enum MessageCommandPresentation {
                 .init(
                     action: .followUp,
                     title: hasFollowUp
-                        ? String(localized: "Change Follow-Up Reminder…", bundle: .module)
-                        : String(localized: "setFollowUpReminder.menu", bundle: .module),
+                        ? String(localized: "Change Follow-Up…", bundle: .module)
+                        : String(localized: "followUp.menu", bundle: .module),
                     symbolName: FollowUpReminderPresentation.symbolName,
                     isEnabled: canFollowUp
                 ),

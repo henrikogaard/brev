@@ -117,6 +117,7 @@ struct TodayCleanUpSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "Cancel", bundle: .module), action: onClose)
+                        .brevBarButton()
                 }
             }
         }

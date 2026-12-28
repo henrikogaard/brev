@@ -85,7 +85,7 @@ struct CountPluralLocalizationTests {
         "1 likely tracker may load",
         "%lld likely trackers may load",
         "%@ and %@",
-        "%@, %@, and %@",
+        "%@, %@ and %@",
         "Send Receipt",
         "Preview",
         "Save",

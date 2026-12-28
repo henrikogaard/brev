@@ -112,8 +112,10 @@ public struct TaskEditorView: View {
                     .brevSheetRow()
                 }
                 Section {
-                    TextField(String(localized: "Task title", bundle: .module), text: $draft.title)
-                        .accessibilityLabel(Text("Title", bundle: .module))
+                    BrevFormTextField(
+                        String(localized: "Task title", bundle: .module), text: $draft.title,
+                        name: String(localized: "Title", bundle: .module)
+                    )
                     listPicker
                 }
                 .brevSheetRow()
@@ -124,7 +126,7 @@ public struct TaskEditorView: View {
                         .brevSheetRow()
                 }
                 Section {
-                    TextField(String(localized: "Notes", bundle: .module), text: $draft.notes, axis: .vertical)
+                    BrevFormTextField(String(localized: "Notes", bundle: .module), text: $draft.notes, axis: .vertical)
                         .lineLimit(4...)
                 }
                 .brevSheetRow()
@@ -135,6 +137,7 @@ public struct TaskEditorView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "Cancel", bundle: .module), action: onClose)
+                        .brevBarButton()
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(

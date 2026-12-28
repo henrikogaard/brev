@@ -54,6 +54,15 @@ struct ScheduleSendDateResolverTests {
         #expect(!picks.contains(.tonightEight))
     }
 
+    @Test("the times are listed in the order they come, whenever the sheet opens")
+    func soonestFirst() {
+        for hour in 0 ..< 24 * 7 {
+            let now = Self.mondayMorningUTC.addingTimeInterval(Double(hour) * 3600 + 1800)
+            let dates = ScheduleSendDateResolver.choices(now: now, calendar: Self.utc).map(\.date)
+            #expect(dates == dates.sorted(), "at \(now)")
+        }
+    }
+
     @Test("a row names the day and leaves the hour to the reader's own format")
     func rowsNameTheDay() {
         let choices = ScheduleSendDateResolver.choices(now: Self.mondayMorningUTC, calendar: Self.utc)

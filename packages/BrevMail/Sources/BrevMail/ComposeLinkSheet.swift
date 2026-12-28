@@ -70,12 +70,16 @@ struct ComposeLinkSheet: View {
     }
 
     #if os(iOS)
+    private func example(_ text: String) -> Text {
+        Text(verbatim: text).foregroundStyle(theme.placeholderText.color)
+    }
+
     /// iOS: a standard form sheet with Cancel / Insert in the navigation bar.
     private var nativeBody: some View {
         NavigationStack {
             Form {
                 Section {
-                    TextField(addressPrompt, text: $urlString)
+                    TextField(addressPrompt, text: $urlString, prompt: example(addressPrompt))
                         .keyboardType(.URL)
                         .textContentType(.URL)
                         .textInputAutocapitalization(.never)
@@ -96,7 +100,7 @@ struct ComposeLinkSheet: View {
                 .brevSheetRow()
 
                 Section {
-                    TextField(urlString, text: $displayText)
+                    TextField(urlString, text: $displayText, prompt: example(urlString))
                         .submitLabel(.done)
                         .focused($focusedField, equals: .displayText)
                         .onSubmit { attemptConfirm() }
@@ -132,6 +136,7 @@ struct ComposeLinkSheet: View {
                     } label: {
                         Text("Cancel", bundle: .module)
                     }
+                    .brevBarButton()
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button {

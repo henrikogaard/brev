@@ -145,6 +145,7 @@ public struct MoveToSheet: View {
                     } label: {
                         Text("Cancel", bundle: .module)
                     }
+                    .brevBarButton()
                 }
             }
         }
@@ -176,7 +177,7 @@ public struct MoveToSheet: View {
             Task { await performMove(to: folder) }
         } label: {
             HStack(spacing: BrevSpacing.md) {
-                Image(systemName: appearance?.icon?.rawValue ?? systemImage(for: folder.role))
+                Image(systemName: appearance?.icon?.rawValue ?? folder.role.symbolName)
                     .foregroundStyle(appearance?.tint(in: theme) ?? theme.accent.color)
                     .frame(width: 24, alignment: .center)
                     .accessibilityHidden(true)
@@ -283,7 +284,7 @@ public struct MoveToSheet: View {
                         let appearance = styles[folder.id]
                         BrevChoiceRow(
                             title: displayName(for: folder),
-                            systemImage: appearance?.icon?.rawValue ?? systemImage(for: folder.role),
+                            systemImage: appearance?.icon?.rawValue ?? folder.role.symbolName,
                             iconColor: appearance?.tint(in: theme) ?? theme.textSecondary.color,
                             detail: location,
                             isHighlighted: folder.id == returnPick
@@ -436,22 +437,6 @@ public struct MoveToSheet: View {
             moveError = String(localized: "Couldn't move \(messageIDs.count) messages.", bundle: .module).explained(by: error)
         }
         isMoving = false
-    }
-
-    private func systemImage(for role: FolderRole) -> String {
-        switch role {
-        case .inbox: return "tray"
-        case .sent: return "paperplane"
-        case .drafts: return "doc.text"
-        case .trash: return "trash"
-        case .spam: return "exclamationmark.octagon"
-        case .archive: return "archivebox"
-        case .snoozed: return "clock"
-        case .scheduled: return "calendar.badge.clock"
-        case .starred: return "flag"
-        case .allMail: return "tray.full"
-        case .custom: return "folder"
-        }
     }
 }
 

@@ -237,6 +237,7 @@ struct InitialMailboxSelectionSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "Skip", bundle: .module), action: onSkip)
+                        .brevBarButton()
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(String(localized: "Continue", bundle: .module), action: save)

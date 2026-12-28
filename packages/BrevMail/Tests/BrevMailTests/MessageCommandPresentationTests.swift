@@ -213,11 +213,20 @@ struct MessageCommandPresentationTests {
         #expect(menu.action(.saveAs) == nil)
         #expect(menu.action(.showHeaders) == nil)
         #expect(menu.action(.viewSource) == nil)
-        #expect(menu.action(.createMeeting)?.title == "Create Meeting from Message…")
-        #expect(menu.action(.createRule)?.title == "Create Rule from Message…")
+        #expect(menu.action(.createMeeting)?.title == LocalizationCatalogTestSupport.english(
+            "Create Meeting…",
+            uncompiled: "createMeeting.menu"
+        ))
+        #expect(menu.action(.createRule)?.title == LocalizationCatalogTestSupport.english(
+            "Create Rule…",
+            uncompiled: "createRule.menu"
+        ))
         #expect(menu.action(.addNote)?.title == "Add Note…")
         #expect(menu.action(.downloadOffline)?.title == "Keep Offline")
-        #expect(menu.action(.followUp)?.title == String(localized: "setFollowUpReminder.menu", bundle: .module))
+        #expect(menu.action(.followUp)?.title == LocalizationCatalogTestSupport.english(
+            "Follow Up…",
+            uncompiled: "followUp.menu"
+        ))
     }
 
     @Test("Add Note toggles its title when the message already has a local note")

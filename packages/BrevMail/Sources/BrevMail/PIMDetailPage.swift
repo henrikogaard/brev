@@ -112,10 +112,11 @@ struct PIMDetailPage<Header: View, Facts: View, MenuItems: View>: View {
             if let onEdit {
                 ToolbarItem(placement: .primaryAction) {
                     Button(String(localized: "Edit", bundle: .module), action: onEdit)
+                        .brevBarButton()
                 }
             }
             if hasMenu {
-                ToolbarItem(placement: .primaryAction) { menu }
+                ToolbarItem(placement: .primaryAction) { menu.brevBarButton() }
             }
         }
     }

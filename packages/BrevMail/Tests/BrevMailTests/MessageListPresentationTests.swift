@@ -254,7 +254,7 @@ struct MessageListPresentationTests {
         #expect(MessageListPresentation.emptyStatus(searchText: "", smartView: .done).subtitle
             == "Mark a message as done to find it here.")
         #expect(MessageListPresentation.emptyStatus(searchText: "", smartView: .waiting).subtitle
-            == "Set a no-reply reminder when you send a message to track it here.")
+            == "When you send a message, you can ask to be reminded if nobody replies. Those messages wait here.")
     }
 
     @Test("the account Flagged folder uses the same empty state as the smart view")
@@ -265,6 +265,24 @@ struct MessageListPresentationTests {
             == MessageListPresentation.emptyStatus(searchText: "train"))
     }
 
+    @Test("an empty folder says what belongs in it, with its own symbol", arguments: [
+        (FolderRole.inbox, "tray", "Messages you receive will appear here."),
+        (.sent, "paperplane", "Messages you send will appear here."),
+        (.drafts, "doc.text", "Messages you haven't finished will appear here."),
+        (.trash, "trash", "Messages you delete will appear here."),
+        (.spam, "exclamationmark.octagon", "Messages marked as spam will appear here."),
+        (.archive, "archivebox", "Messages you archive will appear here."),
+        (.scheduled, "calendar.badge.clock", "Messages you schedule wait here until they are sent."),
+        (.custom, "folder", "Move a message here to find it again.")
+    ])
+    func emptyFolderNamesItsPurpose(role: FolderRole, symbol: String, text: String) {
+        let status = MessageListPresentation.emptyStatus(searchText: "", folderRole: role)
+        #expect(status.title == "No messages")
+        #expect(status.icon == symbol)
+        #expect(status.subtitle == text)
+        #expect(status.actionTitle == nil)
+    }
+
     @Test("saved searches get their own empty-state copy")
     func savedSearchEmptyStatusUsesSearchCopy() {
         #expect(MessageListPresentation.emptyStatus(
@@ -273,7 +291,7 @@ struct MessageListPresentationTests {
         ) == MessageListStatus(
             title: "No matches",
             icon: "magnifyingglass",
-            subtitle: "No messages match this saved search.",
+            subtitle: "No messages match this Smart View.",
             actionTitle: nil
         ))
     }

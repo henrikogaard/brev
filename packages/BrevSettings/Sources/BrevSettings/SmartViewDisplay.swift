@@ -91,6 +91,15 @@ extension SmartViewCondition.Field {
         case .folder: return String(localized: "Folder", bundle: .module)
         }
     }
+
+    /// What to type next to it.
+    var prompt: String {
+        switch self {
+        case .from, .recipients: return String(localized: "Name or address", bundle: .module)
+        case .subject: return String(localized: "Words in the subject", bundle: .module)
+        default: return String(localized: "Words to look for", bundle: .module)
+        }
+    }
 }
 
 extension SmartViewCondition.Comparison {

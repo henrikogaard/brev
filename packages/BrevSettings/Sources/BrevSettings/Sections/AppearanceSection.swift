@@ -559,6 +559,7 @@ struct ThemePickerSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "Cancel", bundle: .module)) { dismiss() }
                         .keyboardShortcut(.cancelAction)
+                        .brevBarButton()
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(String(localized: "Apply", bundle: .module), action: apply)

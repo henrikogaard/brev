@@ -308,6 +308,11 @@ struct BrevSectionSwitcher: View {
     var vertical = false
     /// The trailing space narrows when the dock's own button follows.
     var trailingInset = BrevSpacing.md
+    #if os(iOS)
+    /// Names the sections in the size of a system tab bar, where the track is no wider than a sidebar.
+    var isNarrow = false
+    @ScaledMetric(relativeTo: .caption2) private var narrowNameSize: CGFloat = 10
+    #endif
     #if os(macOS)
     @State private var hovered: BrevSection?
     private static let buttonHeight: CGFloat = 36
@@ -362,6 +367,13 @@ struct BrevSectionSwitcher: View {
         .padding(.vertical, vertical ? 0 : BrevSpacing.sm)
     }
 
+    private var nameFont: Font {
+        #if os(iOS)
+        if isNarrow { return .system(size: narrowNameSize, weight: .medium) }
+        #endif
+        return .caption.weight(.medium)
+    }
+
     private func buttons(labelled: Bool) -> some View {
         HStack(spacing: 0) { sectionButtons(labelled: labelled) }
     }
@@ -382,7 +394,7 @@ struct BrevSectionSwitcher: View {
                     #endif
                     if labelled {
                         Text(verbatim: section.title)
-                            .font(.caption.weight(.medium))
+                            .font(nameFont)
                             .fixedSize()
                             .padding(.horizontal, BrevSpacing.xs)
                     }
@@ -596,7 +608,7 @@ private struct WorkspaceColumnDock: ViewModifier {
             .safeAreaPadding(.bottom, visible && sections != nil ? height : 0)
             .overlay {
                 if visible, let sections {
-                    BrevSectionSwitcher(selection: sections)
+                    BrevSectionSwitcher(selection: sections, isNarrow: true)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
                         .frame(maxWidth: Self.width)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -610,21 +622,30 @@ private struct WorkspaceColumnDock: ViewModifier {
 }
 
 private struct WorkspaceDock: ViewModifier {
+    /// More than the window's own bottom inset, and less than any keyboard on the screen.
+    private static let keyboardInset: CGFloat = 120
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let selection: Binding<BrevSection>?
     let placement: WorkspaceDockPlacement
     let action: WorkspaceDockAction?
     @State private var searching = false
+    @State private var typing = false
 
     func body(content: Content) -> some View {
         // Keep both navigation stacks mounted while rotating or editing.
         VStack(spacing: 0) {
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
                 .environment(\.workspaceColumnSections, placement == .column ? selection : nil)
-            if let selection, placement == .bottom, !searching {
+            // Typing leaves the sections behind the keyboard, like a system tab bar.
+            if let selection, placement == .bottom, !searching, !typing {
                 bottomDock(selection)
                     .frame(maxWidth: .infinity)
                     .background { BottomControlsSurface() }
             }
+        }
+        .onGeometryChange(for: Bool.self) { $0.safeAreaInsets.bottom > Self.keyboardInset } action: { isShown in
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { typing = isShown }
         }
         .onPreferenceChange(WorkspaceSearchPresented.self) { searching = $0 }
         .overlay {

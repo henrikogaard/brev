@@ -533,6 +533,7 @@ struct MailHingePanes<Mailbox: View, Reader: View>: View {
                                 } label: {
                                     Label(String(localized: "Show Sidebar", bundle: .module), systemImage: "sidebar.left")
                                 }
+                                .brevBarButton()
                             }
                         }
                     }

@@ -45,7 +45,7 @@ struct SettingsItemRow<Leading: View, Trailing: View, MenuItems: View>: View {
     /// Creates a row.
     /// - Parameters:
     ///   - title: The item's name.
-    ///   - detail: What it does, on up to two lines under the name.
+    ///   - detail: What it does, on up to two lines under the name, or three on iPhone and iPad.
     ///   - needsAttention: The detail says why the item does not work.
     ///   - editTitle: "Edit…", or the word that fits an item that only opens.
     ///   - editSymbol: Goes with `editTitle`.
@@ -146,7 +146,7 @@ struct SettingsItemRow<Leading: View, Trailing: View, MenuItems: View>: View {
                     Text(verbatim: detail)
                         .brevFont(.callout)
                         .foregroundStyle((needsAttention ? theme.warning : theme.textSecondary).color)
-                        .lineLimit(lineLimit)
+                        .lineLimit(detailLineLimit)
                 }
             }
             .multilineTextAlignment(.leading)
@@ -157,6 +157,16 @@ struct SettingsItemRow<Leading: View, Trailing: View, MenuItems: View>: View {
     }
 
     private var lineLimit: Int? { typeSize.isAccessibilitySize ? nil : 2 }
+
+    /// The rows of an iPhone are narrow, and what matters is often last, such
+    /// as where a rule moves mail.
+    private var detailLineLimit: Int? {
+        #if os(iOS)
+        typeSize.isAccessibilitySize ? nil : 3
+        #else
+        lineLimit
+        #endif
+    }
 
     /// The menu, or the bin alone when deleting is all that can be done.
     @ViewBuilder

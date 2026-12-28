@@ -223,6 +223,7 @@ extension TimeChoiceSheet {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "Cancel", bundle: .module), action: onCancel)
+                        .brevBarButton()
                 }
             }
             .navigationDestination(for: Route.self) { _ in

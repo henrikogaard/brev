@@ -81,7 +81,7 @@ All notable changes to Brev are documented here.
 - A note that you add to a message shows above it. Before, you had to open the note to see it.
 - When something fails, Brev says what didn't happen and why, in plain words. This also goes for AI and for calendars, contacts and tasks that didn't sync.
 - **Follow Up** offers the same times as Snooze and shows when a reminder is set. In the message list, a reminder is now a bell, so you can't mistake it for a flag. If Brev has never asked to send notifications, it asks when you set your first reminder. Before, the reminder could pass without a word.
-- Snooze no longer offers “Later today” when that would be after midnight.
+- The times in Snooze, Follow Up and Schedule Send stand in the order they come. “Later today” is only offered before “This evening”, and never when it would be after midnight.
 - The menu of a mailbox shows only what you can do with it. On Gmail, it says label everywhere. Before you delete a folder, Brev says what happens to the mail in it.
 - Brev asks the same question wherever you delete a message, block a sender or unsubscribe, and says when mail is deleted for good.
 - In a conversation, you can choose to always load images from a sender. Before, only single messages offered it.
@@ -104,7 +104,9 @@ All notable changes to Brev are documented here.
 - On iPhone, you can select messages in search results and then choose Select All or Cancel. Before, both were hidden during a search.
 - On iPhone and iPad, **More** in a message's swipe actions opens at that message.
 - On iPhone and iPad, a search says how many results it found above the first one. On iPhone, the choice between one mailbox and all mailboxes sits right above the search field.
-- On iPad, the buttons for Mail, Calendar, Contacts and Tasks stand under the left column, and a message in a window of its own has one toolbar and one title. The sidebar closes when you choose a mailbox with the iPad upright. Undo appears in the message column instead of over the list, and the menu of an open message is as short as on iPhone.
+- On iPhone and iPad, the accent marks the main button of a page, such as New Message, Save, Done or a filter that is on. The other buttons at the top and bottom have the color of the text. Today, Flagged and VIP no longer make the filter button look switched on.
+- An empty folder says what belongs in it.
+- On iPad, the buttons for Mail, Calendar, Contacts and Tasks stay behind the keyboard while you write. With the iPad on its side, they stand under the left column. A message in a window of its own has one toolbar and one title. The sidebar closes when you choose a mailbox with the iPad upright. Undo appears in the message column instead of over the list, and the menu of an open message is as short as on iPhone.
 - On iPhone and iPad, an empty message shows where to write, and the buttons at the top of the compose window are larger and clearer.
 - On iPhone, the menu at the top of an open message is shorter. It leaves out what the bar already shows and keeps rarely used actions under **More**.
 - On iPhone and iPad, a single message starts with its subject, as a conversation does.
@@ -192,6 +194,7 @@ All notable changes to Brev are documented here.
 - Messages that you chose to keep offline stay on your device when you change how much mail Brev keeps or download all mail.
 - On Mac, all dialogs share one layout, with Cancel and the main button in the same place. Smart Views and Profiles have their own pages under Settings → Mailboxes on every device.
 - Settings shows the same folder names as the sidebar.
+- On iPhone and iPad, the form for a Smart View has the same layout as the one for a rule, and the examples in empty fields are easier to read.
 - On iPhone and iPad, a button in Settings that you can't use yet is gray, and **Reading pane** shows only where there is room for one.
 - Mail that you import from Settings goes to On My Mac, and **Import** in the File menu offers only accounts that can take it. Local mail from a backup shows at once.
 - Settings says when the system has blocked Contacts and takes you to the right place. Before, the switch did nothing.

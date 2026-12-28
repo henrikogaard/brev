@@ -460,14 +460,40 @@ enum MessageListPresentation {
             return MessageListStatus(
                 title: String(localized: "No matches", bundle: .module),
                 icon: "magnifyingglass",
-                subtitle: String(localized: "No messages match this saved search.", bundle: .module),
+                subtitle: String(localized: "No messages match this Smart View.", bundle: .module),
                 actionTitle: nil
             )
         }
+        return folderEmptyStatus(for: folderRole ?? .inbox)
+    }
+
+    /// An empty folder says what belongs in it, with its own symbol.
+    private static func folderEmptyStatus(for role: FolderRole) -> MessageListStatus {
+        let subtitle: String
+        switch role {
+        case .sent:
+            subtitle = String(localized: "Messages you send will appear here.", bundle: .module)
+        case .drafts:
+            subtitle = String(localized: "Messages you haven't finished will appear here.", bundle: .module)
+        case .trash:
+            subtitle = String(localized: "Messages you delete will appear here.", bundle: .module)
+        case .spam:
+            subtitle = String(localized: "Messages marked as spam will appear here.", bundle: .module)
+        case .archive:
+            subtitle = String(localized: "Messages you archive will appear here.", bundle: .module)
+        case .snoozed:
+            subtitle = String(localized: "Snooze a message to keep it here until the time you choose.", bundle: .module)
+        case .scheduled:
+            subtitle = String(localized: "Messages you schedule wait here until they are sent.", bundle: .module)
+        case .custom:
+            subtitle = String(localized: "Move a message here to find it again.", bundle: .module)
+        case .inbox, .starred, .allMail:
+            subtitle = String(localized: "Messages you receive will appear here.", bundle: .module)
+        }
         return MessageListStatus(
             title: String(localized: "No messages", bundle: .module),
-            icon: "tray",
-            subtitle: String(localized: "Messages you receive will appear here.", bundle: .module),
+            icon: role.symbolName,
+            subtitle: subtitle,
             actionTitle: nil
         )
     }
@@ -487,7 +513,10 @@ enum MessageListPresentation {
         case MailboxSmartView.vip.id:
             subtitle = String(localized: "Add a sender to VIP to see their messages here.", bundle: .module)
         case MailboxSmartView.waiting.id:
-            subtitle = String(localized: "Set a no-reply reminder when you send a message to track it here.", bundle: .module)
+            subtitle = String(
+                localized: "When you send a message, you can ask to be reminded if nobody replies. Those messages wait here.",
+                bundle: .module
+            )
         default:
             subtitle = String(localized: "Messages you receive will appear here.", bundle: .module)
         }

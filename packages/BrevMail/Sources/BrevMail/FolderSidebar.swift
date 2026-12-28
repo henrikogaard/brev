@@ -341,13 +341,13 @@ public struct FolderSidebar: View {
                         Button(action: onOpenSettings) {
                             Label(String(localized: "Settings", bundle: .module), systemImage: "gearshape")
                                 .labelStyle(.iconOnly)
-                                .foregroundStyle(theme.accent.color)
                                 .frame(
                                     minWidth: sidebarMetrics.profilePickerMinimumHeight,
                                     minHeight: sidebarMetrics.profilePickerMinimumHeight
                                 )
                                 .contentShape(Rectangle())
                         }
+                        .brevBarButton()
                         .accessibilityLabel(String(localized: "Settings", bundle: .module))
                     }
                 }
@@ -365,6 +365,7 @@ public struct FolderSidebar: View {
                         Button(String(localized: "Edit", bundle: .module)) {
                             showsFavoritesEditor = true
                         }
+                        .brevBarButton()
                         .accessibilityHint(String(localized: "Reorder or hide your favorites.", bundle: .module))
                     }
                 }
@@ -459,7 +460,7 @@ public struct FolderSidebar: View {
                     title: displayName(for: folder, sourceID: target.sourceID),
                     isLabel: foldersAreLabels(target.sourceID),
                     role: folder.role,
-                    symbol: systemImage(for: folder.role),
+                    symbol: folder.role.symbolName,
                     inherited: folder.parentID.flatMap { styles[$0] } ?? FolderAppearance(),
                     initial: preferences[target]
                 ) { updated in
@@ -495,12 +496,15 @@ public struct FolderSidebar: View {
         }
         #endif
         .sheet(item: $savedSearchEditorTarget) { target in
-            switch target {
-            case .create:
-                SavedSearchEditorView(mailboxes: smartViewMailboxes, onFinished: finishSavedSearchEditor)
-            case .edit(let mailbox):
-                SavedSearchEditorView(editing: mailbox, mailboxes: smartViewMailboxes, onFinished: finishSavedSearchEditor)
+            Group {
+                switch target {
+                case .create:
+                    SavedSearchEditorView(mailboxes: smartViewMailboxes, onFinished: finishSavedSearchEditor)
+                case .edit(let mailbox):
+                    SavedSearchEditorView(editing: mailbox, mailboxes: smartViewMailboxes, onFinished: finishSavedSearchEditor)
+                }
             }
+            .brevSheetAppearance(theme)
         }
     }
 
@@ -1291,7 +1295,7 @@ public struct FolderSidebar: View {
         let selected = isSelected(folder, in: sourceID, activeFavoriteID: activeFavoriteID)
         return destinationRow(
             title: displayName(for: folder, sourceID: sourceID),
-            systemImage: appearance.icon?.rawValue ?? systemImage(for: folder.role),
+            systemImage: appearance.icon?.rawValue ?? folder.role.symbolName,
             iconTint: appearance.tint(in: theme) ?? FolderSidebarIconTint.folderColor(
                 for: folder.role, isSelected: selected, in: theme
             ),
@@ -3095,7 +3099,7 @@ public struct FolderSidebar: View {
     #if os(macOS)
     @ViewBuilder
     private func roleIcon(for role: FolderRole, appearance: FolderAppearance, isSelected: Bool) -> some View {
-        Image(systemName: appearance.icon?.rawValue ?? systemImage(for: role))
+        Image(systemName: appearance.icon?.rawValue ?? role.symbolName)
             .foregroundStyle(appearance.tint(in: theme) ?? FolderSidebarIconTint.folderColor(
                 for: role, isSelected: isSelected, in: theme
             ))
@@ -3121,22 +3125,6 @@ public struct FolderSidebar: View {
         }
     }
     #endif
-
-    private func systemImage(for role: FolderRole) -> String {
-        switch role {
-        case .inbox: return "tray"
-        case .sent: return "paperplane"
-        case .drafts: return "doc.text"
-        case .trash: return "trash"
-        case .spam: return "exclamationmark.octagon"
-        case .archive: return "archivebox"
-        case .snoozed: return "clock"
-        case .scheduled: return "calendar.badge.clock"
-        case .starred: return "flag"
-        case .allMail: return "tray.full"
-        case .custom: return "folder"
-        }
-    }
 
     #if os(macOS)
 

@@ -5356,11 +5356,11 @@ struct MailboxFilterMenu: View {
         }
         // Toolbar menus render their label as a template symbol, which drops
         // `foregroundStyle`; the tint channel is the one that survives on macOS.
-        // On iOS the bar's default glyph color is already the accent tint, so
-        // the active state has to come from the filled-circle variant instead.
+        // An iPhone or iPad has room for a filled circle as well.
         #if os(macOS)
         .tint(activeFilterCount > 0 ? theme.accent.color : nil)
         #else
+        .tint(activeFilterCount > 0 ? theme.accent.color : theme.textPrimary.color)
         .symbolVariant(activeFilterCount > 0 ? .circle.fill : .none)
         #endif
         .accessibilityLabel(filterMenuAccessibilityLabel)
@@ -5395,7 +5395,9 @@ struct MailboxFilterMenu: View {
     }
 
     private var activeFilterCount: Int {
-        navigation.mailboxFilter.activeFilters.count
+        MailboxFilterMenuPresentation.activeCount(
+            navigation.mailboxFilter.activeFilters, lockedBySmartView: lockedFilters
+        )
     }
 
     private var filterMenuAccessibilityLabel: String {

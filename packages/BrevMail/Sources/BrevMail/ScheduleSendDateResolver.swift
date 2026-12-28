@@ -18,7 +18,7 @@ import Foundation
 /// uses the user's current calendar so "Tonight 8pm" lands on the
 /// right day in the right timezone.
 enum ScheduleSendDateResolver {
-    /// The ready-made times in the schedule sheet, in the order they are shown.
+    /// The ready-made times in the schedule sheet.
     enum Option: String, CaseIterable, Identifiable, Sendable {
         case inOneHour
         case tonightEight
@@ -53,11 +53,14 @@ enum ScheduleSendDateResolver {
         }
     }
 
-    /// The ready-made times. Two names for the same time appear once, under the
-    /// first name.
+    /// The ready-made times, soonest first. Two names for the same time appear once,
+    /// under the first name.
     static func options(now: Date, calendar: Calendar) -> [Option] {
         var times = Set<Date>()
-        return Option.allCases.filter { times.insert(date(for: $0, now: now, calendar: calendar)).inserted }
+        let unique = Option.allCases.filter { times.insert(date(for: $0, now: now, calendar: calendar)).inserted }
+        return unique.sorted { first, second in
+            date(for: first, now: now, calendar: calendar) < date(for: second, now: now, calendar: calendar)
+        }
     }
 
     /// The rows of the schedule sheet.

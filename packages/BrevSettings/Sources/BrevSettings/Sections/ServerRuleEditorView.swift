@@ -134,7 +134,7 @@ private struct RuleEditor: View {
             BrevRemovableRow(removeLabel: String(localized: "Remove condition \(index + 1)", bundle: .module)) {
                 draft.conditions.remove(at: index)
             } content: {
-                RuleEntry {
+                SettingsEditorEntry {
                     Picker(String(localized: "Condition", bundle: .module), selection: $draft.conditionKind(at: index)) {
                         ForEach(RuleEditorDraft.ConditionKind.allCases.filter { scope.offers($0) || $0 == kind }) { choice in
                             Text(choice.title).tag(choice)
@@ -142,7 +142,7 @@ private struct RuleEditor: View {
                     }
                 } value: {
                     if kind.requiresValue {
-                        RuleValueField(prompt: kind.prompt, text: $draft.conditionValue(at: index))
+                        SettingsEditorValueField(prompt: kind.prompt, text: $draft.conditionValue(at: index))
                     }
                 }
             }
@@ -155,7 +155,7 @@ private struct RuleEditor: View {
             BrevRemovableRow(removeLabel: String(localized: "Remove action \(index + 1)", bundle: .module)) {
                 draft.actions.remove(at: index)
             } content: {
-                RuleEntry {
+                SettingsEditorEntry {
                     Picker(String(localized: "Action", bundle: .module), selection: $draft.actionKind(at: index)) {
                         ForEach(RuleEditorDraft.ActionKind.allCases.filter { scope.offers($0) || $0 == kind }) { choice in
                             Text(choice.title).tag(choice)
@@ -165,7 +165,7 @@ private struct RuleEditor: View {
                     if kind.requiresFolder, isLoadingFolders || !folders.isEmpty {
                         folderPicker($draft.actionValue(at: index))
                     } else if kind.requiresValue {
-                        RuleValueField(prompt: kind.prompt, text: $draft.actionValue(at: index))
+                        SettingsEditorValueField(prompt: kind.prompt, text: $draft.actionValue(at: index))
                     }
                 }
             }
@@ -194,68 +194,8 @@ private struct RuleEditor: View {
                 }
             }
             .labelsHidden()
-            .modifier(RuleMenuInset())
+            .settingsEditorMenuInset()
         }
-    }
-}
-
-/// A menu on iPhone pads its own label. This lines it up with the field below.
-private struct RuleMenuInset: ViewModifier {
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    func body(content: Content) -> some View {
-        #if os(iOS)
-        content.padding(
-            .leading, dynamicTypeSize.isAccessibilitySize ? -SettingsLayout.stackedMenuButtonInset : -BrevSpacing.md
-        )
-        #else
-        content
-        #endif
-    }
-}
-
-/// A choice and its value: beside each other on macOS, where the choices of all
-/// rows line up, and under each other on iPhone.
-private struct RuleEntry<Choice: View, Value: View>: View {
-    @ViewBuilder let choice: Choice
-    @ViewBuilder let value: Value
-
-    var body: some View {
-        #if os(iOS)
-        VStack(alignment: .leading, spacing: 0) {
-            choice
-                .labelsHidden()
-                .modifier(RuleMenuInset())
-            value
-                .labelsHidden()
-                .padding(.bottom, BrevSpacing.sm)
-        }
-        #else
-        HStack(spacing: BrevSpacing.sm) {
-            choice
-                .labelsHidden()
-                .frame(width: 170, alignment: .leading)
-            value
-        }
-        #endif
-    }
-}
-
-/// What a condition looks for, or what an action needs to know.
-private struct RuleValueField: View {
-    @Environment(\.brevTheme) private var theme
-    let prompt: String
-    @Binding var text: String
-
-    var body: some View {
-        #if os(iOS)
-        TextField(prompt, text: $text, prompt: Text(verbatim: prompt).foregroundStyle(theme.placeholderText.color))
-            .foregroundStyle(theme.textPrimary.color)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-        #else
-        BrevTextField(prompt, text: $text)
-        #endif
     }
 }
 

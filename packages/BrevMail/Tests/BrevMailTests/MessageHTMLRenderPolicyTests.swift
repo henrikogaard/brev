@@ -193,7 +193,7 @@ struct MessageHTMLRenderPolicyTests {
         )
 
         #expect(MessageRemoteContentPrivacyPresentation.resolve(state.report).explanation ==
-            "Loading them tells a.example.com, b.example.com, c.example.com, and 1 other site that you opened this message, and roughly where you are.")
+            "Loading them tells a.example.com, b.example.com, c.example.com and 1 other site that you opened this message, and roughly where you are.")
     }
 
     @Test("trusted sender loads normal remote images when enabled while tracking pixels remain stripped")

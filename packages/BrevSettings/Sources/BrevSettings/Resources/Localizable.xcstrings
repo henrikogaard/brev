@@ -1315,7 +1315,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Legg til betingelse"
+            "value" : "Legg til vilkår"
           }
         }
       }
@@ -1948,23 +1948,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Utseende"
-          }
-        }
-      }
-    },
-    "Applies to Mail, Settings, compose windows, and messages opened in separate windows." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Applies to Mail, Settings, compose windows, and messages opened in separate windows."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gjelder E-post, Innstillinger, skrivevinduer og meldinger åpnet i egne vinduer."
           }
         }
       }
@@ -3599,7 +3582,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Betingelse"
+            "value" : "Vilkår"
           }
         }
       }
@@ -3610,7 +3593,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Betingelsesfelt"
+            "value" : "Felt i vilkåret"
           }
         }
       }
@@ -6440,28 +6423,6 @@
         }
       }
     },
-    "Include messages in Sent" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Inkluder meldinger i Sendt"
-          }
-        }
-      }
-    },
-    "Include messages in Trash" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ta med meldinger i Papirkurv"
-          }
-        }
-      }
-    },
     "Initials only" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7460,18 +7421,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Samsvar"
-          }
-        }
-      }
-    },
-    "Match all or any of these conditions" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Samsvar med alle eller noen av disse vilkårene"
+            "value" : "Oppfyller"
           }
         }
       }
@@ -7482,7 +7432,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Samsvarsbetingelser"
+            "value" : "Vilkår som må oppfylles"
           }
         }
       }
@@ -7701,17 +7651,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Meldinger og vedlegg"
-          }
-        }
-      }
-    },
-    "Messages are not deleted. Only the saved search is removed." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Meldinger slettes ikke. Bare det lagrede søket fjernes."
           }
         }
       }
@@ -10143,24 +10082,13 @@
         }
       }
     },
-    "Remove condition" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fjern betingelse"
-          }
-        }
-      }
-    },
     "Remove condition %lld" : {
       "extractionState" : "manual",
       "localizations" : {
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fjern betingelse %lld"
+            "value" : "Fjern vilkår %lld"
           }
         }
       }
@@ -10409,28 +10337,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Gjenopprettet fra en sikkerhetskopi"
-          }
-        }
-      }
-    },
-    "Restores the default themes, accent, and fonts." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gjenoppretter standardtemaer, aksentfarge og skrifter."
-          }
-        }
-      }
-    },
-    "Restores the default themes, accent, window style, text size, density, and fonts." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gjenoppretter standardtemaer, aksentfarge, vindusstil, tekststørrelse, tetthet og skrifter."
           }
         }
       }
@@ -10870,17 +10776,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Lagret i Nøkkelring (skriv inn ny verdi for å erstatte)"
-          }
-        }
-      }
-    },
-    "Saved searches in the sidebar" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Lagrede søk i sidepanelet"
           }
         }
       }
@@ -14759,17 +14654,6 @@
         }
       }
     },
-    "any" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "noen"
-          }
-        }
-      }
-    },
     "archiveFolder.title" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -17349,23 +17233,6 @@
         }
       }
     },
-    "matchAll.option" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "all"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "alle"
-          }
-        }
-      }
-    },
     "offer.signIn" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -18135,6 +18002,85 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Slå av AI"
+          }
+        }
+      }
+    },
+    "Lists such as Today, Flagged and VIP" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lister som I dag, Flagget og VIP"
+          }
+        }
+      }
+    },
+    "No mail is deleted." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ingen e-post slettes."
+          }
+        }
+      }
+    },
+    "Words to look for" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ord å lete etter"
+          }
+        }
+      }
+    },
+    "Sent" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sendt"
+          }
+        }
+      }
+    },
+    "Applies to Mail, Settings, compose windows and messages opened in separate windows." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Applies to Mail, Settings, compose windows and messages opened in separate windows."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gjelder E-post, Innstillinger, skrivevinduer og meldinger åpnet i egne vinduer."
+          }
+        }
+      }
+    },
+    "Restores the default themes, accent and fonts." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gjenoppretter standardtemaer, aksentfarge og skrifter."
+          }
+        }
+      }
+    },
+    "Restores the default themes, accent, window style, text size, density and fonts." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gjenoppretter standardtemaer, aksentfarge, vindusstil, tekststørrelse, tetthet og skrifter."
           }
         }
       }

@@ -436,7 +436,7 @@ public struct ThreadConversationView: View {
                 .toolbar {
                     if CompactReaderChromePolicy.showsReaderOverflowMenu(platform: .iOS) {
                         ToolbarItem(placement: .primaryAction) {
-                            threadActionsMenu
+                            threadActionsMenu.brevBarButton()
                         }
                     }
                 }
@@ -1411,7 +1411,7 @@ public struct ThreadConversationView: View {
                 Label(
                     showUnreadOnly
                         ? String(localized: "Show All", bundle: .module)
-                        : String(localized: "Unread only", bundle: .module),
+                        : String(localized: "Show Unread Only", bundle: .module),
                     systemImage: showUnreadOnly ? "envelope.open" : "envelope.badge"
                 )
             }

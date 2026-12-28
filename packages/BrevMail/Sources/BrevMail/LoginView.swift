@@ -58,6 +58,7 @@ public struct LoginView: View {
                         if !isAuthenticationActionBlocked, let closePicker {
                             ToolbarItem(placement: .cancellationAction) {
                                 Button(String(localized: "Cancel", bundle: .module), action: closePicker)
+                                    .brevBarButton()
                             }
                         }
                     }

@@ -56,7 +56,9 @@ struct InlineReplyStarterRow: View {
                 .accessibilityHidden(true)
             TextField(
                 String(localized: "Describe your reply: “yes, next week”", bundle: .module),
-                text: $description
+                text: $description,
+                prompt: Text("Describe your reply: “yes, next week”", bundle: .module)
+                    .foregroundStyle(theme.placeholderText.color)
             )
             .textFieldStyle(.plain)
             .focused($isDescribing)

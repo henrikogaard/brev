@@ -117,8 +117,8 @@ enum MessageRemoteContentPrivacyPresentation {
         let leading = hosts.prefix(3).joined(separator: ", ")
         let remaining = hosts.count - 3
         return remaining == 1
-            ? String(localized: "\(leading), and 1 other site", bundle: .module)
-            : String(localized: "\(leading), and \(remaining) other sites", bundle: .module)
+            ? String(localized: "\(leading) and 1 other site", bundle: .module)
+            : String(localized: "\(leading) and \(remaining) other sites", bundle: .module)
     }
 
     private static func list(_ values: [String]) -> String {
@@ -131,6 +131,6 @@ enum MessageRemoteContentPrivacyPresentation {
         }
         // Callers pass at most three hosts, so the list here is exactly three.
         let second = leading[leading.index(after: leading.startIndex)]
-        return String(localized: "\(first), \(second), and \(last)", bundle: .module)
+        return String(localized: "\(first), \(second) and \(last)", bundle: .module)
     }
 }

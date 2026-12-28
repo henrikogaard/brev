@@ -71,7 +71,7 @@ public enum WindowTranslucencyScope: String, Sendable, Hashable, CaseIterable, I
         switch self {
         case .sidebarOnly: return String(localized: "Only the folder sidebar uses translucency.", bundle: .module)
         case .mainWindow: return String(localized: "Mail and Settings windows use translucency.", bundle: .module)
-        case .allWindows: return String(localized: "Mail, settings, and secondary windows use translucency.", bundle: .module)
+        case .allWindows: return String(localized: "Mail, settings and secondary windows use translucency.", bundle: .module)
         }
     }
 }

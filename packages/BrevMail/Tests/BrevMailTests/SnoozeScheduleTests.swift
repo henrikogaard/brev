@@ -83,6 +83,23 @@ struct SnoozeScheduleTests {
         #expect(suggestions.map(\.option) == [.tomorrowMorning, .thisWeekend, .nextWeek])
     }
 
+    @Test("Later today gives way when This evening comes first")
+    func laterTodayComesBeforeThisEvening() {
+        #expect(wake(.laterToday, now: Self.date(5, 14, 59)) == Self.date(5, 17, 59))
+        #expect(wake(.laterToday, now: Self.date(5, 15)) == nil)
+        #expect(wake(.laterToday, now: Self.date(5, 16, 59)) == nil)
+        #expect(wake(.laterToday, now: Self.date(5, 17)) == Self.date(5, 20))
+    }
+
+    @Test("the times are listed in the order they come, whenever the sheet opens")
+    func soonestFirst() {
+        for hour in 0 ..< 24 * 7 {
+            let now = Self.date(5, 0).addingTimeInterval(Double(hour) * 3600 + 1800)
+            let dates = SnoozeSchedule.suggestions(now: now, calendar: Self.calendar).map(\.wakeDate)
+            #expect(dates == dates.sorted(), "at \(now)")
+        }
+    }
+
     @Test("the times are made again once one of them has passed")
     @MainActor
     func passedTimesLeave() {

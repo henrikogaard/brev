@@ -109,7 +109,7 @@ struct MailboxViewSection: View {
         SettingsGroup(title: String(localized: "Your own views", bundle: .module)) {
             SettingsNavigationRow(
                 SettingsSubpage.smartViews.title,
-                subtitle: String(localized: "Saved searches in the sidebar", bundle: .module),
+                subtitle: String(localized: "Lists such as Today, Flagged and VIP", bundle: .module),
                 value: settingsCount(smartViewCount),
                 to: .smartViews
             )

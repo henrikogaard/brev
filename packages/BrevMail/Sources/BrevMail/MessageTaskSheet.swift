@@ -111,8 +111,10 @@ struct MessageTaskSheet: View {
 
                 Group {
                     Section {
-                        TextField(String(localized: "Task title", bundle: .module), text: $draft.title)
-                            .accessibilityLabel(Text("Title", bundle: .module))
+                        BrevFormTextField(
+                            String(localized: "Task title", bundle: .module), text: $draft.title,
+                            name: String(localized: "Title", bundle: .module)
+                        )
                         targetPicker
                     }
                     .brevSheetRow()
@@ -121,7 +123,7 @@ struct MessageTaskSheet: View {
                         .brevSheetRow()
 
                     Section {
-                        TextField(
+                        BrevFormTextField(
                             String(localized: "Notes", bundle: .module), text: $draft.notes, axis: .vertical
                         )
                         .lineLimit(3...)
@@ -142,6 +144,7 @@ struct MessageTaskSheet: View {
                 if phase.createdMessage == nil {
                     ToolbarItem(placement: .cancellationAction) {
                         Button(String(localized: "Cancel", bundle: .module), action: onClose)
+                            .brevBarButton()
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         if isShared {

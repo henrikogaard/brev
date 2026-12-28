@@ -97,6 +97,7 @@ struct SettingsEditorFrame<Content: View>: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button(String(localized: "Cancel", bundle: .module), action: onCancel)
+                    .brevBarButton()
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button(saveTitle, action: onSave)
@@ -205,6 +206,76 @@ struct SettingsEditorAddButton: View {
         BrevAddRowButton(title, action: action)
         #else
         Button(title, systemImage: "plus", action: action)
+        #endif
+    }
+}
+
+/// One entry of a list in an editor, such as a condition: a choice and what
+/// belongs to it. They stand beside each other on macOS, where the choices of
+/// all rows line up, and under each other on iPhone and iPad.
+struct SettingsEditorEntry<Choice: View, Value: View>: View {
+    @ViewBuilder let choice: Choice
+    @ViewBuilder let value: Value
+
+    var body: some View {
+        #if os(iOS)
+        VStack(alignment: .leading, spacing: 0) {
+            choice
+                .labelsHidden()
+                .settingsEditorMenuInset()
+            value
+                .labelsHidden()
+                .padding(.bottom, BrevSpacing.sm)
+        }
+        #else
+        HStack(spacing: BrevSpacing.sm) {
+            choice
+                .labelsHidden()
+                .frame(width: 170, alignment: .leading)
+            value
+        }
+        #endif
+    }
+}
+
+/// Text that belongs to a choice: what a condition looks for, or what an
+/// action needs to know.
+struct SettingsEditorValueField: View {
+    @Environment(\.brevTheme) private var theme
+    /// Says what to type, and names the field.
+    let prompt: String
+    @Binding var text: String
+
+    var body: some View {
+        #if os(iOS)
+        TextField(prompt, text: $text, prompt: Text(verbatim: prompt).foregroundStyle(theme.placeholderText.color))
+            .foregroundStyle(theme.textPrimary.color)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+        #else
+        BrevTextField(prompt, text: $text)
+        #endif
+    }
+}
+
+extension View {
+    /// Lines a menu up with the text above and below it on iPhone and iPad,
+    /// where a menu pads its own label.
+    func settingsEditorMenuInset() -> some View {
+        modifier(SettingsEditorMenuInset())
+    }
+}
+
+private struct SettingsEditorMenuInset: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.padding(
+            .leading, dynamicTypeSize.isAccessibilitySize ? -SettingsLayout.stackedMenuButtonInset : -BrevSpacing.md
+        )
+        #else
+        content
         #endif
     }
 }

@@ -1080,6 +1080,7 @@ public struct MessageDetailView: View {
                                 systemImage: BrevSymbol.more
                             )
                         }
+                        .brevBarButton()
                         .accessibilityLabel(String(localized: "More message actions", bundle: .module))
                     }
                 }
@@ -1418,6 +1419,7 @@ public struct MessageDetailView: View {
                 readerCommandAction?(.init(command: .reply, header: header, sourceID: sourceID))
             }
             .disabled(areActionsBlocked)
+            .brevBarButton()
         }
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
@@ -1445,6 +1447,7 @@ public struct MessageDetailView: View {
             Label(title, systemImage: systemImage)
         }
         .disabled(areActionsBlocked)
+        .brevBarButton()
     }
     #else
     /// The actions of a message in its own window, which has no toolbar.

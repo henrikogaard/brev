@@ -347,6 +347,7 @@ struct AIProviderEditor: View {
             if !isPushed, back == nil {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "Cancel", bundle: .module), action: close).disabled(model.isWorking)
+                        .brevBarButton()
                 }
             }
             ToolbarItem(placement: .confirmationAction) {

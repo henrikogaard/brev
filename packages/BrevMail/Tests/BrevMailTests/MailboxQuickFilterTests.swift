@@ -211,6 +211,13 @@ struct MailboxQuickFilterTests {
         ) == "Filter")
     }
 
+    @Test("the filters that make up a Smart View don't count as switched on")
+    func filterCountLeavesOutTheSmartView() {
+        #expect(MailboxFilterMenuPresentation.activeCount([.flagged], lockedBySmartView: [.flagged]) == 0)
+        #expect(MailboxFilterMenuPresentation.activeCount([.flagged, .unread], lockedBySmartView: [.flagged]) == 1)
+        #expect(MailboxFilterMenuPresentation.activeCount([.unread], lockedBySmartView: []) == 1)
+    }
+
     /// The menu now carries sort order as well as the quick filters, so the
     /// spoken label has to name both jobs and report the current sort.
     @Test("filter menu accessibility label names the control before its state")

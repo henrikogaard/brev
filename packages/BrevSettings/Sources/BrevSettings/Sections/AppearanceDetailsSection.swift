@@ -110,10 +110,10 @@ struct AppearanceDetailsSection: View {
     private var resetMessage: String {
         settingsText(
             mac: String(
-                localized: "Restores the default themes, accent, window style, text size, density, and fonts.",
+                localized: "Restores the default themes, accent, window style, text size, density and fonts.",
                 bundle: .module
             ),
-            phone: String(localized: "Restores the default themes, accent, and fonts.", bundle: .module)
+            phone: String(localized: "Restores the default themes, accent and fonts.", bundle: .module)
         )
     }
 

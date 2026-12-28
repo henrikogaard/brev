@@ -216,6 +216,7 @@ struct PIMSourceConnectSheet: View {
                 page.toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button(String(localized: "Cancel", bundle: .module)) { dismiss() }
+                            .brevBarButton()
                     }
                 }
             }

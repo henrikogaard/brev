@@ -320,17 +320,6 @@
         }
       }
     },
-    "Mail, settings, and secondary windows use translucency.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "E-post-, innstillings- og sekundær­vinduer bruker gjennomsiktighet."
-          }
-        }
-      }
-    },
     "Medium": {
       "extractionState": "manual",
       "localizations": {
@@ -884,6 +873,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Fjern søk"
+          }
+        }
+      }
+    },
+    "Mail, settings and secondary windows use translucency.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-post-, innstillings- og sekundær­vinduer bruker gjennomsiktighet."
           }
         }
       }

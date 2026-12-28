@@ -239,28 +239,6 @@
         }
       }
     },
-    "%@, %@, and %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@, %@ og %@"
-          }
-        }
-      }
-    },
-    "%@, %@, and %lld others" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@, %@ og %lld andre"
-          }
-        }
-      }
-    },
     "%@, %lld messages, collapsed" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1530,7 +1508,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld frakoblede endringer venter på synkronisering"
+            "value" : "%lld endringer gjort uten nett venter på synkronisering"
           }
         }
       }
@@ -2089,7 +2067,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "1 frakoblet endring venter på synkronisering"
+            "value" : "1 endring gjort uten nett venter på synkronisering"
           }
         }
       }
@@ -4783,17 +4761,6 @@
         }
       }
     },
-    "Change Follow-Up Reminder…" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Endre oppfølgings­påminnelse …"
-          }
-        }
-      }
-    },
     "Change Time…" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4839,7 +4806,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Endringer du gjør mens du er offline, vises her og synkroniseres automatisk når du kobler til igjen."
+            "value" : "Endringer du gjør uten nett, vises her og synkroniseres når du er på nett igjen."
           }
         }
       }
@@ -6391,7 +6358,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kopier meldingslenke"
+            "value" : "Kopier lenke til meldingen"
           }
         }
       }
@@ -7087,17 +7054,6 @@
         }
       }
     },
-    "Create Meeting from Message…" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Opprett møte fra melding …"
-          }
-        }
-      }
-    },
     "Create Rule" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7105,17 +7061,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Opprett regel"
-          }
-        }
-      }
-    },
-    "Create Rule from Message…" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Opprett regel fra melding …"
           }
         }
       }
@@ -9509,23 +9454,6 @@
         }
       }
     },
-    "For Fastmail, Stalwart, Cyrus, or any JMAP server." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "For Fastmail, Stalwart, Cyrus, or any JMAP server."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "For Fastmail, Stalwart, Cyrus eller en hvilken som helst JMAP-server."
-          }
-        }
-      }
-    },
     "Format" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -11082,7 +11010,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Behold offline"
+            "value" : "Behold på enheten"
           }
         }
       }
@@ -13794,17 +13722,6 @@
         }
       }
     },
-    "No messages match this saved search." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ingen meldinger samsvarer med dette lagrede søket."
-          }
-        }
-      }
-    },
     "No messages were found in %@." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -14205,7 +14122,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Offline"
+            "value" : "Uten nett"
           }
         }
       }
@@ -18057,17 +17974,6 @@
         }
       }
     },
-    "Set Follow-Up Reminder" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sett oppfølgings­påminnelse"
-          }
-        }
-      }
-    },
     "Set Local Name…" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -18103,17 +18009,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sett opp manuelt"
-          }
-        }
-      }
-    },
-    "Set a no-reply reminder when you send a message to track it here." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Velg en påminnelse ved manglende svar når du sender en melding, så kan du følge den opp her."
           }
         }
       }
@@ -19461,7 +19356,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Slutt å beholde offline"
+            "value" : "Ikke behold på enheten"
           }
         }
       }
@@ -22322,17 +22217,6 @@
         }
       }
     },
-    "Unread only" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kun uleste"
-          }
-        }
-      }
-    },
     "Unread promotions" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -23631,7 +23515,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Du er frakoblet"
+            "value" : "Du er uten nett"
           }
         }
       }
@@ -24666,23 +24550,6 @@
         }
       }
     },
-    "setFollowUpReminder.menu" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Set Follow-Up Reminder…"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sett oppfølgings­påminnelse …"
-          }
-        }
-      }
-    },
     "setLocalName.action" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -25345,40 +25212,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld meldinger venter på å bli sendt. Brev må være åpent for å sende dem. Ellers sendes de neste gang du åpner Brev."
-          }
-        }
-      }
-    },
-    "%@, and 1 other site" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@, and 1 other site"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ og 1 nettsted til"
-          }
-        }
-      }
-    },
-    "%@, and %lld other sites" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@, and %lld other sites"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ og %2$lld nettsteder til"
           }
         }
       }
@@ -26976,6 +26809,237 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "Messages you send will appear here." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Meldinger du sender, vises her."
+          }
+        }
+      }
+    },
+    "Messages you haven't finished will appear here." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Meldinger du ikke er ferdig med, vises her."
+          }
+        }
+      }
+    },
+    "Messages you delete will appear here." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Meldinger du sletter, vises her."
+          }
+        }
+      }
+    },
+    "Messages marked as spam will appear here." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Meldinger som er merket som søppelpost, vises her."
+          }
+        }
+      }
+    },
+    "Messages you archive will appear here." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Meldinger du arkiverer, vises her."
+          }
+        }
+      }
+    },
+    "Messages you schedule wait here until they are sent." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Meldinger du planlegger, venter her til de sendes."
+          }
+        }
+      }
+    },
+    "Move a message here to find it again." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flytt en melding hit for å finne den igjen."
+          }
+        }
+      }
+    },
+    "No messages match this Smart View." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ingen meldinger passer til denne smartvisningen."
+          }
+        }
+      }
+    },
+    "When you send a message, you can ask to be reminded if nobody replies. Those messages wait here." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Når du sender en melding, kan du be om en påminnelse hvis ingen svarer. De meldingene venter her."
+          }
+        }
+      }
+    },
+    "createRule.menu" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opprett regel …"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Create Rule…"
+          }
+        }
+      }
+    },
+    "createMeeting.menu" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opprett møte …"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Create Meeting…"
+          }
+        }
+      }
+    },
+    "Change Follow-Up…" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Endre oppfølging …"
+          }
+        }
+      }
+    },
+    "followUp.menu" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Følg opp …"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Follow Up…"
+          }
+        }
+      }
+    },
+    "Show Unread Only" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vis bare uleste"
+          }
+        }
+      }
+    },
+    "%@, %@ and %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@, %@ og %@"
+          }
+        }
+      }
+    },
+    "%@, %@ and %lld others" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@, %@ og %lld andre"
+          }
+        }
+      }
+    },
+    "For Fastmail, Stalwart, Cyrus or any JMAP server." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For Fastmail, Stalwart, Cyrus or any JMAP server."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For Fastmail, Stalwart, Cyrus eller en hvilken som helst JMAP-server."
+          }
+        }
+      }
+    },
+    "%@ and 1 other site" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ and 1 other site"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ og 1 nettsted til"
+          }
+        }
+      }
+    },
+    "%@ and %lld other sites" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ and %lld other sites"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ og %2$lld nettsteder til"
           }
         }
       }

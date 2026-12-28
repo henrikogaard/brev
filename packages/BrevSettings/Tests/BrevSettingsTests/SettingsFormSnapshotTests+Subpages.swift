@@ -95,6 +95,25 @@ extension SettingsFormSnapshotTests {
         try await loadedSnapshot(template, "template", height: 812)
     }
 
+    @Test("a Smart View reads like a rule, and one for attachments asks for less")
+    func smartView() async throws {
+        let messages = SmartMailbox(id: "1", name: "Invoices", query: .init(
+            text: "",
+            conditions: [
+                SmartViewCondition(id: "a", field: .from, comparison: .contains, value: "shop@example.org"),
+                SmartViewCondition(id: "b", field: .received, comparison: .inLastDays, value: "30"),
+                SmartViewCondition(id: "c", field: .hasAttachments, comparison: .isTrue),
+                SmartViewCondition(id: "d", field: .subject, comparison: .doesNotContain)
+            ],
+            matchMode: .all, includeTrash: false, includeSent: true
+        ), isEnabled: true)
+        try await loadedSnapshot(SavedSearchEditorView(editing: messages, onFinished: {}), "smart-view", height: 1200)
+        let attachments = SmartMailbox(id: "2", name: "PDF", kind: .attachmentSearch, query: .init(text: "pdf"), isEnabled: true)
+        try await loadedSnapshot(
+            SavedSearchEditorView(editing: attachments, onFinished: {}), "smart-view-attachments", height: 812
+        )
+    }
+
     enum AssistantPage: String, CaseIterable {
         case inUse = "in-use", accounts, memory, add, key, edit, fact
     }

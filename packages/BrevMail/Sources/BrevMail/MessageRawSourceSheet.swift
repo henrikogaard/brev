@@ -130,10 +130,12 @@ struct MessageRawSourceSheet: View {
                                 systemImage: hasCopied ? "checkmark" : "doc.on.doc"
                             )
                         }
+                        .brevBarButton()
                         Spacer()
                         ShareLink(item: text) {
                             Label(String(localized: "Share", bundle: .module), systemImage: "square.and.arrow.up")
                         }
+                        .brevBarButton()
                     }
                 }
             }

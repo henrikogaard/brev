@@ -224,6 +224,7 @@ struct AddAssistantSheet: View {
             if !isPushed {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "Cancel", bundle: .module), action: close)
+                        .brevBarButton()
                 }
             }
         }

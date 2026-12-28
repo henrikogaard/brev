@@ -171,6 +171,7 @@ struct AccountSetupPage<Content: View, Actions: View, Notes: View>: View {
             if back == nil, let cancel {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "Cancel", bundle: .module), action: cancel)
+                        .brevBarButton()
                 }
             }
         }

@@ -48,181 +48,35 @@ public struct SavedSearchEditorView: View {
         self.onFinished = onFinished
     }
 
-    public var body: some View {
-        #if os(iOS)
-        iOSBody
-        #else
-        macBody
-        #endif
-    }
-
     @State private var confirmsDelete = false
 
-    private var deleteQuestion: String { String(localized: "Delete this Smart View?", bundle: .module) }
-    private var deleteNote: String {
-        String(localized: "Messages are not deleted. Only the saved search is removed.", bundle: .module)
+    private var title: String {
+        editingID == nil
+            ? String(localized: "New Smart View", bundle: .module)
+            : String(localized: "Edit Smart View", bundle: .module)
     }
 
     #if os(iOS)
-    /// Cancel and Save are in the bar, and Delete is at the bottom.
-    @ViewBuilder
-    private var iOSBody: some View {
-        if isPushed {
-            iOSForm.navigationBarBackButtonHidden()
-        } else {
-            NavigationStack { iOSForm }
-                .tint(theme.accent.color)
-        }
-    }
-
-    private var iOSForm: some View {
-        Form {
-            Section {
-                SettingsEditorTextField(
-                    label: String(localized: "Name", bundle: .module),
-                    text: $presentation.name,
-                    prompt: String(localized: "Invoices, for example", bundle: .module)
-                )
-                Picker(String(localized: "Show", bundle: .module), selection: $presentation.kind) {
-                    Text("Messages", bundle: .module).tag(SmartMailboxKind.messageSearch)
-                    Text("Attachments", bundle: .module).tag(SmartMailboxKind.attachmentSearch)
-                }
-                Toggle(String(localized: "Show in sidebar", bundle: .module), isOn: $presentation.isEnabled)
-            } header: {
-                Text("Name", bundle: .module).brevGroupCaption()
-            }
-            .listRowBackground(theme.bgPrimary.color)
-
-            if presentation.kind == .messageSearch {
-                iOSMessageConditions
-            } else {
-                iOSAttachmentConditions
-            }
-
-            if editingID != nil {
-                Section {
-                    Button(String(localized: "Delete Smart View", bundle: .module).askingFirst, role: .destructive) {
-                        confirmsDelete = true
-                    }
-                    .settingsConfirmation(
-                        deleteQuestion, message: deleteNote,
-                        confirm: String(localized: "Delete", bundle: .module), isPresented: $confirmsDelete, action: delete
-                    )
-                }
-                .listRowBackground(theme.bgPrimary.color)
-            }
-        }
-        .settingsFormChrome()
-        .navigationTitle(editingID == nil ? String(localized: "New Smart View", bundle: .module)
-            : String(localized: "Edit Smart View", bundle: .module))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button(String(localized: "Cancel", bundle: .module), action: onFinished)
-            }
-            ToolbarItem(placement: .confirmationAction) {
-                Button(String(localized: "Save", bundle: .module)) { save() }
-                    .disabled(!presentation.isValid)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var iOSMessageConditions: some View {
-        Section {
-            BrevSegmentedControl(
-                String(localized: "Match conditions", bundle: .module), selection: $presentation.matchMode,
-                segments: [
-                    .init(
-                        String(localized: "matchAll.option", defaultValue: "all", bundle: .module),
-                        value: SmartViewMatchMode.all
-                    ),
-                    .init(String(localized: "any", bundle: .module), value: .any)
-                ]
-            )
-            ForEach($presentation.conditions) { $condition in
-                SmartViewConditionRow(condition: $condition, mailboxes: mailboxes) {
-                    presentation.conditions.removeAll { $0.id == condition.id }
-                }
-            }
-            Button {
-                presentation.conditions.append(.init())
-            } label: {
-                Label(String(localized: "Add Condition", bundle: .module), systemImage: "plus")
-            }
-        } header: {
-            Text("Match all or any of these conditions", bundle: .module).brevGroupCaption()
-        }
-        .listRowBackground(theme.bgPrimary.color)
-
-        Section {
-            Toggle(String(localized: "Include messages in Trash", bundle: .module), isOn: $presentation.includeTrash)
-            Toggle(String(localized: "Include messages in Sent", bundle: .module), isOn: $presentation.includeSent)
-        } footer: {
-            Text(
-                "Searches the mail on this device for the accounts in this profile. Message preview looks in the subject, the people and the first lines.",
-                bundle: .module
-            )
-            .brevGroupCaption()
-        }
-        .listRowBackground(theme.bgPrimary.color)
-    }
-
-    @ViewBuilder
-    private var iOSAttachmentConditions: some View {
-        Section {
-            SettingsEditorTextField(
-                label: String(localized: "Attachment name or subject", bundle: .module),
-                text: $presentation.queryText,
-                prompt: String(localized: "Attachment name or subject", bundle: .module)
-            )
-            SettingsEditorTextField(
-                label: String(localized: "From", bundle: .module),
-                text: $presentation.fromText,
-                prompt: String(localized: "From", bundle: .module)
-            )
-        } footer: {
-            Text("Looks at the names of attachments on this device, not inside them.", bundle: .module)
-                .brevGroupCaption()
-        }
-        .listRowBackground(theme.bgPrimary.color)
-    }
-    #endif
-
-    #if os(macOS)
-    private var macBody: some View {
-        BrevDialog(
-            editingID == nil
-                ? String(localized: "New Smart View", bundle: .module)
-                : String(localized: "Edit Smart View", bundle: .module),
-            systemImage: "line.3.horizontal.decrease.circle"
+    public var body: some View {
+        SettingsEditorFrame(
+            title: title,
+            systemImage: Self.symbolName,
+            canSave: presentation.isValid,
+            isPushed: isPushed,
+            onCancel: onFinished,
+            onSave: save
         ) {
-            VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-                BrevFormField(String(localized: "Name", bundle: .module)) {
-                    BrevTextField(
-                        String(localized: "Name", bundle: .module),
-                        text: $presentation.name,
-                        prompt: String(localized: "Invoices, for example", bundle: .module)
-                    )
-                }
-                BrevFormField(String(localized: "Show", bundle: .module)) {
-                    HStack(spacing: BrevSpacing.lg) {
-                        Picker(String(localized: "Show", bundle: .module), selection: $presentation.kind) {
-                            Text("Messages", bundle: .module).tag(SmartMailboxKind.messageSearch)
-                            Text("Attachments", bundle: .module).tag(SmartMailboxKind.attachmentSearch)
-                        }
-                        .labelsHidden()
-                        .fixedSize()
-                        Toggle(String(localized: "Show in sidebar", bundle: .module), isOn: $presentation.isEnabled)
-                    }
-                }
-                if presentation.kind == .messageSearch {
-                    messageConditions
-                } else {
-                    attachmentConditions
-                }
+            fields
+            if editingID != nil {
+                Section { deleteButton }
             }
-            .tint(theme.accent.color)
+        }
+    }
+    #else
+    public var body: some View {
+        BrevDialog(title, systemImage: Self.symbolName) {
+            VStack(alignment: .leading, spacing: BrevSpacing.lg) { fields }
+                .tint(theme.accent.color)
         } footer: {
             BrevDialogActions(
                 cancelTitle: String(localized: "Cancel", bundle: .module),
@@ -231,75 +85,153 @@ public struct SavedSearchEditorView: View {
                 onCancel: onFinished,
                 onConfirm: save
             ) {
-                if editingID != nil {
-                    BrevButton(
-                        verbatim: String(localized: "Delete", bundle: .module).askingFirst,
-                        style: .destructive,
-                        size: .compact
-                    ) { confirmsDelete = true }
-                        .settingsConfirmation(
-                            deleteQuestion, message: deleteNote,
-                            confirm: String(localized: "Delete", bundle: .module), isPresented: $confirmsDelete, action: delete
-                        )
-                }
+                if editingID != nil { deleteButton }
             }
         }
         .brevDialogSize(width: 640, maxHeight: 680)
     }
+    #endif
+
+    private static let symbolName = "line.3.horizontal.decrease.circle"
+
+    private var deleteButton: some View {
+        Group {
+            #if os(iOS)
+            Button(String(localized: "Delete Smart View", bundle: .module).askingFirst, role: .destructive) {
+                confirmsDelete = true
+            }
+            #else
+            BrevButton(
+                verbatim: String(localized: "Delete", bundle: .module).askingFirst,
+                style: .destructive,
+                size: .compact
+            ) { confirmsDelete = true }
+            #endif
+        }
+        .settingsConfirmation(
+            String(localized: "Delete this Smart View?", bundle: .module),
+            message: String(localized: "No mail is deleted.", bundle: .module),
+            confirm: String(localized: "Delete", bundle: .module),
+            isPresented: $confirmsDelete,
+            action: delete
+        )
+    }
+
+    // MARK: Fields
+
+    @ViewBuilder
+    private var fields: some View {
+        SettingsEditorField(String(localized: "Name", bundle: .module)) {
+            SettingsEditorTextField(
+                label: String(localized: "Name", bundle: .module),
+                text: $presentation.name,
+                prompt: String(localized: "Invoices, for example", bundle: .module)
+            )
+        }
+        #if os(iOS)
+        Section {
+            kindPicker
+            sidebarToggle
+        }
+        #else
+        BrevFormField(String(localized: "Show", bundle: .module)) {
+            HStack(spacing: BrevSpacing.lg) {
+                kindPicker
+                    .labelsHidden()
+                    .fixedSize()
+                sidebarToggle
+            }
+        }
+        #endif
+        if presentation.kind == .messageSearch {
+            messageConditions
+        } else {
+            attachmentConditions
+        }
+    }
+
+    private var kindPicker: some View {
+        Picker(String(localized: "Show", bundle: .module), selection: $presentation.kind) {
+            Text("Messages", bundle: .module).tag(SmartMailboxKind.messageSearch)
+            Text("Attachments", bundle: .module).tag(SmartMailboxKind.attachmentSearch)
+        }
+    }
+
+    private var sidebarToggle: some View {
+        Toggle(String(localized: "Show in sidebar", bundle: .module), isOn: $presentation.isEnabled)
+    }
 
     @ViewBuilder
     private var messageConditions: some View {
-        BrevFormField(String(localized: "Match", bundle: .module)) {
-            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                Picker(String(localized: "Match conditions", bundle: .module), selection: $presentation.matchMode) {
-                    Text("All of these conditions", bundle: .module).tag(SmartViewMatchMode.all)
-                    Text("Any of these conditions", bundle: .module).tag(SmartViewMatchMode.any)
-                }
-                .labelsHidden()
-                .fixedSize()
-                ForEach($presentation.conditions) { $condition in
-                    SmartViewConditionRow(condition: $condition, mailboxes: mailboxes) {
-                        presentation.conditions.removeAll { $0.id == condition.id }
-                    }
-                }
-                BrevAddRowButton(String(localized: "Add Condition", bundle: .module)) {
-                    presentation.conditions.append(.init())
+        SettingsEditorField(String(localized: "Match", bundle: .module), isGroup: true) {
+            matchPicker
+            ForEach($presentation.conditions) { $condition in
+                SmartViewConditionRow(
+                    condition: $condition, removeLabel: removeLabel(for: condition), mailboxes: mailboxes
+                ) {
+                    presentation.conditions.removeAll { $0.id == condition.id }
                 }
             }
+            SettingsEditorAddButton(title: String(localized: "Add Condition", bundle: .module)) {
+                presentation.conditions.append(.init())
+            }
         }
-        BrevFormField(
+        SettingsEditorField(
             String(localized: "Also search", bundle: .module),
             note: String(
                 localized: "Searches the mail on this device for the accounts in this profile. Message preview looks in the subject, the people and the first lines.",
                 bundle: .module
-            )
+            ),
+            isGroup: true
         ) {
-            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                Toggle(String(localized: "Include messages in Trash", bundle: .module), isOn: $presentation.includeTrash)
-                Toggle(String(localized: "Include messages in Sent", bundle: .module), isOn: $presentation.includeSent)
-            }
+            Toggle(String(localized: "Trash", bundle: .module), isOn: $presentation.includeTrash)
+            Toggle(String(localized: "Sent", bundle: .module), isOn: $presentation.includeSent)
         }
+    }
+
+    /// Goes on from the heading: "Match all of these conditions".
+    private var matchPicker: some View {
+        Picker(String(localized: "Match conditions", bundle: .module), selection: $presentation.matchMode) {
+            Text("All of these conditions", bundle: .module).tag(SmartViewMatchMode.all)
+            Text("Any of these conditions", bundle: .module).tag(SmartViewMatchMode.any)
+        }
+        .pickerStyle(.menu)
+        .labelsHidden()
+        #if os(macOS)
+            .fixedSize()
+        #else
+            .settingsEditorMenuInset()
+            .frame(maxWidth: .infinity, alignment: .leading)
+        #endif
+    }
+
+    private func removeLabel(for condition: SmartViewCondition) -> String {
+        let index = presentation.conditions.firstIndex { $0.id == condition.id } ?? 0
+        return String(localized: "Remove condition \(index + 1)", bundle: .module)
     }
 
     @ViewBuilder
     private var attachmentConditions: some View {
-        BrevFormField(String(localized: "smartView.contains", bundle: .module)) {
-            BrevTextField(
-                String(localized: "Attachment name or subject", bundle: .module),
-                text: $presentation.queryText
+        SettingsEditorField(String(localized: "smartView.contains", bundle: .module)) {
+            SettingsEditorTextField(
+                label: String(localized: "Attachment name or subject", bundle: .module),
+                text: $presentation.queryText,
+                prompt: String(localized: "Attachment name or subject", bundle: .module)
             )
         }
-        BrevFormField(
+        SettingsEditorField(
             String(localized: "From", bundle: .module),
-            note: String(
-                localized: "Looks at the names of attachments on this device, not inside them.",
-                bundle: .module
-            )
+            note: String(localized: "Looks at the names of attachments on this device, not inside them.", bundle: .module)
         ) {
-            BrevTextField(String(localized: "Name or address", bundle: .module), text: $presentation.fromText)
+            SettingsEditorTextField(
+                label: String(localized: "From", bundle: .module),
+                text: $presentation.fromText,
+                prompt: String(localized: "Name or address", bundle: .module)
+            )
         }
     }
-    #endif
+
+    // MARK: Changes
 
     private func save() {
         var settings = SmartMailboxSettings.load(from: settingsStore.defaults)
@@ -318,36 +250,40 @@ public struct SavedSearchEditorView: View {
     }
 }
 
+/// One condition: what to look at, how to compare it and with what.
 private struct SmartViewConditionRow: View {
+    @Environment(\.brevTheme) private var theme
     @Binding var condition: SmartViewCondition
+    let removeLabel: String
     let mailboxes: [SettingsMailbox]
     let onRemove: () -> Void
 
     var body: some View {
-        rowLayout
-            .onChange(of: condition.field) { _, field in
-                condition.comparison = field.comparisons[0]
-                condition.value = field == .received ? "7" : ""
-                condition.sourceID = nil
+        BrevRemovableRow(removeLabel: removeLabel, onRemove: onRemove) {
+            #if os(iOS)
+            SettingsEditorEntry {
+                // One after the other as in a sentence, as long as both fit.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: -BrevSpacing.sm) { fieldPicker; comparisonPicker }
+                    VStack(alignment: .leading, spacing: 0) { fieldPicker; comparisonPicker }
+                }
+                .pickerStyle(.menu)
+            } value: {
+                valueControl
             }
-    }
-
-    @ViewBuilder
-    private var rowLayout: some View {
-        #if os(iOS)
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            HStack { fieldPicker; Spacer(minLength: 0); removeButton }
-            HStack { comparisonPicker; Spacer(minLength: 0); valueControl }
-        }
-        #else
-        BrevRemovableRow(removeLabel: String(localized: "Remove condition", bundle: .module), onRemove: onRemove) {
+            #else
             HStack(spacing: BrevSpacing.sm) {
                 fieldPicker.frame(width: 160, alignment: .leading)
                 comparisonPicker.frame(width: 150, alignment: .leading)
                 valueControl.frame(minWidth: 130, maxWidth: .infinity, alignment: .leading)
             }
+            #endif
         }
-        #endif
+        .onChange(of: condition.field) { _, field in
+            condition.comparison = field.comparisons[0]
+            condition.value = field == .received ? "7" : ""
+            condition.sourceID = nil
+        }
     }
 
     private var fieldPicker: some View {
@@ -370,14 +306,10 @@ private struct SmartViewConditionRow: View {
     private var valueControl: some View {
         switch condition.field {
         case .isRead, .isFlagged, .isAnswered, .hasAttachments:
-            Spacer(minLength: 0)
+            EmptyView()
         case .received:
             if condition.comparison == .inLastDays {
-                HStack {
-                    TextField(String(localized: "Number of days", bundle: .module), text: $condition.value)
-                        .smartViewValueField()
-                    Text("days.lower", bundle: .module)
-                }
+                daysField
             } else {
                 DatePicker(String(localized: "Date", bundle: .module), selection: $condition.date, displayedComponents: .date)
                     .labelsHidden()
@@ -391,7 +323,9 @@ private struct SmartViewConditionRow: View {
                 ForEach(mailboxes) { mailbox in
                     Text(verbatim: mailbox.mailbox.displayName + " · " + mailbox.mailbox.email).tag(Optional(mailbox.id))
                 }
-            }.labelsHidden()
+            }
+            .labelsHidden()
+            .settingsEditorMenuInset()
         case .folder:
             Picker(String(localized: "Folder", bundle: .module), selection: folderSelection) {
                 Text("Choose folder", bundle: .module).tag("")
@@ -410,12 +344,34 @@ private struct SmartViewConditionRow: View {
                         }
                     }
                 }
-            }.labelsHidden()
+            }
+            .labelsHidden()
+            .settingsEditorMenuInset()
         default:
-            TextField(String(localized: "Value", bundle: .module), text: $condition.value)
-                .smartViewValueField()
+            SettingsEditorValueField(prompt: condition.field.prompt, text: $condition.value)
         }
     }
+
+    private var daysField: some View {
+        HStack(spacing: BrevSpacing.sm) {
+            #if os(iOS)
+            TextField(
+                Self.daysName,
+                text: $condition.value,
+                prompt: Text(verbatim: "7").foregroundStyle(theme.placeholderText.color)
+            )
+            .keyboardType(.numberPad)
+            .fixedSize()
+            #else
+            BrevTextField(Self.daysName, text: $condition.value, prompt: "7")
+                .frame(width: 64)
+            #endif
+            Text("days.lower", bundle: .module)
+        }
+        .foregroundStyle(theme.textPrimary.color)
+    }
+
+    private static let daysName = String(localized: "Number of days", bundle: .module)
 
     private var currentFolderTitle: String {
         if let mailbox = mailboxes.first(where: { $0.id == condition.sourceID }),
@@ -445,29 +401,5 @@ private struct SmartViewConditionRow: View {
             condition.sourceID = parts[0].isEmpty ? nil : MailSourceID(accountID: parts[0], mailboxID: parts[1])
             condition.value = parts[2]
         })
-    }
-
-    #if os(iOS)
-    private var removeButton: some View {
-        Button(action: onRemove) {
-            Image(systemName: "minus.circle")
-                .frame(minWidth: 44, minHeight: 44)
-        }
-        .buttonStyle(.borderless)
-        .accessibilityLabel(String(localized: "Remove condition", bundle: .module))
-        .help(String(localized: "Remove condition", bundle: .module))
-    }
-    #endif
-}
-
-private extension View {
-    /// The dialog's text field on macOS, the native one on iOS.
-    @ViewBuilder
-    func smartViewValueField() -> some View {
-        #if os(macOS)
-        brevTextField()
-        #else
-        textFieldStyle(.roundedBorder)
-        #endif
     }
 }

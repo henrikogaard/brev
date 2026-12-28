@@ -138,6 +138,7 @@ struct GoogleDriveSheetChrome<Content: View>: View {
                         } label: {
                             Text("Cancel", bundle: .module)
                         }
+                        .brevBarButton()
                     }
                 }
         }

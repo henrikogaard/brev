@@ -142,10 +142,14 @@ public struct CalendarEventEditorView: View {
                     .brevSheetRow()
                 }
                 Section {
-                    TextField(String(localized: "Event title", bundle: .module), text: $draft.summary)
-                        .accessibilityLabel(Text("Title", bundle: .module))
-                    TextField(String(localized: "Add a place", bundle: .module), text: $draft.location)
-                        .accessibilityLabel(Text("Location", bundle: .module))
+                    BrevFormTextField(
+                        String(localized: "Event title", bundle: .module), text: $draft.summary,
+                        name: String(localized: "Title", bundle: .module)
+                    )
+                    BrevFormTextField(
+                        String(localized: "Add a place", bundle: .module), text: $draft.location,
+                        name: String(localized: "Location", bundle: .module)
+                    )
                 }
                 .brevSheetRow()
                 Section { timeRows }
@@ -168,7 +172,7 @@ public struct CalendarEventEditorView: View {
                     .brevSheetRow()
                 }
                 Section {
-                    TextField(String(localized: "Notes", bundle: .module), text: $draft.notes, axis: .vertical)
+                    BrevFormTextField(String(localized: "Notes", bundle: .module), text: $draft.notes, axis: .vertical)
                         .lineLimit(4...)
                 }
                 .brevSheetRow()
@@ -482,12 +486,14 @@ public struct CalendarEventEditorView: View {
                 }
             }
             HStack(spacing: BrevSpacing.sm) {
-                TextField(String(localized: "Email address", bundle: .module), text: $newAttendee)
-                    .keyboardType(.emailAddress)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .onSubmit(addAttendee)
-                    .accessibilityLabel(Text("Add attendee", bundle: .module))
+                BrevFormTextField(
+                    String(localized: "Email address", bundle: .module), text: $newAttendee,
+                    name: String(localized: "Add attendee", bundle: .module)
+                )
+                .keyboardType(.emailAddress)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .onSubmit(addAttendee)
                 if !newAttendee.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Button(String(localized: "Add", bundle: .module), action: addAttendee)
                         .buttonStyle(.borderless)
@@ -658,6 +664,7 @@ public struct CalendarEventEditorView: View {
                 dismiss()
             }
             .disabled(editing.isSaving)
+            .brevBarButton()
         }
         ToolbarItem(placement: .confirmationAction) {
             Button(

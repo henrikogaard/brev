@@ -271,7 +271,7 @@ public struct JMAPAccountSetupView: View {
 
     private var subtitle: String {
         protocolChoice == nil
-            ? String(localized: "For Fastmail, Stalwart, Cyrus, or any JMAP server.", bundle: .module)
+            ? String(localized: "For Fastmail, Stalwart, Cyrus or any JMAP server.", bundle: .module)
             : IMAPAccountSetupPresentation.serverStepSubtitle
     }
 

@@ -177,7 +177,6 @@ for suite in \
   MessageNoteSheetSnapshotTests \
   AllAttachmentsViewSnapshotTests \
   ImportProgressBannerSnapshotTests \
-  SavedSearchEditorViewSnapshotTests \
   MessageRawSourceSheetSnapshotTests; do
   if ! grep -Fq "$suite" "$metadata"; then
     echo "ios-snapshot-baselines: deferred suite is not documented: $suite" >&2

@@ -103,8 +103,10 @@ struct MessageEventSheet: View {
 
                 Group {
                     Section {
-                        TextField(String(localized: "Meeting title", bundle: .module), text: $draft.title)
-                            .accessibilityLabel(Text("Title", bundle: .module))
+                        BrevFormTextField(
+                            String(localized: "Meeting title", bundle: .module), text: $draft.title,
+                            name: String(localized: "Title", bundle: .module)
+                        )
                     }
                     .brevSheetRow()
 
@@ -116,7 +118,7 @@ struct MessageEventSheet: View {
                     .brevSheetRow()
 
                     Section {
-                        TextField(
+                        BrevFormTextField(
                             String(localized: "Notes", bundle: .module), text: $draft.notes, axis: .vertical
                         )
                         .lineLimit(3...)
@@ -135,6 +137,7 @@ struct MessageEventSheet: View {
                 if phase.createdMessage == nil {
                     ToolbarItem(placement: .cancellationAction) {
                         Button(String(localized: "Cancel", bundle: .module), action: onClose)
+                            .brevBarButton()
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button {
