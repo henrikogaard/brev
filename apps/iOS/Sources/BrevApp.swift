@@ -423,6 +423,8 @@ struct BrevApp: App {
                 consumeIntentHandoff()
                 resetRetiredAlternateAppIcon()
                 Task.detached(priority: .utility) {
+                    // Out of the way of the launch, which fills the window now.
+                    try? await Task.sleep(for: .seconds(3))
                     await RetiredSecurityMaterialMigration.run()
                     RetiredPushRelayCleanup.run()
                 }

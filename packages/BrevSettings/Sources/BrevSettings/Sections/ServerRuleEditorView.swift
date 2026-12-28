@@ -194,7 +194,23 @@ private struct RuleEditor: View {
                 }
             }
             .labelsHidden()
+            .modifier(RuleMenuInset())
         }
+    }
+}
+
+/// A menu on iPhone pads its own label. This lines it up with the field below.
+private struct RuleMenuInset: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.padding(
+            .leading, dynamicTypeSize.isAccessibilitySize ? -SettingsLayout.stackedMenuButtonInset : -BrevSpacing.md
+        )
+        #else
+        content
+        #endif
     }
 }
 
@@ -209,8 +225,7 @@ private struct RuleEntry<Choice: View, Value: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             choice
                 .labelsHidden()
-                // The menu pads its own label; line it up with the field.
-                .padding(.leading, -BrevSpacing.md)
+                .modifier(RuleMenuInset())
             value
                 .labelsHidden()
                 .padding(.bottom, BrevSpacing.sm)

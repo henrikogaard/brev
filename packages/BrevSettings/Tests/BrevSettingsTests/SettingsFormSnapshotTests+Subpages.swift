@@ -24,13 +24,16 @@ extension SettingsFormSnapshotTests {
         let name: String
         let place: SettingsSubpage
         let height: CGFloat
+        /// Whether the page loads everything anew each time it appears.
+        let startsOver: Bool
 
         var testDescription: String { name }
 
-        init(_ name: String, _ place: SettingsSubpage, _ height: CGFloat = 812) {
+        init(_ name: String, _ place: SettingsSubpage, _ height: CGFloat = 812, startsOver: Bool = false) {
             self.name = name
             self.place = place
             self.height = height
+            self.startsOver = startsOver
         }
     }
 
@@ -48,14 +51,14 @@ extension SettingsFormSnapshotTests {
         Subpage("writing-details", .writingDetails),
         Subpage("recent-recipients", .recentRecipients),
         Subpage("notification-accounts", .notificationAccounts),
-        Subpage("mail-rules", .mailRules, 1000),
+        Subpage("mail-rules", .mailRules, 1000, startsOver: true),
         Subpage("follow-ups", .followUps),
         Subpage("vip-senders", .vipSenders),
         Subpage("trusted-senders", .trustedSenders),
         Subpage("blocked-senders", .blockedSenders),
         Subpage("sender-images", .senderImages),
         Subpage("encryption", .encryption, 1000),
-        Subpage("export-mail", .exportMail),
+        Subpage("export-mail", .exportMail, startsOver: true),
         Subpage("backup", .backup),
         Subpage("storage-details", .storageDetails, 1300),
         Subpage("about", .about, 900)
@@ -64,7 +67,10 @@ extension SettingsFormSnapshotTests {
         let sample = try SettingsFixture()
         defer { sample.cleanUp() }
         try await sample.fillServer()
-        try await loadedSnapshot(sample.page(SettingsPlace(page.place)), "subpage-" + page.name, height: page.height)
+        try await loadedSnapshot(
+            sample.page(SettingsPlace(page.place)), "subpage-" + page.name, height: page.height,
+            startsOver: page.startsOver
+        )
     }
 
     @Test("a rule has the same form in Brev and on the server, and a template has its own")

@@ -1368,6 +1368,16 @@
           }
         }
       }
+    },
+    "The assistant app didn't answer. Check in Terminal that it works and that you're signed in, then try again." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI-appen svarte ikke. Sjekk i Terminal at den virker og at du er logget inn, og prøv igjen."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

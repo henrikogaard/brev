@@ -77,12 +77,20 @@ public actor AgentHelperLink {
             Task { await self?.release() }
         }
         do {
-            let folder: String = try await ask { helper, answer in
-                helper.start(request, id: id) { answer.send($0, or: $1) }
+            let answer = HelperAnswer<String>()
+            let folder = try await withTaskCancellationHandler {
+                try await ask(answer) { helper, answer in
+                    helper.start(request, id: id) { answer.send($0, or: $1) }
+                }
+            } onCancel: {
+                answer.fail(CancellationError())
             }
             return AgentRun(id: id, folder: folder, lines: lines)
         } catch {
-            if events.drop(id) { release() }
+            guard events.drop(id) else { throw error }
+            // Nobody waits any more, but the client may still be on its way.
+            stop(id)
+            release()
             throw error
         }
     }
@@ -151,13 +159,14 @@ public actor AgentHelperLink {
 
     /// Sends one request and waits for its answer. Fails if the helper goes away meanwhile.
     private func ask<Value: Sendable>(
+        _ answer: HelperAnswer<Value> = HelperAnswer(),
         _ request: (any AgentHelperCommands, HelperAnswer<Value>) -> Void
     ) async throws -> Value {
         retain()
         defer { release() }
         let connection = connection ?? connect()
         return try await withCheckedThrowingContinuation { continuation in
-            let answer = HelperAnswer(continuation)
+            guard answer.wait(continuation) else { return }
             let proxy = connection.remoteObjectProxyWithErrorHandler { error in
                 answer.fail(AgentLaunchError.failed(error.localizedDescription))
             }
@@ -204,24 +213,39 @@ private struct Endpoint: @unchecked Sendable {
     let value: NSXPCListenerEndpoint
 }
 
-/// Resumes a request once, whichever comes first of the reply and a lost connection.
+/// The answer to one request: the first of a reply, a lost connection and, for some, the end of the wait.
 private final class HelperAnswer<Value: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<Value, Error>?
+    private var result: Result<Value, Error>?
 
-    init(_ continuation: CheckedContinuation<Value, Error>) { self.continuation = continuation }
+    /// Starts waiting. Returns `false` if there is an answer already, so nothing needs to be asked.
+    func wait(_ continuation: CheckedContinuation<Value, Error>) -> Bool {
+        let result = lock.withLock {
+            if self.result == nil { self.continuation = continuation }
+            return self.result
+        }
+        if let result { continuation.resume(with: result) }
+        return result == nil
+    }
 
-    func send(_ value: Value) { take()?.resume(returning: value) }
+    func send(_ value: Value) { finish(.success(value)) }
 
-    func fail(_ error: any Error) { take()?.resume(throwing: error) }
+    func fail(_ error: any Error) { finish(.failure(error)) }
 
     func send(_ value: Value?, or failure: Data?) {
         if let value, failure == nil { return send(value) }
         fail(failure.map(AgentHelperFailure.decode) ?? AgentLaunchError.failed(""))
     }
 
-    private func take() -> CheckedContinuation<Value, Error>? {
-        lock.withLock { defer { continuation = nil }; return continuation }
+    private func finish(_ result: Result<Value, Error>) {
+        let waiting = lock.withLock { () -> CheckedContinuation<Value, Error>? in
+            guard self.result == nil else { return nil }
+            self.result = result
+            defer { continuation = nil }
+            return continuation
+        }
+        waiting?.resume(with: result)
     }
 }
 

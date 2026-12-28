@@ -66,6 +66,25 @@ public struct AgentPlaces: Equatable, Sendable {
         return stat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG && info.st_mode & 0o111 != 0
     }
 
+    /// Folders in the home folder that belong to the user and to no program.
+    private static let personalFolders = ["Desktop", "Documents", "Downloads", "Library", "Movies", "Music", "Pictures"]
+
+    /// The names in `folder`, or none if a link leads out of `home` or into a folder such as Documents. macOS asks the
+    /// user before Brev may open another disk or those. Seeing whether a program is there needs no permission.
+    static func names(in folder: String, home: String) -> [String] {
+        let real = AgentContainment.realPath(folder) + "/", home = AgentContainment.realPath(home) + "/"
+        let isOpen = real.hasPrefix(home) && !personalFolders.contains { real.hasPrefix(home + $0 + "/") }
+        guard real == folder + "/" || isOpen else { return [] }
+        return (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
+    }
+
+    /// Whether `folder`, given by its real path, holds more of the user's than one program and its files.
+    func isShared(_ folder: String) -> Bool {
+        (["bin", ".local/bin"] + Self.personalFolders).contains {
+            (AgentContainment.realPath(home + "/" + $0) + "/").hasPrefix(folder + "/")
+        }
+    }
+
     /// The installed program of a connector that Brev downloaded, or `nil`.
     func downloadedConnector(_ connector: AgentConnector, for clientID: String) -> String? {
         let folder = "\(connectors)/\(clientID)/\(connector.version)"
@@ -79,17 +98,21 @@ public struct AgentPlaces: Equatable, Sendable {
 
     private static func usualProgramFolders(home: String) -> [String] {
         let own = [
-            ".local/bin", ".opencode/bin", "bin", ".npm-global/bin", ".volta/bin", ".cargo/bin", ".bun/bin",
-            ".deno/bin", ".claude/local", ".local/share/mise/shims", ".asdf/shims", "Library/pnpm",
+            ".local/bin", ".opencode/bin", "bin", ".npm-global/bin", ".cargo/bin", ".bun/bin", ".deno/bin",
+            ".claude/local", "Library/pnpm",
         ].map { home + "/" + $0 }
-        // Node version managers keep one folder per version. Only the helper is allowed to list them.
+        // Version managers keep one folder per version. Only the helper is allowed to list them. The programs in
+        // `shims` and `.volta/bin` are the manager itself, which goes by the name it is started with.
         let versions = [
             (".nvm/versions/node", "bin"),
             (".local/share/fnm/node-versions", "installation/bin"),
+            (".asdf/installs/nodejs", "bin"),
+            (".volta/tools/image/node", "bin"),
+            (".local/share/mise/installs", "latest/bin"),
+            (".local/share/mise/installs", "latest"),
         ].flatMap { folder, bin -> [String] in
             let root = home + "/" + folder
-            let names = (try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []
-            return names.sorted { $0.compare($1, options: .numeric) == .orderedDescending }
+            return names(in: root, home: home).sorted { $0.compare($1, options: .numeric) == .orderedDescending }
                 .map { "\(root)/\($0)/\(bin)" }
         }
         return own + ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"] + versions + systemFolders
@@ -177,7 +200,7 @@ public struct AgentClientFinder: Sendable {
         })
         var names: Set<String> = []
         for folder in places.programFolders {
-            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
+            for name in AgentPlaces.names(in: folder, home: places.home)
                 where name.hasSuffix("-acp") && name.count > 4 && !known.contains(name) {
                 if AgentPlaces.isProgram(folder + "/" + name) { names.insert(name) }
             }

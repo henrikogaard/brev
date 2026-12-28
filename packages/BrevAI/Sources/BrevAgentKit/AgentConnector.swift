@@ -45,6 +45,8 @@ public struct AgentConnector: Equatable, Sendable {
     let clientProgram: String
     /// Environment variable that tells the connector where that program is.
     let clientVariable: String
+    /// Programs next to the client's own that it runs its tools through.
+    var clientCompanions: [String] = []
     /// The version Brev is tested with.
     public let version: String
     /// Downloads by machine type, `arm64` or `x86_64`.
@@ -97,6 +99,7 @@ public struct AgentConnector: Equatable, Sendable {
             installedNames: ["codex-acp"],
             clientProgram: "codex",
             clientVariable: "CODEX_PATH",
+            clientCompanions: ["codex-code-mode-host"],
             version: "2.18.0",
             downloads: ["arm64": download, "x86_64": download],
             start: .script("package/dist/index.js", interpreter: "node")

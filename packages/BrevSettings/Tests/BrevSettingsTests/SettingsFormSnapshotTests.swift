@@ -77,7 +77,9 @@ struct SettingsFormSnapshotTests {
     }
 
     /// A view with content of its own, once its `.task`s have filled it.
-    func loadedSnapshot(_ view: some View, _ name: String, height: CGFloat) async throws {
+    /// - Parameter startsOver: Whether the view loads everything anew each time it appears. The library shows a view in a
+    ///   window of its own to draw it, so this one is drawn where it is.
+    func loadedSnapshot(_ view: some View, _ name: String, height: CGFloat, startsOver: Bool = false) async throws {
         let theme = BrevTheme.brevPaper
         try await loadedSnapshot(
             UIHostingController(rootView: view
@@ -87,20 +89,40 @@ struct SettingsFormSnapshotTests {
                 .environment(\.dynamicTypeSize, .large)
                 .environment(\.locale, Locale(identifier: "en_US"))
                 .environment(\.timeZone, .gmt)),
-            name, height: height
+            name, height: height, startsOver: startsOver
         )
     }
 
-    private func loadedSnapshot(_ host: UIViewController, _ name: String, height: CGFloat) async throws {
+    private func loadedSnapshot(
+        _ host: UIViewController, _ name: String, height: CGFloat, startsOver: Bool = false
+    ) async throws {
         let size = CGSize(width: 375, height: height)
         let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        if startsOver {
+            host.traitOverrides.displayScale = 2
+            host.traitOverrides.horizontalSizeClass = .compact
+            host.traitOverrides.userInterfaceStyle = .light
+        }
         window.rootViewController = host
         window.makeKeyAndVisible()
+        // The safe area of the simulator plays no part, as in the library.
+        if startsOver { host.view.frame.origin = CGPoint(x: 10000, y: 10000) }
         window.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(500))
+        let image = startsOver ? picture(of: host.view) : nil
         window.isHidden = true
         window.rootViewController = nil
-        compare(host, name, variant: .light, sizeClass: .compact, size: size)
+        if let image {
+            assertSnapshot(of: image, as: .image, named: "\(name)-light", record: Self.record, testName: "forms")
+        } else {
+            compare(host, name, variant: .light, sizeClass: .compact, size: size)
+        }
+    }
+
+    private func picture(of view: UIView) -> UIImage {
+        view.layoutIfNeeded()
+        let format = UIGraphicsImageRendererFormat(for: view.traitCollection)
+        return UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { view.layer.render(in: $0.cgContext) }
     }
 
     private func host(_ content: some View, _ fixture: Fixture, _ variant: Variant) -> UIViewController {
@@ -109,6 +131,10 @@ struct SettingsFormSnapshotTests {
             .tint(fixture.theme.accent.color)
             .environment(\.colorScheme, variant.isDark ? .dark : .light)
             .environment(\.dynamicTypeSize, variant == .ax3 ? .accessibility3 : .large))
+    }
+
+    private static var record: SnapshotTestingConfiguration.Record? {
+        ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
     }
 
     private func compare(
@@ -123,7 +149,7 @@ struct SettingsFormSnapshotTests {
             of: host,
             as: .image(size: size, traits: traits),
             named: "\(name)-\(variant.rawValue)",
-            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil,
+            record: Self.record,
             testName: "forms"
         )
     }

@@ -74,6 +74,8 @@ public enum ACPError: Error, LocalizedError, Equatable, Sendable {
     case sessionNotInitialized
     /// The user has to sign in to the agent first, in the agent itself.
     case signInRequired
+    /// The agent runs but says nothing, like a program that isn't an agent.
+    case noAnswer
 
     public var errorDescription: String? {
         switch self {
@@ -92,6 +94,11 @@ public enum ACPError: Error, LocalizedError, Equatable, Sendable {
         case .signInRequired:
             String(
                 localized: "The assistant app isn't signed in. Open it in Terminal, sign in there and try again.",
+                bundle: .module
+            )
+        case .noAnswer:
+            String(
+                localized: "The assistant app didn't answer. Check in Terminal that it works and that you're signed in, then try again.",
                 bundle: .module
             )
         }

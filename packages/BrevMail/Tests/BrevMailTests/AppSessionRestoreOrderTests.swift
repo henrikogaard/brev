@@ -34,114 +34,172 @@ private actor StubTokenStore: TokenStore {
 
 @MainActor
 struct AppSessionRestoreOrderTests {
-    private actor GatedCountingAISecretStore: AIProviderSecretStore {
-        private var keys: [AIProviderID: String] = [:]
-        private var isGated = true
+    /// Counts how often a key is read. Reading one takes until `releaseGate()` if the gate is closed.
+    private actor AISecretStore: AIProviderSecretStore {
+        private var isGated: Bool
         private var gateWaiters: [CheckedContinuation<Void, Never>] = []
-        private var firstReadArrived: CheckedContinuation<Void, Never>?
         private(set) var readCount = 0
 
-        func waitUntilFirstRead() async {
-            if readCount > 0 { return }
-            await withCheckedContinuation { firstReadArrived = $0 }
-        }
+        init(isGated: Bool) { self.isGated = isGated }
 
         func releaseGate() {
             isGated = false
-            let pending = gateWaiters
+            gateWaiters.forEach { $0.resume() }
             gateWaiters.removeAll()
-            for continuation in pending {
-                continuation.resume()
-            }
         }
 
-        func apiKey(for providerID: AIProviderID) async throws -> String? {
+        func apiKey(for _: AIProviderID) async throws -> String? {
             readCount += 1
-            if let waiter = firstReadArrived {
-                firstReadArrived = nil
-                waiter.resume()
-            }
-            if isGated {
-                await withCheckedContinuation { gateWaiters.append($0) }
-            }
-            return keys[providerID]
+            if isGated { await withCheckedContinuation { gateWaiters.append($0) } }
+            return "sk-test"
         }
 
-        func setAPIKey(_ apiKey: String, for providerID: AIProviderID) async throws {
-            keys[providerID] = apiKey
+        func setAPIKey(_: String, for _: AIProviderID) async throws {}
+        func deleteAPIKey(for _: AIProviderID) async throws {}
+    }
+
+    /// What happens while an account is being opened.
+    private final class Opening {
+        var action: ((BrevAccount.ID) async -> Void)?
+    }
+
+    /// Accounts that all use one AI service, before they are restored.
+    private struct Stored {
+        let session: AppSession
+        let accounts: [BrevAccount]
+        let defaults: UserDefaults
+        let opening: Opening
+        private let suite = "AppSessionRestoreOrder-\(UUID().uuidString)"
+
+        /// - Parameters:
+        ///   - broken: The account that can't be opened.
+        ///   - withoutAI: The account the user wants no AI for.
+        @MainActor
+        init(count: Int, secrets: AISecretStore, broken: Int? = nil, withoutAI: Int? = nil) throws {
+            let accounts = (0 ..< count).map { index in
+                BrevAccount(
+                    id: "imap-smtp:user\(index)@example.org", displayName: "User \(index)",
+                    emailAddress: "user\(index)@example.org"
+                )
+            }
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            let provider = try #require(AIProviderConfiguration(
+                id: AIProviderID("shared-ai"), kind: .customOpenAICompatible, displayName: "Shared AI",
+                endpointURL: URL(string: "https://ai.example.test/v1"), modelID: "mail-model", isEnabled: true,
+                isDefault: true, assignedAccountID: nil
+            ))
+            try AIProviderConfigurationStore(defaults: defaults).save([provider])
+            if let withoutAI {
+                try AIAssistantChoiceStore(defaults: defaults).setException(.noAI, accountID: accounts[withoutAI].id)
+            }
+            let opened = Dictionary(uniqueKeysWithValues: accounts.enumerated().map { index, account in
+                (account.id, index == broken ? nil : MockBackend(account: account))
+            })
+            let opening = Opening()
+            self.accounts = accounts
+            self.defaults = defaults
+            self.opening = opening
+            session = AppSession(
+                accountStore: InMemoryAccountStore(accounts: accounts, current: accounts[0]),
+                tokenStore: StubTokenStore(),
+                restoreCoordinator: { account in
+                    await opening.action?(account.id)
+                    return opened[account.id].flatMap(\.self).map {
+                        AppSession.LoginResult(backend: $0, account: account)
+                    }
+                },
+                aiProviderBackendResolver: AIProviderBackendResolver(
+                    defaults: defaults, secretStore: secrets,
+                    appleIntelligenceAvailability: { .unavailable(reason: "test") }
+                ),
+                agentMemoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral()),
+                aiSettingsDefaults: defaults
+            )
         }
 
-        func deleteAPIKey(for providerID: AIProviderID) async throws {
-            keys[providerID] = nil
+        func cleanUp() { defaults.removePersistentDomain(forName: suite) }
+    }
+
+    /// What the mail window shows of a session.
+    private struct Shown {
+        let current: BrevAccount.ID?
+        let accountsWithAI: Set<BrevAccount.ID>
+        let isRestoring: Bool
+
+        @MainActor
+        init(_ session: AppSession) {
+            current = session.backend?.account.id
+            accountsWithAI = Set(session.aiBackends.keys)
+            isRestoring = session.isRestoringSession
         }
     }
 
-    @Test("all mailboxes are open before the key of their AI is read, and it is read once")
-    func opensMailboxesBeforeAI() async throws {
-        let suiteName = "AppSessionRestoreOrder-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let provider = try #require(AIProviderConfiguration(
-            id: AIProviderID("shared-ai"),
-            kind: .customOpenAICompatible,
-            displayName: "Shared AI",
-            endpointURL: URL(string: "https://ai.example.test/v1"),
-            modelID: "mail-model",
-            isEnabled: true,
-            isDefault: true,
-            assignedAccountID: nil
-        ))
-        try AIProviderConfigurationStore(defaults: defaults).save([provider])
-
-        let secrets = GatedCountingAISecretStore()
-        try await secrets.setAPIKey("sk-test", for: provider.id)
-        try AIAssistantChoiceStore(defaults: defaults).setException(.noAI, accountID: "imap-smtp:user2@example.org")
-        let resolver = AIProviderBackendResolver(
-            defaults: defaults,
-            secretStore: secrets,
-            appleIntelligenceAvailability: { .unavailable(reason: "test") }
-        )
-
-        let accounts = (1 ... 4).map { idx in
-            BrevAccount(
-                id: "imap-smtp:user\(idx)@example.org",
-                displayName: "User \(idx)",
-                emailAddress: "user\(idx)@example.org"
-            )
+    @Test("a mailbox comes on screen with its AI, in one update of the window", arguments: [1, 3])
+    func opensMailboxWithItsAI(count: Int) async throws {
+        let stored = try Stored(count: count, secrets: AISecretStore(isGated: false))
+        defer { stored.cleanUp() }
+        let session = stored.session
+        session.longestWaitForAI = 30_000_000_000
+        var updates: [Shown] = []
+        // This task runs as soon as the restore waits for something. Then SwiftUI would go through the window as well.
+        withObservationTracking { _ = session.visibleBackends.count } onChange: {
+            Task { @MainActor in updates.append(Shown(session)) }
         }
-        let backendsByID = Dictionary(uniqueKeysWithValues: accounts.map { account in
-            (account.id, MockBackend(account: account))
-        })
-
-        let session = AppSession(
-            accountStore: InMemoryAccountStore(accounts: accounts, current: accounts[0]),
-            tokenStore: StubTokenStore(),
-            restoreCoordinator: { account in
-                guard let backend = backendsByID[account.id] else { return nil }
-                return AppSession.LoginResult(backend: backend, account: account)
-            },
-            aiProviderBackendResolver: resolver,
-            agentMemoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral()),
-            aiSettingsDefaults: defaults
-        )
-
-        let restoreTask = Task { @MainActor in
-            await session.restoreAllAccounts()
+        await session.restoreAllAccounts()
+        while updates.isEmpty {
+            await Task.yield()
         }
 
-        await secrets.waitUntilFirstRead()
-        #expect(session.backend?.account.id == accounts[0].id)
+        let first = try #require(updates.first)
+        #expect(first.current == stored.accounts[0].id)
+        #expect(first.accountsWithAI.contains(stored.accounts[0].id))
+        #expect(first.isRestoring == (count > 1))
+    }
+
+    @Test("a key that is slow to read holds up no mailbox, and it is read once for all of them")
+    func opensMailboxesBeforeSlowAI() async throws {
+        let secrets = AISecretStore(isGated: true)
+        let stored = try Stored(count: 4, secrets: secrets, withoutAI: 1)
+        defer { stored.cleanUp() }
+        let session = stored.session
+        let restore = Task { await session.restoreAllAccounts() }
+        let deadline = ContinuousClock.now + .seconds(20)
+        while session.visibleBackends.count < 4 || session.isRestoringSession, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(Shown(session).current == stored.accounts[0].id)
         #expect(session.visibleBackends.count == 4)
         #expect(!session.isRestoringSession)
         #expect(session.aiBackends.isEmpty)
 
         await secrets.releaseGate()
-        await restoreTask.value
-
+        await restore.value
         #expect(await secrets.readCount == 1)
-        #expect(Set(session.aiBackends.keys) == Set([accounts[0], accounts[2], accounts[3]].map(\.id)))
+        #expect(Set(session.aiBackends.keys) == Set([0, 2, 3].map { stored.accounts[$0].id }))
         #expect(session.aiBackend?.displayName == "Shared AI")
+    }
+
+    @Test("AI settings that change while the mailboxes open hold for all of them")
+    func changedSettingsHoldForEveryMailbox() async throws {
+        let stored = try Stored(count: 2, secrets: AISecretStore(isGated: false))
+        defer { stored.cleanUp() }
+        let session = stored.session
+        stored.opening.action = { [accounts = stored.accounts] accountID in
+            guard accountID == accounts[1].id else { return }
+            #expect(session.visibleBackends.map(\.account.id) == [accounts[0].id])
+            await session.reloadConfiguredAIBackends()
+        }
+        await session.restoreAllAccounts()
+        stored.opening.action = nil
+        #expect(Set(session.aiBackends.keys) == Set(stored.accounts.map(\.id)))
+    }
+
+    @Test("an account that can't be opened gets no AI")
+    func brokenAccountGetsNoAI() async throws {
+        let stored = try Stored(count: 2, secrets: AISecretStore(isGated: false), broken: 1)
+        defer { stored.cleanUp() }
+        await stored.session.restoreAllAccounts()
+        #expect(Set(stored.session.aiBackends.keys) == [stored.accounts[0].id])
+        #expect(stored.session.accountRestoreErrors.keys.map(\.self) == [stored.accounts[1].id])
     }
 }

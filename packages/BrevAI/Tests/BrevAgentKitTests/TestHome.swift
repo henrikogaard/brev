@@ -44,6 +44,16 @@ final class TestHome {
         return full
     }
 
+    /// Makes a link below the home folder, in place of what is there. `target` may be a relative path.
+    func link(_ name: String, to target: String) throws {
+        let full = path + "/" + name
+        try? FileManager.default.removeItem(atPath: full)
+        try FileManager.default.createDirectory(
+            atPath: (full as NSString).deletingLastPathComponent, withIntermediateDirectories: true
+        )
+        try FileManager.default.createSymbolicLink(atPath: full, withDestinationPath: target)
+    }
+
     @discardableResult
     func program(_ name: String, _ text: String = "#!/bin/bash\n") throws -> String {
         try write(text, to: ".local/bin/" + name, isProgram: true)

@@ -64,6 +64,67 @@ struct AgentHelperTests {
         #expect(kill(process, 0) != 0)
     }
 
+    /// A helper that takes note of what it should do and never answers.
+    private final class SilentHelper: NSObject, NSXPCListenerDelegate, AgentHelperCommands, @unchecked Sendable {
+        let listener = NSXPCListener.anonymous()
+        private let lock = NSLock()
+        private var notes: [String] = []
+        private var replies: [Any] = []
+
+        var log: [String] { lock.withLock { notes } }
+
+        override init() {
+            super.init()
+            listener.delegate = self
+            listener.resume()
+        }
+
+        func listener(_: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
+            connection.exportedInterface = NSXPCInterface(with: AgentHelperCommands.self)
+            connection.exportedObject = self
+            connection.resume()
+            return true
+        }
+
+        private func note(_ text: String, reply: Any? = nil) {
+            lock.withLock {
+                notes.append(text)
+                if let reply { replies.append(reply) }
+            }
+        }
+
+        func findClients(reply: @escaping (Data) -> Void) { note("find", reply: reply) }
+        func start(_: Data, id: String, reply: @escaping (String?, Data?) -> Void) { note("start \(id)", reply: reply) }
+        func send(_: Data, to id: String) { note("send \(id)") }
+        func stop(_ id: String) { note("stop \(id)") }
+        func installConnector(for _: String, reply _: @escaping (Data?) -> Void) {}
+        func cancelInstall(for _: String) {}
+        func removeConnector(for _: String, reply _: @escaping (Data?) -> Void) {}
+        func runLocalModel(_: Data, id _: String, reply _: @escaping (String?, Data?) -> Void) {}
+        func removeOldBridge(reply _: @escaping () -> Void) {}
+    }
+
+    @Test("Brev can give up on a client that is slow to start, and the helper then stops it")
+    func givesUp() async throws {
+        let helper = SilentHelper()
+        let link = AgentHelperLink(endpoint: helper.listener.endpoint)
+        // Something else keeps the helper busy, so it won't end just because this start is given up.
+        let other = Task { try await link.findClients() }
+        let start = Task { try await link.start(.known("opencode")) }
+        for _ in 0 ..< 400 where helper.log.count < 2 {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        start.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await start.value }
+        for _ in 0 ..< 400 where helper.log.count < 3 {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        let started = try #require(helper.log.first { $0.hasPrefix("start ") })
+        #expect(helper.log.last == started.replacingOccurrences(of: "start", with: "stop"))
+        helper.listener.invalidate()
+        other.cancel()
+    }
+
     @Test("A client that fails says why")
     func failure() async throws {
         let home = try TestHome()

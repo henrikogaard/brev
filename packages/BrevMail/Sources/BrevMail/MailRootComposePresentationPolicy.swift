@@ -519,6 +519,12 @@ enum MailRootDetailToolbarPolicy {
     /// without making a released divider drag feel laggy.
     static let readerWidthSettleDuration: Duration = .milliseconds(180)
 
+    /// How long a settled reader width waits until it is stored for the next launch. While a window fills, the width
+    /// changes, and every stored setting updates all of the window.
+    static func readerWidthStoreDelay(windowAge: Duration) -> Duration {
+        max(.zero, .seconds(5) - windowAge)
+    }
+
     /// Whether a settled reader width changes what the toolbar already uses.
     /// At launch the effective width is the one restored from the last
     /// session, so the first measurement usually matches it. Committing it

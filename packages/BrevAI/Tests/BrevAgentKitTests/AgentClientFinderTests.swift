@@ -79,6 +79,56 @@ struct AgentClientFinderTests {
         #expect(AgentClientCatalog.resolve(id: "program:../evil-acp") == nil)
     }
 
+    /// macOS asks the user before Brev may open another disk or Documents, and Brev waits for the answer.
+    @Test("A link is followed inside the home folder, but not to another disk or to Documents")
+    func linkedFolders() throws {
+        let home = try TestHome(), disk = try TestHome()
+        try disk.program("hermes-acp")
+        try disk.program("opencode")
+        try home.write("#!/bin/bash\n", to: "dotfiles/nvm/versions/node/v24.1.0/bin/vibe-acp", isProgram: true)
+        try home.write("#!/bin/bash\n", to: "Documents/fnm/node-versions/v22.0.0/installation/bin/node", isProgram: true)
+        try home.link("bin", to: disk.path + "/.local/bin")
+        try home.link(".nvm", to: home.path + "/dotfiles/nvm")
+        try home.link(".local/share/fnm", to: home.path + "/Documents/fnm")
+        try home.link(".bun/bin", to: home.path + "/Documents")
+
+        #expect(AgentPlaces.names(in: disk.path + "/.local/bin", home: disk.path).count == 2)
+        #expect(AgentPlaces.names(in: home.path + "/bin", home: home.path).isEmpty)
+        #expect(AgentPlaces.names(in: home.path + "/.bun/bin", home: home.path).isEmpty)
+        let places = AgentPlaces(home: home.path)
+        #expect(places.programFolders.contains(home.path + "/.nvm/versions/node/v24.1.0/bin"))
+        #expect(!places.programFolders.contains { $0.contains("fnm") })
+        // The programs Brev knows are found on the other disk too.
+        let found = AgentClientFinder(places: places).find()
+        #expect(found.first { $0.id == "opencode" }?.state == .ready)
+        #expect(!found.contains { $0.id == "program:hermes-acp" })
+    }
+
+    /// What mise puts in the program folder is a link to mise, which goes by the name it is started with.
+    @Test("A program of a version manager is found where it really is")
+    func versionManagers() throws {
+        let home = try TestHome()
+        let mise = try home.write("binary", to: ".local/bin/mise", isProgram: true)
+        for name in ["brev-test-agent", "brev-test-node", "brev-test-removed"] {
+            try home.link(".local/share/mise/shims/" + name, to: mise)
+        }
+        let installs = ".local/share/mise/installs"
+        try home.write("binary", to: installs + "/github-maker-agent/1.2.0/brev-test-agent", isProgram: true)
+        try home.link(installs + "/github-maker-agent/latest", to: "./1.2.0")
+        try home.write("binary", to: installs + "/node/24.1.0/bin/brev-test-node", isProgram: true)
+        try home.link(installs + "/node/latest", to: "./24.1.0")
+        let others = [".asdf/installs/nodejs/24.1.0/bin", ".volta/tools/image/node/24.1.0/bin"]
+        for folder in others {
+            try home.write("binary", to: folder + "/node", isProgram: true)
+        }
+
+        let places = AgentPlaces(home: home.path), folder = home.path + "/" + installs
+        #expect(places.program("brev-test-agent") == folder + "/github-maker-agent/latest/brev-test-agent")
+        #expect(places.program("brev-test-node") == folder + "/node/latest/bin/brev-test-node")
+        #expect(places.program("brev-test-removed") == nil)
+        #expect(others.allSatisfy { places.programFolders.contains(home.path + "/" + $0) })
+    }
+
     @Test("Every client in the catalog has its own identifier and a website")
     func catalog() {
         #expect(Set(AgentClientCatalog.all.map(\.id)).count == AgentClientCatalog.all.count)
@@ -160,13 +210,72 @@ struct AgentLaunchPlanTests {
         #expect(plan.containment.programs.contains(claude))
     }
 
+    @Test("Codex may start the program it runs its tools through, and nothing else that lies next to it")
+    func codexCompanion() throws {
+        let home = try TestHome()
+        let folder = ".codex/packages/standalone/releases/1/bin"
+        let codex = try home.write("binary", to: folder + "/codex", isProgram: true)
+        try FileManager.default.createSymbolicLink(
+            atPath: home.path + "/.local/bin/codex", withDestinationPath: codex
+        )
+        let host = try home.write("binary", to: folder + "/codex-code-mode-host", isProgram: true)
+        let other = try home.write("binary", to: folder + "/codex-exec-server", isProgram: true)
+        let plan = try codexPlan(in: home)
+        #expect(plan.environment["CODEX_PATH"] == codex)
+        #expect(Set([codex, host]).isSubset(of: plan.containment.programs))
+        #expect(!plan.containment.programs.contains(other))
+        #expect(plan.containment.programFolders.isEmpty)
+
+        // Older versions don't have it.
+        try FileManager.default.removeItem(atPath: host)
+        #expect(try !codexPlan(in: home).containment.programs.contains(host))
+    }
+
+    @Test("Codex from npm is a script, which needs Node.js and the programs in its package")
+    func codexFromPackage() throws {
+        let home = try TestHome()
+        let package = ".node/lib/node_modules/@openai/codex"
+        let script = try home.write("#!/usr/bin/env node\n", to: package + "/bin/codex.js", isProgram: true)
+        try FileManager.default.createSymbolicLink(
+            atPath: home.path + "/.local/bin/codex", withDestinationPath: script
+        )
+        let plan = try codexPlan(in: home)
+        #expect(plan.environment["CODEX_PATH"] == script)
+        #expect(Set([script, "/usr/bin/env", home.path + "/.local/bin/node"]).isSubset(of: plan.containment.programs))
+        #expect(plan.containment.programFolders == [home.path + "/" + package])
+        #expect(plan.containment.readable.contains(home.path + "/" + package))
+    }
+
+    @Test("An interpreter in a folder of many programs doesn't open the folder above it", arguments: [
+        (".local/bin/node", nil, nil),
+        ("bin/node", nil, nil),
+        ("Library/pnpm/node", nil, nil),
+        ("dotfiles/bin/node", "bin", "dotfiles/bin"),
+        ("dotfiles/local/bin/node", ".local", "dotfiles/local"),
+        (".node/24/bin/node", ".local/bin/node", ".node/24/bin/node"),
+    ] as [(String, String?, String?)])
+    func sharedFolder(file: String, link: String?, target: String?) throws {
+        let home = try TestHome()
+        let node = try home.write("binary", to: file, isProgram: true)
+        if let link, let target { try home.link(link, to: home.path + "/" + target) }
+        let start = AgentLaunchPlan.Start.script("/tmp/x.js", in: node, places: home.places)
+        let above = ((node as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
+        #expect(start.readable == ["/tmp/x.js", file.hasPrefix(".node") ? above : above + "/lib"])
+    }
+
+    /// Plans Codex with a downloaded connector and Node.js.
+    private func codexPlan(in home: TestHome) throws -> AgentLaunchPlan {
+        try home.program("node", "binary")
+        try home.write("//", to: "Library/Application Support/Brev/Connectors/codex/"
+            + "\(AgentConnector.codex.version)/package/dist/index.js")
+        let client = try #require(AgentClientCatalog.client(id: "codex"))
+        return try AgentLaunchPlan.make(for: client, places: home.places, scratch: "/tmp/x", mailTool: nil)
+    }
+
     @Test("Codex leaves out the user's own tool servers")
     func ownServers() throws {
         let home = try TestHome()
         try home.program("codex", "binary")
-        try home.program("node", "binary")
-        try home.write("//", to: "Library/Application Support/Brev/Connectors/codex/"
-            + "\(AgentConnector.codex.version)/package/dist/index.js")
         try home.write("""
         model = "x"
         [mcp_servers.linear]
@@ -176,13 +285,13 @@ struct AgentLaunchPlanTests {
         [mcp_servers.brev]
         [mcp_serversx.other]
         """, to: ".codex/config.toml")
-        let client = try #require(AgentClientCatalog.client(id: "codex"))
-        let plan = try AgentLaunchPlan.make(for: client, places: home.places, scratch: "/tmp/x", mailTool: nil)
-        let config = try #require(plan.environment["CODEX_CONFIG"])
+        let config = try #require(try codexPlan(in: home).environment["CODEX_CONFIG"])
         let json = try #require(try JSONSerialization.jsonObject(with: Data(config.utf8)) as? [String: Any])
         #expect(json["mcp_servers"] as? [String: [String: Bool]]
             == ["linear": ["enabled": false], "my server": ["enabled": false]])
         #expect(json["web_search"] as? String == "disabled")
+        // In any other session the connector also has a conversation without these settings.
+        #expect(AgentClientCatalog.client(id: "codex")?.sessionOptions == #"{"codex":{"ephemeral":true}}"#)
     }
 
     @Test("Antigravity gets an empty settings folder, and never sees the user's")

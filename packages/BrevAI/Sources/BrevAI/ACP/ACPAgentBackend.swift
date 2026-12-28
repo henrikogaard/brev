@@ -87,8 +87,25 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
     }
 
     /// Starts the app and opens a session without asking anything, to find out whether the app can be used.
-    public func prepare() async throws {
-        try await whileInUse { _ = try await sessions.createEphemeralSession() }
+    ///
+    /// - Parameter limit: The longest it may take. After that the app is stopped for good. A command that isn't an
+    ///   AI app usually just waits.
+    public func prepare(limit: Duration = .seconds(60)) async throws {
+        let timer = Task { [sessions] in
+            guard await (try? Task.sleep(for: limit)) != nil else { return false }
+            // What waits for the app fails now.
+            await sessions.shutDown()
+            return true
+        }
+        var failure: (any Error)?
+        do {
+            try await whileInUse { _ = try await sessions.createEphemeralSession() }
+        } catch {
+            failure = error
+        }
+        timer.cancel()
+        if await timer.value { throw ACPError.noAnswer }
+        if let failure { throw failure }
     }
 
     /// Stops the app for good, for example because the user has chosen another assistant.

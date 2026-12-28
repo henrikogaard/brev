@@ -108,7 +108,11 @@ private final class AgentHelperSession: NSObject, AgentHelperCommands, @unchecke
     }
 
     func findClients(reply: @escaping (Data) -> Void) {
-        reply((try? JSONEncoder().encode(AgentClientFinder(places: places).find())) ?? Data())
+        let answer = Reply { reply($0 ?? Data()) }
+        // A slow disk must not hold up the clients that run.
+        DispatchQueue.global(qos: .userInitiated).async { [places] in
+            answer.send(try? JSONEncoder().encode(AgentClientFinder(places: places).find()))
+        }
     }
 
     func start(_ data: Data, id: String, reply: @escaping (String?, Data?) -> Void) {
@@ -222,7 +226,7 @@ private final class AgentHelperSession: NSObject, AgentHelperCommands, @unchecke
     }
 }
 
-/// Lets a reply block, which macOS allows on any thread, be used from a task.
+/// Lets a reply block, which macOS allows on any thread, be used from another one.
 private struct Reply: @unchecked Sendable {
     let send: (Data?) -> Void
     init(_ send: @escaping (Data?) -> Void) { self.send = send }
