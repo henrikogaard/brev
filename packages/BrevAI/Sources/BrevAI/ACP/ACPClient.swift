@@ -60,6 +60,7 @@ public actor ACPClient {
     private var initialization: Task<ACPInitializeResult, Error>?
     /// What the agent has said about the tool calls of the current prompt, by identifier.
     private var toolCalls: [String: [String: Any]] = [:]
+    private var answer = ACPAnswerText()
     /// Count of inbound permission/fs/terminal requests automatically denied fail-closed.
     public private(set) var deniedInboundRequestsCount = 0
 
@@ -289,6 +290,7 @@ public actor ACPClient {
         activePromptSessionID = targetSessionID
         activeStreamContinuation = continuation
         toolCalls = [:]
+        answer = ACPAnswerText()
         defer {
             if activePromptToken == token {
                 activeStreamContinuation = nil
@@ -586,24 +588,22 @@ public actor ACPClient {
               let kind = update["sessionUpdate"] as? String
         else { return }
         if ["tool_call", "tool_call_update"].contains(kind), let id = update["toolCallId"] as? String {
-            toolCalls[id, default: [:]].merge(update) { _, new in new }
+            toolCalls[id] = ACPToolPermission.combined(toolCalls[id] ?? [:], with: update)
         }
         guard let continuation = activeStreamContinuation else { return }
 
         switch kind {
         case "agent_message_chunk":
-            if let content = update["content"] as? [String: Any],
-               let text = content["text"] as? String, !text.isEmpty {
-                continuation.yield(.textDelta(text))
-            } else if let text = update["text"] as? String, !text.isEmpty {
-                continuation.yield(.textDelta(text))
-            }
+            let content = update["content"] as? [String: Any]
+            guard let text = (content?["text"] ?? update["text"]) as? String, !text.isEmpty else { return }
+            continuation.yield(.textDelta(answer.adding(text, messageID: update["messageId"] as? String)))
         case "agent_thought_chunk":
             if let content = update["content"] as? [String: Any],
                let text = content["text"] as? String, !text.isEmpty {
                 continuation.yield(.thinkingDelta(text))
             }
         case "tool_call", "tool_call_update":
+            if kind == "tool_call" { answer.pause() }
             let id = (update["toolCallId"] as? String) ?? UUID().uuidString
             let title = (update["title"] as? String)
                 ?? (update["kind"] as? String)

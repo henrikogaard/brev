@@ -213,7 +213,10 @@ public enum AgentClientCatalog {
                 "view_image":false}}
                 """,
             ],
-            ownServers: ".codex/config.toml"
+            ownServers: ".codex/config.toml",
+            // For any other session the connector has a second conversation, to name it, and that one gets the user's
+            // connected apps. Codex doesn't store a temporary session either.
+            sessionOptions: #"{"codex":{"ephemeral":true}}"#
         ),
         AgentClient(
             id: "mistral-vibe",

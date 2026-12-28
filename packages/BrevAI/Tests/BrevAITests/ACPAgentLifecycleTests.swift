@@ -27,6 +27,8 @@ private final class ScriptedAgent: ACPTransport, @unchecked Sendable {
         var newSessionError: String?
         /// The agent ends instead of opening a session.
         var endsEarly = false
+        /// The program reads what it is sent and never answers.
+        var isSilent = false
         /// What the agent says and asks before it answers a prompt, as JSON. `SESSION` becomes the session.
         var beforeAnswer: [String] = []
         var lastWords: String?
@@ -72,7 +74,7 @@ private final class ScriptedAgent: ACPTransport, @unchecked Sendable {
             sent.append(frame)
             return sent.count(where: { $0["method"] as? String == "session/new" })
         }
-        guard let id = frame["id"], let method = frame["method"] as? String else { return }
+        guard !script.isSilent, let id = frame["id"], let method = frame["method"] as? String else { return }
         switch method {
         case "session/new" where script.endsEarly:
             crash()
@@ -135,6 +137,7 @@ struct ACPToolPermissionTests {
         #"{"toolCallId":"1","name":"call_mcp_tool","rawInput":{"ServerName":"brev","ToolName":"list_accounts","Arguments":{}}}"#,
         #"{"toolCallId":"1","name":"use_tool","rawInput":{"tool_name":"brev__list_folders","tool_input":{}}}"#,
         #"{"toolCallId":"1","title":"mcp__brev__list_tasks"}"#,
+        #"{"toolCallId":"1","title":"Calling search_messages from brev","kind":"other","rawInput":{"query":"lunch"},"_meta":{"cognition.ai/toolName":"mcp__brev__search_messages","cognition.ai/eventType":"mcp_tool_call","cognition.ai/inferenceToolName":"mcp_call_tool"}}"#,
         // Some only repeat the identifier of a call they have described before.
         #"{"toolCallId":"described"}"#,
     ])
@@ -151,6 +154,9 @@ struct ACPToolPermissionTests {
         #"{"toolCallId":"1","name":"webfetch","rawInput":{"server":"brev","tool":"read_message"}}"#,
         #"{"toolCallId":"1","title":"Search","rawInput":{"server":"linear","tool":"brev_search_messages"}}"#,
         #"{"toolCallId":"1","name":"use_tool","title":"brev_search_messages","rawInput":{"tool_name":"linear__create_issue"}}"#,
+        #"{"toolCallId":"1","title":"Calling search_messages from brev","_meta":{"cognition.ai/toolName":"mcp__linear__create_issue"}}"#,
+        #"{"toolCallId":"1","title":"brev_search_messages","_meta":{"cognition.ai/toolName":"exec"}}"#,
+        #"{"toolCallId":"1","title":"Calling search_messages from brev"}"#,
         #"{"toolCallId":"1","name":"brevity_search","title":"Search"}"#,
         #"{"toolCallId":"1","title":"Read brev_search_messages and then send it"}"#,
         #"{"toolCallId":"1","title":"MCP server requests to open a URL","kind":"fetch"}"#,
@@ -159,6 +165,22 @@ struct ACPToolPermissionTests {
     ])
     func refusesOthers(call: String) throws {
         #expect(try ACPToolPermission.allowingOption(for: request(call), known: [:]) == nil)
+    }
+
+    @Test("What an app adds later doesn't hide which tool it means", arguments: [
+        #"{"toolCallId":"1","title":"brev_search_messages","_meta":{"requestId":7}}"#,
+        #"{"toolCallId":"1","title":"brev_search_messages","_meta":null,"rawInput":{}}"#,
+        #"{"toolCallId":"1","title":"brev_search_messages","name":null}"#,
+    ])
+    func remembersTool(call: String) throws {
+        let asked = try request(call)
+        for known in [
+            ["name": "exec"], ["_meta": ["tool": ["toolName": "exec"]]],
+            ["_meta": ["requestId": 6], "rawInput": ["command": "ls"]],
+        ] as [[String: Any]] {
+            #expect(ACPToolPermission.allowingOption(for: asked, known: ["1": known]) == nil)
+        }
+        #expect(ACPToolPermission.allowingOption(for: asked, known: ["1": ["title": "Search"]]) == "yes-once")
     }
 
     @Test("A question without a way to allow it once is refused")
@@ -304,6 +326,27 @@ struct ACPAgentLifecycleTests {
         #expect(outcomes == [71: "once", 72: "cancelled", 73: "cancelled", 74: nil])
     }
 
+    @Test("What an app says before and after it uses a tool stays apart", arguments: [
+        ([said("I'll "), said("look."), #""sessionUpdate":"tool_call","toolCallId":"a""#], "I'll look.\n\nHello"),
+        ([said("I'll look.", in: "1"), said("Found it.", in: "2")], "I'll look.\n\nFound it.\n\nHello"),
+        ([#""sessionUpdate":"tool_call","toolCallId":"a""#], "Hello"),
+        ([said("Well, "), #""sessionUpdate":"tool_call_update","toolCallId":"a""#], "Well, Hello"),
+    ])
+    func keepsMessagesApart(updates: [String], answer: String) async throws {
+        let starter = Starter(.init(beforeAnswer: updates.map {
+            #"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"SESSION","update":{\#($0)}}}"#
+        }))
+        let backend = backend(starter)
+        #expect(try await ask(backend) == answer)
+        #expect(try await ask(backend) == answer)
+    }
+
+    /// A piece of an answer, from an app that may or may not say which message it is part of.
+    private static func said(_ text: String, in message: String? = nil) -> String {
+        #""sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\#(text)"}"#
+            + (message.map { #","messageId":"\#($0)""# } ?? "")
+    }
+
     @Test("An idle app is stopped, and the next question continues the conversation in a new one")
     func stopsWhenIdle() async throws {
         let starter = Starter()
@@ -376,6 +419,13 @@ struct ACPAgentLifecycleTests {
         await #expect(throws: expected) { try await backend(starter).prepare() }
     }
 
+    @Test("A program that never answers is stopped, and Brev says so")
+    func givesUpOnSilentProgram() async throws {
+        let starter = Starter(.init(isSilent: true))
+        await #expect(throws: ACPError.noAnswer) { try await backend(starter).prepare(limit: .milliseconds(200)) }
+        #expect(try #require(await starter.agents.first).isClosed)
+    }
+
     /// Waits up to ten seconds for `condition`, longer on a busy machine.
     private func eventually(_ condition: () async -> Bool) async throws {
         for _ in 0 ..< 1000 {
@@ -395,13 +445,19 @@ struct LocalAssistantConnectionTests {
         private var agent: ScriptedAgent?
         private var onEnd: (@Sendable (String?) -> Void)?
         private let script: ScriptedAgent.Script
+        /// macOS may stop the helper there until the user has answered a question.
+        private let isStuck: Bool
 
-        init(_ script: ScriptedAgent.Script = .init()) { self.script = script }
+        init(_ script: ScriptedAgent.Script = .init(), isStuck: Bool = false) {
+            self.script = script
+            self.isStuck = isStuck
+        }
 
         func start(
             _ choice: AgentClientChoice, toolSocket: String?, onEnd: @escaping @Sendable (String?) -> Void
-        ) throws -> AgentRun {
+        ) async throws -> AgentRun {
             started.append((choice, toolSocket))
+            if isStuck { try await Task.sleep(for: .seconds(3600)) }
             let agent = ScriptedAgent(script)
             self.agent = agent
             self.onEnd = onEnd
@@ -441,6 +497,14 @@ struct LocalAssistantConnectionTests {
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(await tools.hasEnded)
+    }
+
+    @Test("Brev doesn't wait forever for a helper that can't start the app")
+    func givesUpOnStuckHelper() async {
+        let backend = ACPAgentBackend(
+            choice: .known("codex"), displayName: "Codex", helper: Helper(isStuck: true), toolSocket: "/s/mcp.sock"
+        ) { RecordingTools() }
+        await #expect(throws: ACPError.noAnswer) { try await backend.prepare(limit: .milliseconds(200)) }
     }
 }
 #endif

@@ -248,6 +248,9 @@ test account once local OAuth and mailbox setup are ready.
 - [ ] Settings → AI lists the AI apps installed on this Mac at once. One
       click on Use makes an app the assistant, and one that can't start
       says why and leaves the previous assistant in place.
+- [ ] The app in use answers a question about a message with what the
+      message says. An app can start and still not get at Brev's tools, so
+      ask each installed app once.
 - [ ] Claude Code and Codex offer Set up, which says how large the
       connector is and where it comes from before anything is downloaded.
 - [ ] An account set to "No AI" gets no help in the composer, the reader

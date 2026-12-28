@@ -26,9 +26,18 @@ enum ACPToolPermission {
     static func allowingOption(for request: [String: Any], known: [String: [String: Any]]) -> String? {
         let asked = request["toolCall"] as? [String: Any] ?? [:]
         let earlier = (asked["toolCallId"] as? String).flatMap { known[$0] } ?? [:]
-        guard isBrevTool(earlier.merging(asked) { _, new in new }) else { return nil }
+        guard isBrevTool(combined(earlier, with: asked)) else { return nil }
         let options = request["options"] as? [[String: Any]] ?? []
         return options.first { $0["kind"] as? String == "allow_once" }?["optionId"] as? String
+    }
+
+    /// What an agent has said about a call, with `news` on top. Nothing it said gets lost, only replaced: without the
+    /// name of the tool, only the title would be left to go by.
+    static func combined(_ known: [String: Any], with news: [String: Any]) -> [String: Any] {
+        known.merging(news) { old, new in
+            guard let old = old as? [String: Any] else { return old is String && !(new is String) ? old : new }
+            return (new as? [String: Any]).map { combined(old, with: $0) } ?? old
+        }
     }
 
     private static func isBrevTool(_ call: [String: Any]) -> Bool {
@@ -54,11 +63,15 @@ enum ACPToolPermission {
         return [server.map { "\($0)/\(tool)" } ?? tool]
     }
 
-    /// Tool names an agent adds to a call as extra information.
+    /// Tool names an agent adds to a call as extra information. Some put their maker first: `maker.example/toolName`.
     private static func toolNames(in meta: Any?) -> [String] {
         guard let meta = meta as? [String: Any] else { return [] }
         let groups = [meta] + meta.values.compactMap { $0 as? [String: Any] }
-        return groups.flatMap { group in ["tool_name", "toolName"].compactMap { group[$0] as? String } }
+        return groups.flatMap { group in
+            group.compactMap { key, value in
+                ["tool_name", "toolName"].contains(key.split(separator: "/").last) ? value as? String : nil
+            }
+        }
     }
 
     /// Whether `name` is how an agent writes a tool on the server called `brev`.
