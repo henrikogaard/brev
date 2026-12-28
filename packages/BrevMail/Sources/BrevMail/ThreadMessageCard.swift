@@ -260,6 +260,8 @@ struct ThreadMessageCard: View {
                         localized: "Collapsed message",
                         bundle: .module
                     ))
+                    // On the whole card, VoiceOver would say it for each button and paragraph.
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 if showsPerCardDisplayMenu, isExpanded, renderedBody?.html?.isEmpty == false {
                     Menu {
                         Button(htmlRenderingMode.toggleAccessibilityLabel) { toggleHTMLRenderingMode() }
@@ -372,7 +374,6 @@ struct ThreadMessageCard: View {
         } message: { warning in
             Text(warning.confirmationMessage)
         }
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     /// Routes a tapped link through the same phishing/deceptive-link check the
