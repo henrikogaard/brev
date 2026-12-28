@@ -20,6 +20,7 @@ import BrevSettings
 import BrevThemes
 import Foundation
 import Observation
+import os
 
 public enum IMAPOAuthProvider: Sendable, Hashable {
     case google
@@ -1888,12 +1889,21 @@ public final class AppSession {
     }
 
     #if os(macOS)
+    private static let mailToolsLogger = Logger(subsystem: "eu.brevmail.brev", category: "MailTools")
+
     /// Runs the user-private socket for Brev's mail tools while something may use it: the AI app that helps with mail,
     /// or programs outside Brev if the user has let them in (off by default, ADR-0095 §1).
     public func reconcileLocalMCPServer() {
         if AgentAccessSettings.load(from: aiSettingsDefaults).isEnabled
             || LocalAssistantSettings.load(from: aiSettingsDefaults).clientID != nil {
-            try? localMCPServer?.start()
+            do {
+                try localMCPServer?.start()
+            } catch {
+                let reason = error as NSError
+                Self.mailToolsLogger.error(
+                    "Mail tools did not start: \(reason.domain, privacy: .public) \(reason.code, privacy: .public)"
+                )
+            }
         } else {
             localMCPServer?.stop()
         }

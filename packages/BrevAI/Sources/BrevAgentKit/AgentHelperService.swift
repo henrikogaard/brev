@@ -25,29 +25,36 @@ public final class AgentHelperService: NSObject, NSXPCListenerDelegate, @uncheck
 
     private let places: AgentPlaces
     private let mailTool: String?
+    private let requirement: String?
 
     /// Creates the service.
     ///
     /// - Parameters:
     ///   - places: Where to look for clients.
     ///   - mailTool: Path of Brev's `brev-mcp`. Clients may start this program and no other of Brev's.
-    public init(places: AgentPlaces = AgentPlaces(), mailTool: String? = AgentHelperService.bundledMailTool()) {
+    ///   - requirement: What the code signature of a program must fulfil for the helper to listen to it.
+    public init(
+        places: AgentPlaces = AgentPlaces(), mailTool: String? = AgentHelperService.bundledMailTool(),
+        requirement: String? = nil
+    ) {
         self.places = places
         self.mailTool = mailTool
+        self.requirement = requirement
     }
 
     /// Runs the helper until macOS ends it.
     public static func main() -> Never {
         AgentProcessHost.removeLeftovers()
-        let service = AgentHelperService()
+        let service = AgentHelperService(requirement: sameTeamRequirement())
         let listener = NSXPCListener.service()
-        if let requirement = sameTeamRequirement() { listener.setConnectionCodeSigningRequirement(requirement) }
         listener.delegate = service
         listener.resume()
         exit(0)
     }
 
     public func listener(_: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
+        // Set on each connection. The same setting on the listener crashes a helper that macOS starts from the app's bundle.
+        if let requirement { connection.setCodeSigningRequirement(requirement) }
         let session = AgentHelperSession(connection: connection, places: places, mailTool: mailTool)
         connection.exportedInterface = NSXPCInterface(with: AgentHelperCommands.self)
         connection.exportedObject = session
