@@ -94,7 +94,7 @@ public struct MailSummaryWidget: Widget {
             MailSummaryWidgetView(entry: entry)
         }
         .configurationDisplayName(String(localized: "Inbox", bundle: .module))
-        .description(String(localized: "Your newest messages and how many you haven’t read.", bundle: .module))
+        .description(String(localized: "Your newest messages and how many you haven't read.", bundle: .module))
         .supportedFamilies(Self.families)
     }
 

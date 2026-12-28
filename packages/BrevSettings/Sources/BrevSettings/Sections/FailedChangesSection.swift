@@ -28,17 +28,17 @@ struct FailedChangesSection: View {
     let model: AccountsSettingsModel
     let locale: Locale
 
-    static let title = String(localized: "Changes that didn’t go through", bundle: .module)
+    static let title = String(localized: "Changes that didn't go through", bundle: .module)
     private static let retryTitle = String(localized: "Try Again", bundle: .module)
     private static let removeTitle = String(localized: "Remove from the List", bundle: .module)
     private static let note = String(
-        localized: "Brev couldn’t make these changes on the server. If one is a message you sent, look in Sent before you try again, so it isn’t sent twice.",
+        localized: "Brev couldn't make these changes on the server. If one is a message you sent, look in Sent before you try again, so it isn't sent twice.",
         bundle: .module
     )
 
     /// What the account's row says about them, or nothing when all is well.
     static func summary(count: Int) -> String? {
-        count == 0 ? nil : String(localized: "\(count) changes didn’t go through", bundle: .module)
+        count == 0 ? nil : String(localized: "\(count) changes didn't go through", bundle: .module)
     }
 
     private var changes: [ReplayConflict] { model.conflicts[account.id] ?? [] }
@@ -62,7 +62,7 @@ struct FailedChangesSection: View {
         }
         .settingsConfirmation(
             String(localized: "Remove all of them from the list?", bundle: .module),
-            message: String(localized: "Brev doesn’t try these changes again.", bundle: .module),
+            message: String(localized: "Brev doesn't try these changes again.", bundle: .module),
             confirm: String(localized: "Remove All", bundle: .module),
             isPresented: $isConfirming
         ) { Task { await model.dismissAllConflicts(of: account) } }

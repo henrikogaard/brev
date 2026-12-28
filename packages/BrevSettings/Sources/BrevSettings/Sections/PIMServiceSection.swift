@@ -176,12 +176,12 @@ private struct PIMServicePage: View {
         case .authenticationRequired:
             return String(localized: "The sign-in no longer works. Sign in again to keep this up to date.", bundle: .module)
         case .disconnected:
-            return String(localized: "This isn’t being updated. Sign in again to connect it.", bundle: .module)
+            return String(localized: "This isn't being updated. Sign in again to connect it.", bundle: .module)
         case .permissionLimited:
             return service.detail
                 ?? String(localized: "Your provider lets Brev see only part of this.", bundle: .module)
         default:
-            return service.detail ?? String(localized: "The last sync didn’t finish.", bundle: .module)
+            return service.detail ?? String(localized: "The last sync didn't finish.", bundle: .module)
         }
     }
 

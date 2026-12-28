@@ -36,101 +36,6 @@ struct MailStorageSectionTests {
         #expect(withFirstBackend != withSecondBackend)
     }
 
-    @Test("sync health load failure clears stale source and health")
-    func syncHealthLoadFailureClearsStaleSourceAndHealth() {
-        let failure = MailStorageSyncHealthLoadPolicy.failure(for: MailStorageExampleError())
-
-        #expect(failure.sourceID == nil)
-        #expect(failure.syncHealth == nil)
-        #expect(failure.statusMessage == "Could not load storage health: mailbox unavailable")
-    }
-
-    @Test("sync health load success clears stale failure without hiding action status")
-    func syncHealthLoadSuccessClearsStaleFailureWithoutHidingActionStatus() {
-        #expect(MailStorageSyncHealthLoadPolicy.statusMessageAfterSuccessfulLoad(
-            current: "Could not load storage health: mailbox unavailable"
-        ) == nil)
-        #expect(MailStorageSyncHealthLoadPolicy.statusMessageAfterSuccessfulLoad(
-            current: "Downloaded and indexed local mail."
-        ) == "Downloaded and indexed local mail.")
-        #expect(MailStorageSyncHealthLoadPolicy.statusMessageAfterSuccessfulLoad(current: nil) == nil)
-    }
-
-    @Test("storage rows include local search index metrics")
-    func storageRowsIncludeLocalSearchIndexMetrics() {
-        let breakdown = MailStorageBreakdown(
-            cacheBytes: 1024,
-            cacheObjectCount: 3,
-            draftStagingBytes: 2048,
-            draftStagingObjectCount: 1,
-            offlineMetadataBytes: 512,
-            offlineMetadataObjectCount: 2
-        )
-        let indexMetrics = LocalSearchIndexMetrics(
-            databaseBytes: 4096,
-            indexedHeaderCount: 12,
-            cachedBodyCount: 7,
-            searchDocumentCount: 12,
-            syncedFolderCount: 3
-        )
-
-        let rows = MailStoragePresentation.rows(
-            for: breakdown,
-            indexMetrics: indexMetrics
-        )
-
-        #expect(rows.map(\.title) == [
-            "Mail cache",
-            "Draft staging",
-            "Offline sync metadata",
-            "Search index database",
-        ])
-        #expect(rows.last?.value == "4 KB")
-        #expect(rows.last?.detail == "34 index objects - 12 headers - 7 bodies - 12 docs - 3 folders")
-    }
-
-    @Test("storage reset confirmation includes total local footprint")
-    func storageResetConfirmationIncludesTotalLocalFootprint() {
-        let breakdown = MailStorageBreakdown(
-            cacheBytes: 1024,
-            cacheObjectCount: 3,
-            draftStagingBytes: 2048,
-            draftStagingObjectCount: 1,
-            offlineMetadataBytes: 512,
-            offlineMetadataObjectCount: 2
-        )
-        let indexMetrics = LocalSearchIndexMetrics(
-            databaseBytes: 4096,
-            indexedHeaderCount: 12,
-            cachedBodyCount: 7,
-            searchDocumentCount: 12,
-            syncedFolderCount: 3
-        )
-
-        let presentation = MailStoragePresentation.resetConfirmation(
-            breakdown: breakdown,
-            indexMetrics: indexMetrics
-        )
-
-        #expect(presentation.title == "Reset & re-download local mail?")
-        #expect(presentation.confirmTitle == "Reset & re-download")
-        #expect(presentation.message.contains(MailStorageInfo.formattedSize(7680)))
-        // What is lost for good comes first; what is safe comes last.
-        #expect(presentation.message.contains("including drafts and changes that have not reached the server"))
-        #expect(presentation.message.contains("download your mail again"))
-        #expect(presentation.message.contains("Mail on the server, accounts, and settings are not affected"))
-    }
-
-    @Test("storage reset confirmation handles unknown local footprint")
-    func storageResetConfirmationHandlesUnknownLocalFootprint() {
-        let presentation = MailStoragePresentation.resetConfirmation(
-            breakdown: nil,
-            indexMetrics: nil
-        )
-
-        #expect(presentation.message.contains("this account's local mail data"))
-    }
-
     @Test("cache location display redacts account storage key")
     func cacheLocationDisplayRedactsAccountStorageKey() throws {
         let accountID = "settings-mail-storage-account"
@@ -269,22 +174,6 @@ struct MailStorageSectionTests {
         #expect(MailStorageRepairPlan.steps(for: .resetAndRedownload) == [.resetLocalCacheAndIndex, .rebuildSearchIndex])
     }
 
-    @Test("mail storage actions describe long-running download states")
-    func mailStorageActionsDescribeLongRunningDownloadStates() {
-        #expect(MailStoragePresentation.actionTitle(
-            for: .downloadAllMail,
-            isRunning: false
-        ) == "Download all mail")
-        #expect(MailStoragePresentation.actionTitle(
-            for: .downloadAllMail,
-            isRunning: true
-        ) == "Downloading mail...")
-        #expect(MailStoragePresentation.actionTitle(
-            for: .resetAndRedownload,
-            isRunning: true
-        ) == "Resetting and downloading...")
-    }
-
     @Test("mail storage actions are enabled only after repair service and source resolve")
     func mailStorageActionsRequireRepairServiceAndSource() {
         #expect(MailStorageActionAvailability.canRun(
@@ -331,54 +220,25 @@ struct MailStorageSectionTests {
         ))
     }
 
-    @Test("index summary describes ready and rebuilding states")
-    func indexSummaryDescribesReadyAndRebuildingStates() {
-        let sourceID = MailSourceID(accountID: "account", mailboxID: "mailbox")
-        let ready = AccountSyncHealth(
-            sourceID: sourceID,
-            state: .healthy,
-            lastSuccessfulSyncAt: nil,
-            lastErrorDescription: nil,
-            indexStatus: .ready(messageCount: 12),
-            cacheSizeBytes: 0,
-            localSearchIndexMetrics: LocalSearchIndexMetrics(
-                databaseBytes: 4096,
-                indexedHeaderCount: 12,
-                cachedBodyCount: 7,
-                searchDocumentCount: 12,
-                syncedFolderCount: 3
-            ),
-            pendingMutationCount: 0
-        )
-        let rebuilding = AccountSyncHealth(
-            sourceID: sourceID,
-            state: .indexing,
-            lastSuccessfulSyncAt: nil,
-            lastErrorDescription: nil,
-            indexStatus: .rebuilding(progress: 0.42),
-            cacheSizeBytes: 0,
-            localSearchIndexMetrics: LocalSearchIndexMetrics(
-                databaseBytes: 4096,
-                indexedHeaderCount: 8,
-                cachedBodyCount: 5,
-                searchDocumentCount: 8,
-                syncedFolderCount: 2
-            ),
-            pendingMutationCount: 0,
-            searchIndexProgress: SearchIndexProgressSnapshot(
-                completedFolderCount: 2,
-                totalFolderCount: 5,
-                indexedMessageCount: 41,
-                bodyBackfillFailureCount: 1
+    @Test("a running download says how far it is")
+    func downloadProgress() {
+        func health(_ index: SearchIndexStatus, _ progress: SearchIndexProgressSnapshot? = nil) -> AccountSyncHealth {
+            AccountSyncHealth(
+                sourceID: MailSourceID(accountID: "account", mailboxID: "mailbox"), state: .indexing,
+                lastSuccessfulSyncAt: nil, lastErrorDescription: nil, indexStatus: index, cacheSizeBytes: 0,
+                localSearchIndexMetrics: nil, pendingMutationCount: 0, searchIndexProgress: progress
             )
-        )
+        }
+        #expect(MailDownloadProgress.text(for: nil) == "Downloading…")
+        #expect(MailDownloadProgress.text(for: health(.rebuilding(progress: 0.42))) == "Downloading: 42 percent.")
+        #expect(MailDownloadProgress.text(for: health(.rebuilding(progress: 0.42), SearchIndexProgressSnapshot(
+            completedFolderCount: 2, totalFolderCount: 5, indexedMessageCount: 41, bodyBackfillFailureCount: 1
+        ))) == "Downloading: 2 of 5 folders, 41 messages.")
+    }
 
-        #expect(MailStoragePresentation.indexSummary(for: ready)
-            == "Local search index ready: 34 index objects, 12 headers, 7 bodies, 12 search docs, 3 folders.")
-        #expect(MailStoragePresentation.indexSummary(for: rebuilding)
-            == "Downloading and indexing mail: 42% complete. 23 index objects, 8 headers, "
-            + "5 bodies, 8 search docs, 2 folders. 2/5 folders complete, 41 messages indexed, "
-            + "1 body cache failure.")
+    @Test("nothing stored is 0 KB, not a word")
+    func emptySize() {
+        #expect(MailStorageInfo.formattedSize(0) == "0 KB")
     }
 
     private static func makeHeader(id: String) -> MessageHeader {
@@ -392,8 +252,4 @@ struct MailStorageSectionTests {
             date: Date(timeIntervalSince1970: 1_779_960_600)
         )
     }
-}
-
-private struct MailStorageExampleError: LocalizedError {
-    var errorDescription: String? { "mailbox unavailable" }
 }

@@ -165,7 +165,7 @@ public struct RulesSection: View {
     private func serverNote(_ backend: any MailBackend) -> String {
         serverRules.isSupported || serverRules.canCopy
             ? String(localized: "Your mail provider runs these, also when Brev is closed.", bundle: .module)
-            : String(localized: "\(backend.account.emailAddress) doesn’t let Brev manage rules on the server.", bundle: .module)
+            : String(localized: "\(backend.account.emailAddress) doesn't let Brev manage rules on the server.", bundle: .module)
     }
 
     @ViewBuilder
@@ -443,9 +443,9 @@ final class ServerRulesModel {
             let left = plan.unsupportedRules.count
             copyNote = left == 0
                 ? String(localized: "The rules are on the server.", bundle: .module)
-                : String(localized: "\(left) rules use something this server can’t do. They still run in Brev.", bundle: .module)
+                : String(localized: "\(left) rules use something this server can't do. They still run in Brev.", bundle: .module)
         } catch {
-            copyProblem = String(localized: "Couldn’t copy the rules: \(error.localizedDescription)", bundle: .module)
+            copyProblem = String(localized: "Couldn't copy the rules: \(error.localizedDescription)", bundle: .module)
         }
     }
 }

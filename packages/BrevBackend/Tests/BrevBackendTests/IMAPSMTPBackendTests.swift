@@ -5716,7 +5716,7 @@ struct IMAPSMTPBackendTests {
         #expect(health.pendingMutationCount == 0)
         #expect(health.replayConflictCount == 1)
         #expect(health.lastErrorDescription?.contains("change") == true)
-        #expect(health.lastErrorDescription?.contains("INBOX:404") == true)
+        #expect(health.lastErrorDescription?.contains("no longer exists on the server") == true)
     }
 
     @Test("sync health restores persisted IMAP replay conflicts")
@@ -5762,7 +5762,7 @@ struct IMAPSMTPBackendTests {
         #expect(health.pendingMutationCount == 0)
         #expect(health.replayConflictCount == 1)
         #expect(health.lastErrorDescription?.contains("change") == true)
-        #expect(health.lastErrorDescription?.contains("INBOX:404") == true)
+        #expect(health.lastErrorDescription?.contains("no longer exists on the server") == true)
     }
 
     @Test("sync conflict review lists persisted IMAP replay conflicts")
@@ -5798,7 +5798,7 @@ struct IMAPSMTPBackendTests {
 
         #expect(conflicts.count == 1)
         #expect(conflicts.first?.reason == .targetMissing)
-        #expect(conflicts.first?.message.contains("INBOX:404") == true)
+        #expect(conflicts.first?.message == "The message or folder no longer exists on the server.")
     }
 
     @Test("sync repair clears reviewed IMAP replay conflicts")
@@ -7112,8 +7112,8 @@ struct IMAPSMTPBackendTests {
         #expect(missingSource == nil)
         #expect(health.indexStatus == .ready(messageCount: 2))
         #expect(health.state == .degraded)
-        // CI leaves the catalog uncompiled and gets the key's plural noun, "bodies".
-        #expect(health.lastErrorDescription?.contains("1 message bod") == true)
+        // CI leaves the catalog uncompiled and gets the key's plural noun, "messages".
+        #expect(health.lastErrorDescription?.contains("1 message") == true)
     }
 
     @Test("rebuild search index backfills duplicate paged messages once")
@@ -7244,7 +7244,7 @@ struct IMAPSMTPBackendTests {
         #expect(preservedIndexedSource != nil)
         #expect(await localIndex.clearedAccounts.isEmpty)
         if case .failed(let description) = health.indexStatus {
-            #expect(description.lowercased().contains("not connected"))
+            #expect(description == MailBackendError.notConnected.localizedDescription)
         } else {
             Issue.record("Expected failed index status, got \(health.indexStatus).")
         }
@@ -13214,7 +13214,7 @@ struct IMAPSMTPScheduledSendTests {
         ) != nil)
         let conflicts = try await conflictStore.conflicts()
         #expect(conflicts.isEmpty)
-        #expect(service.pendingScheduledSends().first?.lastError?.contains("Check Sent") == true)
+        #expect(service.pendingScheduledSends().first?.lastError?.contains("Look in Sent") == true)
     }
 
     @Test("an unavailable scheduled draft stays visible for review and can be canceled")

@@ -284,7 +284,7 @@ final class AccountsSettingsModel {
                 try await repairer.retrySync(for: sourceID)
             }
         } catch {
-            problem = String(localized: "Couldn’t try again. \(error.localizedDescription)", bundle: .module)
+            problem = String(localized: "Couldn't try again. \(error.localizedDescription)", bundle: .module)
         }
         await loadConflicts(of: account)
         return problem

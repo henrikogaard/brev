@@ -225,7 +225,7 @@ struct TodayPageView: View {
                         .foregroundStyle(theme.textSecondary.color)
                         .fixedSize(horizontal: false, vertical: true)
                     if digest.isEmpty {
-                        Text("You’re all caught up. New mail and upcoming plans will appear here.", bundle: .module)
+                        Text("You're all caught up. New mail and upcoming plans will appear here.", bundle: .module)
                             .brevFont(.body)
                             .foregroundStyle(theme.textSecondary.color)
                             .fixedSize(horizontal: false, vertical: true)

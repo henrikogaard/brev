@@ -48,12 +48,7 @@ struct SettingsPersistenceStoreTests {
                     trust: .trusted,
                     importedAt: Date(timeIntervalSince1970: 1_718_000_000)
                 )
-            ],
-            importExport: .init(
-                smimeExportFormat: .pem,
-                includePrivateMaterialInExport: false,
-                allowReplacingExistingMaterialOnImport: true
-            )
+            ]
         )
         let accountSync = AccountMailboxSyncSettings(
             roleMappingsByAccountID: [

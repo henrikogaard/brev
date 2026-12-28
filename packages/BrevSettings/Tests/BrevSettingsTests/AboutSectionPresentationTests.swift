@@ -17,16 +17,12 @@ import Testing
 struct AboutSectionPresentationTests {
     @Test("About metadata names the author, the provider and the Brev repository")
     func aboutMetadataNamesAuthorProviderAndRepository() {
-        let rows = AboutSectionPresentation.infoRows(version: "1.2.3 (45)")
-
-        #expect(rows == [
-            AboutSectionInfoRow(label: "Version", value: "1.2.3 (45)"),
-            AboutSectionInfoRow(label: "License", value: "MIT"),
+        #expect(AboutSectionPresentation.infoRows == [
             AboutSectionInfoRow(label: "Author", value: "Henrik Øgård"),
-            AboutSectionInfoRow(label: "Provided by", value: "Ogard Labs AS")
+            AboutSectionInfoRow(label: "Provided by", value: "Ogard Labs AS"),
+            AboutSectionInfoRow(label: "License", value: "MIT"),
         ])
         #expect(AboutSectionPresentation.authorName == "Henrik Øgård")
-        #expect(AboutSectionPresentation.repositoryDisplayName == "henrikogaard/brev")
         #expect(AboutSectionPresentation.repositoryURL.absoluteString == "https://github.com/henrikogaard/brev")
     }
 

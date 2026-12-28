@@ -75,7 +75,7 @@ struct PrivacySection: View {
                 SettingsGroup {
                     SettingsNavigationRow(
                         SettingsSubpage.encryption.title,
-                        subtitle: String(localized: "Your certificates and other people’s", bundle: .module),
+                        subtitle: String(localized: "Your certificates and other people's", bundle: .module),
                         value: settingsOnOff(usesEncryption),
                         to: .encryption
                     )

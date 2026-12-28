@@ -103,13 +103,13 @@
         }
       }
     },
-    "Your newest messages and how many you haven’t read.": {
+    "Your newest messages and how many you haven't read.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your newest messages and how many you haven’t read."
+            "value": "Your newest messages and how many you haven't read."
           }
         },
         "nb": {
@@ -188,13 +188,13 @@
         }
       }
     },
-    "Message previews are off in Brev’s settings.": {
+    "Message previews are off in Brev's settings.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Message previews are off in Brev’s settings."
+            "value": "Message previews are off in Brev's settings."
           }
         },
         "nb": {

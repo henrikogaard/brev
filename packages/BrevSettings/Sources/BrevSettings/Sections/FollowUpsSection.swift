@@ -35,7 +35,7 @@ struct FollowUpsSection: View {
     var body: some View {
         SectionScaffold(title: SettingsSubpage.followUps.title) {
             SettingsGroup(subtitle: String(
-                localized: "You set a reminder from a message you want to come back to. Your mail server doesn’t see them.",
+                localized: "You set a reminder from a message you want to come back to. Your mail server doesn't see them.",
                 bundle: .module
             )) {
                 if settings.activeReminders.isEmpty {

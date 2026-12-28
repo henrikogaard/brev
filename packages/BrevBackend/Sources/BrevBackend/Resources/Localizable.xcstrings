@@ -2596,13 +2596,13 @@
         }
       }
     },
-    "You have no certificate for %@, so the message can’t be signed. Add it in Settings → Privacy, or turn off signing.": {
+    "You have no certificate for %@, so the message can't be signed. Add it in Settings → Privacy, or turn off signing.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "You have no certificate for %@, so the message can’t be signed. Add it in Settings → Privacy, or turn off signing."
+            "value": "You have no certificate for %@, so the message can't be signed. Add it in Settings → Privacy, or turn off signing."
           }
         },
         "nb": {
@@ -2613,13 +2613,13 @@
         }
       }
     },
-    "There’s no certificate for %@, so the message can’t be encrypted. Add it in Settings → Privacy, or turn off encryption.": {
+    "There's no certificate for %@, so the message can't be encrypted. Add it in Settings → Privacy, or turn off encryption.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "There’s no certificate for %@, so the message can’t be encrypted. Add it in Settings → Privacy, or turn off encryption."
+            "value": "There's no certificate for %@, so the message can't be encrypted. Add it in Settings → Privacy, or turn off encryption."
           }
         },
         "nb": {

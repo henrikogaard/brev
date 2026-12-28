@@ -557,7 +557,7 @@ public enum AIBackendError: Error, LocalizedError, Sendable, Equatable {
             )
         case .modelNotFound(let model):
             String(
-                localized: "The service doesn’t have the model “\(model)”. Choose another one in Settings → AI.",
+                localized: "The service doesn't have the model “\(model)”. Choose another one in Settings → AI.",
                 bundle: .module
             )
         }

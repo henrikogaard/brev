@@ -169,7 +169,7 @@ struct ImportMailSection: View {
             .settingsStatusPlacement()
         case .done(let count, let folderName, let unreadable):
             let message = String(localized: "\(count) messages are now in “\(folderName)”.", bundle: .module)
-            let missing = unreadable == 0 ? "" : " " + String(localized: "\(unreadable) couldn’t be read.", bundle: .module)
+            let missing = unreadable == 0 ? "" : " " + String(localized: "\(unreadable) couldn't be read.", bundle: .module)
             result(message + missing, tone: unreadable == 0 ? .success : .warning)
         case .stopped(let count, let folderName):
             result(

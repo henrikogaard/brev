@@ -110,7 +110,7 @@ struct FolderSidebarSnapshotTests {
     private static func compactRow(sender: String, subject: String, read: Bool) -> some View {
         let header = MessageHeader(id: sender, threadID: sender, folderID: "inbox",
                                    from: Correspondent(name: sender, email: "sender@example.org"), subject: subject,
-                                   snippet: "I’ve attached the notes from our meeting. Let’s review the schedule tomorrow.",
+                                   snippet: "I've attached the notes from our meeting. Let's review the schedule tomorrow.",
                                    date: Date(timeIntervalSince1970: 1_800_000_000), isRead: read)
         return MessageListRow(
             header: header, threadCount: 1, isSelected: !read, isChecked: false, isInSelectionMode: false,

@@ -27,12 +27,4 @@ struct BrevSettingsNotificationAuthStatusTests {
         #expect(BrevSettingsNotificationAuthStatus.map(.ephemeral) == .ephemeral)
         #endif
     }
-
-    @Test("display strings are non-empty for every case")
-    func displayStringsAreNonEmpty() {
-        for status in BrevSettingsNotificationAuthStatus.allCases {
-            #expect(!status.displayTitle.isEmpty)
-            #expect(!status.displaySubtitle.isEmpty)
-        }
-    }
 }

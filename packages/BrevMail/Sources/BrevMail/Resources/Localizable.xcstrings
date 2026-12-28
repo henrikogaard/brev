@@ -1250,7 +1250,7 @@
         }
       }
     },
-    "%lld messages couldn’t be saved in “%@”." : {
+    "%lld messages couldn't be saved in “%@”." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -1259,13 +1259,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%1$lld message couldn’t be saved in “%2$@”."
+                  "value" : "%1$lld message couldn't be saved in “%2$@”."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%1$lld messages couldn’t be saved in “%2$@”."
+                  "value" : "%1$lld messages couldn't be saved in “%2$@”."
                 }
               }
             }
@@ -5230,13 +5230,13 @@
         }
       }
     },
-    "Checking the sender’s mail…" : {
+    "Checking the sender's mail…" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Checking the sender’s mail…"
+            "value" : "Checking the sender's mail…"
           }
         },
         "nb" : {
@@ -7623,13 +7623,13 @@
         }
       }
     },
-    "Couldn’t allow editing" : {
+    "Couldn't allow editing" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Couldn’t allow editing"
+            "value" : "Couldn't allow editing"
           }
         },
         "nb" : {
@@ -7640,13 +7640,13 @@
         }
       }
     },
-    "Couldn’t load the message source" : {
+    "Couldn't load the message source" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Couldn’t load the message source"
+            "value" : "Couldn't load the message source"
           }
         },
         "nb" : {
@@ -7657,7 +7657,7 @@
         }
       }
     },
-    "Couldn’t preview %@." : {
+    "Couldn't preview %@." : {
       "extractionState" : "manual",
       "localizations" : {
         "nb" : {
@@ -7668,7 +7668,7 @@
         }
       }
     },
-    "Couldn’t read this image. Check the file and try again." : {
+    "Couldn't read this image. Check the file and try again." : {
       "extractionState" : "manual",
       "localizations" : {
         "nb" : {
@@ -7679,7 +7679,7 @@
         }
       }
     },
-    "Couldn’t undo the change: %@" : {
+    "Couldn't undo the change: %@" : {
       "extractionState" : "manual",
       "localizations" : {
         "nb" : {
@@ -8662,13 +8662,13 @@
         }
       }
     },
-    "Don’t Allow" : {
+    "Don't Allow" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Don’t Allow"
+            "value" : "Don't Allow"
           }
         },
         "nb" : {
@@ -8679,13 +8679,13 @@
         }
       }
     },
-    "Don’t Remember" : {
+    "Don't Remember" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Don’t Remember"
+            "value" : "Don't Remember"
           }
         },
         "nb" : {
@@ -10533,13 +10533,13 @@
         }
       }
     },
-    "Gmail accounts sign in on Google’s own page. Go back and choose Google, or use an app password." : {
+    "Gmail accounts sign in on Google's own page. Go back and choose Google, or use an app password." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Gmail accounts sign in on Google’s own page. Go back and choose Google, or use an app password."
+            "value" : "Gmail accounts sign in on Google's own page. Go back and choose Google, or use an app password."
           }
         },
         "nb" : {
@@ -11749,13 +11749,13 @@
         }
       }
     },
-    "It exists only on this device, so it can’t be moved to Trash. This cannot be undone." : {
+    "It exists only on this device, so it can't be moved to Trash. This cannot be undone." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "It exists only on this device, so it can’t be moved to Trash. This cannot be undone."
+            "value" : "It exists only on this device, so it can't be moved to Trash. This cannot be undone."
           }
         },
         "nb" : {
@@ -16156,13 +16156,13 @@
         }
       }
     },
-    "Outlook and Microsoft 365 accounts sign in on Microsoft’s own page. Go back and choose Microsoft." : {
+    "Outlook and Microsoft 365 accounts sign in on Microsoft's own page. Go back and choose Microsoft." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Outlook and Microsoft 365 accounts sign in on Microsoft’s own page. Go back and choose Microsoft."
+            "value" : "Outlook and Microsoft 365 accounts sign in on Microsoft's own page. Go back and choose Microsoft."
           }
         },
         "nb" : {
@@ -16706,7 +16706,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Couldn’t print or export"
+            "value" : "Couldn't print or export"
           }
         },
         "nb" : {
@@ -17171,7 +17171,7 @@
         }
       }
     },
-    "Refresh to check for mail that hasn’t downloaded yet." : {
+    "Refresh to check for mail that hasn't downloaded yet." : {
       "extractionState" : "manual",
       "localizations" : {
         "nb" : {
@@ -19879,7 +19879,7 @@
         }
       }
     },
-    "Showing plain text because the formatted message couldn’t load." : {
+    "Showing plain text because the formatted message couldn't load." : {
       "extractionState" : "manual",
       "localizations" : {
         "nb" : {
@@ -19951,7 +19951,7 @@
         }
       }
     },
-    "Shows only this account’s mailboxes" : {
+    "Shows only this account's mailboxes" : {
       "extractionState" : "manual",
       "localizations" : {
         "nb" : {
@@ -21803,7 +21803,7 @@
         }
       }
     },
-    "The name mentions another domain than the sender’s address." : {
+    "The name mentions another domain than the sender's address." : {
       "extractionState" : "manual",
       "localizations" : {
         "nb" : {
@@ -21892,7 +21892,7 @@
         }
       }
     },
-    "The sender couldn’t be confirmed" : {
+    "The sender couldn't be confirmed" : {
       "extractionState" : "manual",
       "localizations" : {
         "nb" : {
@@ -21931,13 +21931,13 @@
         }
       }
     },
-    "The sender’s name and address don’t match" : {
+    "The sender's name and address don't match" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The sender’s name and address don’t match"
+            "value" : "The sender's name and address don't match"
           }
         },
         "nb" : {
@@ -21982,13 +21982,13 @@
         }
       }
     },
-    "The subject can’t be changed here." : {
+    "The subject can't be changed here." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The subject can’t be changed here."
+            "value" : "The subject can't be changed here."
           }
         },
         "nb" : {
@@ -22282,13 +22282,13 @@
         }
       }
     },
-    "They exist only on this device, so they can’t be moved to Trash. This cannot be undone." : {
+    "They exist only on this device, so they can't be moved to Trash. This cannot be undone." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "They exist only on this device, so they can’t be moved to Trash. This cannot be undone."
+            "value" : "They exist only on this device, so they can't be moved to Trash. This cannot be undone."
           }
         },
         "nb" : {
@@ -22372,13 +22372,13 @@
         }
       }
     },
-    "This account signs in on the provider’s own page, which Brev can’t open. Use an app password if the provider offers one." : {
+    "This account signs in on the provider's own page, which Brev can't open. Use an app password if the provider offers one." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This account signs in on the provider’s own page, which Brev can’t open. Use an app password if the provider offers one."
+            "value" : "This account signs in on the provider's own page, which Brev can't open. Use an app password if the provider offers one."
           }
         },
         "nb" : {
@@ -25086,13 +25086,13 @@
         }
       }
     },
-    "You’ll be able to create, change and delete items in “%@”. You can turn editing off in Settings." : {
+    "You'll be able to create, change and delete items in “%@”. You can turn editing off in Settings." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "You’ll be able to create, change and delete items in “%@”. You can turn editing off in Settings."
+            "value" : "You'll be able to create, change and delete items in “%@”. You can turn editing off in Settings."
           }
         },
         "nb" : {
@@ -25103,13 +25103,13 @@
         }
       }
     },
-    "You’re all caught up. New mail and upcoming plans will appear here." : {
+    "You're all caught up. New mail and upcoming plans will appear here." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "You’re all caught up. New mail and upcoming plans will appear here."
+            "value" : "You're all caught up. New mail and upcoming plans will appear here."
           }
         },
         "nb" : {
@@ -25120,7 +25120,7 @@
         }
       }
     },
-    "You’re offline" : {
+    "You're offline" : {
       "extractionState" : "manual",
       "localizations" : {
         "nb" : {
@@ -25417,7 +25417,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "AI Writer couldn’t change the text."
+            "value" : "AI Writer couldn't change the text."
           }
         },
         "nb" : {
@@ -26521,7 +26521,7 @@
         }
       }
     },
-    "“%@” doesn’t fit. All attachments together can be at most 25 MB." : {
+    "“%@” doesn't fit. All attachments together can be at most 25 MB." : {
       "extractionState" : "manual",
       "localizations" : {
         "nb" : {
@@ -26566,13 +26566,13 @@
         }
       }
     },
-    "AI Writer couldn’t change the text:" : {
+    "AI Writer couldn't change the text:" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "AI Writer couldn’t change the text:"
+            "value" : "AI Writer couldn't change the text:"
           }
         },
         "nb" : {
@@ -26668,13 +26668,13 @@
         }
       }
     },
-    "Brev couldn’t start its privacy filter. Read the message as plain text, or load images if you trust the sender." : {
+    "Brev couldn't start its privacy filter. Read the message as plain text, or load images if you trust the sender." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Brev couldn’t start its privacy filter. Read the message as plain text, or load images if you trust the sender."
+            "value" : "Brev couldn't start its privacy filter. Read the message as plain text, or load images if you trust the sender."
           }
         },
         "nb" : {
@@ -26719,13 +26719,13 @@
         }
       }
     },
-    "Brev doesn’t remember codes, passwords, keys or account numbers." : {
+    "Brev doesn't remember codes, passwords, keys or account numbers." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Brev doesn’t remember codes, passwords, keys or account numbers."
+            "value" : "Brev doesn't remember codes, passwords, keys or account numbers."
           }
         },
         "nb" : {
@@ -26770,13 +26770,13 @@
         }
       }
     },
-    "This memory isn’t there any more." : {
+    "This memory isn't there any more." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This memory isn’t there any more."
+            "value" : "This memory isn't there any more."
           }
         },
         "nb" : {
@@ -26804,13 +26804,13 @@
         }
       }
     },
-    "There’s no room for more. Unpin or delete one of the %lld pinned memories first." : {
+    "There's no room for more. Unpin or delete one of the %lld pinned memories first." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "There’s no room for more. Unpin or delete one of the %lld pinned memories first."
+            "value" : "There's no room for more. Unpin or delete one of the %lld pinned memories first."
           }
         },
         "nb" : {

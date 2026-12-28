@@ -50,71 +50,86 @@ struct MacSettingsPagesSnapshotTests {
     }
 
     @Test("the pages in the sidebar", arguments: [
-        Page("accounts", .accounts, 390, "robin@example.com"),
-        Page("appearance", .appearance, 580, "Reading pane"),
-        Page("mailboxes", .mailboxes, 600, "Folders in the sidebar"),
-        Page("writing", .writing, 570, "Undo send"),
-        Page("notifications", .notifications, 590, "Quiet hours"),
-        Page("rules", .rules, 370, "Blocked senders"),
-        Page("privacy", .privacy, 390, "Remove tracking"),
-        Page("storage", .storage, 530, "Keep mail on this Mac"),
-        Page("general", .general, 460, "Time format"),
-        Page("developer", .developer, 360, "Demo mailbox mode"),
+        Page("accounts", .accounts, 1400, "robin@example.com"),
+        Page("appearance", .appearance, 1400, "Reading pane"),
+        Page("mailboxes", .mailboxes, 1400, "Inbox tabs"),
+        Page("writing", .writing, 1400, "Undo send"),
+        Page("notifications", .notifications, 1400, "Quiet hours"),
+        Page("rules", .rules, 1400, "Blocked senders"),
+        Page("privacy", .privacy, 1400, "Remove tracking pixels"),
+        Page("storage", .storage, 1400, "Keep mail on this Mac"),
+        Page("general", .general, 1400, "Time format"),
+        Page("developer", .developer, 1400, "Demo mailbox"),
     ])
     func pages(_ page: Page) async throws {
         try await snapshot(page, theme: .brevMonoLight)
     }
 
     @Test("the pages behind them", arguments: [
-        Page("account", .account("personal"), 900, "Auto-Reply"),
-        Page("autoReply", .autoReply(nil), 290, "Auto-Reply"),
-        Page("folders", .folders("personal"), 760, "Travel"),
-        Page("otherSources", .otherSources, 1290, "QA Calendar"),
-        Page("appearanceDetails", .appearanceDetails, 870, "Fonts"),
-        Page("sidebarFolders", .sidebarFolders, 440, "Folders in the sidebar"),
-        Page("smartViews", .smartViews, 670, "New Smart View"),
-        Page("profiles", .profiles, 310, "Home"),
-        Page("signatures", .signatures, 530, "Robin Berg"),
-        Page("templates", .templates, 410, "Meeting"),
-        Page("writingDetails", .writingDetails, 320, "Quoted text"),
-        Page("notificationAccounts", .notificationAccounts, 450, "Work"),
-        Page("signInCodes", .signInCodes, 460, "Work"),
-        Page("mailRules", .mailRules, 610, "Newsletters"),
-        Page("followUps", .followUps, 180, "Follow-up reminders"),
-        Page("vipSenders", .vipSenders, 220, "Kim Dahl"),
-        Page("trustedSenders", .trustedSenders, 170, "Trusted senders"),
-        Page("blockedSenders", .blockedSenders, 170, "offers@example.net"),
-        Page("senderImages", .senderImages, 370, "Use Gravatar"),
-        Page("encryption", .encryption, 630, "Work S/MIME Identity"),
-        Page("importMail", .importMail, 310, "Import mail"),
-        Page("exportMail", .exportMail, 410, "Export mail"),
-        Page("backup", .backup, 180, "Brev backup"),
-        Page("storageDetails", .storageDetails, 940, "Local folders"),
-        Page("about", .about, 700, "Third-Party Licenses"),
+        Page("account", .account("personal"), 1400, "Auto-Reply"),
+        Page("service", .service("g-cal"), 1400, "QA Calendar"),
+        Page("autoReply", .autoReply, 1400, "On until June 9"),
+        Page("folders", .folders("personal"), 1400, "Travel"),
+        Page("appearanceDetails", .appearanceDetails, 1400, "Font"),
+        Page("sidebarFolders", .sidebarFolders, 1400, "Travel"),
+        Page("smartViews", .smartViews, 1400, "New Smart View…"),
+        Page("profiles", .profiles, 1400, "Home"),
+        Page("signatures", .signatures, 1400, "Robin Berg"),
+        Page("templates", .templates, 1400, "Meeting"),
+        Page("writingDetails", .writingDetails, 1400, "Quoted text"),
+        Page("recentRecipients", .recentRecipients, 1400, "Nora Lind"),
+        Page("notificationAccounts", .notificationAccounts, 1400, "Work"),
+        Page("signInCodes", .signInCodes, 1400, "Work"),
+        Page("mailRules", .mailRules, 1400, "Newsletters"),
+        Page("followUps", .followUps, 1400, "Follow-up reminders"),
+        Page("vipSenders", .vipSenders, 1400, "Kim Dahl"),
+        Page("trustedSenders", .trustedSenders, 1400, "Trusted senders"),
+        Page("blockedSenders", .blockedSenders, 1400, "offers@example.net"),
+        Page("senderImages", .senderImages, 1400, "Gravatar"),
+        Page("encryption", .encryption, 1400, "Ola Vik"),
+        Page("importMail", .importMail, 1400, "Import mail"),
+        Page("exportMail", .exportMail, 1400, "Export mail"),
+        Page("backup", .backup, 1400, "Restore Backup…"),
+        Page("storageDetails", .storageDetails, 1400, "Download All Mail Now"),
+        Page("about", .about, 1400, "Third-party licenses"),
     ])
     func subpages(_ page: Page) async throws {
         try await snapshot(page, theme: .brevMonoLight)
     }
 
     @Test("pages stay readable in a dark theme", arguments: [
-        Page("accounts", .accounts, 390, "robin@example.com"),
-        Page("appearance", .appearance, 580, "Reading pane"),
-        Page("mailRules", .mailRules, 610, "Newsletters"),
-        Page("privacy", .privacy, 390, "Remove tracking"),
+        Page("accounts", .accounts, 1400, "robin@example.com"),
+        Page("appearance", .appearance, 1400, "Reading pane"),
+        Page("mailRules", .mailRules, 1400, "Newsletters"),
+        Page("privacy", .privacy, 1400, "Remove tracking pixels"),
+        Page("encryption", .encryption, 1400, "Ola Vik"),
     ])
     func dark(_ page: Page) async throws {
         try await snapshot(page, theme: .brevMonoDark)
     }
 
     @Test("pages without content say what they are for", arguments: [
-        Page("smartViews", .smartViews, 670, "New Smart View"),
-        Page("profiles", .profiles, 260, "New Profile"),
-        Page("signatures", .signatures, 390, "Signatures"),
-        Page("mailRules", .mailRules, 550, "Local rules"),
-        Page("vipSenders", .vipSenders, 220, "VIP senders"),
+        Page("smartViews", .smartViews, 1400, "New Smart View…"),
+        Page("profiles", .profiles, 1400, "New Profile…"),
+        Page("signatures", .signatures, 1400, "New Signature…"),
+        Page("mailRules", .mailRules, 1400, "Rules in Brev"),
+        Page("vipSenders", .vipSenders, 1400, "VIP senders"),
+        Page("autoReply", .autoReply, 1400, "Auto-Reply"),
     ])
     func empty(_ page: Page) async throws {
         try await snapshot(page, theme: .brevMonoLight, isEmpty: true)
+    }
+
+    @Test("changes the server refused can be tried again or forgotten", arguments: ["light", "dark"])
+    func failedChanges(_ mode: String) async throws {
+        let fixture = try MacSettingsFixture()
+        defer { fixture.cleanUp() }
+        try await fixture.refuseChanges()
+        let image = try await fixture.picture(
+            of: SettingsPlace(.failedChanges("work")), theme: mode == "dark" ? .brevMonoDark : .brevMonoLight,
+            height: 1400, showing: "It may have been delivered"
+        )
+        LoadedSettingsImage.assert(image, named: mode, testName: #function)
     }
 
     // MARK: - The whole window

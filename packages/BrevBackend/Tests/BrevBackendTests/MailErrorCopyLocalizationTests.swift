@@ -35,11 +35,11 @@ struct MailErrorCopyLocalizationTests {
     @Test("a refused mail rules command keeps the server's own words as detail")
     func manageSieveErrors() {
         #expect(ManageSieveClientError.commandRejected(command: "PUTSCRIPT", message: "quota").localizedDescription
-            == "ManageSieve PUTSCRIPT was rejected: quota")
+            == "The server for mail rules turned this down (PUTSCRIPT: quota).")
         #expect(ManageSieveClientError.commandRejected(command: "PUTSCRIPT", message: nil).localizedDescription
-            == "ManageSieve PUTSCRIPT was rejected.")
+            == "The server for mail rules turned this down (PUTSCRIPT).")
         #expect(ManageSieveClientError.authenticationFailed(message: "try later").localizedDescription
-            == "ManageSieve authentication failed: try later")
+            == "The server for mail rules didn't accept your sign-in: try later")
         #expect(ManageSieveClientError.authenticationFailed(message: nil).localizedDescription
             == "The server for mail rules didn't accept your sign-in.")
     }
@@ -61,7 +61,7 @@ struct MailErrorCopyLocalizationTests {
         "The mail server didn't allow this action. %@",
         "This mailbox is full.",
         "The mail server asked Brev to wait. Try again later.",
-        "Network error: %@",
+        "Couldn't connect: %@",
         "The keychain is locked, so Brev can't read your sign-in yet. Try again in a moment.",
         "The mail account couldn't complete this action.",
         // Queued changes that need review.
@@ -72,10 +72,10 @@ struct MailErrorCopyLocalizationTests {
         "Move to %@",
         "Delete",
         // Mail rules on the server.
-        "ManageSieve %@ was rejected.",
-        "ManageSieve %@ was rejected: %@",
+        "The server for mail rules turned this down (%@).",
+        "The server for mail rules turned this down (%@: %@).",
         "The server for mail rules didn't accept your sign-in.",
-        "ManageSieve authentication failed: %@"
+        "The server for mail rules didn't accept your sign-in: %@"
     ]
 
     @Test("error copy has a Norwegian translation", arguments: keys)

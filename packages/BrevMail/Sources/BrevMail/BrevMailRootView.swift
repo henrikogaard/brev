@@ -10845,7 +10845,7 @@ public struct BrevMailRootView: View {
                 .prefix(3)
                 .joined(separator: "; ")
             let problem = String(
-                localized: "\(result.failures.count) messages couldn’t be saved in “\(destination.name)”.",
+                localized: "\(result.failures.count) messages couldn't be saved in “\(destination.name)”.",
                 bundle: .module
             )
             rootStatus = MailRootStatus(message: "\(problem) \(detail)", tone: .warning)

@@ -75,7 +75,7 @@ struct ShareSheetView: View {
         List {
             if model.handoffFailed {
                 notice(
-                    String(localized: "Brev didn’t open. Try again."),
+                    String(localized: "Brev didn't open. Try again."),
                     systemImage: "exclamationmark.triangle.fill",
                     tint: .orange
                 )

@@ -91,7 +91,7 @@ public enum PIMSourceStatusPresenter {
             )
         case .failed:
             return PIMSourceStatusPresentation(
-                title: String(localized: "Couldn’t sync", bundle: .module),
+                title: String(localized: "Couldn't sync", bundle: .module),
                 symbolName: "exclamationmark.triangle",
                 isActionable: true,
                 cacheMayRemainReadable: false

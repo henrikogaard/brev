@@ -187,7 +187,7 @@ struct ComposeAttachmentRows: View {
                 } catch {
                     guard !Task.isCancelled, selectedID == attachment.id else { return }
                     selectedID = nil
-                    onFailure(String(localized: "Couldn’t preview \(attachment.filename).", bundle: .module))
+                    onFailure(String(localized: "Couldn't preview \(attachment.filename).", bundle: .module))
                 }
             }
     }

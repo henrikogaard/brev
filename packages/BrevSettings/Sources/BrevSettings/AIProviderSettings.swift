@@ -509,7 +509,7 @@ enum AIProviderSettingsError: Error, LocalizedError, Sendable {
             return String(localized: "The address is new. Enter the API key or sign in again.", bundle: .module)
         case .rollbackFailed(let primary, let rollback):
             return String(
-                localized: "Couldn’t save the AI service (\(primary)) or put the old key back (\(rollback)). Enter the key again.",
+                localized: "Couldn't save the AI service (\(primary)) or put the old key back (\(rollback)). Enter the key again.",
                 bundle: .module
             )
         }

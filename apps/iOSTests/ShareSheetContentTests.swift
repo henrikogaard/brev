@@ -65,7 +65,7 @@ struct ShareSheetContentTests {
     @Test("only unsupported items explain the type is not supported")
     func unsupportedOnly() {
         let content = resolve(unsupported: 2)
-        #expect(content.message == "Brev can’t attach what you shared.")
+        #expect(content.message == "Brev can't attach what you shared.")
         #expect(!content.canOpen)
     }
 

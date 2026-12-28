@@ -202,7 +202,7 @@ enum ComposeAIActionDisabledReason: Equatable, Sendable {
         case .replyContextRequired:
             return String(localized: "This works in a reply.", bundle: .module)
         case .subjectTargetRequired:
-            return String(localized: "The subject can’t be changed here.", bundle: .module)
+            return String(localized: "The subject can't be changed here.", bundle: .module)
         }
     }
 }

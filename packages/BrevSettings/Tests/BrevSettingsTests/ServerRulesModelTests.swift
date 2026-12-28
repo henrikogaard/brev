@@ -40,19 +40,30 @@ struct ServerRulesModelTests {
     }
 
     private static func loaded(_ service: SampleMailBackend) async -> ServerRulesModel {
-        let model = ServerRulesModel(backend: service)
-        await model.load()
+        let model = ServerRulesModel()
+        await model.load(from: service)
         return model
     }
 
-    @Test("the list is asked for once")
+    @Test("the list is asked for once, with the names of the folders the rules use")
     func loading() async {
         let service = Self.service()
-        let model = ServerRulesModel(backend: service)
-        #expect(model.isLoading && model.isSupported && model.canTurnRulesOff)
-        await model.load()
+        service.folderList = [Folder(id: "f1", name: "Travel", role: .custom)]
+        let model = await Self.loaded(service)
+        #expect(model.isSupported && model.features.contains(.disabling))
         #expect(!model.isLoading && model.rules == [Self.receipts, Self.travel])
+        #expect(model.folderNames == ["f1": "Travel"])
         #expect(service.timesRulesWereLoaded == 1)
+    }
+
+    @Test("another account starts with an empty list")
+    func otherAccount() async {
+        let model = await Self.loaded(Self.service())
+        let other = SampleMailBackend(
+            BrevAccount(id: "acct-2", displayName: "Work", emailAddress: "me@example.com"), capabilities: []
+        )
+        await model.load(from: other)
+        #expect(model.rules.isEmpty && !model.isSupported)
     }
 
     @Test("a service without rules is never asked")
@@ -64,24 +75,23 @@ struct ServerRulesModelTests {
     }
 
     @Test("Gmail's filters cannot be turned off, only deleted")
-    func filtersWithoutSwitch() {
-        #expect(!ServerRulesModel(backend: SampleMailBackend(capabilities: .serverRules, ruleFeatures: [])).canTurnRulesOff)
+    func filtersWithoutSwitch() async {
+        let model = await Self.loaded(SampleMailBackend(capabilities: .serverRules, ruleFeatures: [.labels]))
+        #expect(!model.features.contains(.disabling))
     }
 
     @Test("a rule keeps its place when it changes, also when the service gives it a new ID")
     func changing() async {
         let service = Self.service()
         let model = await Self.loaded(service)
-        model.setEnabled(false, Self.receipts)
-        await eventually { model.rules.first?.isEnabled == false }
+        await model.setEnabled(false, Self.receipts)
         #expect(model.rules == [Self.rule("1", "Receipts", isEnabled: false), Self.travel])
 
         service.newRuleID = "9"
-        model.setEnabled(true, model.rules[0])
-        await eventually { model.rules.first?.isEnabled == true }
+        await model.setEnabled(true, model.rules[0])
         #expect(model.rules == [Self.rule("9", "Receipts"), Self.travel])
 
-        model.replace(nil, with: Self.rule("3", "News"))
+        model.replace("new", with: Self.rule("3", "News"))
         #expect(model.rules.map(\.name) == ["Receipts", "Travel", "News"])
     }
 
@@ -90,15 +100,14 @@ struct ServerRulesModelTests {
         let service = Self.service()
         let model = await Self.loaded(service)
         service.ruleFailures = [Refused()]
-        model.delete(Self.receipts.id)
-        await eventually { model.errorMessage != nil }
+        await model.delete(Self.receipts)
         #expect(model.rules == [Self.receipts, Self.travel])
-        #expect(model.errorMessage?.contains("The server refused.") == true)
-        #expect(model.permissionRequirement == nil)
+        #expect(model.problem?.contains("The server refused.") == true)
+        #expect(model.permission == nil)
 
-        model.delete(Self.receipts.id)
-        await eventually { model.rules == [Self.travel] }
-        #expect(model.errorMessage == nil)
+        await model.delete(Self.receipts)
+        #expect(model.rules == [Self.travel])
+        #expect(model.problem == nil)
     }
 
     @Test("a change that needs a permission is made once it is given, and asks only once")
@@ -108,21 +117,20 @@ struct ServerRulesModelTests {
         let missing = AccountPermissionRequiredError(kind: .mailSettings, accountID: service.account.id)
 
         service.ruleFailures = [missing]
-        model.setEnabled(false, Self.travel)
-        await eventually { model.permissionRequirement == missing }
-        #expect(model.pendingChange?.ruleID == Self.travel.id && model.errorMessage == nil)
+        await model.setEnabled(false, Self.travel)
+        #expect(model.permission == missing && model.problem == nil)
         #expect(model.rules == [Self.receipts, Self.travel])
-        await model.retryPendingChange()
+        await model.retry()
         #expect(model.rules == [Self.receipts, Self.rule("2", "Travel", isEnabled: false)])
 
         // Still missing after the question: say so instead of asking again.
-        model.permissionRequirement = nil
+        model.permission = nil
         service.ruleFailures = [missing, missing]
-        model.delete(Self.receipts.id)
-        await eventually { model.permissionRequirement == missing }
-        model.permissionRequirement = nil
-        await model.retryPendingChange()
-        #expect(model.permissionRequirement == nil && model.errorMessage != nil)
+        await model.delete(Self.receipts)
+        #expect(model.permission == missing)
+        model.permission = nil
+        await model.retry()
+        #expect(model.permission == nil && model.problem != nil)
         #expect(model.rules.count == 2)
     }
 }

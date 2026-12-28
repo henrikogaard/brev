@@ -188,7 +188,7 @@ struct StorageDetailsSection: View {
         let size = model.totalBytes.map(MailStorageInfo.formattedSize)
             ?? String(localized: "All stored mail", bundle: .module)
         return String(
-            localized: "\(size) is deleted, with drafts and changes that haven’t reached the server. Mail on the server, your accounts and your settings stay as they are.",
+            localized: "\(size) is deleted, with drafts and changes that haven't reached the server. Mail on the server, your accounts and your settings stay as they are.",
             bundle: .module
         )
     }

@@ -186,7 +186,7 @@ struct MessageRawSourceStatus: View {
     var body: some View {
         if let problem {
             BrevEmptyState(
-                title: String(localized: "Couldn’t load the message source", bundle: .module),
+                title: String(localized: "Couldn't load the message source", bundle: .module),
                 message: problem,
                 systemImage: "exclamationmark.triangle",
                 actionTitle: String(localized: "Try Again", bundle: .module),

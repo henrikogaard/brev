@@ -337,7 +337,7 @@ enum ComposePresentation {
 
     static func aiShortcutErrorMessage(for error: any Error) -> String {
         prefixedErrorMessage(
-            prefix: String(localized: "AI Writer couldn’t change the text:", bundle: .module),
+            prefix: String(localized: "AI Writer couldn't change the text:", bundle: .module),
             fallback: String(localized: "couldntUpdateAiWriter.period", bundle: .module),
             error: error
         )

@@ -227,7 +227,7 @@ struct NotificationSection: View {
             if settings.quietHoursEnabled {
                 quietTimes
                 if settings.quietHoursStart == settings.quietHoursEnd {
-                    BrevInlineStatus(message: String(localized: "It’s quiet all day.", bundle: .module), tone: .info)
+                    BrevInlineStatus(message: String(localized: "It's quiet all day.", bundle: .module), tone: .info)
                         .settingsStatusPlacement()
                 }
             }
@@ -341,7 +341,7 @@ struct NotificationSection: View {
             .settingsStatusPlacement()
         case .failed(let reason):
             BrevInlineStatus(
-                message: String(localized: "Couldn’t send the test. \(reason)", bundle: .module),
+                message: String(localized: "Couldn't send the test. \(reason)", bundle: .module),
                 tone: .danger,
                 lineLimit: nil
             )

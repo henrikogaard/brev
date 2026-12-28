@@ -177,7 +177,7 @@ struct ShareSheetContent: Equatable {
         content.attachments = attachmentURLs.map(Attachment.init(url:))
 
         if unsupportedCount > 0 {
-            content.notes.append(String(localized: "\(unsupportedCount) items can’t be attached and are left out."))
+            content.notes.append(String(localized: "\(unsupportedCount) items can't be attached and are left out."))
         }
         if let overflowNote {
             content.notes.append(overflowNote)
@@ -190,7 +190,7 @@ struct ShareSheetContent: Equatable {
         } else if !hasContent {
             content.message = overflowNote
                 ?? (unsupportedCount > 0
-                    ? String(localized: "Brev can’t attach what you shared.")
+                    ? String(localized: "Brev can't attach what you shared.")
                     : String(localized: "There is nothing to share here."))
             content.notes = []
             content.canOpen = false

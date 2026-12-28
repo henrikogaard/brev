@@ -323,13 +323,13 @@
         }
       }
     },
-    "Couldn’t sync": {
+    "Couldn't sync": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t sync"
+            "value": "Couldn't sync"
           }
         },
         "nb": {

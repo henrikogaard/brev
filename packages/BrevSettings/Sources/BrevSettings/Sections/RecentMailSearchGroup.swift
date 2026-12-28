@@ -46,7 +46,7 @@ struct RecentMailSearchGroup: View {
     static let savingTitle = String(localized: "Save data and power", bundle: .module)
 
     private static let explanation = String(
-        localized: "Downloads mail you haven’t opened yet in the background, except Trash and Spam.", bundle: .module
+        localized: "Downloads mail you haven't opened yet in the background, except Trash and Spam.", bundle: .module
     )
     private static let attachmentsNote = String(localized: "PDF and text files up to 10 MB.", bundle: .module)
     private static let savingNote = String(

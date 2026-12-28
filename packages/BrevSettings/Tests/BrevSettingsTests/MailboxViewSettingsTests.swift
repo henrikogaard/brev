@@ -134,57 +134,16 @@ struct MailboxViewSettingsTests {
         #expect(!PreferenceSyncAllowlist.keys.contains(MailboxViewPreferenceKey.allowRemoteContentForTrustedSenders))
     }
 
-    @Test("trusted-sender privacy copy is translated to Norwegian")
-    func trustedSenderPrivacyCopyHasNorwegianTranslations() throws {
-        let strings = try Self.loadSettingsCatalogStrings()
-        for key in [
-            "Load remote images for trusted senders",
-            "Automatically load remote images from your Contacts and people you have emailed. Known tracking pixels remain blocked.",
-            "Automatically load remote images from your Contacts and people you have emailed. Tracking-pixel removal is currently off."
-        ] {
-            let localizations = (strings[key] as? [String: Any])?["localizations"] as? [String: Any]
-            let norwegian = localizations?["nb"] as? [String: Any]
-            let unit = norwegian?["stringUnit"] as? [String: Any]
-            #expect(unit?["state"] as? String == "translated", "missing nb for \(key)")
-            #expect((unit?["value"] as? String)?.isEmpty == false, "empty nb for \(key)")
+    @Test("one choice says whose pictures are loaded, and changes both stored switches")
+    func imageLoading() {
+        var settings = MailboxViewSettings.defaults
+        for choice in PrivacySection.ImageLoading.allCases {
+            choice.apply(to: &settings)
+            #expect(PrivacySection.ImageLoading(settings) == choice)
+            #expect(settings.allowRemoteContent == (choice == .always))
+            #expect(settings.allowRemoteContentForTrustedSenders == (choice != .ask))
         }
-    }
-
-    @Test("trusted-sender subtitle reflects whether tracking-pixel removal is enabled")
-    func trustedSenderSubtitleReflectsTrackingPixelToggle() throws {
-        let onText = PrivacySection.trustedSendersSubtitle(stripTrackingPixels: true)
-        let offText = PrivacySection.trustedSendersSubtitle(stripTrackingPixels: false)
-
-        let expectedOn = String(
-            localized: "Automatically load remote images from your Contacts and people you have emailed. Known tracking pixels remain blocked.",
-            bundle: PrivacySection.resourceBundle
-        )
-        let expectedOff = String(
-            localized: "Automatically load remote images from your Contacts and people you have emailed. Tracking-pixel removal is currently off.",
-            bundle: PrivacySection.resourceBundle
-        )
-
-        #expect(onText == expectedOn)
-        #expect(offText == expectedOff)
-        #expect(onText != offText)
-
-        // Verify both English source keys and Norwegian catalog values stay distinct and accurate.
-        let onKey = "Automatically load remote images from your Contacts and people you have emailed. Known tracking pixels remain blocked."
-        let offKey = "Automatically load remote images from your Contacts and people you have emailed. Tracking-pixel removal is currently off."
-        let strings = try Self.loadSettingsCatalogStrings()
-        let onNB =
-            (((strings[onKey] as? [
-                String: Any
-            ])?["localizations"] as? [String: Any])?["nb"] as? [String: Any])?["stringUnit"] as? [String: Any]
-        let offNB =
-            (((strings[offKey] as? [
-                String: Any
-            ])?["localizations"] as? [String: Any])?["nb"] as? [String: Any])?["stringUnit"] as? [String: Any]
-        let onNBValue = try #require(onNB?["value"] as? String)
-        let offNBValue = try #require(offNB?["value"] as? String)
-        #expect(!onNBValue.isEmpty)
-        #expect(!offNBValue.isEmpty)
-        #expect(onNBValue != offNBValue)
+        #expect(Set(PrivacySection.ImageLoading.allCases.map(\.title)).count == 3)
     }
 
     @Test("invalid enum raw values fall back to defaults")
@@ -217,8 +176,8 @@ struct MailboxViewSettingsTests {
     func trackingPixelPrivacyCopyHasNorwegianTranslations() throws {
         let strings = try Self.loadSettingsCatalogStrings()
         for key in [
-            "Remove tracking",
-            "Remove likely tracking images before they render, even when remote content is allowed."
+            "Remove tracking pixels",
+            "Leaves out images that seem to be there only to track you."
         ] {
             let localizations = (strings[key] as? [String: Any])?["localizations"] as? [String: Any]
             let norwegian = localizations?["nb"] as? [String: Any]

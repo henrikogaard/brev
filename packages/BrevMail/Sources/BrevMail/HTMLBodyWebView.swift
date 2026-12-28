@@ -503,7 +503,7 @@ struct HTMLBodyWebView: View {
     private func fallback(_ document: Document) -> some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
             HStack {
-                Text("Showing plain text because the formatted message couldn’t load.", bundle: .module)
+                Text("Showing plain text because the formatted message couldn't load.", bundle: .module)
                     .brevFont(.footnote)
                     .foregroundStyle(theme.textSecondary.color)
                 Button(String(localized: "Try Again", bundle: .module)) {
@@ -2017,7 +2017,7 @@ enum HTMLBodyDocument {
     static func remoteContentBlockedFallback() -> String {
         let title = String(localized: "Images from the internet are blocked.", bundle: .module)
         let detail = String(
-            localized: "Brev couldn’t start its privacy filter. Read the message as plain text, or load images if you trust the sender.",
+            localized: "Brev couldn't start its privacy filter. Read the message as plain text, or load images if you trust the sender.",
             bundle: .module
         )
         return "<section role=\"note\"><strong>\(escapeHTML(title))</strong> \(escapeHTML(detail))</section>"

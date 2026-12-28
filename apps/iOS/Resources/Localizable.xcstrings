@@ -188,13 +188,13 @@
         }
       }
     },
-    "Couldn’t connect all your accounts": {
+    "Couldn't connect all your accounts": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t connect all your accounts"
+            "value": "Couldn't connect all your accounts"
           }
         },
         "nb": {

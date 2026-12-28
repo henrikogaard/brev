@@ -131,40 +131,32 @@ struct BackgroundIndexingSettingsTests {
         #expect(progressStore.load(accountID: "acct-a") == .empty)
     }
 
-    @Test("status presentation covers idle, running, paused, completed, and failed states")
+    @Test("the status says in plain words what the download is doing or waiting for")
     func statusPresentationFormatting() {
-        let disabled = BackgroundIndexingSettings.defaults
-        #expect(BackgroundIndexingStatusPresentation.summary(settings: disabled, status: .idle).contains("Off."))
-        #expect(BackgroundIndexingStatusPresentation.tone(settings: disabled, status: .idle) == .info)
+        func summary(_ state: BackgroundIndexingState) -> String {
+            BackgroundIndexingStatusPresentation.summary(status: BackgroundIndexingStatus(state: state))
+        }
+        #expect(summary(.idle) == "Starts in a moment.")
+        #expect(summary(.running(completed: 5, total: 20)) == "Downloading 5 of 20 messages…")
+        #expect(summary(.running(completed: 0, total: 0)) == "Looking for mail to download…")
+        #expect(summary(.paused(.offline)) == "Waiting for a connection.")
+        #expect(summary(.paused(.meteredNetwork)) == "Waiting for Wi-Fi.")
+        #expect(summary(.paused(.lowPowerMode)).contains("Low Power Mode"))
+        #expect(summary(.failed("network timeout")).contains("network timeout"))
 
-        let enabled = BackgroundIndexingSettings(isEnabled: true)
-        let running = BackgroundIndexingStatus(state: .running(completed: 5, total: 20))
-        #expect(BackgroundIndexingStatusPresentation.summary(settings: enabled, status: running).contains("5"))
-        #expect(BackgroundIndexingStatusPresentation.summary(settings: enabled, status: running).contains("20"))
-        #expect(BackgroundIndexingStatusPresentation.isRunning(running.state))
+        let now = Date(timeIntervalSince1970: 1_750_000_000)
+        let checked = BackgroundIndexingStatus(state: .idle, lastIndexedAt: now.addingTimeInterval(-600))
+        #expect(BackgroundIndexingStatusPresentation.summary(status: checked, now: now).hasPrefix("Last checked"))
+        let completed = BackgroundIndexingStatus(state: .completed, indexedMessagesCount: 14, indexedAttachmentsCount: 3)
+        #expect(BackgroundIndexingStatusPresentation.summary(status: completed) != summary(.completed))
+    }
 
-        let metered = BackgroundIndexingStatus(state: .paused(.meteredNetwork))
-        #expect(BackgroundIndexingStatusPresentation.tone(settings: enabled, status: metered) == .warning)
-        #expect(BackgroundIndexingStatusPresentation.summary(settings: enabled, status: metered).contains("cellular"))
-
-        let lowPower = BackgroundIndexingStatus(state: .paused(.lowPowerMode))
-        #expect(BackgroundIndexingStatusPresentation.tone(settings: enabled, status: lowPower) == .warning)
-        #expect(BackgroundIndexingStatusPresentation.summary(settings: enabled, status: lowPower).contains("Low Power Mode"))
-
-        let completed = BackgroundIndexingStatus(
-            state: .completed,
-            indexedMessagesCount: 14,
-            indexedAttachmentsCount: 3,
-            pendingCount: 0,
-            lastIndexedAt: Date(timeIntervalSince1970: 1_750_000_000)
-        )
-        #expect(BackgroundIndexingStatusPresentation.tone(settings: enabled, status: completed) == .success)
-        #expect(BackgroundIndexingStatusPresentation.summary(settings: enabled, status: completed).contains("14"))
-        #expect(BackgroundIndexingStatusPresentation.summary(settings: enabled, status: completed).contains("3"))
-
-        let failed = BackgroundIndexingStatus(state: .failed("network timeout"))
-        #expect(BackgroundIndexingStatusPresentation.tone(settings: enabled, status: failed) == .warning)
-        #expect(BackgroundIndexingStatusPresentation.summary(settings: enabled, status: failed).contains("network timeout"))
+    @Test("only a download that stopped is a problem")
+    func problems() {
+        #expect(BackgroundIndexingStatusPresentation.isProblem(.failed("network timeout")))
+        for state in [BackgroundIndexingState.idle, .running(completed: 1, total: 2), .paused(.offline), .completed] {
+            #expect(!BackgroundIndexingStatusPresentation.isProblem(state))
+        }
     }
 
     @Test("settings search finds background indexing")

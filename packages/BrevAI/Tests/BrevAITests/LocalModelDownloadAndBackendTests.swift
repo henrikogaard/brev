@@ -648,7 +648,7 @@ struct LocalModelDownloadAndBackendTests {
             "Good at writing and rewriting in many languages, and at summaries.",
             "Fast. Good for short replies, changes of tone and short summaries.",
             "Best for long conversations and for finding what needs to be done.",
-            "Download a model in Settings → AI Writer first.",
+            "Download a model in Settings → AI → Advanced first.",
             "Downloaded models only run on a Mac. Choose Apple Intelligence or another AI service on this device.",
             "The downloaded model was damaged, so Brev removed it. Download it again.",
             "The model's address must start with https://.",

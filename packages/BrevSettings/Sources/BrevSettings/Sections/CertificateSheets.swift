@@ -151,7 +151,7 @@ struct CertificateAddSheet: View {
         if certificate.emailAddresses.isEmpty, !candidate.isRefused {
             SettingsEditorField(
                 String(localized: "Email address", bundle: .module),
-                note: String(localized: "The certificate doesn’t say which address it’s for.", bundle: .module)
+                note: String(localized: "The certificate doesn't say which address it's for.", bundle: .module)
             ) {
                 SettingsEditorTextField(
                     label: String(localized: "Email address", bundle: .module), text: $address, prompt: "name@example.com"
@@ -255,7 +255,7 @@ struct CertificateDetails: View {
             ) { result in
                 // Closing the panel is not a problem.
                 if case .failure(let error) = result, (error as? CocoaError)?.code != .userCancelled {
-                    problem = String(localized: "The file couldn’t be saved.", bundle: .module)
+                    problem = String(localized: "The file couldn't be saved.", bundle: .module)
                 }
             }
     }
@@ -303,7 +303,7 @@ struct CertificateDetails: View {
         } else if isLoaded, certificate == nil {
             BrevInlineStatus(
                 message: String(
-                    localized: "Brev couldn’t read this certificate. Remove it and add its file again.",
+                    localized: "Brev couldn't read this certificate. Remove it and add its file again.",
                     bundle: .module
                 ),
                 tone: .danger, lineLimit: nil
@@ -348,7 +348,7 @@ struct CertificateDetails: View {
             if let file = await model.privateFile(of: record) {
                 export(file)
             } else {
-                problem = String(localized: "The keychain couldn’t read the certificate. Try again.", bundle: .module)
+                problem = String(localized: "The keychain couldn't read the certificate. Try again.", bundle: .module)
             }
         }
     }

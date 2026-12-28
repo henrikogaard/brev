@@ -30,6 +30,7 @@ final class SampleMailBackend: MailBackend, ServerRuleManaging, SyncConflictMana
     var unsyncedChanges = 0
     private(set) var openedMailboxID: Mailbox.ID?
 
+    var folderList: [Folder] = []
     var rules: [ServerRule] = []
     /// What the next changes to the rules run into, in this order. After that they succeed.
     var ruleFailures: [any Error] = []
@@ -54,6 +55,11 @@ final class SampleMailBackend: MailBackend, ServerRuleManaging, SyncConflictMana
     func mailboxes() async throws -> [Mailbox] {
         guard let mailboxList else { throw Unreachable() }
         return mailboxList
+    }
+
+    func currentMailbox() async throws -> Mailbox {
+        guard let mailbox = mailboxList?.first else { throw Unreachable() }
+        return mailbox
     }
 
     func switchMailbox(id: String) async throws { openedMailboxID = id }
@@ -93,8 +99,7 @@ final class SampleMailBackend: MailBackend, ServerRuleManaging, SyncConflictMana
     func disconnect() async {}
     nonisolated func subscribeToChanges() -> AsyncStream<MailEvent> { AsyncStream { $0.finish() } }
     func replayOfflineMutations() async {}
-    func currentMailbox() async throws -> Mailbox { fatalError("unused") }
-    func folders() async throws -> [Folder] { fatalError("unused") }
+    func folders() async throws -> [Folder] { folderList }
     func refresh(folder _: Folder) async throws { fatalError("unused") }
     func createFolder(name _: String, parentID _: Folder.ID?) async throws -> Folder { fatalError("unused") }
     func renameFolder(id _: Folder.ID, name _: String) async throws -> Folder { fatalError("unused") }

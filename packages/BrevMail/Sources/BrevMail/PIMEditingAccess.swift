@@ -73,11 +73,11 @@ struct PIMDetailEditor<Content: View>: View {
                 Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
             } message: { source in
                 Text(String(
-                    localized: "You’ll be able to create, change and delete items in “\(source.displayName)”. You can turn editing off in Settings.",
+                    localized: "You'll be able to create, change and delete items in “\(source.displayName)”. You can turn editing off in Settings.",
                     bundle: .module
                 ))
             }
-            .alert(String(localized: "Couldn’t allow editing", bundle: .module), isPresented: Binding(
+            .alert(String(localized: "Couldn't allow editing", bundle: .module), isPresented: Binding(
                 get: { failure != nil },
                 set: { if !$0 { failure = nil } }
             )) {

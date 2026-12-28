@@ -110,12 +110,12 @@ extension OutboundMessageSecurityError: LocalizedError {
         switch self {
         case .missingSigningIdentity(let senderEmail):
             String(
-                localized: "You have no certificate for \(senderEmail), so the message can’t be signed. Add it in Settings → Privacy, or turn off signing.",
+                localized: "You have no certificate for \(senderEmail), so the message can't be signed. Add it in Settings → Privacy, or turn off signing.",
                 bundle: .module
             )
         case .missingEncryptionRecipients(let recipients):
             String(
-                localized: "There’s no certificate for \(recipients.formatted(.list(type: .and))), so the message can’t be encrypted. Add it in Settings → Privacy, or turn off encryption.",
+                localized: "There's no certificate for \(recipients.formatted(.list(type: .and))), so the message can't be encrypted. Add it in Settings → Privacy, or turn off encryption.",
                 bundle: .module
             )
         }

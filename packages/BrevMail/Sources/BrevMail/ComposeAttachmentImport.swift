@@ -132,7 +132,7 @@ enum ComposeAttachmentImport {
 
     static func attachmentBudgetExceededMessage(filename: String) -> String {
         String(
-            localized: "“\(filename)” doesn’t fit. All attachments together can be at most 25 MB.",
+            localized: "“\(filename)” doesn't fit. All attachments together can be at most 25 MB.",
             bundle: .module
         )
     }

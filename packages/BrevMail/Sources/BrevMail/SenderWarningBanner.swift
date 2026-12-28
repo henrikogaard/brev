@@ -38,9 +38,9 @@ struct SenderWarningBanner: View {
     private func title(for warning: SenderAuthWarning) -> String {
         switch warning {
         case .dmarcFail, .dmarcFailAndDisplayNameMismatch:
-            return String(localized: "The sender couldn’t be confirmed", bundle: .module)
+            return String(localized: "The sender couldn't be confirmed", bundle: .module)
         case .displayNameMismatch:
-            return String(localized: "The sender’s name and address don’t match", bundle: .module)
+            return String(localized: "The sender's name and address don't match", bundle: .module)
         case .lookAlikeDomain(let expected):
             let actual = String(header.from.email.split(separator: "@").last ?? "")
             return String(localized: "This came from \(actual). It may pretend to be \(expected).", bundle: .module)
@@ -55,7 +55,7 @@ struct SenderWarningBanner: View {
                 bundle: .module
             )
         case .displayNameMismatch:
-            String(localized: "The name mentions another domain than the sender’s address.", bundle: .module)
+            String(localized: "The name mentions another domain than the sender's address.", bundle: .module)
         case .lookAlikeDomain:
             String(
                 localized: "The name or address looks like someone you know. Check the spelling before you reply.",

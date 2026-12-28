@@ -82,7 +82,7 @@ struct ExportMailSection: View {
         SectionScaffold(
             title: SettingsSubpage.exportMail.title,
             subtitle: String(
-                localized: "Saves every message in a folder with its attachments. Messages that aren’t on this device are downloaded first.",
+                localized: "Saves every message in a folder with its attachments. Messages that aren't on this device are downloaded first.",
                 bundle: .module
             )
         ) {
@@ -153,7 +153,7 @@ struct ExportMailSection: View {
             return String(localized: "Add an account to export its mail.", bundle: .module)
         }
         guard backend.extendedCapabilities.contains(.rawMessageBytes) else {
-            return String(localized: "This account can’t export complete messages.", bundle: .module)
+            return String(localized: "This account can't export complete messages.", bundle: .module)
         }
         guard list.folders.isEmpty, list.problem == nil else { return nil }
         return list.isLoading

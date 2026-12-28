@@ -1,7 +1,7 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    "%lld items can’t be attached and are left out.": {
+    "%lld items can't be attached and are left out.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -10,13 +10,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld item can’t be attached and is left out."
+                  "value": "%lld item can't be attached and is left out."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld items can’t be attached and are left out."
+                  "value": "%lld items can't be attached and are left out."
                 }
               }
             }
@@ -59,13 +59,13 @@
         }
       }
     },
-    "Brev can’t attach what you shared.": {
+    "Brev can't attach what you shared.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Brev can’t attach what you shared."
+            "value": "Brev can't attach what you shared."
           }
         },
         "nb": {
@@ -76,13 +76,13 @@
         }
       }
     },
-    "Brev couldn’t read the files, so only text and links are included.": {
+    "Brev couldn't read the files, so only text and links are included.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Brev couldn’t read the files, so only text and links are included."
+            "value": "Brev couldn't read the files, so only text and links are included."
           }
         },
         "nb": {
@@ -93,13 +93,13 @@
         }
       }
     },
-    "Brev didn’t open. Try again.": {
+    "Brev didn't open. Try again.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Brev didn’t open. Try again."
+            "value": "Brev didn't open. Try again."
           }
         },
         "nb": {

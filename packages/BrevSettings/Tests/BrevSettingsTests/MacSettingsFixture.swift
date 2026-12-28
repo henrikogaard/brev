@@ -25,7 +25,10 @@ import Testing
 /// the Mac the tests run on.
 @MainActor
 final class MacSettingsFixture {
-    static let personal = BrevAccount(id: "personal", displayName: "Personal", emailAddress: "robin@example.org")
+    static let personal = BrevAccount(
+        id: "personal", displayName: "Personal", emailAddress: "robin@example.org",
+        backendIdentifier: BrevAccount.gmailAPIBackendIdentifier, backendDisplayName: "Gmail"
+    )
     static let work = BrevAccount(id: "work", displayName: "Work", emailAddress: "robin@example.com")
     static let accounts = [personal, work]
 
@@ -45,6 +48,9 @@ final class MacSettingsFixture {
         Folder(id: "receipts", name: "Receipts", role: .custom, parentID: "archive"),
         Folder(id: "travel", name: "Travel", role: .custom, parentID: "receipts"),
     ]
+
+    /// The day the pages are shown on, where they tell how long something lasts.
+    static let now = Date(timeIntervalSince1970: 1_779_960_600)
 
     /// How much of the window the sidebar takes.
     private static let sidebarWidth: CGFloat = 236
@@ -68,6 +74,21 @@ final class MacSettingsFixture {
         if !isEmpty {
             try fillMail()
             try fillAssistants()
+        }
+    }
+
+    /// Two changes the server of the work account refused.
+    func refuseChanges() async throws {
+        let backend = try #require(backends.first { $0.account.id == Self.work.id } as? MockBackend)
+        let mailbox = try await backend.currentMailbox()
+        for (hours, folder, change, reason) in [
+            (30.0, "Inbox", "Mark read", "The message no longer exists on the server."),
+            (2.0, "Sent", "Send draft", "The connection was lost while the message was on its way. It may have been delivered."),
+        ] {
+            try await backend.seedConflict(ReplayConflict(
+                id: UUID(), folderName: folder, operationDescription: change, failureReason: reason,
+                detectedAt: Self.now.addingTimeInterval(-hours * 3600)
+            ), mailboxID: mailbox.id)
         }
     }
 
@@ -98,6 +119,9 @@ final class MacSettingsFixture {
             backendProvider: { [backends] id in backends.first { $0.account.id == id } },
             pimSourceCoordinator: isEmpty ? nil : sources.coordinator,
             pimCollectionService: isEmpty ? nil : sources.collections,
+            onEnableGooglePIMFeature: { _, _, _ in },
+            onEnableGooglePIMWrite: { _, _ in },
+            onReauthorizeGooglePIMSource: { _, _ in },
             agentMemoryController: memory
         )
         view.navigation.go(to: place)
@@ -125,6 +149,15 @@ final class MacSettingsFixture {
                 settingsStore: store,
                 attachmentConsentStore: AttachmentIndexConsentStore(defaults: store.defaults),
                 loadUsage: { MailStorageUsage(mailBytes: 1_250_000_000, localFolderBytes: 32_000_000) }
+            ))
+        case SettingsPlace(.autoReply): AnyView(AutoReplySection(
+                settingsStore: store, accounts: Self.accounts, now: { Self.now }
+            ) { [isEmpty] id in
+                isEmpty ? nil : id == Self.personal.id ? SampleAutoReplyService(Self.reply) : SampleAutoReplyService()
+            })
+        case SettingsPlace(.encryption): AnyView(EncryptionSection(
+                settingsStore: store,
+                materialStore: SampleKeychain(["own": Data("sample".utf8), "ola": Data("sample".utf8)])
             ))
         case SettingsPlace(.ai): AnyView(AISection(model: model, settingsStore: store, memoryController: memory))
         case SettingsPlace(.aiAccounts): AnyView(AIAccountsSection(model: model, accounts: Self.accounts))
@@ -235,15 +268,46 @@ final class MacSettingsFixture {
         ))
         store.save(reminders)
 
+        RecentRecipientStore(defaults: store.defaults).record([
+            ("Nora Lind", "nora@example.org"), ("Ola Vik", "ola@example.com"), (nil, "billing@shop.example"),
+        ].enumerated().map { offset, person in
+            RecentRecipientObservation(
+                accountID: Self.personal.id, displayName: person.0, email: person.1,
+                date: day.addingTimeInterval(-Double(offset) * 86400), wasSentTo: true
+            )
+        })
+
         EncryptionSettings(smimeEnabled: true, preferSign: true, preferEncrypt: false).save(to: store.defaults)
+        // Far from the day the tests run, so the state of a certificate never changes.
+        let noon = day.addingTimeInterval(2.5 * 3600)
         SecurityKeyMaterialSettings(records: [
-            SecurityKeyMaterialSettings.Record(
-                id: "smime-1", family: .smime, label: "Work S/MIME Identity", emailAddress: "robin@example.com",
-                fingerprint: "SHA256:9F86D081884C7D65", algorithm: "RSA-2048", canSign: true, canEncrypt: true,
-                hasPrivateMaterial: true, trust: .trusted, importedAt: day
+            Self.certificate(
+                "own",
+                of: "Robin Berg",
+                "robin@example.com",
+                isOwn: true,
+                until: noon.addingTimeInterval(5000 * 86400)
             ),
-        ], importExport: .defaults).save(to: store.defaults)
+            Self.certificate("anna", of: "Anna Berg", "anna@example.org", until: noon.addingTimeInterval(-2000 * 86400)),
+            Self.certificate("ola", of: "Ola Vik", "ola@example.com", until: noon.addingTimeInterval(4000 * 86400)),
+        ]).save(to: store.defaults)
     }
+
+    static func certificate(
+        _ id: String, of name: String, _ address: String, isOwn: Bool = false, until end: Date
+    ) -> SecurityKeyMaterialSettings.Record {
+        SecurityKeyMaterialSettings.Record(
+            id: id, family: .smime, label: name, emailAddress: address, fingerprint: "9F86 D081 884C 7D65", algorithm: "RSA 2048",
+            canSign: isOwn, canEncrypt: true, hasPrivateMaterial: isOwn, trust: .trusted, importedAt: now, expiresAt: end
+        )
+    }
+
+    /// The reply of someone who is away for twelve more days.
+    static let reply = VacationResponderSettings(
+        id: "r1", name: "Reply", isEnabled: true,
+        message: "Hi,\n\nThank you for your message. I'm away until 9 June and will answer when I'm back.\n\nRobin",
+        schedule: VacationResponderSchedule(endsAt: now.addingTimeInterval(12 * 86400)), subject: "I'm away"
+    )
 
     var auditLog: AgentAccessAuditLogStore {
         let log = AgentAccessAuditLogStore(fileURL: nil, postsChangeNotification: false)

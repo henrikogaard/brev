@@ -133,18 +133,18 @@ public enum AgentMemoryWriteError: Error, LocalizedError, Equatable, Sendable {
         case .factTooLong(let maxCharacters):
             String(localized: "A memory can have at most \(maxCharacters) characters.", bundle: .module)
         case .containsSensitiveSecret:
-            String(localized: "Brev doesn’t remember codes, passwords, keys or account numbers.", bundle: .module)
+            String(localized: "Brev doesn't remember codes, passwords, keys or account numbers.", bundle: .module)
         case .untrustedTurnRequiresApproval:
             String(localized: "Brev asks you before it remembers something from a message.", bundle: .module)
         case .paused:
             String(localized: "Memory is turned off in Settings → AI.", bundle: .module)
         case .entryNotFound:
-            String(localized: "This memory isn’t there any more.", bundle: .module)
+            String(localized: "This memory isn't there any more.", bundle: .module)
         case .staleUndo:
             String(localized: "This memory has been changed since, so it was left as it is.", bundle: .module)
         case .capacityFull(let maxEntries):
             String(
-                localized: "There’s no room for more. Unpin or delete one of the \(maxEntries) pinned memories first.",
+                localized: "There's no room for more. Unpin or delete one of the \(maxEntries) pinned memories first.",
                 bundle: .module
             )
         }

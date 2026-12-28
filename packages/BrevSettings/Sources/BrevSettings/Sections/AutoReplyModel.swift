@@ -56,7 +56,7 @@ final class AutoReplyModel: Identifiable {
             problem = nil
         } catch {
             problem = String(
-                localized: "Couldn’t load the automatic reply. \(error.localizedDescription)", bundle: .module
+                localized: "Couldn't load the automatic reply. \(error.localizedDescription)", bundle: .module
             )
         }
     }
@@ -112,9 +112,9 @@ final class AutoReplyModel: Identifiable {
             }
             problem = switch change {
             case .save:
-                String(localized: "Couldn’t save the automatic reply. \(error.localizedDescription)", bundle: .module)
+                String(localized: "Couldn't save the automatic reply. \(error.localizedDescription)", bundle: .module)
             case .turnOff:
-                String(localized: "Couldn’t turn the automatic reply off. \(error.localizedDescription)", bundle: .module)
+                String(localized: "Couldn't turn the automatic reply off. \(error.localizedDescription)", bundle: .module)
             }
             return false
         }

@@ -44,7 +44,7 @@ struct AutoReplySection: View {
         SectionScaffold(
             title: SettingsSubpage.autoReply.title,
             subtitle: String(
-                localized: "Your mail provider answers new mail while you’re away, even when Brev is closed.",
+                localized: "Your mail provider answers new mail while you're away, even when Brev is closed.",
                 bundle: .module
             )
         ) {
@@ -59,7 +59,7 @@ struct AutoReplySection: View {
                         SettingsRowLabel(
                             title: account.emailAddress,
                             subtitle: String(
-                                localized: "Not available in Brev. Use the provider’s website instead.", bundle: .module
+                                localized: "Not available in Brev. Use the provider's website instead.", bundle: .module
                             ),
                             account: account
                         )

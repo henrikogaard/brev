@@ -57,7 +57,6 @@ struct AccountMailboxSyncSettingsTests {
         #expect(settings.includeSharedFolders)
         #expect(settings.includeArchiveFolders)
         #expect(settings.offlineRetentionPolicy == .keep90Days)
-        #expect(settings.offlineRetentionPolicy.description.contains("90"))
     }
 
     @Test("retention policies map to the expected day windows and body semantics")

@@ -100,7 +100,7 @@ struct ContactsAccessNotice: View {
     var body: some View {
         if access.isDenied {
             BrevInlineStatus(
-                message: String(localized: "The system doesn’t let Brev read your contacts.", bundle: .module),
+                message: String(localized: "The system doesn't let Brev read your contacts.", bundle: .module),
                 tone: .warning,
                 actionTitle: SystemSettingsPage.openTitle,
                 onAction: { SystemSettingsPage.contacts.open() },

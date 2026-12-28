@@ -14,56 +14,90 @@ import BrevBackend
 @testable import BrevSettings
 import Testing
 
-@Suite("Server rule editor fields")
+@Suite("Rule editor fields")
 struct ServerRuleEditorDraftTests {
-    @Test("a rule name is required only when the provider stores names")
-    func nameRequiredOnlyWhenStored() {
-        var draft = RuleEditorDraft.newServerRule()
-        #expect(!draft.canSave(requiringName: true))
-        #expect(draft.canSave(requiringName: false))
-        draft.name = "Receipts"
-        #expect(draft.canSave(requiringName: true))
-    }
+    private static let receipts = ServerRule(
+        id: "1",
+        name: "Receipts",
+        isEnabled: true,
+        conditions: [.senderContains("shop"), .hasAttachment],
+        actions: [.markRead, .flag]
+    )
 
     @Test("providers keep names and on/off state unless they say otherwise")
     func defaultFeatures() {
         #expect(MockBackend().ruleFeatures == [.names, .disabling])
     }
 
-    @Test("a value keeps its spaces while it is typed and loses the outer ones when saved")
+    @Test("a rule without a name is called what it looks for")
+    func suggestedName() {
+        var draft = RuleEditorDraft.newLocalRule()
+        draft.conditions = [.senderContains("shop@example.org")]
+        #expect(draft.suggestedName == "Sender contains “shop@example.org”")
+        #expect(draft.makeRule().name == draft.suggestedName)
+        draft.conditions = []
+        #expect(draft.suggestedName == "Every message")
+        draft.name = "Receipts"
+        #expect(draft.makeRule().name == "Receipts")
+    }
+
+    @Test("values lose their outer spaces when the rule is saved")
     func valuesAreTrimmedOnSave() {
         var draft = RuleEditorDraft.newLocalRule()
-        draft.conditionValue = "weekly "
-        #expect(draft.conditionValue == "weekly ")
-        draft.conditionValue = "weekly report "
+        draft.conditions = [.subjectContains(" weekly report ")]
         #expect(draft.makeRule().conditions == [.subjectContains("weekly report")])
     }
 
-    @Test("editing the first condition keeps the others")
-    func keepsOtherConditions() {
-        var draft = RuleEditorDraft(rule: ServerRule(
-            id: "1",
-            name: "Receipts",
-            isEnabled: true,
-            conditions: [.senderContains("shop"), .hasAttachment],
-            actions: [.markRead, .flag]
-        ))
+    @Test("changing one condition or action leaves the others alone and keeps what was typed")
+    func changingOneRow() {
+        var draft = RuleEditorDraft(rule: Self.receipts)
         #expect(!draft.isNew)
-        draft.conditionKind = .recipientContains
-        draft.actionKind = .archive
+        draft.conditions[0] = RuleEditorDraft.ConditionKind.recipientContains
+            .makeCondition(value: RuleEditorDraft.conditionValue(for: draft.conditions[0]))
+        draft.actions[0] = RuleEditorDraft.ActionKind.archive
+            .makeAction(value: RuleEditorDraft.actionValue(for: draft.actions[0]))
         let rule = draft.makeRule()
         #expect(rule.conditions == [.recipientContains("shop"), .hasAttachment])
         #expect(rule.actions == [.archive, .flag])
     }
 
-    @Test("a rule is complete when each condition and action that needs a value has one")
-    func emptyValuesAreIncomplete() {
+    /// An empty value matches nothing in Brev and can match everything on a server.
+    @Test("a rule can be saved once it does something and every value is filled in")
+    func completeness() {
         var draft = RuleEditorDraft.newLocalRule()
         #expect(draft.isNew)
-        #expect(!draft.hasEveryValue)
+        #expect(!draft.canSave)
         draft.conditions = [.hasAttachment]
-        #expect(draft.hasEveryValue)
+        draft.actions = [.markRead]
+        #expect(draft.canSave)
         draft.actions = [.moveToFolder(id: " ")]
-        #expect(!draft.hasEveryValue)
+        #expect(!draft.canSave)
+        draft.actions = []
+        #expect(!draft.canSave)
+        draft.conditions = []
+        draft.actions = [.archive]
+        #expect(draft.canSave)
+    }
+
+    @Test("labels go into a rule and come out again as the same choice")
+    func labels() {
+        for (kind, action) in [
+            (RuleEditorDraft.ActionKind.addLabel, ServerRuleAction.changeLabel(.add("work"))),
+            (.removeLabel, .changeLabel(.remove("work"))),
+        ] {
+            #expect(kind.makeAction(value: "work") == action)
+            #expect(RuleEditorDraft.actionKind(for: action) == kind)
+            #expect(RuleEditorDraft.actionValue(for: action) == "work")
+            #expect(kind.requiresFolder)
+        }
+    }
+
+    @Test("a rule names the folder, not its ID")
+    func folderNames() {
+        #expect(ServerRuleActionSummary.folderName("CATEGORY_PROMOTIONS") == "Promotions")
+        #expect(ServerRuleActionSummary.folderName("SPAM") == "Spam")
+        #expect(ServerRuleActionSummary.folderName("Receipts") == "Receipts")
+        #expect(ServerRuleActionSummary.shortLabel(for: .moveToFolder(id: "f1"), folderNames: ["f1": "Travel"])
+            .contains("Travel"))
     }
 }

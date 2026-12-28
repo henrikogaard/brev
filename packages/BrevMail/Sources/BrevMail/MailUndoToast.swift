@@ -32,7 +32,7 @@ struct MailUndoToast: View {
                 } else {
                     if let error = queue.errorMessage {
                         MailUndoGlassToastPill(
-                            message: String(localized: "Couldn’t undo the change: \(error)", bundle: .module),
+                            message: String(localized: "Couldn't undo the change: \(error)", bundle: .module),
                             tone: .danger,
                             actionTitle: isBlocked ? nil : String(localized: "Retry Undo", bundle: .module),
                             onAction: isBlocked ? nil : onRetry,

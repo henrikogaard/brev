@@ -95,7 +95,7 @@ final class BackupSettingsModel {
             note = Note(message: String(localized: "Saved as “\(url.lastPathComponent)”.", bundle: .module))
         } catch {
             note = Note(
-                message: String(localized: "Couldn’t save the backup: \(error.localizedDescription)", bundle: .module),
+                message: String(localized: "Couldn't save the backup: \(error.localizedDescription)", bundle: .module),
                 isProblem: true
             )
         }
@@ -209,7 +209,7 @@ final class BackupSettingsModel {
         }
         let failures = report.failedCategories.count
         if failures > 0 {
-            parts.append(String(localized: "\(failures) kinds of settings couldn’t be restored.", bundle: .module))
+            parts.append(String(localized: "\(failures) kinds of settings couldn't be restored.", bundle: .module))
         }
         note = Note(message: parts.joined(separator: " "), isProblem: failures > 0)
         await loadLocalMailSummary()

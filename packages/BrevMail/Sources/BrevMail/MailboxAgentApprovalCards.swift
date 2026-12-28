@@ -187,7 +187,7 @@ struct MailboxAgentMemoryReviewCard: View {
         AssistantCard(
             title: String(localized: "Remember this?", bundle: .module),
             confirmTitle: String(localized: "Remember", bundle: .module),
-            cancelTitle: String(localized: "Don’t Remember", bundle: .module),
+            cancelTitle: String(localized: "Don't Remember", bundle: .module),
             onCancel: onDismiss,
             onConfirm: onApprove
         ) {

@@ -103,12 +103,12 @@ public struct PIMDAVConnectForm: Sendable, Equatable {
             switch self {
             case .invalidEmailAddress:
                 return String(
-                    localized: "Enter a full email address or the server’s address.",
+                    localized: "Enter a full email address or the server's address.",
                     bundle: .module
                 )
             case .invalidServerURL:
                 return String(
-                    localized: "Enter the server’s address, for example cloud.example.com.",
+                    localized: "Enter the server's address, for example cloud.example.com.",
                     bundle: .module
                 )
             case .httpsRequired:
@@ -158,7 +158,7 @@ public struct PIMDAVConnectForm: Sendable, Equatable {
     // MARK: - Address
 
     /// Takes what is typed in the one address field. An email address finds its
-    /// server by itself; anything else is the server’s own address. The
+    /// server by itself; anything else is the server's own address. The
     /// username follows along until the user writes another one.
     public mutating func enterAddress(_ text: String) {
         let isUntouched = username == suggestedUsername

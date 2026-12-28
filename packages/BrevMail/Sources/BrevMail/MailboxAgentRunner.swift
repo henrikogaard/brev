@@ -2778,7 +2778,7 @@ public final class MailboxAgentRunner {
         case "search_messages": String(localized: "Looking through your mail…", bundle: .module)
         case "read_message", "read_thread": String(localized: "Reading the conversation…", bundle: .module)
         case "read_attachment_text": String(localized: "Reading the attachment…", bundle: .module)
-        case "find_sender_messages": String(localized: "Checking the sender’s mail…", bundle: .module)
+        case "find_sender_messages": String(localized: "Checking the sender's mail…", bundle: .module)
         case "list_calendar_events", "find_scheduling_conflicts", "find_free_slots":
             String(localized: "Checking your calendar…", bundle: .module)
         case "list_tasks": String(localized: "Checking your tasks…", bundle: .module)

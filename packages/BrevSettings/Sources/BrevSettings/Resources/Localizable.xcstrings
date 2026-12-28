@@ -12,13 +12,13 @@
         }
       }
     },
-    "%@ doesn’t let Brev manage rules on the server." : {
+    "%@ doesn't let Brev manage rules on the server." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ doesn’t let Brev manage rules on the server."
+            "value" : "%@ doesn't let Brev manage rules on the server."
           }
         },
         "nb" : {
@@ -40,13 +40,13 @@
         }
       }
     },
-    "%@ is deleted, with drafts and changes that haven’t reached the server. Mail on the server, your accounts and your settings stay as they are." : {
+    "%@ is deleted, with drafts and changes that haven't reached the server. Mail on the server, your accounts and your settings stay as they are." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ is deleted, with drafts and changes that haven’t reached the server. Mail on the server, your accounts and your settings stay as they are."
+            "value" : "%@ is deleted, with drafts and changes that haven't reached the server. Mail on the server, your accounts and your settings stay as they are."
           }
         },
         "nb" : {
@@ -230,7 +230,7 @@
         }
       }
     },
-    "%lld changes didn’t go through" : {
+    "%lld changes didn't go through" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -239,13 +239,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld change didn’t go through"
+                  "value" : "%lld change didn't go through"
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld changes didn’t go through"
+                  "value" : "%lld changes didn't go through"
                 }
               }
             }
@@ -271,7 +271,7 @@
         }
       }
     },
-    "%lld couldn’t be read." : {
+    "%lld couldn't be read." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -280,13 +280,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld couldn’t be read."
+                  "value" : "%lld couldn't be read."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld couldn’t be read."
+                  "value" : "%lld couldn't be read."
                 }
               }
             }
@@ -312,7 +312,7 @@
         }
       }
     },
-    "%lld kinds of settings couldn’t be restored." : {
+    "%lld kinds of settings couldn't be restored." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -321,13 +321,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld kind of settings couldn’t be restored."
+                  "value" : "%lld kind of settings couldn't be restored."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld kinds of settings couldn’t be restored."
+                  "value" : "%lld kinds of settings couldn't be restored."
                 }
               }
             }
@@ -621,7 +621,7 @@
         }
       }
     },
-    "%lld rules use something this server can’t do. They still run in Brev." : {
+    "%lld rules use something this server can't do. They still run in Brev." : {
       "localizations" : {
         "en" : {
           "variations" : {
@@ -629,13 +629,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld rule uses something this server can’t do. It still runs in Brev."
+                  "value" : "%lld rule uses something this server can't do. It still runs in Brev."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld rules use something this server can’t do. They still run in Brev."
+                  "value" : "%lld rules use something this server can't do. They still run in Brev."
                 }
               }
             }
@@ -1477,13 +1477,13 @@
         }
       }
     },
-    "Add your own certificate to sign mail, and other people’s to encrypt mail to them." : {
+    "Add your own certificate to sign mail, and other people's to encrypt mail to them." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Add your own certificate to sign mail, and other people’s to encrypt mail to them."
+            "value" : "Add your own certificate to sign mail, and other people's to encrypt mail to them."
           }
         },
         "nb" : {
@@ -2177,13 +2177,13 @@
         }
       }
     },
-    "Asks the sender’s website." : {
+    "Asks the sender's website." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Asks the sender’s website."
+            "value" : "Asks the sender's website."
           }
         },
         "nb" : {
@@ -2194,13 +2194,13 @@
         }
       }
     },
-    "Asks the server for the rest of a conversation when you open it, also in folders that aren’t on this device." : {
+    "Asks the server for the rest of a conversation when you open it, also in folders that aren't on this device." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Asks the server for the rest of a conversation when you open it, also in folders that aren’t on this device."
+            "value" : "Asks the server for the rest of a conversation when you open it, also in folders that aren't on this device."
           }
         },
         "nb" : {
@@ -2501,13 +2501,13 @@
         }
       }
     },
-    "Brev can’t sign or encrypt mail with this certificate." : {
+    "Brev can't sign or encrypt mail with this certificate." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Brev can’t sign or encrypt mail with this certificate."
+            "value" : "Brev can't sign or encrypt mail with this certificate."
           }
         },
         "nb" : {
@@ -2535,13 +2535,13 @@
         }
       }
     },
-    "Brev couldn’t make these changes on the server. If one is a message you sent, look in Sent before you try again, so it isn’t sent twice." : {
+    "Brev couldn't make these changes on the server. If one is a message you sent, look in Sent before you try again, so it isn't sent twice." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Brev couldn’t make these changes on the server. If one is a message you sent, look in Sent before you try again, so it isn’t sent twice."
+            "value" : "Brev couldn't make these changes on the server. If one is a message you sent, look in Sent before you try again, so it isn't sent twice."
           }
         },
         "nb" : {
@@ -2552,13 +2552,13 @@
         }
       }
     },
-    "Brev couldn’t read this certificate. Remove it and add its file again." : {
+    "Brev couldn't read this certificate. Remove it and add its file again." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Brev couldn’t read this certificate. Remove it and add its file again."
+            "value" : "Brev couldn't read this certificate. Remove it and add its file again."
           }
         },
         "nb" : {
@@ -2569,13 +2569,13 @@
         }
       }
     },
-    "Brev doesn’t try these changes again." : {
+    "Brev doesn't try these changes again." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Brev doesn’t try these changes again."
+            "value" : "Brev doesn't try these changes again."
           }
         },
         "nb" : {
@@ -3118,13 +3118,13 @@
         }
       }
     },
-    "Changes that didn’t go through" : {
+    "Changes that didn't go through" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Changes that didn’t go through"
+            "value" : "Changes that didn't go through"
           }
         },
         "nb" : {
@@ -4152,13 +4152,13 @@
         }
       }
     },
-    "Couldn’t check for updates. %@" : {
+    "Couldn't check for updates. %@" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Couldn’t check for updates. %@"
+            "value" : "Couldn't check for updates. %@"
           }
         },
         "nb" : {
@@ -4169,13 +4169,13 @@
         }
       }
     },
-    "Couldn’t copy the rules: %@" : {
+    "Couldn't copy the rules: %@" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Couldn’t copy the rules: %@"
+            "value" : "Couldn't copy the rules: %@"
           }
         },
         "nb" : {
@@ -4186,13 +4186,13 @@
         }
       }
     },
-    "Couldn’t load the automatic reply. %@" : {
+    "Couldn't load the automatic reply. %@" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Couldn’t load the automatic reply. %@"
+            "value" : "Couldn't load the automatic reply. %@"
           }
         },
         "nb" : {
@@ -4203,13 +4203,13 @@
         }
       }
     },
-    "Couldn’t load the folders: %@" : {
+    "Couldn't load the folders: %@" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Couldn’t load the folders: %@"
+            "value" : "Couldn't load the folders: %@"
           }
         },
         "nb" : {
@@ -4220,13 +4220,13 @@
         }
       }
     },
-    "Couldn’t load the mailboxes. %@" : {
+    "Couldn't load the mailboxes. %@" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Couldn’t load the mailboxes. %@"
+            "value" : "Couldn't load the mailboxes. %@"
           }
         },
         "nb" : {
@@ -4237,13 +4237,13 @@
         }
       }
     },
-    "Couldn’t read “%@”." : {
+    "Couldn't read “%@”." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Couldn’t read “%@”."
+            "value" : "Couldn't read “%@”."
           }
         },
         "nb" : {
@@ -4254,13 +4254,13 @@
         }
       }
     },
-    "Couldn’t save the automatic reply. %@" : {
+    "Couldn't save the automatic reply. %@" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Couldn’t save the automatic reply. %@"
+            "value" : "Couldn't save the automatic reply. %@"
           }
         },
         "nb" : {
@@ -4271,13 +4271,13 @@
         }
       }
     },
-    "Couldn’t save the backup: %@" : {
+    "Couldn't save the backup: %@" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Couldn’t save the backup: %@"
+            "value" : "Couldn't save the backup: %@"
           }
         },
         "nb" : {
@@ -4288,13 +4288,13 @@
         }
       }
     },
-    "Couldn’t send the test. %@" : {
+    "Couldn't send the test. %@" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Couldn’t send the test. %@"
+            "value" : "Couldn't send the test. %@"
           }
         },
         "nb" : {
@@ -4305,13 +4305,13 @@
         }
       }
     },
-    "Couldn’t try again. %@" : {
+    "Couldn't try again. %@" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Couldn’t try again. %@"
+            "value" : "Couldn't try again. %@"
           }
         },
         "nb" : {
@@ -4322,13 +4322,13 @@
         }
       }
     },
-    "Couldn’t turn the automatic reply off. %@" : {
+    "Couldn't turn the automatic reply off. %@" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Couldn’t turn the automatic reply off. %@"
+            "value" : "Couldn't turn the automatic reply off. %@"
           }
         },
         "nb" : {
@@ -4998,13 +4998,13 @@
         }
       }
     },
-    "Downloads mail you haven’t opened yet in the background, except Trash and Spam." : {
+    "Downloads mail you haven't opened yet in the background, except Trash and Spam." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Downloads mail you haven’t opened yet in the background, except Trash and Spam."
+            "value" : "Downloads mail you haven't opened yet in the background, except Trash and Spam."
           }
         },
         "nb" : {
@@ -5285,13 +5285,13 @@
         }
       }
     },
-    "Enter a full email address or the server’s address." : {
+    "Enter a full email address or the server's address." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Enter a full email address or the server’s address."
+            "value" : "Enter a full email address or the server's address."
           }
         },
         "nb" : {
@@ -5330,13 +5330,13 @@
         }
       }
     },
-    "Enter the server’s address, for example cloud.example.com." : {
+    "Enter the server's address, for example cloud.example.com." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Enter the server’s address, for example cloud.example.com."
+            "value" : "Enter the server's address, for example cloud.example.com."
           }
         },
         "nb" : {
@@ -5876,13 +5876,13 @@
         }
       }
     },
-    "For a server that isn’t tied to a mail account, such as Nextcloud." : {
+    "For a server that isn't tied to a mail account, such as Nextcloud." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "For a server that isn’t tied to a mail account, such as Nextcloud."
+            "value" : "For a server that isn't tied to a mail account, such as Nextcloud."
           }
         },
         "nb" : {
@@ -6851,13 +6851,13 @@
         }
       }
     },
-    "It has no address, so it isn’t used" : {
+    "It has no address, so it isn't used" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "It has no address, so it isn’t used"
+            "value" : "It has no address, so it isn't used"
           }
         },
         "nb" : {
@@ -6868,13 +6868,13 @@
         }
       }
     },
-    "It was made with a newer Brev. What this version doesn’t know is left out." : {
+    "It was made with a newer Brev. What this version doesn't know is left out." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "It was made with a newer Brev. What this version doesn’t know is left out."
+            "value" : "It was made with a newer Brev. What this version doesn't know is left out."
           }
         },
         "nb" : {
@@ -6885,13 +6885,13 @@
         }
       }
     },
-    "Its file isn’t on this device. Add it again to use it." : {
+    "Its file isn't on this device. Add it again to use it." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Its file isn’t on this device. Add it again to use it."
+            "value" : "Its file isn't on this device. Add it again to use it."
           }
         },
         "nb" : {
@@ -6913,13 +6913,13 @@
         }
       }
     },
-    "It’s quiet all day." : {
+    "It's quiet all day." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "It’s quiet all day."
+            "value" : "It's quiet all day."
           }
         },
         "nb" : {
@@ -6975,13 +6975,13 @@
         }
       }
     },
-    "Keep them and add what’s missing" : {
+    "Keep them and add what's missing" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Keep them and add what’s missing"
+            "value" : "Keep them and add what's missing"
           }
         },
         "nb" : {
@@ -8670,13 +8670,13 @@
         }
       }
     },
-    "Not available in Brev. Use the provider’s website instead." : {
+    "Not available in Brev. Use the provider's website instead." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Not available in Brev. Use the provider’s website instead."
+            "value" : "Not available in Brev. Use the provider's website instead."
           }
         },
         "nb" : {
@@ -8715,13 +8715,13 @@
         }
       }
     },
-    "Not trusted, so it isn’t used" : {
+    "Not trusted, so it isn't used" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Not trusted, so it isn’t used"
+            "value" : "Not trusted, so it isn't used"
           }
         },
         "nb" : {
@@ -9460,7 +9460,7 @@
         }
       }
     },
-    "Passwords aren’t in a backup, so you sign in to %lld accounts afterwards." : {
+    "Passwords aren't in a backup, so you sign in to %lld accounts afterwards." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -9469,13 +9469,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Passwords aren’t in a backup, so you sign in to %lld account afterwards."
+                  "value" : "Passwords aren't in a backup, so you sign in to %lld account afterwards."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Passwords aren’t in a backup, so you sign in to %lld accounts afterwards."
+                  "value" : "Passwords aren't in a backup, so you sign in to %lld accounts afterwards."
                 }
               }
             }
@@ -9591,13 +9591,13 @@
         }
       }
     },
-    "People in Contacts and people you have written to. Other senders can’t see that you opened their mail." : {
+    "People in Contacts and people you have written to. Other senders can't see that you opened their mail." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "People in Contacts and people you have written to. Other senders can’t see that you opened their mail."
+            "value" : "People in Contacts and people you have written to. Other senders can't see that you opened their mail."
           }
         },
         "nb" : {
@@ -10482,13 +10482,13 @@
         }
       }
     },
-    "Remove the certificate for %@? You can’t send them encrypted mail until you add it again." : {
+    "Remove the certificate for %@? You can't send them encrypted mail until you add it again." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Remove the certificate for %@? You can’t send them encrypted mail until you add it again."
+            "value" : "Remove the certificate for %@? You can't send them encrypted mail until you add it again."
           }
         },
         "nb" : {
@@ -10510,13 +10510,13 @@
         }
       }
     },
-    "Remove your certificate “%@”? You can’t sign with it until you add its file again." : {
+    "Remove your certificate “%@”? You can't sign with it until you add its file again." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Remove your certificate “%@”? You can’t sign with it until you add its file again."
+            "value" : "Remove your certificate “%@”? You can't sign with it until you add its file again."
           }
         },
         "nb" : {
@@ -10774,13 +10774,13 @@
         }
       }
     },
-    "Revoked, so it isn’t used" : {
+    "Revoked, so it isn't used" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Revoked, so it isn’t used"
+            "value" : "Revoked, so it isn't used"
           }
         },
         "nb" : {
@@ -10869,13 +10869,13 @@
         }
       }
     },
-    "Rules, signatures and lists that aren’t in the backup are lost." : {
+    "Rules, signatures and lists that aren't in the backup are lost." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rules, signatures and lists that aren’t in the backup are lost."
+            "value" : "Rules, signatures and lists that aren't in the backup are lost."
           }
         },
         "nb" : {
@@ -11173,13 +11173,13 @@
         }
       }
     },
-    "Saves every message in a folder with its attachments. Messages that aren’t on this device are downloaded first." : {
+    "Saves every message in a folder with its attachments. Messages that aren't on this device are downloaded first." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Saves every message in a folder with its attachments. Messages that aren’t on this device are downloaded first."
+            "value" : "Saves every message in a folder with its attachments. Messages that aren't on this device are downloaded first."
           }
         },
         "nb" : {
@@ -12274,13 +12274,13 @@
         }
       }
     },
-    "Signing needs your own certificate for the address you send from. Encrypting needs that and one for every recipient. Brev doesn’t send a message it can’t protect." : {
+    "Signing needs your own certificate for the address you send from. Encrypting needs that and one for every recipient. Brev doesn't send a message it can't protect." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Signing needs your own certificate for the address you send from. Encrypting needs that and one for every recipient. Brev doesn’t send a message it can’t protect."
+            "value" : "Signing needs your own certificate for the address you send from. Encrypting needs that and one for every recipient. Brev doesn't send a message it can't protect."
           }
         },
         "nb" : {
@@ -13162,13 +13162,13 @@
         }
       }
     },
-    "That password doesn’t open the file." : {
+    "That password doesn't open the file." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "That password doesn’t open the file."
+            "value" : "That password doesn't open the file."
           }
         },
         "nb" : {
@@ -13224,13 +13224,13 @@
         }
       }
     },
-    "The certificate doesn’t say which address it’s for." : {
+    "The certificate doesn't say which address it's for." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The certificate doesn’t say which address it’s for."
+            "value" : "The certificate doesn't say which address it's for."
           }
         },
         "nb" : {
@@ -13292,13 +13292,13 @@
         }
       }
     },
-    "The file couldn’t be saved." : {
+    "The file couldn't be saved." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The file couldn’t be saved."
+            "value" : "The file couldn't be saved."
           }
         },
         "nb" : {
@@ -13337,13 +13337,13 @@
         }
       }
     },
-    "The keychain couldn’t read the certificate. Try again." : {
+    "The keychain couldn't read the certificate. Try again." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The keychain couldn’t read the certificate. Try again."
+            "value" : "The keychain couldn't read the certificate. Try again."
           }
         },
         "nb" : {
@@ -13354,13 +13354,13 @@
         }
       }
     },
-    "The keychain couldn’t remove the certificate. Try again." : {
+    "The keychain couldn't remove the certificate. Try again." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The keychain couldn’t remove the certificate. Try again."
+            "value" : "The keychain couldn't remove the certificate. Try again."
           }
         },
         "nb" : {
@@ -13371,13 +13371,13 @@
         }
       }
     },
-    "The keychain couldn’t save the certificate. Try again." : {
+    "The keychain couldn't save the certificate. Try again." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The keychain couldn’t save the certificate. Try again."
+            "value" : "The keychain couldn't save the certificate. Try again."
           }
         },
         "nb" : {
@@ -13405,13 +13405,13 @@
         }
       }
     },
-    "The last sync didn’t finish." : {
+    "The last sync didn't finish." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The last sync didn’t finish."
+            "value" : "The last sync didn't finish."
           }
         },
         "nb" : {
@@ -13518,13 +13518,13 @@
         }
       }
     },
-    "The system doesn’t let Brev read your contacts." : {
+    "The system doesn't let Brev read your contacts." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The system doesn’t let Brev read your contacts."
+            "value" : "The system doesn't let Brev read your contacts."
           }
         },
         "nb" : {
@@ -13658,13 +13658,13 @@
         }
       }
     },
-    "This account can’t export complete messages." : {
+    "This account can't export complete messages." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This account can’t export complete messages."
+            "value" : "This account can't export complete messages."
           }
         },
         "nb" : {
@@ -13725,13 +13725,13 @@
         }
       }
     },
-    "This copy can’t update itself. Check Now asks api.github.com for the newest version and installs nothing." : {
+    "This copy can't update itself. Check Now asks api.github.com for the newest version and installs nothing." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This copy can’t update itself. Check Now asks api.github.com for the newest version and installs nothing."
+            "value" : "This copy can't update itself. Check Now asks api.github.com for the newest version and installs nothing."
           }
         },
         "nb" : {
@@ -13759,13 +13759,13 @@
         }
       }
     },
-    "This isn’t being updated. Sign in again to connect it." : {
+    "This isn't being updated. Sign in again to connect it." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This isn’t being updated. Sign in again to connect it."
+            "value" : "This isn't being updated. Sign in again to connect it."
           }
         },
         "nb" : {
@@ -14884,13 +14884,13 @@
         }
       }
     },
-    "Your mail provider answers new mail while you’re away, even when Brev is closed." : {
+    "Your mail provider answers new mail while you're away, even when Brev is closed." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Your mail provider answers new mail while you’re away, even when Brev is closed."
+            "value" : "Your mail provider answers new mail while you're away, even when Brev is closed."
           }
         },
         "nb" : {
@@ -16690,13 +16690,13 @@
         }
       }
     },
-    "“%@” isn’t a certificate Brev can read." : {
+    "“%@” isn't a certificate Brev can read." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“%@” isn’t a certificate Brev can read."
+            "value" : "“%@” isn't a certificate Brev can read."
           }
         },
         "nb" : {
@@ -17030,13 +17030,13 @@
         }
       }
     },
-    "You set a reminder from a message you want to come back to. Your mail server doesn’t see them." : {
+    "You set a reminder from a message you want to come back to. Your mail server doesn't see them." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "You set a reminder from a message you want to come back to. Your mail server doesn’t see them."
+            "value" : "You set a reminder from a message you want to come back to. Your mail server doesn't see them."
           }
         },
         "nb" : {
@@ -17234,13 +17234,13 @@
         }
       }
     },
-    "Your certificates and other people’s" : {
+    "Your certificates and other people's" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Your certificates and other people’s"
+            "value" : "Your certificates and other people's"
           }
         },
         "nb" : {
@@ -17285,13 +17285,13 @@
         }
       }
     },
-    "Contacts is looked up on this device. Gravatar gets the address in scrambled form. Logos and icons come from the sender’s domain. Brev shows initials when it finds no picture." : {
+    "Contacts is looked up on this device. Gravatar gets the address in scrambled form. Logos and icons come from the sender's domain. Brev shows initials when it finds no picture." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Contacts is looked up on this device. Gravatar gets the address in scrambled form. Logos and icons come from the sender’s domain. Brev shows initials when it finds no picture."
+            "value" : "Contacts is looked up on this device. Gravatar gets the address in scrambled form. Logos and icons come from the sender's domain. Brev shows initials when it finds no picture."
           }
         },
         "nb" : {
@@ -17489,13 +17489,13 @@
         }
       }
     },
-    "People in Contacts and people you have written to count as people you know. Other senders can’t see that you opened their mail. Logos come from the domain the message came from. Gravatar gets the address in scrambled form." : {
+    "People in Contacts and people you have written to count as people you know. Other senders can't see that you opened their mail. Logos come from the domain the message came from. Gravatar gets the address in scrambled form." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "People in Contacts and people you have written to count as people you know. Other senders can’t see that you opened their mail. Logos come from the domain the message came from. Gravatar gets the address in scrambled form."
+            "value" : "People in Contacts and people you have written to count as people you know. Other senders can't see that you opened their mail. Logos come from the domain the message came from. Gravatar gets the address in scrambled form."
           }
         },
         "nb" : {
@@ -17880,13 +17880,13 @@
         }
       }
     },
-    "Couldn’t save the AI service (%@) or put the old key back (%@). Enter the key again." : {
+    "Couldn't save the AI service (%@) or put the old key back (%@). Enter the key again." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Couldn’t save the AI service (%1$@) or put the old key back (%2$@). Enter the key again."
+            "value" : "Couldn't save the AI service (%1$@) or put the old key back (%2$@). Enter the key again."
           }
         },
         "nb" : {

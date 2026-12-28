@@ -126,7 +126,7 @@ final class CertificatesModel {
         let data = try? Data(contentsOf: url)
         if isScoped { url.stopAccessingSecurityScopedResource() }
         guard let data else {
-            problem = String(localized: "Couldn’t read “\(url.lastPathComponent)”.", bundle: .module)
+            problem = String(localized: "Couldn't read “\(url.lastPathComponent)”.", bundle: .module)
             return
         }
         await open(data, fileName: url.lastPathComponent)
@@ -143,7 +143,7 @@ final class CertificatesModel {
             // Some files have a private key and no password.
             if let certificate = await Self.certificate(in: material, password: "") { await accept(certificate) }
         case nil:
-            problem = String(localized: "“\(fileName)” isn’t a certificate Brev can read.", bundle: .module)
+            problem = String(localized: "“\(fileName)” isn't a certificate Brev can read.", bundle: .module)
         }
     }
 
@@ -160,7 +160,7 @@ final class CertificatesModel {
         isBusy = false
         guard candidate != nil else { return }
         guard let certificate else {
-            candidate?.problem = String(localized: "That password doesn’t open the file.", bundle: .module)
+            candidate?.problem = String(localized: "That password doesn't open the file.", bundle: .module)
             return
         }
         candidate?.password = password
@@ -188,7 +188,7 @@ final class CertificatesModel {
             )
         }
         guard certificate.canEncrypt || certificate.canSign && hasPrivateKey else {
-            return String(localized: "Brev can’t sign or encrypt mail with this certificate.", bundle: .module)
+            return String(localized: "Brev can't sign or encrypt mail with this certificate.", bundle: .module)
         }
         let same = records.filter { SecurityCertificate.isSameFingerprint($0.fingerprint, certificate.fingerprint) }
         // The same certificate with its private key is worth more than without,
@@ -232,7 +232,7 @@ final class CertificatesModel {
             for record in added {
                 try? await materialStore.deleteMaterial(for: record.id)
             }
-            self.candidate?.problem = String(localized: "The keychain couldn’t save the certificate. Try again.", bundle: .module)
+            self.candidate?.problem = String(localized: "The keychain couldn't save the certificate. Try again.", bundle: .module)
             return
         }
         var settings = settingsStore.securityKeyMaterialSettings()
@@ -266,7 +266,7 @@ final class CertificatesModel {
             try await materialStore.deleteMaterial(for: record.id)
         } catch {
             // The row stays, so the key is not left behind without a trace.
-            problem = String(localized: "The keychain couldn’t remove the certificate. Try again.", bundle: .module)
+            problem = String(localized: "The keychain couldn't remove the certificate. Try again.", bundle: .module)
             return
         }
         var settings = settingsStore.securityKeyMaterialSettings()

@@ -1705,7 +1705,7 @@ public struct FolderSidebar: View {
         .accessibilityValue(
             FolderSidebarAccessibility.accountHeaderValue(isExpanded: isShowing, unreadCount: inboxUnread)
         )
-        .accessibilityHint(String(localized: "Shows only this account’s mailboxes", bundle: .module))
+        .accessibilityHint(String(localized: "Shows only this account's mailboxes", bundle: .module))
     }
 
     /// Calm collapsible account section header: renders each account directly

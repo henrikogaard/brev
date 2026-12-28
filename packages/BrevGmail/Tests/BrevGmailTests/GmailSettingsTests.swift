@@ -432,9 +432,9 @@ struct GmailSettingsTests {
         #expect(await executor.requests().isEmpty)
     }
 
-    @Test("Gmail filters have neither names nor an on/off state")
+    @Test("Gmail filters work with labels, but have neither names nor an on/off state")
     func gmailRuleFeatures() {
-        #expect(Self.service(SettingsExecutor { _ in (200, "{}") }).ruleFeatures.isEmpty)
+        #expect(Self.service(SettingsExecutor { _ in (200, "{}") }).ruleFeatures == [.labels])
     }
 
     @Test("disabled rules, empty rules and reordering are refused")

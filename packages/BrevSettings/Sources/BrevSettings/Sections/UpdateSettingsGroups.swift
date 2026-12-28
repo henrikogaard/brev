@@ -77,7 +77,7 @@ struct UpdateGroup: View {
             subtitle: updateActions.isManualCheckAvailable
                 ? ""
                 : String(
-                    localized: "This copy can’t update itself. Check Now asks api.github.com for the newest version and installs nothing.",
+                    localized: "This copy can't update itself. Check Now asks api.github.com for the newest version and installs nothing.",
                     bundle: .module
                 )
         ) {
@@ -121,7 +121,7 @@ struct UpdateGroup: View {
             .settingsStatusPlacement()
         case .failed(let message):
             BrevInlineStatus(
-                message: String(localized: "Couldn’t check for updates. \(message)", bundle: .module), tone: .warning,
+                message: String(localized: "Couldn't check for updates. \(message)", bundle: .module), tone: .warning,
                 lineLimit: nil
             )
             .settingsStatusPlacement()

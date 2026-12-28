@@ -24,7 +24,8 @@ struct AccountUnsyncedChangesTests {
     private static let calendar = PIMSource(
         id: "cal", kind: .calendar, provider: .google, linkedAccountID: "acct-1", displayName: "Calendar (Google)"
     )
-    private static let removal = "Brev removes this account from the local app. Server mail is not deleted."
+    private static let removal = "Brev removes this account and its mail from this device."
+        + " Nothing is deleted from the server."
     private static let signOut = "You will need to sign in again to read this account's mail in Brev."
     private static let otherDevices = " If you use Brev with this Google account on other devices,"
         + " you may need to sign in again there."
@@ -43,7 +44,7 @@ struct AccountUnsyncedChangesTests {
         let message = AccountsSectionPresentation.removalMessage(
             .init(linkedSources: [Self.calendar], unsyncedChanges: .init(mail: 2, linkedSources: 3))
         )
-        #expect(message.contains("Calendar (Google)"))
+        #expect(message.contains("The account also has Calendar."))
         #expect(message.hasSuffix(" 2 mail drafts and changes exist only on this device and will be lost."
                 + " 3 unsynced calendar, contact and task changes will be lost."))
     }
@@ -64,7 +65,7 @@ struct AccountUnsyncedChangesTests {
         ) == Self.removal + Self.otherDevices + lost)
         #expect(AccountsSectionPresentation.removalMessage(
             .init(linkedSources: [Self.calendar], affectsOtherDevices: true, unsyncedChanges: .init(mail: 2))
-        ).hasSuffix("provider data is never deleted." + Self.otherDevices + lost))
+        ).hasSuffix("no longer updated." + Self.otherDevices + lost))
         #expect(AccountsSectionPresentation.signOutMessage(
             .init(affectsOtherDevices: true, unsyncedChanges: .init(mail: 2))
         )

@@ -83,7 +83,7 @@ struct ReaderQuickReplyBottomFade: View {
 }
 
 /// Lives above the split view so switching displays keeps the current reply.
-/// A different account or message must never inherit the previous recipient’s text.
+/// A different account or message must never inherit the previous recipient's text.
 @MainActor
 @Observable
 final class ReaderReplyDraft {

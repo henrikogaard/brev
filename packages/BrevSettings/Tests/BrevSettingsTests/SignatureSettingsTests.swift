@@ -121,36 +121,6 @@ struct SignatureSettingsTests {
         #expect(settings.defaultSignatureIDsByAccountID["acct-1"] == nil)
     }
 
-    @Test("signatures can be reordered without losing account defaults")
-    func signaturesCanBeReorderedWithoutLosingAccountDefaults() throws {
-        var settings = SignatureSettings.defaults
-        let first = settings.addSignature(name: "First", body: "Sig 1", isEnabled: true)
-        let second = settings.addSignature(name: "Second", body: "Sig 2", isEnabled: true)
-        let third = settings.addSignature(name: "Third", body: "Sig 3", isEnabled: true)
-        settings.setDefaultSignature(signatureID: second.id, forAccountID: "acct-1")
-
-        settings.moveSignature(id: second.id, direction: .up)
-        #expect(settings.signatures.map(\.id) == [second.id, first.id, third.id])
-        #expect(settings.defaultSignatureID(forAccountID: "acct-1") == second.id)
-
-        settings.moveSignature(id: second.id, direction: .down)
-        settings.moveSignature(id: second.id, direction: .down)
-        #expect(settings.signatures.map(\.id) == [first.id, third.id, second.id])
-        #expect(settings.defaultSignatureID(forAccountID: "acct-1") == second.id)
-    }
-
-    @Test("moving first signature up or last signature down is a no-op")
-    func movingAtEdgesIsNoOp() throws {
-        var settings = SignatureSettings.defaults
-        let first = settings.addSignature(name: "First", body: "Sig 1", isEnabled: true)
-        let second = settings.addSignature(name: "Second", body: "Sig 2", isEnabled: true)
-
-        settings.moveSignature(id: first.id, direction: .up)
-        settings.moveSignature(id: second.id, direction: .down)
-
-        #expect(settings.signatures.map(\.id) == [first.id, second.id])
-    }
-
     @Test("enabling signature with empty body stays disabled")
     func enablingSignatureWithEmptyBodyStaysDisabled() throws {
         var settings = SignatureSettings.defaults

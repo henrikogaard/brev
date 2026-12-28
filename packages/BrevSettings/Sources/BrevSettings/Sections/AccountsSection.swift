@@ -55,9 +55,9 @@ enum AccountsSectionPresentation {
         return (parts + [uses.joined(separator: ", ")]).joined(separator: " · ")
     }
 
-    /// Why an account’s mailboxes are missing.
+    /// Why an account's mailboxes are missing.
     static func mailboxProblem(_ reason: String) -> String {
-        String(localized: "Couldn’t load the mailboxes. \(reason)", bundle: .module)
+        String(localized: "Couldn't load the mailboxes. \(reason)", bundle: .module)
     }
 
     /// Removal-dialog copy. Lists linked PIM sources so the user sees what
@@ -402,7 +402,7 @@ struct AccountsSection: View {
             SettingsListGroup(
                 title: String(localized: "Other calendars and contacts", bundle: .module),
                 subtitle: String(
-                    localized: "For a server that isn’t tied to a mail account, such as Nextcloud.",
+                    localized: "For a server that isn't tied to a mail account, such as Nextcloud.",
                     bundle: .module
                 )
             ) {

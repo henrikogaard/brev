@@ -17,18 +17,18 @@ import BrevThemes
 import SwiftUI
 import Testing
 
-/// The switches for background indexing in each of their states. The page they are on shows only the first.
-@Suite("Background indexing settings macOS snapshots", .serialized)
+/// The download that makes older mail searchable, in each of its states. The page it is on shows only the first.
+@Suite("Recent mail search macOS snapshots", .serialized)
 @MainActor
 struct BackgroundIndexingSettingsSnapshotTests {
     private static let now = Date(timeIntervalSince1970: 1_750_000_000)
 
-    @Test("disabled state renders single opt-in toggle")
+    @Test("off, there is one switch that says what it does")
     func off() async throws {
-        try await snapshot("off", settings: .defaults, status: .idle, height: 150, showing: "Index recent mail")
+        try await snapshot("off", settings: .defaults, status: .idle, height: 150, showing: "Make recent mail searchable")
     }
 
-    @Test("enabled running state renders window, toggles, progress, and actions")
+    @Test("on, the choices and the progress follow")
     func running() async throws {
         let status = BackgroundIndexingStatus(
             state: .running(completed: 12, total: 40), indexedMessagesCount: 12, indexedAttachmentsCount: 4,
@@ -39,7 +39,7 @@ struct BackgroundIndexingSettingsSnapshotTests {
         )
     }
 
-    @Test("paused state says what holds it back and offers to resume")
+    @Test("a download that waits says for what")
     func paused() async throws {
         let status = BackgroundIndexingStatus(
             state: .paused(.lowPowerMode), indexedMessagesCount: 24, indexedAttachmentsCount: 6,
@@ -66,10 +66,10 @@ struct BackgroundIndexingSettingsSnapshotTests {
         settings.save(to: defaults)
 
         for theme in [BrevTheme.brevMonoLight, .brevMonoDark] {
-            let group = BackgroundIndexingSettingsGroup(
+            let group = RecentMailSearchGroup(
                 settingsStore: SettingsPersistenceStore(defaults: defaults),
                 statusModel: BackgroundIndexingStatusModel(status: status),
-                referenceDate: Self.now
+                now: Self.now
             )
             .padding(24)
             .frame(width: 600, height: height, alignment: .topLeading)

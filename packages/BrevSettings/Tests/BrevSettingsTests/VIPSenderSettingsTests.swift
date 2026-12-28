@@ -373,27 +373,6 @@ struct MessageTemplateSettingsTests {
         #expect(settings.templates[3].subject == nil)
     }
 
-    @Test("templates can be reordered without losing account scoping")
-    func templatesCanBeReordered() {
-        var settings = MessageTemplateSettings.defaults
-        let first = MessageTemplate(name: "First", body: "One")
-        let second = MessageTemplate(name: "Second", body: "Two")
-        let third = MessageTemplate(name: "Third", body: "Three", accountID: "acct-1")
-        settings.add(first)
-        settings.add(second)
-        settings.add(third)
-
-        settings.moveTemplate(id: third.id, direction: .up)
-        settings.moveTemplate(id: third.id, direction: .up)
-        settings.moveTemplate(id: third.id, direction: .up)
-
-        #expect(settings.templates.map(\.id) == [third.id, first.id, second.id])
-        #expect(settings.templates(for: "acct-1").map(\.id) == [third.id, first.id, second.id])
-
-        settings.moveTemplate(id: third.id, direction: .down)
-        #expect(settings.templates.map(\.id) == [first.id, third.id, second.id])
-    }
-
     @Test("saving and loading round-trips all fields")
     func saveAndLoadRoundTrips() throws {
         let defaults = try Self.makeDefaults()

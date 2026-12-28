@@ -441,7 +441,7 @@ struct AppearanceThemeSettingsTests {
         let defaults = try Self.makeDefaults()
         let store = SettingsPersistenceStore(defaults: defaults)
         defaults.set(MailboxFontFamily.monospaced.rawValue, forKey: MailboxViewPreferenceKey.fontFamily)
-        FontSectionSettings.applyToAll(.serif, in: defaults)
+        FontSettingsRows.applyToAll(.serif, in: defaults)
 
         AppearanceReset.apply(to: store)
 
@@ -455,11 +455,18 @@ struct AppearanceThemeSettingsTests {
     func applyToAllWritesEverySection() throws {
         let defaults = try Self.makeDefaults()
 
-        FontSectionSettings.applyToAll(.rounded, in: defaults)
+        FontSettingsRows.applyToAll(.rounded, in: defaults)
 
         for section in BrevFontSection.allCases {
             #expect(section.resolvedFamily(in: defaults) == .rounded)
         }
+    }
+
+    @Test("one font is shown only while every part has the same")
+    func sharedFont() {
+        #expect(FontSettingsRows.sharedFamily(of: [.serif, .serif, .serif]) == .serif)
+        #expect(FontSettingsRows.sharedFamily(of: [.serif, .system, .serif]) == nil)
+        #expect(FontSettingsRows.sharedFamily(of: []) == nil)
     }
 
     private static func makeDefaults() throws -> UserDefaults {

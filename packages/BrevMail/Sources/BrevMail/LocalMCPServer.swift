@@ -213,7 +213,7 @@ public struct MCPApprovalSheetView: View {
             details
         } footer: {
             BrevDialogActions(
-                cancelTitle: String(localized: "Don’t Allow", bundle: .module),
+                cancelTitle: String(localized: "Don't Allow", bundle: .module),
                 confirmTitle: MCPApprovalText.approval(for: request),
                 onCancel: onDeny,
                 onConfirm: onApprove

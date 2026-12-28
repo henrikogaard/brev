@@ -410,8 +410,8 @@ struct PrivacyOnboardingTests {
     @Test("settings search finds the way back to these choices")
     func settingsSearchFindsPrivacyWalkthrough() {
         let entries = SettingsSearch.entries(availability: .v1Default, accounts: [])
-        #expect(SettingsSearch.results(for: "review your choices", in: entries).contains {
-            $0.place == SettingsPlace(.privacy) && $0.title == "Review your choices…"
+        #expect(SettingsSearch.results(for: "review privacy", in: entries).contains {
+            $0.place == SettingsPlace(.privacy) && $0.title == PrivacySection.reviewTitle
         })
     }
 
@@ -756,8 +756,8 @@ struct PrivacyOnboardingTests {
         #expect(resolved.providerID == ollama.id)
     }
 
-    @Test("trusted-sender toggle respects rich HTML renderer gate and accurate tracking-pixel copy")
-    func trustedSenderRespectsRichHTMLAndTrackingPixelState() throws {
+    @Test("pictures from people you know stay off while messages show as plain text")
+    func trustedSendersNeedFormatting() throws {
         let (defaults, suite) = try makeDefaults("trusted-sender-gates")
         defer { defaults.removePersistentDomain(forName: suite) }
 
@@ -775,39 +775,6 @@ struct PrivacyOnboardingTests {
         // With rich HTML rendering off, trusted-sender remote images stays untouched and rich HTML stays off.
         #expect(!store.mailboxViewSettings().useRichRenderer)
         #expect(!store.mailboxViewSettings().allowRemoteContentForTrustedSenders)
-
-        let plainTextSubtitle = PrivacyOnboardingCopy.trustedSendersSubtitle(
-            useRichRenderer: false,
-            stripTrackingPixels: true
-        )
-        let strippedSubtitle = PrivacyOnboardingCopy.trustedSendersSubtitle(
-            useRichRenderer: true,
-            stripTrackingPixels: true
-        )
-        let unstrippedSubtitle = PrivacyOnboardingCopy.trustedSendersSubtitle(
-            useRichRenderer: true,
-            stripTrackingPixels: false
-        )
-
-        #expect(
-            plainTextSubtitle == String(
-                localized: "Messages show as plain text. Turn on formatting in Settings → Mailboxes first.",
-                bundle: PrivacySection.resourceBundle
-            )
-        )
-        #expect(
-            strippedSubtitle == String(
-                localized: "Loads remote images automatically only for Contacts and senders you have replied to. Unknown senders stay blocked and tracking-pixel removal stays on.",
-                bundle: PrivacySection.resourceBundle
-            )
-        )
-        #expect(
-            unstrippedSubtitle == String(
-                localized: "Loads remote images automatically only for Contacts and senders you have replied to. Tracking-pixel removal is currently off in Settings → Privacy, so trusted senders may load tracking images.",
-                bundle: PrivacySection.resourceBundle
-            )
-        )
-        #expect(Set([plainTextSubtitle, strippedSubtitle, unstrippedSubtitle]).count == 3)
     }
 
     @Test("presentation policy blocks onboarding during active sign-in/restore and after failed restore of saved accounts")

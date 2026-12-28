@@ -44,7 +44,7 @@ struct MailStatusCopyLocalizationTests {
         "Show Quoted Text",
         "No matches",
         "Loading mailboxes…",
-        "Some mailboxes couldn’t refresh.",
+        "Some mailboxes couldn't refresh.",
         "Remote content is blocked.",
         "The privacy filter was unavailable. Read the plain text or allow remote content if you trust the sender.",
         // Action titles

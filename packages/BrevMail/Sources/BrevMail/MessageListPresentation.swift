@@ -408,7 +408,7 @@ enum MessageListPresentation {
     static func unavailableStatus(isOnline: Bool, incomplete: Bool, paused: Bool) -> MessageListStatus? {
         guard isOnline else {
             return MessageListStatus(
-                title: String(localized: "You’re offline", bundle: .module),
+                title: String(localized: "You're offline", bundle: .module),
                 icon: "wifi.slash",
                 subtitle: String(localized: "No messages are available here offline. Reconnect to refresh.", bundle: .module),
                 actionTitle: nil
@@ -420,7 +420,7 @@ enum MessageListPresentation {
             icon: paused ? "clock" : "arrow.triangle.2.circlepath",
             subtitle: paused
                 ? String(localized: "This folder will refresh when syncing resumes.", bundle: .module)
-                : String(localized: "Refresh to check for mail that hasn’t downloaded yet.", bundle: .module),
+                : String(localized: "Refresh to check for mail that hasn't downloaded yet.", bundle: .module),
             actionTitle: paused ? nil : String(localized: "Try Again", bundle: .module)
         )
     }

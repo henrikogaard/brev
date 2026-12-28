@@ -696,17 +696,17 @@ enum IMAPAccountSetupPresentation {
         switch provider {
         case .microsoft:
             String(
-                localized: "Outlook and Microsoft 365 accounts sign in on Microsoft’s own page. Go back and choose Microsoft.",
+                localized: "Outlook and Microsoft 365 accounts sign in on Microsoft's own page. Go back and choose Microsoft.",
                 bundle: .module
             )
         case .google:
             String(
-                localized: "Gmail accounts sign in on Google’s own page. Go back and choose Google, or use an app password.",
+                localized: "Gmail accounts sign in on Google's own page. Go back and choose Google, or use an app password.",
                 bundle: .module
             )
         case .generic:
             String(
-                localized: "This account signs in on the provider’s own page, which Brev can’t open. Use an app password if the provider offers one.",
+                localized: "This account signs in on the provider's own page, which Brev can't open. Use an app password if the provider offers one.",
                 bundle: .module
             )
         }

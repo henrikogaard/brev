@@ -966,13 +966,13 @@
         }
       }
     },
-    "The service doesn’t have the model “%@”. Choose another one in Settings → AI." : {
+    "The service doesn't have the model “%@”. Choose another one in Settings → AI." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The service doesn’t have the model “%@”. Choose another one in Settings → AI."
+            "value" : "The service doesn't have the model “%@”. Choose another one in Settings → AI."
           }
         },
         "nb" : {

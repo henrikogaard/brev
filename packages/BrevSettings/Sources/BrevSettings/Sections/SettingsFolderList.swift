@@ -65,7 +65,7 @@ final class SettingsFolderList {
         } catch {
             guard scope.sourceID == sourceID, !Task.isCancelled else { return }
             problem = String(
-                localized: "Couldn’t load the folders: \(error.localizedDescription)", bundle: .module
+                localized: "Couldn't load the folders: \(error.localizedDescription)", bundle: .module
             )
         }
     }

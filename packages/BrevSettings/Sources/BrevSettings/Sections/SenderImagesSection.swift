@@ -42,7 +42,7 @@ struct SenderImagesSection: View {
                 SettingsGroup(subtitle: settingsText(
                     mac: String(localized: "Brev shows initials when it finds no picture.", bundle: .module),
                     phone: String(
-                        localized: "Contacts is looked up on this device. Gravatar gets the address in scrambled form. Logos and icons come from the sender’s domain. Brev shows initials when it finds no picture.",
+                        localized: "Contacts is looked up on this device. Gravatar gets the address in scrambled form. Logos and icons come from the sender's domain. Brev shows initials when it finds no picture.",
                         bundle: .module
                     )
                 )) {
@@ -56,7 +56,7 @@ struct SenderImagesSection: View {
                         \.useBIMI
                     )
                     source(
-                        Self.websiteTitle, String(localized: "Asks the sender’s website.", bundle: .module), \.useFavicon
+                        Self.websiteTitle, String(localized: "Asks the sender's website.", bundle: .module), \.useFavicon
                     )
                 }
                 SettingsActionGroup {

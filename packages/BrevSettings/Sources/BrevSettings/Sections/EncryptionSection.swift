@@ -75,7 +75,7 @@ struct EncryptionSection: View {
     private var switchGroup: some View {
         SettingsGroup(
             subtitle: settingsPhoneNote(String(
-                localized: "Signing needs your own certificate for the address you send from. Encrypting needs that and one for every recipient. Brev doesn’t send a message it can’t protect.",
+                localized: "Signing needs your own certificate for the address you send from. Encrypting needs that and one for every recipient. Brev doesn't send a message it can't protect.",
                 bundle: .module
             ))
         ) {
@@ -121,7 +121,7 @@ struct EncryptionSection: View {
         SettingsListGroup(title: Self.certificatesTitle) {
             if certificates.records.isEmpty {
                 SettingsEmptyRow(String(
-                    localized: "Add your own certificate to sign mail, and other people’s to encrypt mail to them.",
+                    localized: "Add your own certificate to sign mail, and other people's to encrypt mail to them.",
                     bundle: .module
                 ))
             } else {
@@ -190,21 +190,21 @@ enum CertificateText {
         case .ready: nil
         case .expired: expiresAt.map { String(localized: "Expired \(day($0))", bundle: .module) }
             ?? String(localized: "Expired", bundle: .module)
-        case .notTrusted: String(localized: "Not trusted, so it isn’t used", bundle: .module)
-        case .revoked: String(localized: "Revoked, so it isn’t used", bundle: .module)
-        case .missing: String(localized: "Its file isn’t on this device. Add it again to use it.", bundle: .module)
-        case .noAddress: String(localized: "It has no address, so it isn’t used", bundle: .module)
+        case .notTrusted: String(localized: "Not trusted, so it isn't used", bundle: .module)
+        case .revoked: String(localized: "Revoked, so it isn't used", bundle: .module)
+        case .missing: String(localized: "Its file isn't on this device. Add it again to use it.", bundle: .module)
+        case .noAddress: String(localized: "It has no address, so it isn't used", bundle: .module)
         }
     }
 
     static func removeQuestion(for record: Record) -> String {
         record.hasPrivateMaterial
             ? String(
-                localized: "Remove your certificate “\(record.label)”? You can’t sign with it until you add its file again.",
+                localized: "Remove your certificate “\(record.label)”? You can't sign with it until you add its file again.",
                 bundle: .module
             )
             : String(
-                localized: "Remove the certificate for \(record.label)? You can’t send them encrypted mail until you add it again.",
+                localized: "Remove the certificate for \(record.label)? You can't send them encrypted mail until you add it again.",
                 bundle: .module
             )
     }

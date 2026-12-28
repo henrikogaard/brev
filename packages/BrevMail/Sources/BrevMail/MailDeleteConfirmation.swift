@@ -70,12 +70,12 @@ struct MailDeleteConfirmation: Equatable, Sendable {
         switch total {
         case onlyOnThisDevice where total == 1:
             String(
-                localized: "It exists only on this device, so it can’t be moved to Trash. This cannot be undone.",
+                localized: "It exists only on this device, so it can't be moved to Trash. This cannot be undone.",
                 bundle: .module
             )
         case onlyOnThisDevice where total > 1:
             String(
-                localized: "They exist only on this device, so they can’t be moved to Trash. This cannot be undone.",
+                localized: "They exist only on this device, so they can't be moved to Trash. This cannot be undone.",
                 bundle: .module
             )
         case inTrash:

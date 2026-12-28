@@ -132,7 +132,7 @@ struct FoldersSection: View {
 
     static let relatedTitle = String(localized: "Find related mail automatically", bundle: .module)
     private static let relatedNote = String(
-        localized: "Asks the server for the rest of a conversation when you open it, also in folders that aren’t on this device.",
+        localized: "Asks the server for the rest of a conversation when you open it, also in folders that aren't on this device.",
         bundle: .module
     )
     private static let filterTitle = String(localized: "Filter folders", bundle: .module)

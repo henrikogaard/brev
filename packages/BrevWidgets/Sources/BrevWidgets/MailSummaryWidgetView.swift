@@ -223,7 +223,7 @@ struct MailSummaryEmptyNote: Equatable {
         }
         if snapshot.totalUnread > 0 {
             // Unread mail without a list: previews are off in Notifications.
-            text = String(localized: "Message previews are off in Brev’s settings.", bundle: .module)
+            text = String(localized: "Message previews are off in Brev's settings.", bundle: .module)
             symbol = "eye.slash"
         } else {
             text = String(localized: "You're all caught up.", bundle: .module)

@@ -48,38 +48,26 @@ struct AccountsSectionPresentationTests {
         #expect(AccountsSectionPresentation.detail(for: account, sources: []) == "Mail")
     }
 
-    @Test("removal message keeps the single-line copy without linked sources")
+    @Test("removing an account says what leaves the device and that the server keeps its mail")
     func removalMessageWithoutLinkedSources() {
-        let message = AccountsSectionPresentation.removalMessage(.init())
-
-        #expect(message == "Brev removes this account from the local app. Server mail is not deleted.")
+        #expect(AccountsSectionPresentation.removalMessage(.init())
+            == "Brev removes this account and its mail from this device. Nothing is deleted from the server.")
     }
 
-    @Test("removal message names linked sources and the draft/cache contract")
+    @Test("it names the calendars and contacts that go with the account, in plain words")
     func removalMessageNamesLinkedSources() {
-        let sources = [
+        let sources = [PIMSourceKind.calendar, .contacts].map { kind in
             PIMSource(
-                id: "cal",
-                kind: .calendar,
-                provider: .google,
-                linkedAccountID: "acct-1",
-                displayName: "Calendar (Google)"
-            ),
-            PIMSource(
-                id: "contacts",
-                kind: .contacts,
-                provider: .google,
-                linkedAccountID: "acct-1",
-                displayName: "Contacts (Google)"
-            ),
-        ]
+                id: kind.rawValue, kind: kind, provider: .google, linkedAccountID: "acct-1", displayName: "\(kind) (Google)"
+            )
+        }
 
         let message = AccountsSectionPresentation.removalMessage(.init(linkedSources: sources))
 
-        #expect(message.contains("Calendar (Google), Contacts (Google)"))
-        #expect(message.contains("unsent drafts"))
-        #expect(message.contains("provider data is never deleted"))
-        #expect(!message.contains("unsynced"))
+        #expect(message.contains("Nothing is deleted from the server"))
+        #expect(message.contains("also has Calendar and Contacts"))
+        #expect(!message.contains("Google"))
+        #expect(!message.contains("synced"))
     }
 }
 
@@ -135,25 +123,13 @@ struct AccountMailboxSelectionPresentationTests {
     }
 }
 
-@Suite("ConflictReviewPresentation")
-struct ConflictReviewPresentationTests {
-    @Test("zero conflicts → button hidden (title is nil)")
-    func zeroConflictsHidesButton() {
-        #expect(ConflictReviewPresentation.reviewButtonTitle(conflictCount: 0) == nil)
-    }
-
-    @Test("one conflict → singular title")
-    func oneConflictSingularTitle() {
-        #expect(ConflictReviewPresentation.reviewButtonTitle(conflictCount: 1) == "Review 1 conflict")
-    }
-
-    @Test("multiple conflicts → plural title")
-    func multipleConflictsPluralTitle() {
-        #expect(ConflictReviewPresentation.reviewButtonTitle(conflictCount: 3) == "Review 3 conflicts")
-    }
-
-    @Test("large count formats correctly")
-    func largeCountFormatsCorrectly() {
-        #expect(ConflictReviewPresentation.reviewButtonTitle(conflictCount: 100) == "Review 100 conflicts")
+@Suite("Changes that didn't go through")
+@MainActor
+struct FailedChangesPresentationTests {
+    @Test("an account says nothing about refused changes while there are none")
+    func summary() {
+        #expect(FailedChangesSection.summary(count: 0) == nil)
+        #expect(FailedChangesSection.summary(count: 1) != nil)
+        #expect(FailedChangesSection.summary(count: 3) != FailedChangesSection.summary(count: 1))
     }
 }

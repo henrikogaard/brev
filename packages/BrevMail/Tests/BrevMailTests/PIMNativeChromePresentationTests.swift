@@ -398,7 +398,7 @@ struct PIMNativeChromePresentationTests {
             .dateColumn(for: Self.task(status: .completed), now: now, calendar: Self.calendar) == "Completed")
     }
 
-    @Test("Today's timed deadlines use the display calendar’s clock on screen and in speech")
+    @Test("Today's timed deadlines use the display calendar's clock on screen and in speech")
     func timedTaskClock() {
         let now = Self.day
         let task = Self.task(due: now)

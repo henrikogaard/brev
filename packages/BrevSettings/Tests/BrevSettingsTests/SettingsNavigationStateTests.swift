@@ -24,8 +24,8 @@ struct SettingsNavigationStateTests {
 
     /// Every page below a sidebar page.
     private static let subpages: [SettingsSubpage] = [
-        .account("a"), .autoReply("a"), .autoReply(nil), .folders("a"), .folders(nil), .otherSources,
-        .appearanceDetails, .sidebarFolders, .smartViews, .profiles, .signatures, .templates, .writingDetails,
+        .account("a"), .service("s"), .failedChanges("a"), .autoReply, .folders("a"), .folders(nil),
+        .appearanceDetails, .sidebarFolders, .smartViews, .profiles, .signatures, .templates, .writingDetails, .recentRecipients,
         .notificationAccounts, .signInCodes, .mailRules, .followUps, .vipSenders, .trustedSenders, .blockedSenders,
         .aiAccounts, .aiMemory, .agentAccess, .aiDetails, .senderImages, .encryption,
         .importMail, .exportMail, .backup, .storageDetails, .about,
@@ -107,8 +107,8 @@ struct SettingsNavigationStateTests {
     func subpages() {
         let nav = SettingsNavigationState()
         nav.open(SettingsSubpage.account("a"))
-        nav.open(SettingsSubpage.autoReply("a"))
-        #expect(nav.place == SettingsPlace(.accounts, path: [.account("a"), .autoReply("a")]))
+        nav.open(SettingsSubpage.service("s"))
+        #expect(nav.place == SettingsPlace(.accounts, path: [.account("a"), .service("s")]))
         nav.back()
         #expect(nav.place == SettingsPlace(.account("a")))
         nav.back()

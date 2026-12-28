@@ -92,13 +92,13 @@ struct BackupPreviewSheet: View {
             SettingsEditorField(String(localized: "Settings you already have", bundle: .module)) {
                 choice(
                     .merge,
-                    title: String(localized: "Keep them and add what’s missing", bundle: .module),
+                    title: String(localized: "Keep them and add what's missing", bundle: .module),
                     detail: ""
                 )
                 choice(
                     .replace,
                     title: String(localized: "Replace them", bundle: .module),
-                    detail: String(localized: "Rules, signatures and lists that aren’t in the backup are lost.", bundle: .module)
+                    detail: String(localized: "Rules, signatures and lists that aren't in the backup are lost.", bundle: .module)
                 )
             }
         }
@@ -116,12 +116,12 @@ struct BackupPreviewSheet: View {
         let missing = preview.accountCount - preview.alreadySignedInAccounts
         if missing > 0 {
             parts.append(String(
-                localized: "Passwords aren’t in a backup, so you sign in to \(missing) accounts afterwards.", bundle: .module
+                localized: "Passwords aren't in a backup, so you sign in to \(missing) accounts afterwards.", bundle: .module
             ))
         }
         if preview.skippedUnknownKeys > 0 {
             parts.append(String(
-                localized: "It was made with a newer Brev. What this version doesn’t know is left out.", bundle: .module
+                localized: "It was made with a newer Brev. What this version doesn't know is left out.", bundle: .module
             ))
         }
         return parts.isEmpty ? nil : parts.joined(separator: " ")
