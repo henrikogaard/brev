@@ -77,7 +77,9 @@ struct AIAssistantRow: View {
     var body: some View {
         #if os(iOS)
         HStack(spacing: BrevSpacing.md) {
-            Button(action: choose) {
+            Button {
+                if actionTitle != nil { choose() }
+            } label: {
                 HStack(spacing: BrevSpacing.md) {
                     label
                     Spacer(minLength: 0)
@@ -86,7 +88,8 @@ struct AIAssistantRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(isBusy || actionTitle == nil)
+            // iOS fades a button that is off, and the one in use must not look unavailable.
+            .disabled(isBusy || (actionTitle == nil && !isInUse))
             .accessibilityAddTraits(isInUse ? .isSelected : [])
             menu
         }

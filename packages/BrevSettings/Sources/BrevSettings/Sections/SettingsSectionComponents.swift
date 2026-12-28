@@ -460,11 +460,15 @@ struct SettingsButton: View {
 /// Lays a pane's action buttons side by side on macOS; on iOS each button is
 /// its own tappable row, so none of them shares a row with another control.
 struct SettingsButtonRow<Content: View>: View {
+    @Environment(\.brevTheme) private var theme
     @ViewBuilder let content: Content
 
     var body: some View {
         #if os(iOS)
+        // A row that stands alone below the groups would otherwise get the system's own background.
         Group { content }
+            .listRowBackground(theme.bgPrimary.color)
+            .listRowSeparatorTint(theme.separator.color)
         #else
         HStack(spacing: BrevSpacing.sm) {
             content

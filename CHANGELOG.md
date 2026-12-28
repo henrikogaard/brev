@@ -160,6 +160,7 @@ All notable changes to Brev are documented here.
 - About shows third-party licenses on Mac and links to a form for reporting a problem.
 - VoiceOver, Dynamic Type, keyboard and high-contrast support improved across mail, compose and Settings. The shortcut list on Mac now matches the menus.
 - You can add and edit rules on iPhone and iPad, and connect calendar, contact and task services on iPad. Before, Settings closed as soon as the form opened.
+- On iPhone and iPad, buttons that stand alone in Settings follow your theme.
 
 ### Security and privacy
 
