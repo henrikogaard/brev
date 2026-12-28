@@ -1750,6 +1750,8 @@ public final class AppSession {
         }
 
         finishRestore(request)
+        // Once for all of them, with the mailboxes already open.
+        if !backends.isEmpty { await reloadConfiguredAIBackends() }
     }
 
     private func restoreOneAccount(
@@ -1771,7 +1773,7 @@ public final class AppSession {
                 await discard(result)
                 return
             }
-            await install(result, makeCurrent: preserveAsCurrent)
+            await install(result, makeCurrent: preserveAsCurrent, loadsAI: false)
         } catch is CancellationError {
             return
         } catch {
@@ -2288,7 +2290,9 @@ public final class AppSession {
         pendingSourceSetup = nil
     }
 
-    private func install(_ result: LoginResult, makeCurrent: Bool = true) async {
+    /// Opens a mailbox.
+    /// - Parameter loadsAI: False while many are restored, which then load their AI together.
+    private func install(_ result: LoginResult, makeCurrent: Bool = true, loadsAI: Bool = true) async {
         if let existing = backends[result.account.id],
            (existing as AnyObject) !== (result.backend as AnyObject) {
             await existing.disconnect()
@@ -2313,7 +2317,7 @@ public final class AppSession {
         } else {
             builtInAIBackends[result.account.id] = nil
         }
-        await reloadConfiguredAIBackends()
+        // The mailbox first: its AI may have to wait for the Keychain.
         if makeCurrent {
             await accountStore.setCurrent(result.account.id)
             backend = result.backend
@@ -2330,6 +2334,7 @@ public final class AppSession {
         #if os(macOS)
         syncSignInCodeArrivalSubscriptions()
         #endif
+        if loadsAI { await reloadConfiguredAIBackends() }
     }
 
     private func restoreContactsAccessIfNoDemoMailboxRemains() {
