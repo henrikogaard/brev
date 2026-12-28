@@ -114,7 +114,7 @@ extension SmartViewCondition.Comparison {
         case .isFalse: return String(localized: "no", bundle: .module)
         case .before: return String(localized: "before", bundle: .module)
         case .after: return String(localized: "after", bundle: .module)
-        case .onDate: return String(localized: "on", bundle: .module)
+        case .onDate: return String(localized: "smartView.onDate", bundle: .module)
         case .inLastDays: return String(localized: "in the last", bundle: .module)
         }
     }

@@ -558,12 +558,23 @@ enum MessageRemoteContentDetector {
         }
     }
 
+    // A single inline image has no host. Match the entire value so srcset
+    // candidates, entities and malformed values still go through the full scan.
+    // Preserve the scanner's handling of a scheme-relative token after a comma.
+    private static let inlineImageRegex = try? NSRegularExpression(
+        pattern: #"\Adata:image/[a-zA-Z0-9.+-]+;base64,(?!//)[A-Za-z0-9+/=]+\z"#
+    )
+
     private static func collectAssets(
         fromAttributeValue value: String,
         tagName: String?,
         elementHTML: String?,
         into assets: inout [RemoteAsset]
     ) {
+        if value.hasPrefix("data:image/"),
+           inlineImageRegex?.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)) != nil {
+            return
+        }
         // WebKit decodes entities before loading, so `&#104;ttps://` is a
         // remote URL too.
         for candidate in decodingHTMLEntities(value).components(separatedBy: ",") {

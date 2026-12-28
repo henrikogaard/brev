@@ -312,7 +312,7 @@ struct ConversationIndexTests {
         let decodedCount = store.threadingDecodedHeaderCount - decodedBefore
 
         #expect(Set(threaded.map(\.id)) == ["Inbox:1", "Inbox:26"])
-        #expect(decodedCount == 2)
+        #expect(decodedCount == 1)
     }
 
     static func header(_ id: String, folder: String, own: String, parent: String? = nil,

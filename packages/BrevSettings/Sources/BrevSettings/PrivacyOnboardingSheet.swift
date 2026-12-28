@@ -26,7 +26,8 @@ public struct PrivacyOnboardingSheet: View {
     private let mode: PrivacyOnboardingMode
     private let initialChoices: PrivacyOnboardingChoices
     private let settingsStore: SettingsPersistenceStore
-    private let appleIntelligenceAvailability: AppleIntelligenceAvailability
+    private var modelAvailability: SettingsModelAvailability
+    private var appleIntelligenceAvailability: AppleIntelligenceAvailability { modelAvailability.value }
     private let isRichHTMLRendererEnabled: Bool
     private let stripTrackingPixelsEnabled: Bool
     private let onDeviceAIBlockReason: PrivacyOnboardingAIControlBlockReason?
@@ -53,7 +54,7 @@ public struct PrivacyOnboardingSheet: View {
         self.init(
             mode: mode,
             settingsStore: settingsStore,
-            appleIntelligenceAvailability: .current(),
+            appleIntelligenceAvailability: nil,
             onAIProviderConfigurationChanged: onAIProviderConfigurationChanged,
             onAvatarPreferencesChanged: { preferences in
                 await AvatarResolver.shared.updatePreferences(preferences)
@@ -65,14 +66,14 @@ public struct PrivacyOnboardingSheet: View {
     init(
         mode: PrivacyOnboardingMode = .firstRun,
         settingsStore: SettingsPersistenceStore = .standard,
-        appleIntelligenceAvailability: AppleIntelligenceAvailability,
+        appleIntelligenceAvailability: AppleIntelligenceAvailability?,
         onAIProviderConfigurationChanged: @escaping () async -> Void = {},
         onAvatarPreferencesChanged: @escaping @Sendable (AvatarPreferences) async -> Void,
         onDismiss: @escaping () -> Void = {}
     ) {
         self.mode = mode
         self.settingsStore = settingsStore
-        self.appleIntelligenceAvailability = appleIntelligenceAvailability
+        modelAvailability = SettingsModelAvailability(appleIntelligenceAvailability)
         self.onAIProviderConfigurationChanged = onAIProviderConfigurationChanged
         self.onAvatarPreferencesChanged = onAvatarPreferencesChanged
         self.onDismiss = onDismiss
@@ -80,20 +81,25 @@ public struct PrivacyOnboardingSheet: View {
         isRichHTMLRendererEnabled = mailboxView.useRichRenderer
         stripTrackingPixelsEnabled = mailboxView.stripTrackingPixels
         onDeviceAIBlockReason = PrivacyOnboardingChoices.onDeviceAIBlockReason(in: settingsStore)
+        // Keep stored preferences in the draft even while the controls are
+        // unavailable. The bindings and Save independently gate on the live result.
         let loaded = PrivacyOnboardingChoices.load(
             from: settingsStore,
-            appleIntelligenceAvailability: appleIntelligenceAvailability
+            appleIntelligenceAvailability: .available
         )
         initialChoices = loaded
         _choices = State(initialValue: loaded)
     }
 
     public var body: some View {
-        #if os(iOS)
-        iOSBody
-        #else
-        macOSBody
-        #endif
+        Group {
+            #if os(iOS)
+            iOSBody
+            #else
+            macOSBody
+            #endif
+        }
+        .task(id: modelAvailability.phase) { await modelAvailability.refresh() }
     }
 
     // MARK: - Platform Chrome

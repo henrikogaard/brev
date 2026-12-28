@@ -12,11 +12,17 @@
 
 #if os(macOS)
 import AppKit
+import SnapshotTesting
 import Testing
 
 /// Pictures of settings views that load their data in `.task`.
 @MainActor
 enum LoadedSettingsImage {
+    /// A window whose switches keep their colour while another app is in front, as on GitHub.
+    private final class ActiveWindow: NSWindow {
+        @objc(hasKeyAppearance) private var looksActive: Bool { true }
+    }
+
     // SwiftPM hosts its own NSApplication, without an accessibility client.
     // SwiftUI exposes its nodes only when one is expected.
     private static let enableAccessibility: Void = NSApplication.shared.accessibilitySetValue(
@@ -24,53 +30,93 @@ enum LoadedSettingsImage {
     )
 
     /// Hosts the view in a window that is never shown and captures it once it shows `text`.
-    ///
-    /// The wait has to suspend. A nested run loop in a synchronous test never
-    /// drains the main queue, so data that `.task` awaits would not arrive.
-    static func capture(_ host: NSViewController, size: CGSize, showing text: String) async throws -> NSImage {
+    /// - Parameters:
+    ///   - size: The size of the window. A view with a size of its own keeps that one.
+    ///   - part: Picks the part of the view to draw, once everything is loaded.
+    static func capture(
+        _ controller: NSViewController,
+        size: CGSize,
+        showing text: String,
+        part: (NSView) -> NSRect = \.bounds
+    ) async throws -> NSImage {
+        try await host(controller, size: size) { view in
+            let isLoaded = try await waits(for: text, in: view)
+            try #require(isLoaded, "The view never showed: \(text)")
+
+            // A switch slides to its loaded value, so take the picture once it has stood still for half a second.
+            let shown = part(view)
+            var representation = try bitmap(of: view, in: shown)
+            var unchanged = 0
+            let deadline = ContinuousClock.now + .seconds(10)
+            while unchanged < 5, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(100))
+                view.layoutSubtreeIfNeeded()
+                let next = try bitmap(of: view, in: shown)
+                unchanged = next.tiffRepresentation == representation.tiffRepresentation ? unchanged + 1 : 0
+                representation = next
+            }
+            let image = NSImage(size: shown.size)
+            image.addRepresentation(representation)
+            return image
+        }
+    }
+
+    /// Compares a picture with the stored one, or stores it when pictures are being recorded.
+    static func assert(
+        _ image: NSImage, named name: String, testName: String,
+        fileID: StaticString = #fileID, file: StaticString = #filePath, line: UInt = #line, column: UInt = #column
+    ) {
+        assertSnapshot(
+            of: image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
+            named: name,
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil,
+            fileID: fileID, file: file, testName: String(testName.prefix { $0 != "(" }), line: line, column: column
+        )
+    }
+
+    /// Keeps the view in a window that is never shown for as long as `body` runs.
+    static func host<Result>(
+        _ controller: NSViewController, size: CGSize, _ body: (NSView) async throws -> Result
+    ) async throws -> Result {
         _ = enableAccessibility
-        let window = NSWindow(
+        let window = ActiveWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.borderless],
             backing: .buffered,
             defer: false
         )
         window.isReleasedWhenClosed = false
-        window.contentViewController = host
+        // Otherwise the picture has the colours of the screen of this Mac.
+        window.colorSpace = .sRGB
+        // The window takes the size of its view.
+        let ownSize = controller.view.fittingSize
+        controller.view.setFrameSize(ownSize == .zero ? size : ownSize)
+        window.contentViewController = controller
         defer {
             window.contentViewController = nil
             window.close()
         }
-        let view = host.view
-        view.frame = NSRect(origin: .zero, size: size)
-        let deadline = ContinuousClock.now + .seconds(10)
-        var isLoaded = false
-        while !isLoaded {
-            view.layoutSubtreeIfNeeded()
-            isLoaded = shows(text, in: view)
-            if isLoaded || ContinuousClock.now >= deadline { break }
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        try #require(isLoaded, "The view never showed: \(text)")
-
-        // A switch slides to its loaded value, so take the picture once it has stood still for half a second.
-        var representation = try bitmap(of: view)
-        var unchanged = 0
-        while unchanged < 5, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(100))
-            view.layoutSubtreeIfNeeded()
-            let next = try bitmap(of: view)
-            unchanged = next.tiffRepresentation == representation.tiffRepresentation ? unchanged + 1 : 0
-            representation = next
-        }
-        let image = NSImage(size: size)
-        image.addRepresentation(representation)
-        return image
+        return try await body(controller.view)
     }
 
-    private static func bitmap(of view: NSView) throws -> NSBitmapImageRep {
-        let representation = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-        view.cacheDisplay(in: view.bounds, to: representation)
+    /// Whether the view shows a text, or does so within the time given.
+    ///
+    /// The wait has to suspend. A nested run loop in a synchronous test never
+    /// drains the main queue, so data that `.task` awaits would not arrive.
+    static func waits(for text: String, in view: NSView, limit: Duration = .seconds(10)) async throws -> Bool {
+        let deadline = ContinuousClock.now + limit
+        while true {
+            view.layoutSubtreeIfNeeded()
+            if shows(text, in: view) { return true }
+            if ContinuousClock.now >= deadline { return false }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+    }
+
+    private static func bitmap(of view: NSView, in part: NSRect) throws -> NSBitmapImageRep {
+        let representation = try #require(view.bitmapImageRepForCachingDisplay(in: part))
+        view.cacheDisplay(in: part, to: representation)
         return representation
     }
 

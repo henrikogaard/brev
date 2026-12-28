@@ -84,6 +84,13 @@ enum FolderSidebarSourceExpansionPolicy {
         return encoded
     }
 
+    /// What to store for the open mailboxes, or nil if the same ones are stored already.
+    /// JSON writes them in a different order each time, so this compares the mailboxes and
+    /// not the data. Every stored setting updates the whole mail window.
+    static func changedData(from stored: Data, to ids: Set<MailSourceID>) -> Data? {
+        decodeExpandedSourceIDs(from: stored) == ids ? nil : encodeExpandedSourceIDs(ids)
+    }
+
     static func resetDecodeCacheForTesting() {
         decodeCacheLock.withLock {
             decodeCache.removeAll()

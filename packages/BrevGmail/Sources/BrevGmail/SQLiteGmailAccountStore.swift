@@ -1053,8 +1053,17 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
                 for label in snapshot.labels {
                     try insertLabel(label, accountID: snapshot.accountID)
                 }
-                for message in snapshot.messages {
-                    try insertMessage(message, accountID: snapshot.accountID)
+                if !snapshot.messages.isEmpty {
+                    let batch = try makeMessageWriteBatch(preserveCachedContent: false, skipLabelDelete: true)
+                    defer { batch.finalize() }
+                    for message in snapshot.messages {
+                        try insertMessage(
+                            message,
+                            accountID: snapshot.accountID,
+                            preserveCachedContent: false,
+                            batch: batch
+                        )
+                    }
                 }
                 try commit()
                 mutationVersion &+= 1
@@ -1085,9 +1094,18 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
                     )
                     try scrubLabelFromMessages(accountID: delta.accountID, labelID: labelID)
                 }
-                for message in delta.upsertedMessages {
-                    try validate(message: message)
-                    try insertMessage(message, accountID: delta.accountID)
+                if !delta.upsertedMessages.isEmpty {
+                    let batch = try makeMessageWriteBatch(preserveCachedContent: true, skipLabelDelete: false)
+                    defer { batch.finalize() }
+                    for message in delta.upsertedMessages {
+                        try validate(message: message)
+                        try insertMessage(
+                            message,
+                            accountID: delta.accountID,
+                            preserveCachedContent: true,
+                            batch: batch
+                        )
+                    }
                 }
                 for messageID in delta.removedMessageIDs {
                     try validate(messageID: messageID)
@@ -1292,47 +1310,169 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         ])
     }
 
+    private struct MessageWriteBatch {
+        let selectExisting: OpaquePointer?
+        let upsertMessage: OpaquePointer
+        let deleteLabels: OpaquePointer?
+        let insertLabel: OpaquePointer
+        let encoder: JSONEncoder
+        let decoder: JSONDecoder
+
+        func finalize() {
+            if let selectExisting { sqlite3_finalize(selectExisting) }
+            sqlite3_finalize(upsertMessage)
+            if let deleteLabels { sqlite3_finalize(deleteLabels) }
+            sqlite3_finalize(insertLabel)
+        }
+    }
+
+    private func makeMessageWriteBatch(
+        preserveCachedContent: Bool,
+        skipLabelDelete: Bool
+    ) throws -> MessageWriteBatch {
+        let selectExisting: OpaquePointer? = preserveCachedContent
+            ? try prepare(
+                "SELECT message_json, content_hash FROM gmail_messages WHERE account_id = ? AND message_id = ? LIMIT 1;"
+            )
+            : nil
+        do {
+            let upsertMessage = try prepare("""
+            INSERT INTO gmail_messages
+                (account_id, message_id, thread_id, internal_date, header_date, content_hash, message_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(account_id, message_id) DO UPDATE SET
+                thread_id = excluded.thread_id, internal_date = excluded.internal_date,
+                header_date = excluded.header_date, content_hash = excluded.content_hash,
+                message_json = excluded.message_json;
+            """)
+            do {
+                let deleteLabels: OpaquePointer? = skipLabelDelete
+                    ? nil
+                    : try prepare("DELETE FROM gmail_message_labels WHERE account_id = ? AND message_id = ?;")
+                do {
+                    let insertLabel = try prepare("""
+                    INSERT INTO gmail_message_labels (account_id, message_id, label_id, internal_date, header_date)
+                    VALUES (?, ?, ?, ?, ?);
+                    """)
+                    let encoder = JSONEncoder()
+                    encoder.outputFormatting = [.sortedKeys]
+                    return MessageWriteBatch(
+                        selectExisting: selectExisting,
+                        upsertMessage: upsertMessage,
+                        deleteLabels: deleteLabels,
+                        insertLabel: insertLabel,
+                        encoder: encoder,
+                        decoder: JSONDecoder()
+                    )
+                } catch {
+                    if let deleteLabels { sqlite3_finalize(deleteLabels) }
+                    throw error
+                }
+            } catch {
+                sqlite3_finalize(upsertMessage)
+                throw error
+            }
+        } catch {
+            if let selectExisting { sqlite3_finalize(selectExisting) }
+            throw error
+        }
+    }
+
     private func insertMessage(
         _ message: GmailMessage,
         accountID: String,
-        preserveCachedContent: Bool = true
+        preserveCachedContent: Bool = true,
+        batch: MessageWriteBatch? = nil
     ) throws {
-        let merged = preserveCachedContent
-            ? try message.preservingCachedContent(from: storedMessage(accountID: accountID, messageID: message.id))
-            : message
-        let messageData = try sealPayload(JSONEncoder().encode(merged))
+        if let batch {
+            try insertMessage(
+                message,
+                accountID: accountID,
+                preserveCachedContent: preserveCachedContent,
+                using: batch
+            )
+            return
+        }
+        let singleBatch = try makeMessageWriteBatch(
+            preserveCachedContent: preserveCachedContent,
+            skipLabelDelete: false
+        )
+        defer { singleBatch.finalize() }
+        try insertMessage(
+            message,
+            accountID: accountID,
+            preserveCachedContent: preserveCachedContent,
+            using: singleBatch
+        )
+    }
+
+    private func insertMessage(
+        _ message: GmailMessage,
+        accountID: String,
+        preserveCachedContent: Bool,
+        using batch: MessageWriteBatch
+    ) throws {
+        let merged: GmailMessage
+        if preserveCachedContent, let selectExisting = batch.selectExisting {
+            let existing = try storedMessageRecord(
+                accountID: accountID,
+                messageID: message.id,
+                statement: selectExisting,
+                decoder: batch.decoder
+            )
+            merged = message.preservingCachedContent(from: existing?.message)
+            if let existing,
+               existing.hasContentHash,
+               existing.isEncrypted,
+               existing.message == merged {
+                return
+            }
+        } else {
+            merged = message
+        }
+
+        // Encode once with `.sortedKeys` so the same canonical bytes produce both
+        // the deterministic `content_hash` and the AES-256-GCM ciphertext.
+        let encodedPlaintext = try batch.encoder.encode(merged)
+        let contentHashValue = Int(GmailMessageSummary.contentHash(for: encodedPlaintext))
+        let messageData = try sealPayload(encodedPlaintext)
         let internalDateValue = Self.internalDateMilliseconds(of: merged)
         let headerDateValue = GmailMessageDateOrdering.projectedDate(of: merged)
-        try execute("""
-        INSERT INTO gmail_messages
-            (account_id, message_id, thread_id, internal_date, header_date, content_hash, message_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(account_id, message_id) DO UPDATE SET
-            thread_id = excluded.thread_id, internal_date = excluded.internal_date,
-            header_date = excluded.header_date, content_hash = excluded.content_hash,
-            message_json = excluded.message_json;
-        """, bindings: [
-            .text(accountID), .text(message.id), .optionalText(merged.threadID),
-            .optionalInt(internalDateValue),
-            .optionalDate(headerDateValue),
-            .optionalInt(Int(GmailMessageSummary.contentHash(for: merged))),
-            .blob(messageData)
-        ])
-        try execute(
-            "DELETE FROM gmail_message_labels WHERE account_id = ? AND message_id = ?;",
-            bindings: [.text(accountID), .text(message.id)]
-        )
+
+        sqlite3_reset(batch.upsertMessage)
+        sqlite3_clear_bindings(batch.upsertMessage)
+        bind(accountID, to: batch.upsertMessage, at: 1)
+        bind(message.id, to: batch.upsertMessage, at: 2)
+        bind(.optionalText(merged.threadID), to: batch.upsertMessage, at: 3)
+        bind(.optionalInt(internalDateValue), to: batch.upsertMessage, at: 4)
+        bind(.optionalDate(headerDateValue), to: batch.upsertMessage, at: 5)
+        bind(.optionalInt(contentHashValue), to: batch.upsertMessage, at: 6)
+        bind(messageData, to: batch.upsertMessage, at: 7)
+        guard sqlite3_step(batch.upsertMessage) == SQLITE_DONE else {
+            throw GmailAccountStoreError.databaseFailure
+        }
+
+        if let deleteLabels = batch.deleteLabels {
+            sqlite3_reset(deleteLabels)
+            sqlite3_clear_bindings(deleteLabels)
+            bind(accountID, to: deleteLabels, at: 1)
+            bind(message.id, to: deleteLabels, at: 2)
+            guard sqlite3_step(deleteLabels) == SQLITE_DONE else {
+                throw GmailAccountStoreError.databaseFailure
+            }
+        }
+
         for labelID in merged.labelIDs {
-            try execute("""
-            INSERT INTO gmail_message_labels (account_id, message_id, label_id, internal_date, header_date)
-            VALUES (?, ?, ?, ?, ?);
-            """, bindings: [
-                .text(accountID),
-                .text(message.id),
-                .text(labelID),
-                .optionalInt(internalDateValue),
-                .optionalDate(headerDateValue)
-            ])
+            sqlite3_reset(batch.insertLabel)
+            sqlite3_clear_bindings(batch.insertLabel)
+            bind(accountID, to: batch.insertLabel, at: 1)
+            bind(message.id, to: batch.insertLabel, at: 2)
+            bind(labelID, to: batch.insertLabel, at: 3)
+            bind(.optionalInt(internalDateValue), to: batch.insertLabel, at: 4)
+            bind(.optionalDate(headerDateValue), to: batch.insertLabel, at: 5)
+            guard sqlite3_step(batch.insertLabel) == SQLITE_DONE else {
+                throw GmailAccountStoreError.databaseFailure
+            }
         }
     }
 
@@ -1343,16 +1483,24 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         message.internalDate.map { Int(Int64($0.trimmingCharacters(in: .whitespaces)) ?? 0) }
     }
 
-    private func storedMessage(accountID: String, messageID: String) throws -> GmailMessage? {
-        let statement = try prepare("SELECT message_json FROM gmail_messages WHERE account_id = ? AND message_id = ? LIMIT 1;")
-        defer { sqlite3_finalize(statement) }
+    private func storedMessageRecord(
+        accountID: String,
+        messageID: String,
+        statement: OpaquePointer,
+        decoder: JSONDecoder
+    ) throws -> (message: GmailMessage, isEncrypted: Bool, hasContentHash: Bool)? {
+        sqlite3_reset(statement)
+        sqlite3_clear_bindings(statement)
         bind(accountID, to: statement, at: 1)
         bind(messageID, to: statement, at: 2)
         guard sqlite3_step(statement) == SQLITE_ROW,
               let data = blob(statement, column: 0)
         else { return nil }
+        let hasContentHash = sqlite3_column_type(statement, 1) != SQLITE_NULL
+        let isEncrypted = LocalStoreCipher.isEncrypted(data)
         let plaintext = try openPayload(data)
-        return try? JSONDecoder().decode(GmailMessage.self, from: plaintext)
+        guard let decoded = try? decoder.decode(GmailMessage.self, from: plaintext) else { return nil }
+        return (decoded, isEncrypted, hasContentHash)
     }
 
     private func scrubLabelFromMessages(accountID: String, labelID: String) throws {
@@ -1369,8 +1517,12 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
                 messages.append(message.withoutLabel(labelID))
             }
         }
-        for message in messages {
-            try insertMessage(message, accountID: accountID)
+        if !messages.isEmpty {
+            let batch = try makeMessageWriteBatch(preserveCachedContent: true, skipLabelDelete: false)
+            defer { batch.finalize() }
+            for message in messages {
+                try insertMessage(message, accountID: accountID, preserveCachedContent: true, batch: batch)
+            }
         }
     }
 
@@ -1414,8 +1566,12 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
                 messages.append(message.withoutContent())
             }
         }
-        for message in messages {
-            try insertMessage(message, accountID: accountID, preserveCachedContent: false)
+        if !messages.isEmpty {
+            let batch = try makeMessageWriteBatch(preserveCachedContent: false, skipLabelDelete: false)
+            defer { batch.finalize() }
+            for message in messages {
+                try insertMessage(message, accountID: accountID, preserveCachedContent: false, batch: batch)
+            }
         }
     }
 

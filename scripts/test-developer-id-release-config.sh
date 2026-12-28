@@ -143,7 +143,7 @@ from pathlib import Path
 project_swift = Path(sys.argv[1]).read_text(encoding="utf-8")
 pbxproj = Path(sys.argv[2]).read_text(encoding="utf-8")
 
-for helper_name in ("BrevMCPHelper", "BrevAgentBridge"):
+for helper_name in ("BrevMCPHelper", "BrevAgentHelper"):
     helper_match = re.search(
         rf'\.target\(\s*\n\s*name:\s*"{helper_name}"[\s\S]*?(?=\n\s*\.target\(|\n\s*\],\n\s*schemes:)',
         project_swift,

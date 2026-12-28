@@ -15,16 +15,15 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
-// MARK: - Shared Mac form
+// MARK: - Shared form
 
-#if os(macOS)
-/// The fields of a rule in a Mac dialog. Rules on this Mac and rules on the
-/// server use the same form; ``Scope`` decides which choices it offers.
+/// The fields of a rule. Rules on this device and rules on the server use the
+/// same form; ``Scope`` decides which choices it offers.
 private struct RuleEditorFields: View {
     /// Where a rule runs.
     enum Scope {
-        /// On this Mac, where a rule cannot forward mail or use the provider's
-        /// own conditions and actions.
+        /// On this device, where a rule cannot forward mail or use the
+        /// provider's own conditions and actions.
         case local
         /// On the provider's server, storing only the listed features.
         case server(ServerRuleFeatures)
@@ -57,99 +56,154 @@ private struct RuleEditorFields: View {
     @State private var isLoadingFolders = true
 
     var body: some View {
+        form
+            .task {
+                // Without a folder list the folder can still be typed.
+                folders = await (try? loadFolders()) ?? []
+                isLoadingFolders = false
+            }
+    }
+
+    #if os(macOS)
+    private var form: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.lg) {
             if let error {
                 BrevInlineStatus(message: error, tone: .danger, lineLimit: nil)
             }
             if scope.features.contains(.names) {
                 BrevFormField(String(localized: "Name", bundle: .module)) {
-                    BrevTextField(String(localized: "Rule name", bundle: .module), text: $draft.name)
+                    BrevTextField(Self.namePrompt, text: $draft.name)
                 }
             }
-            BrevFormField(
-                String(localized: "When a message matches all of these", bundle: .module),
-                note: draft.conditions.isEmpty
-                    ? String(localized: "Without a condition, the rule applies to every message.", bundle: .module)
-                    : nil
-            ) {
+            BrevFormField(Self.conditionsTitle, note: conditionsNote) {
                 VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                    ForEach(Array(draft.conditions.enumerated()), id: \.offset) { index, _ in
-                        conditionRow(at: index)
-                    }
-                    BrevAddRowButton(String(localized: "Add condition", bundle: .module)) {
-                        draft.conditions.append(.subjectContains(""))
-                    }
+                    conditions
+                    BrevAddRowButton(String(localized: "Add condition", bundle: .module), action: addCondition)
                 }
             }
-            BrevFormField(
-                String(localized: "Do this", bundle: .module),
-                note: draft.actions.isEmpty ? String(localized: "Add at least one action.", bundle: .module) : nil
-            ) {
+            BrevFormField(Self.actionsTitle, note: actionsNote) {
                 VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                    ForEach(Array(draft.actions.enumerated()), id: \.offset) { index, _ in
-                        actionRow(at: index)
-                    }
-                    BrevAddRowButton(String(localized: "Add action", bundle: .module)) {
-                        draft.actions.append(.markRead)
-                    }
+                    actions
+                    BrevAddRowButton(String(localized: "Add action", bundle: .module), action: addAction)
                 }
             }
             if scope.features.contains(.disabling) {
-                Toggle(String(localized: "Enabled", bundle: .module), isOn: $draft.isEnabled)
+                Toggle(Self.enabledTitle, isOn: $draft.isEnabled)
             }
         }
-        .task {
-            // Without a folder list the folder can still be typed.
-            folders = await (try? loadFolders()) ?? []
-            isLoadingFolders = false
+    }
+    #else
+    private var form: some View {
+        Form {
+            if let error {
+                SettingsGroup {
+                    SettingsInfoCallout(symbolName: "exclamationmark.triangle", message: error, tone: .warning)
+                }
+            }
+            if !scope.features.isEmpty {
+                SettingsGroup {
+                    if scope.features.contains(.names) {
+                        TextField(Self.namePrompt, text: $draft.name)
+                    }
+                    if scope.features.contains(.disabling) {
+                        SettingsToggleRow(title: Self.enabledTitle, isOn: $draft.isEnabled)
+                    }
+                }
+            }
+            SettingsGroup(title: Self.conditionsTitle, subtitle: conditionsNote ?? "") {
+                conditions
+                SettingsButton(String(localized: "Add condition", bundle: .module), action: addCondition)
+            }
+            SettingsGroup(title: Self.actionsTitle, subtitle: actionsNote ?? "") {
+                actions
+                SettingsButton(String(localized: "Add action", bundle: .module), action: addAction)
+            }
+        }
+        .settingsFormChrome()
+    }
+    #endif
+
+    private static let namePrompt = String(localized: "Rule name", bundle: .module)
+    private static let enabledTitle = String(localized: "Enabled", bundle: .module)
+    private static let conditionsTitle = String(localized: "When a message matches all of these", bundle: .module)
+    private static let actionsTitle = String(localized: "Do this", bundle: .module)
+
+    private var conditionsNote: String? {
+        draft.conditions.isEmpty
+            ? String(localized: "Without a condition, the rule applies to every message.", bundle: .module)
+            : nil
+    }
+
+    private var actionsNote: String? {
+        draft.actions.isEmpty ? String(localized: "Add at least one action.", bundle: .module) : nil
+    }
+
+    private func addCondition() {
+        draft.conditions.append(.subjectContains(""))
+    }
+
+    private func addAction() {
+        draft.actions.append(.markRead)
+    }
+
+    private var conditions: some View {
+        ForEach(Array(draft.conditions.enumerated()), id: \.offset) { index, _ in
+            conditionRow(at: index)
         }
     }
 
-    /// The menus of all rows line up, whatever is chosen in them.
-    private static let menuWidth: CGFloat = 170
+    private var actions: some View {
+        ForEach(Array(draft.actions.enumerated()), id: \.offset) { index, _ in
+            actionRow(at: index)
+        }
+    }
 
     private func conditionRow(at index: Int) -> some View {
         let kind = RuleEditorDraft.conditionKind(for: draft.conditions[index])
-        return BrevRemovableRow(removeLabel: String(localized: "Remove condition \(index + 1)", bundle: .module)) {
+        return RuleEditorRow(removeLabel: String(localized: "Remove condition \(index + 1)", bundle: .module)) {
             draft.conditions.remove(at: index)
-        } content: {
-            HStack(spacing: BrevSpacing.sm) {
-                Picker(String(localized: "Condition", bundle: .module), selection: $draft.conditionKind(at: index)) {
-                    ForEach(RuleEditorDraft.ConditionKind.allCases.filter { scope.offers($0) || $0 == kind }) { choice in
-                        Text(choice.title).tag(choice)
-                    }
+        } choice: {
+            Picker(String(localized: "Condition", bundle: .module), selection: $draft.conditionKind(at: index)) {
+                ForEach(RuleEditorDraft.ConditionKind.allCases.filter { scope.offers($0) || $0 == kind }) { choice in
+                    Text(choice.title).tag(choice)
                 }
-                .labelsHidden()
-                .frame(width: Self.menuWidth, alignment: .leading)
-                if kind.requiresValue {
-                    BrevTextField(kind.prompt, text: $draft.conditionValue(at: index))
-                        .accessibilityLabel(Text("Value", bundle: .module))
-                }
+            }
+        } value: {
+            if kind.requiresValue {
+                valueField(kind.prompt, text: $draft.conditionValue(at: index))
             }
         }
     }
 
     private func actionRow(at index: Int) -> some View {
         let kind = RuleEditorDraft.actionKind(for: draft.actions[index])
-        return BrevRemovableRow(removeLabel: String(localized: "Remove action \(index + 1)", bundle: .module)) {
+        return RuleEditorRow(removeLabel: String(localized: "Remove action \(index + 1)", bundle: .module)) {
             draft.actions.remove(at: index)
-        } content: {
-            HStack(spacing: BrevSpacing.sm) {
-                Picker(String(localized: "Action", bundle: .module), selection: $draft.actionKind(at: index)) {
-                    ForEach(RuleEditorDraft.ActionKind.allCases.filter { scope.offers($0) || $0 == kind }) { choice in
-                        Text(choice.title).tag(choice)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: Self.menuWidth, alignment: .leading)
-                if kind == .moveToFolder, isLoadingFolders || !folders.isEmpty {
-                    folderPicker($draft.actionValue(at: index))
-                } else if kind.requiresValue {
-                    BrevTextField(kind.prompt, text: $draft.actionValue(at: index))
-                        .accessibilityLabel(Text("Value", bundle: .module))
+        } choice: {
+            Picker(String(localized: "Action", bundle: .module), selection: $draft.actionKind(at: index)) {
+                ForEach(RuleEditorDraft.ActionKind.allCases.filter { scope.offers($0) || $0 == kind }) { choice in
+                    Text(choice.title).tag(choice)
                 }
             }
+        } value: {
+            if kind == .moveToFolder, isLoadingFolders || !folders.isEmpty {
+                folderPicker($draft.actionValue(at: index))
+            } else if kind.requiresValue {
+                valueField(kind.prompt, text: $draft.actionValue(at: index))
+            }
         }
+    }
+
+    private func valueField(_ prompt: String, text: Binding<String>) -> some View {
+        #if os(macOS)
+        BrevTextField(prompt, text: text)
+            .accessibilityLabel(Text("Value", bundle: .module))
+        #else
+        SettingsTextField(prompt, text: text)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .accessibilityLabel(Text("Value", bundle: .module))
+        #endif
     }
 
     @ViewBuilder
@@ -174,7 +228,74 @@ private struct RuleEditorFields: View {
                 }
             }
             .labelsHidden()
+            .ruleEditorMenu()
         }
+    }
+}
+
+/// One condition or action: a menu, the value it needs and a button that
+/// removes it. The value goes below the menu on iPhone and iPad.
+private struct RuleEditorRow<Choice: View, Value: View>: View {
+    @Environment(\.brevTheme) private var theme
+    let removeLabel: String
+    let onRemove: () -> Void
+    @ViewBuilder let choice: Choice
+    @ViewBuilder let value: Value
+
+    var body: some View {
+        #if os(macOS)
+        BrevRemovableRow(removeLabel: removeLabel, onRemove: onRemove) {
+            HStack(spacing: BrevSpacing.sm) {
+                choice
+                    .labelsHidden()
+                    // The menus of all rows line up, whatever is chosen in them.
+                    .frame(width: 170, alignment: .leading)
+                value
+            }
+        }
+        #else
+        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+            HStack(spacing: BrevSpacing.sm) {
+                choice
+                    .labelsHidden()
+                    .ruleEditorMenu()
+                Spacer(minLength: 0)
+                Button(action: onRemove) {
+                    Image(systemName: "minus.circle")
+                        .foregroundStyle(theme.danger.color)
+                        .frame(
+                            width: BrevHitTarget.minimum, height: BrevHitTarget.minimum, alignment: .trailing
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(removeLabel)
+            }
+            value
+        }
+        #endif
+    }
+}
+
+private extension View {
+    /// Starts an iPhone menu where the text of other rows does. Its button has padding of its own.
+    @ViewBuilder
+    func ruleEditorMenu() -> some View {
+        #if os(iOS)
+        modifier(RuleEditorMenu())
+        #else
+        self
+        #endif
+    }
+}
+
+#if os(iOS)
+private struct RuleEditorMenu: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    func body(content: Content) -> some View {
+        content.padding(.leading, dynamicTypeSize.isAccessibilitySize
+            ? -SettingsLayout.stackedMenuButtonInset : -SettingsLayout.menuButtonInset)
     }
 }
 #endif
@@ -188,17 +309,9 @@ private struct RuleEditorFields: View {
 /// the top. The sheet saves via the `ServerRuleManaging` extension
 /// service and re-fetches the rule list on success.
 public struct ServerRuleEditorView: View {
-    @Environment(\.brevTheme) private var theme
-    @Environment(\.dismiss) private var dismiss
-
     @State private var draft: RuleEditorDraft
     @State private var isSaving = false
     @State private var saveError: String?
-    #if os(iOS)
-    @State private var folders: [Folder] = []
-    @State private var isLoadingFolders = false
-    @State private var hasFetchedFolders = false
-    #endif
     @State private var permissionRequirement: AccountPermissionRequiredError?
 
     private let backend: any MailBackend
@@ -217,76 +330,28 @@ public struct ServerRuleEditorView: View {
         self.onClose = onClose
     }
 
-    private var editorTitle: String {
-        draft.isNew
-            ? String(localized: "New server rule", bundle: .module)
-            : String(localized: "Edit server rule", bundle: .module)
-    }
-
-    #if os(macOS)
     public var body: some View {
-        BrevDialog(editorTitle, systemImage: "server.rack") {
+        SettingsEditorDialog(
+            title: draft.isNew
+                ? String(localized: "New server rule", bundle: .module)
+                : String(localized: "Edit server rule", bundle: .module),
+            systemImage: "server.rack",
+            height: 440,
+            idealHeight: 500,
+            isSaving: isSaving,
+            canSave: draft.canSave(requiringName: ruleFeatures.contains(.names)) && draft.hasEveryValue && !isSaving,
+            onCancel: onClose,
+            onSave: { Task { await save() } }
+        ) {
             RuleEditorFields(
                 draft: $draft,
                 scope: .server(ruleFeatures),
                 error: saveError,
                 loadFolders: { try await backend.folders(in: sourceID) }
             )
-        } footer: {
-            BrevDialogActions(
-                cancelTitle: String(localized: "Cancel", bundle: .module),
-                confirmTitle: isSaving
-                    ? String(localized: "Saving…", bundle: .module)
-                    : String(localized: "Save", bundle: .module),
-                canConfirm: draft.canSave(requiringName: ruleFeatures.contains(.names))
-                    && draft.hasEveryValue && !isSaving,
-                onCancel: onClose,
-                onConfirm: { Task { await save() } }
-            )
         }
         .accountPermissionPrompt($permissionRequirement) { await save(afterGrant: true) }
-        .frame(minWidth: 520, idealWidth: 560, minHeight: 440, idealHeight: 500)
     }
-    #else
-    public var body: some View {
-        NavigationStack {
-            Form {
-                if !ruleFeatures.isEmpty { identitySection }
-                conditionsSection
-                actionsSection
-                if let saveError {
-                    Section {
-                        SettingsInfoCallout(
-                            symbolName: "exclamationmark.triangle",
-                            message: saveError,
-                            tone: .warning
-                        )
-                    }
-                }
-            }
-            .formStyle(.grouped)
-            .scrollContentBackground(.hidden)
-            .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
-            .navigationTitle(editorTitle)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(String(localized: "Cancel", bundle: .module)) { onClose() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(isSaving ? String(localized: "Saving…", bundle: .module) : String(
-                        localized: "Save",
-                        bundle: .module
-                    )) {
-                        Task { await save() }
-                    }
-                    .disabled(!draft.canSave(requiringName: ruleFeatures.contains(.names)) || isSaving)
-                }
-            }
-            .task { await loadFoldersIfNeeded() }
-            .accountPermissionPrompt($permissionRequirement) { await save(afterGrant: true) }
-        }
-    }
-    #endif
 
     private var sourceID: MailSourceID {
         MailSourceID(accountID: backend.account.id, mailboxID: backend.account.id)
@@ -296,147 +361,6 @@ public struct ServerRuleEditorView: View {
     private var ruleFeatures: ServerRuleFeatures {
         backend.extensionService(ServerRuleManaging.self)?.ruleFeatures ?? [.names, .disabling]
     }
-
-    #if os(iOS)
-    private var identitySection: some View {
-        Section(String(localized: "Rule", bundle: .module)) {
-            if ruleFeatures.contains(.names) {
-                TextField(String(localized: "Rule name", bundle: .module), text: $draft.name)
-                    .textFieldStyle(.roundedBorder)
-            }
-            if ruleFeatures.contains(.disabling) {
-                Toggle(String(localized: "Enabled", bundle: .module), isOn: $draft.isEnabled)
-            }
-        }
-    }
-
-    private var conditionsSection: some View {
-        Section(String(localized: "Conditions", bundle: .module)) {
-            if draft.conditions.isEmpty {
-                Text("Add at least one condition, or leave empty to match every message.", bundle: .module)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-            }
-            ForEach(Array(draft.conditions.enumerated()), id: \.offset) { index, _ in
-                conditionRow(at: index)
-            }
-            SettingsButton(
-                String(localized: "Add condition", bundle: .module),
-                systemImage: SettingsButton.addSymbol,
-                style: .tertiary
-            ) {
-                draft.conditions.append(.subjectContains(""))
-            }
-        }
-    }
-
-    private func conditionRow(at index: Int) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            HStack {
-                Picker(String(localized: "form.type", bundle: .module), selection: $draft.conditionKind(at: index)) {
-                    ForEach(RuleEditorDraft.ConditionKind.allCases) { kind in
-                        Text(kind.title).tag(kind)
-                    }
-                }
-                .labelsHidden()
-                Spacer(minLength: BrevSpacing.sm)
-                SettingsDeleteButton(
-                    title: String(localized: "Remove", bundle: .module),
-                    label: String(localized: "Remove condition \(index + 1)", bundle: .module)
-                ) {
-                    draft.conditions.remove(at: index)
-                }
-            }
-            if conditionKind(at: index).requiresValue {
-                TextField(String(localized: "Value", bundle: .module), text: $draft.conditionValue(at: index))
-                    .textFieldStyle(.roundedBorder)
-            }
-        }
-    }
-
-    private var actionsSection: some View {
-        Section(String(localized: "Actions", bundle: .module)) {
-            if draft.actions.isEmpty {
-                Text("Add at least one action.", bundle: .module)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-            }
-            ForEach(Array(draft.actions.enumerated()), id: \.offset) { index, _ in
-                actionRow(at: index)
-            }
-            SettingsButton(
-                String(localized: "Add action", bundle: .module),
-                systemImage: SettingsButton.addSymbol,
-                style: .tertiary
-            ) {
-                draft.actions.append(.markRead)
-            }
-        }
-    }
-
-    private func actionRow(at index: Int) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            HStack {
-                Picker(String(localized: "form.type", bundle: .module), selection: $draft.actionKind(at: index)) {
-                    ForEach(RuleEditorDraft.ActionKind.allCases) { kind in
-                        Text(kind.title).tag(kind)
-                    }
-                }
-                .labelsHidden()
-                Spacer(minLength: BrevSpacing.sm)
-                SettingsDeleteButton(
-                    title: String(localized: "Remove", bundle: .module),
-                    label: String(localized: "Remove action \(index + 1)", bundle: .module)
-                ) {
-                    draft.actions.remove(at: index)
-                }
-            }
-            if actionKind(at: index) == .moveToFolder {
-                if isLoadingFolders {
-                    HStack(spacing: BrevSpacing.sm) {
-                        ProgressView().controlSize(.small)
-                        Text("Loading folders…", bundle: .module)
-                            .brevFont(.caption)
-                            .foregroundStyle(theme.textTertiary.color)
-                    }
-                } else {
-                    Picker(String(localized: "Folder", bundle: .module), selection: $draft.actionValue(at: index)) {
-                        ForEach(folders) { folder in
-                            Text(folder.name).tag(folder.id as String)
-                        }
-                    }
-                    .labelsHidden()
-                }
-            } else if actionKind(at: index).requiresValue {
-                TextField(String(localized: "Value", bundle: .module), text: $draft.actionValue(at: index))
-                    .textFieldStyle(.roundedBorder)
-            }
-        }
-    }
-
-    private func conditionKind(at index: Int) -> RuleEditorDraft.ConditionKind {
-        RuleEditorDraft.conditionKind(for: draft.conditions[index])
-    }
-
-    private func actionKind(at index: Int) -> RuleEditorDraft.ActionKind {
-        RuleEditorDraft.actionKind(for: draft.actions[index])
-    }
-
-    // MARK: - Networking
-
-    private func loadFoldersIfNeeded() async {
-        guard !hasFetchedFolders else { return }
-        hasFetchedFolders = true
-        isLoadingFolders = true
-        defer { isLoadingFolders = false }
-        do {
-            folders = try await backend.folders(in: sourceID)
-        } catch {
-            // Folder picker falls back to a free-form text field via
-            // the underlying value; the user can still type an id.
-        }
-    }
-    #endif
 
     private func save(afterGrant: Bool = false) async {
         guard draft.canSave(requiringName: ruleFeatures.contains(.names)) else { return }
@@ -465,7 +389,6 @@ public struct ServerRuleEditorView: View {
 
 /// Sheet-based editor for a single `ServerRule` stored locally.
 public struct LocalRuleEditorSheet: View {
-    @Environment(\.brevTheme) private var theme
     @State private var draft: RuleEditorDraft
     private let loadFolders: () async throws -> [Folder]
     private let onSave: (ServerRule) -> Void
@@ -489,76 +412,21 @@ public struct LocalRuleEditorSheet: View {
         self.onClose = onClose
     }
 
-    #if os(macOS)
     public var body: some View {
-        BrevDialog(
-            draft.isNew
+        SettingsEditorDialog(
+            title: draft.isNew
                 ? String(localized: "New local rule", bundle: .module)
                 : String(localized: "Edit local rule", bundle: .module),
-            systemImage: "line.3.horizontal.decrease.circle"
+            systemImage: "line.3.horizontal.decrease.circle",
+            height: 420,
+            idealHeight: 460,
+            canSave: draft.canSave(requiringName: true) && draft.hasEveryValue,
+            onCancel: onClose,
+            onSave: save
         ) {
             RuleEditorFields(draft: $draft, scope: .local, error: nil, loadFolders: loadFolders)
-        } footer: {
-            BrevDialogActions(
-                cancelTitle: String(localized: "Cancel", bundle: .module),
-                confirmTitle: String(localized: "Save", bundle: .module),
-                canConfirm: draft.canSave(requiringName: true) && draft.hasEveryValue,
-                onCancel: onClose,
-                onConfirm: save
-            )
-        }
-        .frame(minWidth: 520, idealWidth: 560, minHeight: 420, idealHeight: 460)
-    }
-    #else
-    public var body: some View {
-        NavigationStack {
-            Form {
-                Section(String(localized: "Rule", bundle: .module)) {
-                    TextField(String(localized: "Rule name", bundle: .module), text: $draft.name)
-                    Toggle(String(localized: "Enabled", bundle: .module), isOn: $draft.isEnabled)
-                }
-
-                Section(String(localized: "Condition", bundle: .module)) {
-                    Picker(String(localized: "Condition", bundle: .module), selection: $draft.conditionKind) {
-                        ForEach(RuleEditorDraft.ConditionKind.allCases) { kind in
-                            Text(kind.title).tag(kind)
-                        }
-                    }
-                    if draft.conditionKind.requiresValue {
-                        TextField(String(localized: "Value", bundle: .module), text: $draft.conditionValue)
-                    }
-                }
-
-                Section(String(localized: "Action", bundle: .module)) {
-                    Picker(String(localized: "Action", bundle: .module), selection: $draft.actionKind) {
-                        ForEach(RuleEditorDraft.ActionKind.allCases) { kind in
-                            Text(kind.title).tag(kind)
-                        }
-                    }
-                    if draft.actionKind.requiresValue {
-                        TextField(String(localized: "Value", bundle: .module), text: $draft.actionValue)
-                    }
-                }
-            }
-            .formStyle(.grouped)
-            .scrollContentBackground(.hidden)
-            .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
-            .navigationTitle(draft.name.isEmpty ? String(localized: "New local rule", bundle: .module) : String(
-                localized: "Edit local rule",
-                bundle: .module
-            ))
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(String(localized: "Cancel", bundle: .module)) { onClose() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(String(localized: "Save", bundle: .module)) { save() }
-                        .disabled(!draft.canSave(requiringName: true))
-                }
-            }
         }
     }
-    #endif
 
     private func save() {
         var trimmed = draft
@@ -775,39 +643,6 @@ public struct RuleEditorDraft: Identifiable, Equatable {
         value.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    // MARK: First condition and action
-
-    // The compact iOS editor for local rules shows only these.
-
-    /// Kind of the first condition.
-    public var conditionKind: ConditionKind {
-        get { conditions.first.map(Self.conditionKind(for:)) ?? .subjectContains }
-        set { setFirstCondition(newValue.makeCondition(value: conditionValue)) }
-    }
-
-    var conditionValue: String {
-        get { conditions.first.map(Self.conditionValue(for:)) ?? "" }
-        set { setFirstCondition(conditionKind.makeCondition(value: newValue)) }
-    }
-
-    var actionKind: ActionKind {
-        get { actions.first.map(Self.actionKind(for:)) ?? .markRead }
-        set { setFirstAction(newValue.makeAction(value: actionValue)) }
-    }
-
-    var actionValue: String {
-        get { actions.first.map(Self.actionValue(for:)) ?? "" }
-        set { setFirstAction(actionKind.makeAction(value: newValue)) }
-    }
-
-    private mutating func setFirstCondition(_ condition: ServerRuleCondition) {
-        if conditions.isEmpty { conditions = [condition] } else { conditions[0] = condition }
-    }
-
-    private mutating func setFirstAction(_ action: ServerRuleAction) {
-        if actions.isEmpty { actions = [action] } else { actions[0] = action }
-    }
-
     // MARK: Kind / value helpers
 
     static func conditionKind(for condition: ServerRuleCondition) -> ConditionKind {
@@ -860,7 +695,7 @@ public struct RuleEditorDraft: Identifiable, Equatable {
 
 // MARK: - Bindings
 
-private extension Binding where Value == RuleEditorDraft {
+extension Binding where Value == RuleEditorDraft {
     // SwiftUI can read a row's binding once more after the row was removed, so
     // every accessor checks the index.
 

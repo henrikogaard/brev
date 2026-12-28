@@ -430,20 +430,65 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         try conversationCandidates(identifiers: [identifier], source: source, limit: limit)
     }
 
+    static func conversationCandidatesSQL(identifierCount: Int) -> String {
+        let placeholders = Array(repeating: "?", count: identifierCount).joined(separator: ",")
+        return """
+        SELECT h.header_json, s.uid_validity FROM conversation_links c INDEXED BY idx_conversation_identifier
+        JOIN message_headers h USING (account_id, folder_id, uid)
+        LEFT JOIN folder_sync_state s ON s.account_id = h.account_id AND s.folder_id = h.folder_id
+        WHERE c.account_id = ? AND c.identifier IN (\(placeholders))
+        GROUP BY c.folder_id, c.uid
+        ORDER BY c.folder_id, c.uid LIMIT ?;
+        """
+    }
+
+    static func threadingCandidatesSQL(identifierCount: Int, excludedUIDCount: Int) -> String {
+        let placeholders = (2 ..< identifierCount + 2).map { "?\($0)" }.joined(separator: ",")
+        let limitIndex = identifierCount + 2
+        let targetFolderIndex = identifierCount + 3
+        let excludedClause: String
+        if excludedUIDCount > 0 {
+            let excludedStart = targetFolderIndex + 1
+            let excludedPlaceholders = (excludedStart ..< excludedStart + excludedUIDCount)
+                .map { "?\($0)" }
+                .joined(separator: ",")
+            excludedClause = " AND m.uid NOT IN (\(excludedPlaceholders))"
+        } else {
+            excludedClause = ""
+        }
+        return """
+        WITH matched AS (
+            SELECT DISTINCT c.folder_id, c.uid
+            FROM conversation_links c INDEXED BY idx_conversation_identifier
+            WHERE c.account_id = ?1 AND c.identifier IN (\(placeholders))
+            ORDER BY c.folder_id, c.uid
+            LIMIT ?\(limitIndex)
+        )
+        SELECT
+            m.folder_id,
+            m.uid,
+            CASE WHEN m.folder_id = ?\(targetFolderIndex)\(excludedClause) THEN h.header_json ELSE NULL END,
+            s.uid_validity,
+            (
+                SELECT group_concat(l.identifier, char(31))
+                FROM conversation_links l
+                WHERE l.account_id = ?1 AND l.folder_id = m.folder_id AND l.uid = m.uid
+            )
+        FROM matched m
+        JOIN message_headers h
+            ON h.account_id = ?1 AND h.folder_id = m.folder_id AND h.uid = m.uid
+        LEFT JOIN folder_sync_state s
+            ON s.account_id = ?1 AND s.folder_id = m.folder_id
+        ORDER BY m.folder_id, m.uid;
+        """
+    }
+
     func conversationCandidates(identifiers: [String], source: MailSourceID, limit: Int) throws -> [ConversationMember] {
         guard limit > 0, !identifiers.isEmpty else { return [] }
         statsLock.withLock { conversationCandidateQueryCountStorage += 1 }
         let rawRows: [(data: Data, generation: UInt64?)] = try withReadConnection { connection in
             var statement: OpaquePointer?
-            let placeholders = Array(repeating: "?", count: identifiers.count).joined(separator: ",")
-            let sql = """
-            SELECT h.header_json, s.uid_validity FROM conversation_links c
-            JOIN message_headers h USING (account_id, folder_id, uid)
-            LEFT JOIN folder_sync_state s ON s.account_id = h.account_id AND s.folder_id = h.folder_id
-            WHERE c.account_id = ? AND c.identifier IN (\(placeholders))
-            GROUP BY c.folder_id, c.uid
-            ORDER BY c.folder_id, c.uid LIMIT ?;
-            """
+            let sql = Self.conversationCandidatesSQL(identifierCount: identifiers.count)
             guard sqlite3_prepare_v2(connection, sql, -1, &statement, nil) == SQLITE_OK else {
                 let message = connection.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown"
                 throw SyncStoreError.prepareFailed(message)
@@ -486,12 +531,14 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
     }
 
     /// Walks reply links for `imapThreadingHeaders` while decoding `header_json`
-    /// only for rows belonging to `targetFolderID` (other folders contribute
+    /// only for rows belonging to `targetFolderID` whose UID is not already held
+    /// in memory by the caller (`excludedTargetUIDs`). Other folders contribute
     /// only their indexed `conversation_links` identifiers to preserve
-    /// cross-folder bridges without paying JSON-decode cost on discarded rows).
+    /// cross-folder bridges without paying decryption/JSON-decode cost on discarded rows.
     func threadingCandidates(
         identifiers: [String],
         targetFolderID: String,
+        excludedTargetUIDs: Set<Int> = [],
         source: MailSourceID,
         limit: Int
     ) throws -> [ThreadingCandidate] {
@@ -504,36 +551,13 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
             let generation: UInt64?
             let linkIdentifiers: [String]
         }
+        let sqlExcludedUIDs = excludedTargetUIDs.count <= 400 ? excludedTargetUIDs.sorted() : []
         let rawRows: [RawThreadingCandidate] = try withReadConnection { connection in
             var statement: OpaquePointer?
-            let placeholders = (2 ..< identifiers.count + 2).map { "?\($0)" }.joined(separator: ",")
-            let limitIndex = identifiers.count + 2
-            let targetFolderIndex = identifiers.count + 3
-            let sql = """
-            WITH matched AS (
-                SELECT DISTINCT c.folder_id, c.uid
-                FROM conversation_links c
-                WHERE c.account_id = ?1 AND c.identifier IN (\(placeholders))
-                ORDER BY c.folder_id, c.uid
-                LIMIT ?\(limitIndex)
+            let sql = Self.threadingCandidatesSQL(
+                identifierCount: identifiers.count,
+                excludedUIDCount: sqlExcludedUIDs.count
             )
-            SELECT
-                m.folder_id,
-                m.uid,
-                CASE WHEN m.folder_id = ?\(targetFolderIndex) THEN h.header_json ELSE NULL END,
-                s.uid_validity,
-                (
-                    SELECT group_concat(l.identifier, char(31))
-                    FROM conversation_links l
-                    WHERE l.account_id = ?1 AND l.folder_id = m.folder_id AND l.uid = m.uid
-                )
-            FROM matched m
-            JOIN message_headers h
-                ON h.account_id = ?1 AND h.folder_id = m.folder_id AND h.uid = m.uid
-            LEFT JOIN folder_sync_state s
-                ON s.account_id = ?1 AND s.folder_id = m.folder_id
-            ORDER BY m.folder_id, m.uid;
-            """
             guard sqlite3_prepare_v2(connection, sql, -1, &statement, nil) == SQLITE_OK else {
                 let message = connection.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown"
                 throw SyncStoreError.prepareFailed(message)
@@ -545,6 +569,10 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
             }
             sqlite3_bind_int64(statement, Int32(identifiers.count + 2), Int64(limit))
             sqlite3_bind_text(statement, Int32(identifiers.count + 3), targetFolderID, -1, Self.transient)
+            let excludedStart = identifiers.count + 4
+            for (offset, uid) in sqlExcludedUIDs.enumerated() {
+                sqlite3_bind_int64(statement, Int32(excludedStart + offset), Int64(uid))
+            }
 
             var rows: [RawThreadingCandidate] = []
             var step = sqlite3_step(statement)
@@ -554,8 +582,9 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                 }
                 let folderID = String(cString: folderPtr)
                 let uid = Int(sqlite3_column_int64(statement, 1))
+                let skipDecode = folderID == targetFolderID && excludedTargetUIDs.contains(uid)
                 let headerData: Data?
-                if sqlite3_column_type(statement, 2) != SQLITE_NULL {
+                if !skipDecode, sqlite3_column_type(statement, 2) != SQLITE_NULL {
                     guard let bytes = sqlite3_column_blob(statement, 2) else {
                         throw ConversationLookupError.invalidMetadata
                     }
@@ -4383,7 +4412,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         db.map { String(cString: sqlite3_errmsg($0)) } ?? "db is nil"
     }
 
-    private static func uid(from messageID: MessageHeader.ID) -> Int {
+    static func uid(from messageID: MessageHeader.ID) -> Int {
         guard let sep = messageID.lastIndex(of: ":"),
               let uid = Int(String(messageID[messageID.index(after: sep)...]))
         else { return 0 }

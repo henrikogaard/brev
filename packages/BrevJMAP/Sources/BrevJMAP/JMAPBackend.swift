@@ -48,6 +48,8 @@ public final class JMAPBackend: MailBackend,
 
     private let lock = NSLock()
     private var isConnected = false
+    private var connectionGeneration = UUID()
+    private var initialConnectTask: Task<Void, Never>?
     private var hasHydratedStore = false
     private var session: JMAPSession?
     private var primaryAccountID: String?
@@ -144,10 +146,11 @@ public final class JMAPBackend: MailBackend,
         }
     }
 
-    /// Advertised provider capabilities driven strictly by the discovered JMAP session.
+    /// Advertised provider capabilities driven by the discovered JMAP session or warm persisted bootstrap.
     public var capabilities: BackendCapabilities {
         lock.withLock {
-            guard isConnected, let session else { return [] }
+            let hasWarmBootstrap = primaryAccountID != nil && mailboxState != nil && !mailboxesByID.isEmpty
+            guard isConnected, session != nil || hasWarmBootstrap else { return [] }
             var caps: BackendCapabilities = [
                 .providerAPI,
                 .jmapMail,
@@ -162,7 +165,7 @@ public final class JMAPBackend: MailBackend,
                 .listUnsubscribeHeaders,
                 .providerSyncHealth
             ]
-            if let eventURL = session.eventSourceUrl, !eventURL.isEmpty {
+            if let eventURL = session?.eventSourceUrl, !eventURL.isEmpty {
                 caps.insert(.idleSync)
             }
             if !identities.isEmpty {
@@ -220,72 +223,62 @@ public final class JMAPBackend: MailBackend,
 
     /// Discovers the JMAP session, reuses persisted bootstrap metadata when available (or fetches
     /// initial mailboxes and identities), and marks the backend connected.
+    ///
+    /// When persisted bootstrap metadata is already cached locally, `connect()` makes the cached
+    /// mailbox usable immediately and runs bearer-token lookup, session discovery, and EventSource
+    /// startup in the background. Cold connections remain blocking so provisioning rolls back cleanly.
     public func connect() async throws {
+        try await connect(allowCacheFirst: true)
+    }
+
+    func connect(allowCacheFirst: Bool) async throws {
         await ensureHydratedFromStore()
-        do {
-            let token = try await tokenProvider.bearerToken()
-            let discovered = try await sessionClient.discoverSession(from: sessionURL, bearerToken: token)
-            guard let accountId = discovered.primaryMailAccountID else {
-                throw JMAPError.missingPrimaryMailAccount
-            }
-            let effectiveCapabilities = discovered.mergedCapabilities(forAccountID: accountId)
-            let (hasPersistedBootstrap, priorPrimaryAccountID): (Bool, String?) = lock.withLock {
-                (
-                    primaryAccountID == accountId && mailboxState != nil && !mailboxesByID.isEmpty,
-                    primaryAccountID
-                )
-            }
-            let timestamp = now()
+        let (generation, hasWarmBootstrap) = lock.withLock { () -> (UUID, Bool) in
+            let nextGeneration = UUID()
+            connectionGeneration = nextGeneration
+            let warm = primaryAccountID != nil && mailboxState != nil && !mailboxesByID.isEmpty
+            return (nextGeneration, warm)
+        }
 
-            if hasPersistedBootstrap {
-                lock.withLock {
-                    self.session = discovered
-                    primaryAccountID = accountId
-                    cachedCapabilities = effectiveCapabilities
-                    isConnected = true
-                    lastSuccessfulSyncAt = timestamp
-                    lastSyncError = nil
-                    lastSyncRequiresReauth = false
-                }
-                try await persistAccountState()
-            } else {
-                let initial = try await client.fetchInitialState(session: discovered, accountId: accountId)
-                let accountChanged = priorPrimaryAccountID != nil && priorPrimaryAccountID != accountId
-                lock.withLock {
-                    self.session = discovered
-                    primaryAccountID = accountId
-                    mailboxState = initial.mailboxes.state
-                    if accountChanged {
-                        emailState = nil
-                        headersByFolderID.removeAll()
-                        emailsByID.removeAll()
-                        bodiesByID.removeAll()
-                        rawSourceDataByID.removeAll()
-                        let earlierStaging = currentStaging
-                        currentStaging = JMAPDraftStaging()
-                        currentStaging.takeUnsavedDrafts(from: earlierStaging)
+        if allowCacheFirst, hasWarmBootstrap {
+            let previousTask: Task<Void, Never>? = lock.withLock {
+                let existing = initialConnectTask
+                isConnected = true
+                initialConnectTask = Task { [weak self] in
+                    guard let self else { return }
+                    defer {
+                        self.lock.withLock {
+                            if self.connectionGeneration == generation {
+                                self.initialConnectTask = nil
+                            }
+                        }
                     }
-                    mailboxesByID = Dictionary(uniqueKeysWithValues: initial.mailboxes.list.map { ($0.id, $0) })
-                    identities = initial.identities?.list ?? []
-                    cachedCapabilities = effectiveCapabilities
-                    isConnected = true
-                    lastSuccessfulSyncAt = timestamp
-                    lastSyncError = nil
-                    lastSyncRequiresReauth = false
+                    do {
+                        try await discoverSessionAndFinishConnect(expectedGeneration: generation)
+                    } catch is CancellationError {
+                        return
+                    } catch let error as JMAPError {
+                        recordSyncFailure(error)
+                    } catch let error as MailBackendError {
+                        if case .authenticationRequired = error {
+                            recordSyncFailure(.authenticationRequired)
+                        } else {
+                            recordSyncFailure(.networkFailure)
+                        }
+                    } catch {
+                        recordSyncFailure(.networkFailure)
+                    }
                 }
-                if accountChanged {
-                    try await store?.removeAccount(accountID: account.id)
-                }
-                try await persistAccountState()
-                try await store?.replaceMailboxes(
-                    initial.mailboxes.list,
-                    mailboxState: initial.mailboxes.state,
-                    accountID: account.id
-                )
+                return existing
             }
-
+            previousTask?.cancel()
             broadcast(.accountConnected(accountID: account.id))
-            startEventSourceIfNeeded()
+            return
+        }
+
+        do {
+            try await discoverSessionAndFinishConnect(expectedGeneration: generation)
+            broadcast(.accountConnected(accountID: account.id))
         } catch let error as JMAPError {
             recordSyncFailure(error)
             throw error.asMailBackendError()
@@ -296,15 +289,110 @@ public final class JMAPBackend: MailBackend,
         }
     }
 
+    /// Reports whether persisted bootstrap state is already cached for immediate cache-first restore.
+    func hasWarmCachedBootstrap() async -> Bool {
+        await ensureHydratedFromStore()
+        return lock.withLock {
+            primaryAccountID != nil && mailboxState != nil && !mailboxesByID.isEmpty
+        }
+    }
+
+    /// Awaits any in-flight background session discovery started by a warm cache-first `connect()`.
+    func initialConnectSettled() async {
+        await lock.withLock { initialConnectTask }?.value
+    }
+
+    private func discoverSessionAndFinishConnect(expectedGeneration: UUID) async throws {
+        try Task.checkCancellation()
+        let token = try await tokenProvider.bearerToken()
+        let discovered = try await sessionClient.discoverSession(from: sessionURL, bearerToken: token)
+        try Task.checkCancellation()
+        guard let accountId = discovered.primaryMailAccountID else {
+            throw JMAPError.missingPrimaryMailAccount
+        }
+        let effectiveCapabilities = discovered.mergedCapabilities(forAccountID: accountId)
+        let (isCurrentGeneration, hasPersistedBootstrap, priorPrimaryAccountID): (Bool, Bool, String?) = lock.withLock {
+            (
+                connectionGeneration == expectedGeneration,
+                primaryAccountID == accountId && mailboxState != nil && !mailboxesByID.isEmpty,
+                primaryAccountID
+            )
+        }
+        guard isCurrentGeneration else { throw CancellationError() }
+        let timestamp = now()
+
+        if hasPersistedBootstrap {
+            let committed = lock.withLock { () -> Bool in
+                guard connectionGeneration == expectedGeneration else { return false }
+                session = discovered
+                primaryAccountID = accountId
+                cachedCapabilities = effectiveCapabilities
+                isConnected = true
+                lastSuccessfulSyncAt = timestamp
+                lastSyncError = nil
+                lastSyncRequiresReauth = false
+                return true
+            }
+            guard committed else { throw CancellationError() }
+            try await persistAccountState()
+        } else {
+            let initial = try await client.fetchInitialState(session: discovered, accountId: accountId)
+            try Task.checkCancellation()
+            let accountChanged = priorPrimaryAccountID != nil && priorPrimaryAccountID != accountId
+            let committed = lock.withLock { () -> Bool in
+                guard connectionGeneration == expectedGeneration else { return false }
+                session = discovered
+                primaryAccountID = accountId
+                mailboxState = initial.mailboxes.state
+                if accountChanged {
+                    emailState = nil
+                    headersByFolderID.removeAll()
+                    emailsByID.removeAll()
+                    bodiesByID.removeAll()
+                    rawSourceDataByID.removeAll()
+                    let earlierStaging = currentStaging
+                    currentStaging = JMAPDraftStaging()
+                    currentStaging.takeUnsavedDrafts(from: earlierStaging)
+                }
+                mailboxesByID = Dictionary(uniqueKeysWithValues: initial.mailboxes.list.map { ($0.id, $0) })
+                identities = initial.identities?.list ?? []
+                cachedCapabilities = effectiveCapabilities
+                isConnected = true
+                lastSuccessfulSyncAt = timestamp
+                lastSyncError = nil
+                lastSyncRequiresReauth = false
+                return true
+            }
+            guard committed else { throw CancellationError() }
+            if accountChanged {
+                try await store?.removeAccount(accountID: account.id)
+            }
+            try await persistAccountState()
+            try await store?.replaceMailboxes(
+                initial.mailboxes.list,
+                mailboxState: initial.mailboxes.state,
+                accountID: account.id
+            )
+        }
+
+        startEventSourceIfNeeded()
+    }
+
     /// Cancels active EventSource streams and marks the backend disconnected while preserving local cache.
     public func disconnect() async {
-        let taskToCancel: Task<Void, Never>? = lock.withLock {
+        let (connectTaskToCancel, eventTaskToCancel): (Task<Void, Never>?, Task<Void, Never>?) = lock.withLock {
             isConnected = false
-            let existing = eventSourceTask
+            connectionGeneration = UUID()
+            session = nil
+            let existingConnect = initialConnectTask
+            initialConnectTask = nil
+            let existingEvent = eventSourceTask
             eventSourceTask = nil
-            return existing
+            return (existingConnect, existingEvent)
         }
-        taskToCancel?.cancel()
+        connectTaskToCancel?.cancel()
+        eventTaskToCancel?.cancel()
+        await connectTaskToCancel?.value
         broadcast(.accountDisconnected(accountID: account.id))
     }
 
@@ -349,7 +437,7 @@ public final class JMAPBackend: MailBackend,
         guard connected else {
             throw MailBackendError.notConnected
         }
-        let (session, accountId) = try requireConnectedSession()
+        let (session, accountId) = try await requireConnectedSession()
         do {
             let response = try await client.getMailboxes(session: session, accountId: accountId)
             lock.withLock {
@@ -367,7 +455,7 @@ public final class JMAPBackend: MailBackend,
     /// Refreshes mailbox metadata and applies incremental delta sync (falling back cleanly to full refresh).
     public func refresh(folder: Folder) async throws {
         await ensureHydratedFromStore()
-        _ = try requireConnectedSession()
+        _ = try await requireConnectedSession()
         do {
             let didFullRefresh = try await performDeltaSync(fallbackFolder: folder)
             if !didFullRefresh, await !hasCachedHeaders(in: folder.id) {
@@ -382,7 +470,7 @@ public final class JMAPBackend: MailBackend,
 
     /// Creates a new custom JMAP mailbox (`Mailbox/set`).
     public func createFolder(name: String, parentID: Folder.ID?) async throws -> Folder {
-        let (session, accountId) = try requireConnectedSession()
+        let (session, accountId) = try await requireConnectedSession()
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else {
             throw MailBackendError.backendSpecific(message: JMAPError.invalidConfiguration.localizedDescription)
@@ -427,7 +515,7 @@ public final class JMAPBackend: MailBackend,
 
     /// Renames an existing JMAP mailbox (`Mailbox/set`).
     public func renameFolder(id: Folder.ID, name: String) async throws -> Folder {
-        let (session, accountId) = try requireConnectedSession()
+        let (session, accountId) = try await requireConnectedSession()
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else {
             throw MailBackendError.backendSpecific(message: JMAPError.invalidConfiguration.localizedDescription)
@@ -476,7 +564,7 @@ public final class JMAPBackend: MailBackend,
 
     /// Deletes a JMAP mailbox (`Mailbox/set`).
     public func deleteFolder(id: Folder.ID) async throws {
-        let (session, accountId) = try requireConnectedSession()
+        let (session, accountId) = try await requireConnectedSession()
         do {
             _ = try await client.setMailboxes(
                 session: session,
@@ -507,7 +595,7 @@ public final class JMAPBackend: MailBackend,
     /// filed here a moment ago, so cached rows are included. An email that turns out to be filed elsewhere
     /// is kept.
     public func flushFolder(id: Folder.ID) async throws {
-        let (session, accountId) = try requireConnectedSession()
+        let (session, accountId) = try await requireConnectedSession()
         do {
             let stored = try await store?.headers(accountID: account.id, folderID: id, limit: nil, since: nil) ?? []
             let cached = Set(loadedMessageIDs(in: id)).union(stored.map(\.id))
@@ -554,14 +642,16 @@ public final class JMAPBackend: MailBackend,
     private func listMessages(in folder: Folder, pageToken: String?) async throws
         -> (headers: [MessageHeader], nextPageToken: String?) {
         await ensureHydratedFromStore()
-        let connected = lock.withLock { isConnected }
-        if !connected, let store {
+        let (connected, hasSession) = lock.withLock { (isConnected, session != nil) }
+        if !connected || !hasSession, let store {
             let offset: Int
             if let token = pageToken {
                 if token.hasPrefix("cached:"), let parsed = Int(token.dropFirst("cached:".count)) {
                     offset = max(0, parsed)
-                } else {
+                } else if !connected {
                     throw MailBackendError.notConnected
+                } else {
+                    return try await fetchMessagesPage(in: folder, pageToken: pageToken)
                 }
             } else {
                 offset = 0
@@ -572,13 +662,15 @@ public final class JMAPBackend: MailBackend,
                 limit: offset + Self.pageSize + 1,
                 since: nil
             )
-            guard offset < cachedAll.count else {
+            if offset < cachedAll.count {
+                let slice = Array(cachedAll.dropFirst(offset).prefix(Self.pageSize))
+                let hasMore = cachedAll.count > offset + Self.pageSize
+                let nextToken = hasMore ? "cached:\(offset + Self.pageSize)" : nil
+                return (slice, nextToken)
+            }
+            if !connected {
                 throw MailBackendError.notConnected
             }
-            let slice = Array(cachedAll.dropFirst(offset).prefix(Self.pageSize))
-            let hasMore = cachedAll.count > offset + Self.pageSize
-            let nextToken = hasMore ? "cached:\(offset + Self.pageSize)" : nil
-            return (slice, nextToken)
         }
         let normalizedToken: String? = if let pageToken, pageToken.hasPrefix("cached:") {
             String(pageToken.dropFirst("cached:".count))
@@ -608,7 +700,7 @@ public final class JMAPBackend: MailBackend,
             }
             return persisted
         }
-        let (session, accountId) = try requireConnectedSession()
+        let (session, accountId) = try await requireConnectedSession()
         do {
             let response = try await client.getEmails(
                 session: session,
@@ -652,7 +744,7 @@ public final class JMAPBackend: MailBackend,
             }
             return persisted
         }
-        let (session, accountId) = try requireConnectedSession()
+        let (session, accountId) = try await requireConnectedSession()
         do {
             let blobID: String
             if let existingBlob = lock.withLock({ emailsByID[messageID]?.blobId }), !existingBlob.isEmpty {
@@ -692,7 +784,7 @@ public final class JMAPBackend: MailBackend,
 
     /// Downloads attachment bytes via RFC 8620 §6.2 `downloadUrl` template expansion.
     public func downloadAttachment(_ attachment: Attachment) async throws -> Data {
-        let (session, accountId) = try requireConnectedSession()
+        let (session, accountId) = try await requireConnectedSession()
         guard let blobId = attachment.resource, !blobId.isEmpty else {
             throw MailBackendError.notFound(id: attachment.id)
         }
@@ -716,7 +808,7 @@ public final class JMAPBackend: MailBackend,
     public func setRead(_ isRead: Bool, for messageIDs: [String]) async throws {
         guard !messageIDs.isEmpty else { return }
         try requireServerMessages(messageIDs)
-        let (session, accountId) = try requireConnectedSession()
+        let (session, accountId) = try await requireConnectedSession()
         let patchValue: JMAPJSONValue = isRead ? .bool(true) : .null
         let updates = Dictionary(uniqueKeysWithValues: messageIDs.map { ($0, ["keywords/$seen": patchValue]) })
         do {
@@ -744,7 +836,7 @@ public final class JMAPBackend: MailBackend,
     public func setFlagged(_ isFlagged: Bool, for messageIDs: [String]) async throws {
         guard !messageIDs.isEmpty else { return }
         try requireServerMessages(messageIDs)
-        let (session, accountId) = try requireConnectedSession()
+        let (session, accountId) = try await requireConnectedSession()
         var patch: [String: JMAPJSONValue] = [
             "keywords/$flagged": isFlagged ? .bool(true) : .null
         ]
@@ -783,7 +875,7 @@ public final class JMAPBackend: MailBackend,
     public func setFlagColor(_ color: FlagColor?, for messageIDs: [String]) async throws {
         guard !messageIDs.isEmpty else { return }
         try requireServerMessages(messageIDs)
-        let (session, accountId) = try requireConnectedSession()
+        let (session, accountId) = try await requireConnectedSession()
         let activeBits = color.map { AppleFlagKeyword.keywords(for: $0) } ?? []
         var patch: [String: JMAPJSONValue] = [:]
         if color != nil {
@@ -833,7 +925,7 @@ public final class JMAPBackend: MailBackend,
         guard !messageIDs.isEmpty else { return }
         let staging = staging
         let staged = staging.revisions(of: messageIDs)
-        let (session, accountId) = try requireConnectedSession()
+        let (session, accountId) = try await requireConnectedSession()
         let patch: [String: JMAPJSONValue] = [
             "mailboxIds": .object([folder.id: .bool(true)])
         ]
@@ -888,7 +980,7 @@ public final class JMAPBackend: MailBackend,
     public func copy(messageIDs: [String], to folder: Folder) async throws {
         guard !messageIDs.isEmpty else { return }
         try requireServerMessages(messageIDs)
-        let (session, accountId) = try requireConnectedSession()
+        let (session, accountId) = try await requireConnectedSession()
         let patch: [String: JMAPJSONValue] = [
             "mailboxIds/\(folder.id)": .bool(true)
         ]
@@ -933,7 +1025,7 @@ public final class JMAPBackend: MailBackend,
         var seenIDs: Set<String> = []
         let messageIDs = requestedIDs.filter { seenIDs.insert($0).inserted }
         guard !messageIDs.isEmpty else { return }
-        let (session, accountId) = try requireConnectedSession()
+        let (session, accountId) = try await requireConnectedSession()
         let trashMailbox = lock.withLock {
             mailboxesByID.values.first(where: { $0.folderRole == .trash })
         }
@@ -1199,7 +1291,7 @@ public final class JMAPBackend: MailBackend,
     /// or gone. Without this, the text could be in no row at all.
     private func findVersionsOfUnsavedDrafts(notIn listed: [MessageHeader]) async {
         let missing = staging.versionsWithUnsavedText().subtracting(listed.map(\.id))
-        guard !missing.isEmpty, let (session, accountId) = try? requireConnectedSession(),
+        guard !missing.isEmpty, let (session, accountId) = try? await requireConnectedSession(),
               let current = try? await client.getEmails(
                   session: session, accountId: accountId, ids: missing.sorted(), properties: JMAPClient.headerProperties
               )
@@ -1322,7 +1414,7 @@ public final class JMAPBackend: MailBackend,
         attempt: JMAPDraftStaging.Attempt,
         in staging: JMAPDraftStaging
     ) async throws -> Draft {
-        let (session, accountId) = try requireConnectedSession()
+        let (session, accountId) = try await requireConnectedSession()
         guard let draftsMailbox else {
             throw JMAPError.missingDraftsMailbox.asMailBackendError()
         }
@@ -1386,7 +1478,7 @@ public final class JMAPBackend: MailBackend,
         let staging = staging
         let copy = staging.draft(for: messageID)
         if let copy, copy.isUnsaved { return copy.text }
-        guard let (session, accountId) = try? requireConnectedSession() else { return copy?.text }
+        guard let (session, accountId) = try? await requireConnectedSession() else { return copy?.text }
         var isListed = copy != nil && messageID != copy?.text.id
         if !isListed, let draftsMailbox {
             isListed = await cachedMessageHeader(messageID: messageID, folderID: draftsMailbox.id) != nil
@@ -1527,7 +1619,7 @@ public final class JMAPBackend: MailBackend,
             draftID, confirmedID: confirmedRemoteID?.isEmpty == true ? nil : confirmedRemoteID
         )
         if let versionID {
-            let (session, accountId) = try requireConnectedSession()
+            let (session, accountId) = try await requireConnectedSession()
             do {
                 try await removeServerDraft(versionID, session: session, accountId: accountId)
             } catch let error as JMAPError {
@@ -1588,7 +1680,7 @@ public final class JMAPBackend: MailBackend,
             throw DraftValidationError.missingRecipients
         }
 
-        let (session, accountId) = try requireConnectedSession()
+        let (session, accountId) = try await requireConnectedSession()
         let scheduledSendDate: Date?
         if let requestedDate = draft.scheduledFor {
             guard requestedDate.timeIntervalSince1970.isFinite else {
@@ -1781,7 +1873,7 @@ public final class JMAPBackend: MailBackend,
                 .filter { seen.insert($0.id).inserted && query.matches($0) }
                 .sorted { $0.date > $1.date }
         }
-        let (session, accountId) = try requireConnectedSession()
+        let (session, accountId) = try await requireConnectedSession()
         let filter = Self.buildSearchFilter(for: query)
         let pageLimit = max(1, min(500, session.maxObjectsInGet ?? 500))
         let fallbackFolderID = query.folderID ?? lock.withLock {
@@ -2088,7 +2180,7 @@ public final class JMAPBackend: MailBackend,
     /// Runs a bounded incremental sync for background refresh.
     public func refreshMailbox(for _: MailSourceID) async throws {
         await ensureHydratedFromStore()
-        _ = try requireConnectedSession()
+        _ = try await requireConnectedSession()
         let inboxFolder = lock.withLock {
             mailboxesByID.values.first(where: { $0.folderRole == .inbox })?.toFolder()
         }
@@ -2150,8 +2242,59 @@ public final class JMAPBackend: MailBackend,
 
     // MARK: - Internal Helpers
 
-    private func requireConnectedSession() throws -> (JMAPSession, String) {
-        try lock.withLock {
+    private func requireConnectedSession() async throws -> (JMAPSession, String) {
+        enum Resolution {
+            case ready(JMAPSession, String)
+            case pending(Task<Void, Never>)
+            case discover(UUID)
+        }
+
+        let resolution: Resolution = try lock.withLock {
+            guard isConnected else {
+                throw MailBackendError.notConnected
+            }
+            if let session, let primaryAccountID {
+                return .ready(session, primaryAccountID)
+            }
+            if let task = initialConnectTask {
+                return .pending(task)
+            }
+            return .discover(connectionGeneration)
+        }
+
+        switch resolution {
+        case .ready(let session, let primaryAccountID):
+            return (session, primaryAccountID)
+        case .pending(let task):
+            await task.value
+            if let ready = lock.withLock({ () -> (JMAPSession, String)? in
+                guard isConnected, let session, let primaryAccountID else { return nil }
+                return (session, primaryAccountID)
+            }) {
+                return ready
+            }
+            let generation = try lock.withLock { () -> UUID in
+                guard isConnected else { throw MailBackendError.notConnected }
+                return connectionGeneration
+            }
+            return try await discoverSessionOnDemand(expectedGeneration: generation)
+        case .discover(let generation):
+            return try await discoverSessionOnDemand(expectedGeneration: generation)
+        }
+    }
+
+    private func discoverSessionOnDemand(expectedGeneration: UUID) async throws -> (JMAPSession, String) {
+        do {
+            try await discoverSessionAndFinishConnect(expectedGeneration: expectedGeneration)
+        } catch let error as JMAPError {
+            recordSyncFailure(error)
+            throw error.asMailBackendError()
+        } catch let error as MailBackendError {
+            throw error
+        } catch {
+            throw MailBackendError.network(underlying: JMAPError.networkFailure.localizedDescription)
+        }
+        return try lock.withLock {
             guard isConnected, let session, let primaryAccountID else {
                 throw MailBackendError.notConnected
             }
@@ -2169,7 +2312,7 @@ public final class JMAPBackend: MailBackend,
         in folder: Folder,
         pageToken: String?
     ) async throws -> (headers: [MessageHeader], nextPageToken: String?) {
-        let (session, accountId) = try requireConnectedSession()
+        let (session, accountId) = try await requireConnectedSession()
         let position = pageToken.flatMap(Int.init) ?? 0
         do {
             let (query, get) = try await client.queryAndGetEmails(
@@ -2271,7 +2414,7 @@ public final class JMAPBackend: MailBackend,
     /// Returns `true` when a full refresh fallback ran (e.g. after `cannotCalculateChanges`).
     @discardableResult
     private func performDeltaSync(fallbackFolder: Folder?) async throws -> Bool {
-        let (session, accountId) = try requireConnectedSession()
+        let (session, accountId) = try await requireConnectedSession()
         let (priorMailboxState, priorEmailState) = lock.withLock { (mailboxState, emailState) }
 
         var fellBackToFull = false
@@ -2691,7 +2834,7 @@ public final class JMAPBackend: MailBackend,
 
     /// The account's identities, from memory when Brev knows them.
     private func loadIdentities(again: Bool = false) async throws -> [JMAPIdentity] {
-        let (session, accountId) = try requireConnectedSession()
+        let (session, accountId) = try await requireConnectedSession()
         let known = lock.withLock { identities }
         guard again || known.isEmpty else { return known }
         let response = try await client.getIdentities(session: session, accountId: accountId)

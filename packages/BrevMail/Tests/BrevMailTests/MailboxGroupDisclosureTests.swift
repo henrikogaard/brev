@@ -50,6 +50,20 @@ struct MailboxGroupDisclosureTests {
         ).isEmpty)
     }
 
+    @Test("the same open mailboxes are not stored again, in whatever order JSON holds them", arguments: [
+        #"[{"accountID":"account","mailboxID":"work"},{"accountID":"account","mailboxID":"home"}]"#,
+        #"[{"mailboxID":"home","accountID":"account"},{"mailboxID":"work","accountID":"account"}]"#
+    ])
+    func storesOnlyChanges(stored: String) throws {
+        let work = MailSourceID(accountID: "account", mailboxID: "work")
+        let home = MailSourceID(accountID: "account", mailboxID: "home")
+        #expect(FolderSidebarSourceExpansionPolicy.changedData(from: Data(stored.utf8), to: [work, home]) == nil)
+        let changed = try #require(FolderSidebarSourceExpansionPolicy.changedData(from: Data(stored.utf8), to: [work]))
+        #expect(FolderSidebarSourceExpansionPolicy.decodeExpandedSourceIDs(from: changed) == [work])
+        // Nothing is stored yet, so "all closed" is a choice to store.
+        #expect(FolderSidebarSourceExpansionPolicy.changedData(from: Data(), to: []) != nil)
+    }
+
     @Test("first use reveals the selected mailbox without expanding every account")
     func initialSelection() {
         let work = MailSourceID(accountID: "account", mailboxID: "work")

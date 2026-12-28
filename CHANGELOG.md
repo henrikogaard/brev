@@ -21,13 +21,15 @@ All notable changes to Brev are documented here.
 - **Microsoft 365 and Exchange Online** accounts can sign in directly, with search, categories and shared mailboxes.
 - **A redesigned Mac, iPhone and iPad app** with 45 themes, colored accounts and mailboxes, folder icons you can choose, and layouts for unfolded iPhone Duo.
 - **A more capable assistant.** Ask about a mailbox, prepare for a meeting or clean up after a sender. It asks before it changes anything. You choose the AI provider, and AI features stay off until you turn them on.
+- **Use the AI apps you already have on your Mac.** Brev finds opencode, Claude Code, Codex, Mistral Vibe and others. Choose one, and Brev uses the sign-in it already has.
+- **Simpler Settings, inside the mail window.** Ten pages in everyday language, with what most people change first.
 
 ### Mail shortcuts
 
 - Quick Reply shows the sending address and its account color. Choose the address to review or change it in the composer.
 - Choose **Copy Message Link** to put a link to one email in your notes or task manager. Open it on a device with that mailbox in Brev.
 - On Mac, check unread counts and upcoming appointments, open an inbox or start a message from a specific account in the menu bar. Home and the Mac menu offer **Join** from five minutes before a supported meeting until it ends.
-- Move a message to a folder and choose whether to move future mail from the same sender. Stop these moves in Settings → Rules → Local rules.
+- Move a message to a folder and choose whether to move future mail from the same sender. Stop these moves under **Move by sender** in Settings → Rules → Rules.
 - **Translate Message** shows a translated subject and message on your device. Choose **Show Original** to switch back. Requires macOS 15 or iOS 18 or later and a supported language pair.
 - In Snooze, Send Later or a new event, type a time such as “Friday 3pm” or “i morgen kl 10”. Check the preview and choose **Use time** before confirming.
 
@@ -74,7 +76,11 @@ All notable changes to Brev are documented here.
 - On Mac, Brev no longer stops responding when you return to Mail after resizing the window in Calendar, Contacts or Tasks, or open Subscriptions in a narrow window with the AI Sidebar open. In a narrow window, the sender's name is shown before the address.
 - On Mac, one click confirms when the assistant archives messages, and Undo brings them back. For other bulk changes you still type a phrase.
 - On Mac, point at a message to archive, delete, flag or mark it. Arrow keys open and close conversations and step through replies.
-- Large folders open, scroll and refresh faster. The Mac window is ready sooner at launch.
+- Large folders open, scroll and refresh faster. On Mac, your mail is on screen up to a second sooner at launch.
+- Mail that is already on your device shows at launch before Brev has signed in or reached the network. A slow Keychain or mail server no longer holds the window back. If a sign-in is missing, your mail is still there, and Brev asks you to sign in again.
+- Newsletters with many pictures, long lists and Settings take less work to show. Preparing cached mail for Spotlight waits until Brev has started.
+- Brev asks Gmail about new mail with about half as many requests. A label that you rename or delete in another app can take up to five minutes to change in Brev.
+- On Mac, the lines between rows, the cards and the color swatches show again in windows with transparency.
 - On iPhone, an open message has one bar with Archive, Delete, Move and Reply, and the text gets the rest of the screen. Tap Reply to write under the message, or hold it for Reply All and Forward. The field folds away when it is empty and stays when you have written something. Start new messages from the list.
 - On iPhone, the menu at the top of an open message is shorter. It leaves out what the bar already shows and keeps rarely used actions under **More**.
 - On iPhone and iPad, a single message starts with its subject, as a conversation does.
@@ -135,8 +141,18 @@ All notable changes to Brev are documented here.
 - Removing an account or a connected source, or signing out, tells you how many drafts, scheduled messages and unsynced changes will be lost. On Mac, signing out now asks first.
 - Removing one account no longer signs you out of another or deletes its drafts. When a sign-in expires, the account stays in Settings, and signing in again keeps its mail and drafts on this device.
 - Google calendars, contacts and tasks sync again after you sign in again, with your waiting changes kept. A Gmail account over IMAP says that you need to sign in when Google has revoked its access.
-- Settings is simpler, with search across every page and shorter text.
-- On Mac, all dialogs share one layout, with Cancel and the main button in the same place. Profiles moved from a separate window to Settings. Blocked senders are now in Privacy, and Brev backup is next to settings sync.
+- On Mac, Settings opens inside the mail window, with its pages where your mailboxes usually are. It opens in its own window only when the mail window is busy with a reply or a dialog, or when you have no account yet.
+- Settings has ten pages on Mac, iPhone and iPad: Accounts, Appearance, Mailboxes, Writing, Notifications, Rules, AI, Privacy, Storage and General. Each starts with what most people change, and the rest is one click away.
+- Everything about one account, such as its signature, auto-reply, folders and calendars, is on that account's page. VIP, trusted and blocked senders are with the rules. Import, export and backup are in Storage.
+- Search in Settings finds each setting by its name or by other words for it, such as “do not disturb” for quiet hours, and opens the page at that row.
+- The AI page lists the AI apps on your Mac first. Claude Code and Codex also need a connector. Brev shows where it comes from and how big it is, and downloads it only when you say yes. Apple Intelligence, downloaded models, Ollama, LM Studio and services with your own key are under **Add another**.
+- Choose what AI may read: which accounts, your calendar, your writing style and its memory. Each account can have its own assistant or none.
+- AI in the compose window works with your own accounts. Before, it only worked in the demo.
+- Downloaded AI models start on Mac when you have llama.cpp. Before, macOS stopped them. Adding your own AI service works too. Before, it could not be saved.
+- When you add Anthropic, OpenAI or Google Gemini with your own key, Brev suggests a model that the service still has. If a service has shut down the model you chose, Brev says so and asks you to choose another.
+- Google Gemini no longer stops with an error when an answer needs your mail.
+- Messages that you chose to keep offline stay on your device when you change how much mail Brev keeps or download all mail.
+- On Mac, all dialogs share one layout, with Cancel and the main button in the same place. Profiles moved from a separate window to Settings → Mailboxes.
 - Settings shows the same folder names as the sidebar.
 - Norwegian now covers AI and agent settings, the mailbox assistant, automation, import and sign-in. Counts read correctly, and when a mail server refuses an action, Brev explains it in your language first.
 - Setup recognizes work addresses hosted by Microsoft 365 and explains why sign-in is unavailable when it is.
@@ -144,10 +160,19 @@ All notable changes to Brev are documented here.
 - About shows third-party licenses on Mac and links to a form for reporting a problem.
 - VoiceOver, Dynamic Type, keyboard and high-contrast support improved across mail, compose and Settings. The shortcut list on Mac now matches the menus.
 - You can add and edit rules on iPhone and iPad, and connect calendar, contact and task services on iPad. Before, Settings closed as soon as the form opened.
+- Rules on your device and on the server look the same and use the same form, and the list names the folder a rule moves mail to. On iPhone and iPad, a local rule can have several conditions and actions, and you choose its folder from a menu.
+- On iPhone and iPad, buttons in Settings that you can't use right now are faded. Before, they looked like the others and did nothing.
+- Templates open in a form of their own. On the auto-reply page, the rest of the choices show when you turn it on.
+- Turning a Gmail auto-reply off, or changing only its dates or subject, keeps the formatting of its text.
+- On iPhone and iPad, buttons and text boxes in Settings follow your theme.
 
 ### Security and privacy
 
 - The privacy notice now explains which notes sync through iCloud, when backups contain messages and how we handle support and website visits. It links to the policy and terms in English and Norwegian.
+- An AI app that Brev starts on your Mac runs with limits that macOS enforces. It can use its own folders and Brev's mail tools, but not the rest of your home folder, other disks or the clipboard. It stops after five minutes without use. The app sends what it is shown to its own provider and keeps its own history. [PRIVACY.md](PRIVACY.md) explains the details.
+- The AI app you choose can read the accounts you have left on for AI, one account per conversation. AI apps that you start outside Brev get nothing until you turn on **Let other AI apps read mail** and pick accounts.
+- When you use your own OpenAI key, Brev asks OpenAI not to store the answers. OpenAI otherwise keeps them for 30 days.
+- Before AI is turned on, Brev names the assistant and says where your text goes. Turning AI off withdraws that consent, so Brev asks again next time.
 - Ogard Labs AS (Norwegian organisation number 938 990 948) provides Brev and is its data controller from 24 December 2026. The privacy policy, the terms and the About page name the company. The privacy contact is still privacy@brevmail.eu. The policy links to the services Brev can connect to and explains that they may process information outside the EEA.
 - Brev no longer looks for an address book on your mail domain when you add a Google or Microsoft account over IMAP. That lookup sent the account's sign-in token to the domain's web server, which on a custom domain is not Google's or Microsoft's. Accounts that use the Gmail or Microsoft 365 connection were not affected.
 - Signing in to a Microsoft account over IMAP always uses Microsoft's mail servers. If the account's address was at another provider, such as Gmail, Brev sent the sign-in token to that provider's server.

@@ -76,7 +76,10 @@ public actor AIProviderBackendResolver {
             providerConfigurations: configurations
         )
 
+        let configurationsByID = Dictionary(configurations.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var resolvedByProviderID: [AIProviderID: (any AIBackend)?] = [:]
         var resolvedBackends: [String: any AIBackend] = [:]
+        resolvedBackends.reserveCapacity(accountIDs.count)
         for accountID in accountIDs {
             let builtInBackend = builtInBackends[accountID]
             let resolution = providerResolver.resolve(
@@ -92,10 +95,19 @@ public actor AIProviderBackendResolver {
                 }
             case .configuredProvider:
                 guard let providerID = resolution.providerID,
-                      let configuration = configurations.first(where: { $0.id == providerID }),
-                      let backend = await configuredBackend(for: configuration)
+                      let configuration = configurationsByID[providerID]
                 else { continue }
-                resolvedBackends[accountID] = backend
+                let backend: (any AIBackend)?
+                if let cached = resolvedByProviderID[providerID] {
+                    backend = cached
+                } else {
+                    let created = await configuredBackend(for: configuration)
+                    resolvedByProviderID[providerID] = created
+                    backend = created
+                }
+                if let backend {
+                    resolvedBackends[accountID] = backend
+                }
             case .none:
                 continue
             }
@@ -249,6 +261,7 @@ public actor AIProviderBackendResolver {
                 apiKey: resolvedSecret,
                 modelID: configuration.modelID,
                 profileID: configuration.id.rawValue,
+                maxOutputTokens: configuration.maxOutputTokens,
                 urlSession: responsesURLSession
             )
         case .appleIntelligence, .onDeviceDownloadedModel:

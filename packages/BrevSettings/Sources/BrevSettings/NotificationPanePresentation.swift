@@ -37,21 +37,17 @@ enum NotificationAuthorizationAction: Equatable {
 /// Copy and row rules for the Notifications pane, kept apart from the view so
 /// the platform and permission branches can be tested.
 enum NotificationPanePresentation {
-    /// Title of the unread-badge toggle; macOS names the Dock, iOS the app icon.
-    static func badgeToggleTitle(platform: NotificationPanePlatform) -> String {
+    /// What the number on the app icon counts; macOS names the Dock.
+    static func badgeTitle(platform: NotificationPanePlatform) -> String {
         switch platform {
-        case .macOS: String(localized: "Show dock badge", bundle: .module)
-        case .iOS: String(localized: "App icon badge", bundle: .module)
+        case .macOS: String(localized: "Number on the Dock icon", bundle: .module)
+        case .iOS: String(localized: "Number on app icon", bundle: .module)
         }
     }
 
-    /// Title of the picker for what the badge counts. On macOS the group and
-    /// the toggle above it already say "Dock badge".
-    static func badgePolicyTitle(platform: NotificationPanePlatform) -> String {
-        switch platform {
-        case .macOS: String(localized: "Badge counts", bundle: .module)
-        case .iOS: String(localized: "App badge", bundle: .module)
-        }
+    /// The switch that leaves an account out of that number.
+    static var accountBadgeTitle: String {
+        String(localized: "Counts in the number on the icon", bundle: .module)
     }
 
     /// The single action the permission row exposes for a status.

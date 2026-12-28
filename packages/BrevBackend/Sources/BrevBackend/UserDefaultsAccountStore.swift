@@ -17,7 +17,7 @@ import Foundation
 /// This stores account identity and current-account selection only.
 /// OAuth tokens remain in `TokenStore`/Keychain.
 public actor UserDefaultsAccountStore: AccountStore {
-    private struct Snapshot: Codable {
+    private struct Snapshot: Codable, Equatable {
         var accounts: [BrevAccount]
         var currentID: String?
     }
@@ -25,6 +25,7 @@ public actor UserDefaultsAccountStore: AccountStore {
     private let userDefaults: UserDefaults
     private let key: String
     private var snapshot: Snapshot
+    private var stored: Snapshot?
     private var continuations: [UUID: AsyncStream<[BrevAccount]>.Continuation] = [:]
 
     public init(
@@ -39,6 +40,7 @@ public actor UserDefaultsAccountStore: AccountStore {
             if Self.normalizeCurrentSelection(&snapshot) {
                 Self.persist(snapshot, userDefaults: userDefaults, key: key)
             }
+            stored = snapshot
         } else {
             snapshot = Snapshot(accounts: [], currentID: nil)
         }
@@ -123,7 +125,11 @@ public actor UserDefaultsAccountStore: AccountStore {
     }
 
     private func persistAndEmit() {
-        Self.persist(snapshot, userDefaults: userDefaults, key: key)
+        // Each launch adds the accounts again, and every stored setting updates the whole mail window.
+        if snapshot != stored {
+            Self.persist(snapshot, userDefaults: userDefaults, key: key)
+            stored = snapshot
+        }
         for continuation in continuations.values {
             continuation.yield(snapshot.accounts)
         }

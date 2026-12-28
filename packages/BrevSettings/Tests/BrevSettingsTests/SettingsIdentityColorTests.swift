@@ -22,14 +22,15 @@ struct SettingsIdentityColorTests {
         MailSourceID(accountID: "work", mailboxID: "shared")
     ]
 
-    @Test("each everyday category has its own colour, and the rest stay neutral")
-    func categoryColours() {
-        let everyday = SettingsCategory.allCases.filter { !$0.isSupplementary }
-        let colours = everyday.compactMap(\.identityColor)
-        #expect(colours.count == everyday.count)
+    @Test("each page about mail and AI has its own colour, and the rest stay neutral")
+    func pageColours() {
+        let neutral: Set<SettingsPage> = [.storage, .general, .developer]
+        let colourful = SettingsPage.allCases.filter { !neutral.contains($0) }
+        let colours = colourful.compactMap(\.identityColor)
+        #expect(colours.count == colourful.count)
         #expect(Set(colours).count == colours.count)
-        for category in SettingsCategory.allCases where category.isSupplementary {
-            #expect(category.identityColor == nil)
+        for page in neutral {
+            #expect(page.identityColor == nil)
         }
     }
 

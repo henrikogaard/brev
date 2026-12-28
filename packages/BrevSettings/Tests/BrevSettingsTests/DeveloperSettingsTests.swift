@@ -312,7 +312,6 @@ private struct HostedToggleRowHarness: View {
 
     var body: some View {
         SettingsToggleRow(
-            symbolName: "eye.slash",
             title: "Remove tracking pixels",
             subtitle: "Strip hidden tracking beacons before displaying messages.",
             isOn: $state.isOn,

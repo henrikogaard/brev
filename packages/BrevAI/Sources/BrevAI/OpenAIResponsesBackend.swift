@@ -33,7 +33,7 @@ public actor OpenAIResponsesBackend: AIBackend {
         baseURL: URL = URL(string: "https://api.openai.com/v1")!,
         apiKey: String?,
         tokenProvider: (@Sendable () async throws -> String?)? = nil,
-        modelID: String = "gpt-5",
+        modelID: String = AIProviderKind.openAIResponses.defaultModelID,
         profileID: String? = nil,
         urlSession: URLSession = AIProviderModelDiscovery.sharedInferenceSession
     ) {
@@ -158,6 +158,8 @@ public actor OpenAIResponsesBackend: AIBackend {
             "instructions": instructionsParts.joined(separator: "\n\n"),
             "input": inputItems,
             "max_output_tokens": request.maxOutputTokens,
+            // Brev sends the whole conversation each time, so OpenAI has no reason to keep a copy for 30 days.
+            "store": false,
             "stream": true
         ]
         if let temperature = request.temperature {
@@ -190,6 +192,9 @@ public actor OpenAIResponsesBackend: AIBackend {
                         statusCode: status,
                         message: "Authorization failed. Check your OpenAI credentials."
                     )
+                }
+                if AIBackendError.isAboutModel(modelID, status: status, detail: preview) {
+                    throw AIBackendError.modelNotFound(modelID)
                 }
                 throw AIBackendError.serverError(statusCode: status, message: preview)
             }

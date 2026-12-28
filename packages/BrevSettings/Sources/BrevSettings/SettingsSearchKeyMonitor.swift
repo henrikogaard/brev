@@ -14,12 +14,15 @@
 import AppKit
 import SwiftUI
 
-/// A key typed in the Settings search field that moves through its results.
+/// A key that moves through Settings: the ones typed in the search field,
+/// Find, and Escape.
 enum SettingsSearchKey: Equatable {
     case focus
     case up
     case down
     case submit
+    /// Leaves Settings, unless a text field uses the key.
+    case leave
 
     /// The key an unmodified key press stands for, if any.
     init?(keyCode: UInt16, modifierFlags: NSEvent.ModifierFlags) {
@@ -32,12 +35,14 @@ enum SettingsSearchKey: Equatable {
         case 125: self = .down
         case 126: self = .up
         case 36, 76: self = .submit
+        case 53: self = .leave
         default: return nil
         }
     }
 }
 
-/// Routes Find in the Settings window, plus Return and arrow keys while editing its native search field.
+/// Routes Find and Escape in the window that shows Settings, plus Return and the
+/// arrow keys while its native search field is edited.
 struct SettingsSearchKeyMonitor: NSViewRepresentable {
     /// Returns whether it used the key; a key it does not use reaches the field.
     let handle: (SettingsSearchKey) -> Bool
@@ -81,6 +86,11 @@ struct SettingsSearchKeyMonitor: NSViewRepresentable {
                 if key == .focus {
                     return event.window === settingsWindow && handle(key) ? nil : event
                 }
+                if key == .leave {
+                    guard event.window === settingsWindow, settingsWindow.attachedSheet == nil,
+                          !Self.isTyping(in: settingsWindow) else { return event }
+                    return handle(key) ? nil : event
+                }
                 guard let editor = event.window?.firstResponder as? NSTextView,
                       editor.isFieldEditor,
                       // An input method still composing uses these keys itself.
@@ -91,6 +101,13 @@ struct SettingsSearchKeyMonitor: NSViewRepresentable {
                 else { return event }
                 return handle(key) ? nil : event
             }
+        }
+
+        /// Whether a text field has use for Escape. An empty search field has none.
+        private static func isTyping(in window: NSWindow) -> Bool {
+            guard let editor = window.firstResponder as? NSTextView else { return false }
+            guard editor.isFieldEditor, editor.delegate is NSSearchField else { return true }
+            return !editor.string.isEmpty
         }
 
         func stop() {

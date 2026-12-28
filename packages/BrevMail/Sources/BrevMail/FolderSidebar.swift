@@ -95,9 +95,14 @@ public struct FolderSidebar: View {
     }
 
     private func saveDisclosureState(_ state: FolderDisclosureState) {
-        let encoded = FolderDisclosureState.encode(state)
-        if disclosureStateData != encoded {
-            disclosureStateData = encoded
+        if loadDisclosureState() != state {
+            disclosureStateData = FolderDisclosureState.encode(state)
+        }
+    }
+
+    private func saveExpandedSourceIDs(_ ids: Set<MailSourceID>) {
+        if let data = FolderSidebarSourceExpansionPolicy.changedData(from: mailboxDisclosureData, to: ids) {
+            mailboxDisclosureData = data
         }
     }
 
@@ -382,10 +387,7 @@ public struct FolderSidebar: View {
         #endif
         #if os(macOS)
             .onChange(of: expandedSourceIDs) {
-                let encoded = FolderSidebarSourceExpansionPolicy.encodeExpandedSourceIDs(expandedSourceIDs)
-                if mailboxDisclosureData != encoded {
-                    mailboxDisclosureData = encoded
-                }
+                saveExpandedSourceIDs(expandedSourceIDs)
         }
         #endif
         .onChange(of: mailboxDisclosureData) {
@@ -1176,10 +1178,7 @@ public struct FolderSidebar: View {
             action: {
                 let toggled = FolderSidebarSourceExpansionPolicy.toggling(section.id, in: expandedSourceIDs)
                 expandedSourceIDs = toggled
-                let encoded = FolderSidebarSourceExpansionPolicy.encodeExpandedSourceIDs(toggled)
-                if mailboxDisclosureData != encoded {
-                    mailboxDisclosureData = encoded
-                }
+                saveExpandedSourceIDs(toggled)
             },
             accessory: { EmptyView() }
         )

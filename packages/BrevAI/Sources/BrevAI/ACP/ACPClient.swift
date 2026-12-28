@@ -20,15 +20,24 @@ public protocol ACPTransport: Sendable {
     func incomingLines() -> AsyncStream<Data>
     /// Closes the underlying transport or terminates the spawned child session.
     func close() async
+    /// What the agent said when it ended on its own, if anything.
+    var lastWords: String? { get async }
+}
+
+public extension ACPTransport {
+    var lastWords: String? {
+        get async { nil }
+    }
 }
 
 /// Zero-dependency Agent Client Protocol (ACP) JSON-RPC 2.0 client actor.
 ///
 /// Security invariants:
-/// - Always declares `clientCapabilities: { "fs": null, "terminal": false }` in `initialize`.
-/// - Auto-denies fail-closed any inbound `session/request_permission`, `fs/*`, or `terminal/*`
-///   request from the external agent (mailbox approvals happen strictly inside Brev via `brev-mcp`).
-/// - Attaches ONLY Brev's `brev-mcp` server on `session/new`.
+/// - Tells the agent that Brev offers neither files nor a terminal, and refuses `fs/*` and `terminal/*` anyway.
+/// - Allows an agent to use Brev's own mail tools and refuses every other permission it asks for
+///   (see ``ACPToolPermission``). Changes to mail are approved inside Brev.
+/// - Attaches at most one tool server to a session: Brev's.
+/// - Starts every session in the most careful mode the agent offers.
 public actor ACPClient {
     public static let protocolVersion = 1
 
@@ -48,7 +57,10 @@ public actor ACPClient {
     private var taintedSessionIDs: Set<String> = []
     private var isTransportClosed = false
     private var readerTask: Task<Void, Never>?
-    private var initializedResult: ACPInitializeResult?
+    private var initialization: Task<ACPInitializeResult, Error>?
+    /// What the agent has said about the tool calls of the current prompt, by identifier.
+    private var toolCalls: [String: [String: Any]] = [:]
+    private var answer = ACPAnswerText()
     /// Count of inbound permission/fs/terminal requests automatically denied fail-closed.
     public private(set) var deniedInboundRequestsCount = 0
 
@@ -83,80 +95,75 @@ public actor ACPClient {
         readerTask?.cancel()
     }
 
-    /// Starts the background reader loop and sends ACP `initialize` with zero fs/terminal capabilities.
+    /// Introduces Brev to the agent. Asked once for each connection, however often this is called.
     @discardableResult
     public func initialize(clientName: String = "Brev", clientVersion: String = "0.3.0") async throws -> ACPInitializeResult {
+        if let initialization { return try await initialization.value }
+        let task = Task { try await sendInitialize(clientName: clientName, clientVersion: clientVersion) }
+        initialization = task
+        do {
+            return try await task.value
+        } catch {
+            initialization = nil
+            throw error
+        }
+    }
+
+    private func sendInitialize(clientName: String, clientVersion: String) async throws -> ACPInitializeResult {
         ensureReaderStarted()
-        let params: [String: Any] = [
+        let response = try await sendRequest(method: "initialize", params: [
             "protocolVersion": Self.protocolVersion,
             "clientCapabilities": [
-                "fs": NSNull(),
+                "fs": ["readTextFile": false, "writeTextFile": false],
                 "terminal": false,
-            ],
-            "clientInfo": [
-                "name": clientName,
-                "version": clientVersion,
-            ],
-        ]
-        let response = try await sendRequest(method: "initialize", params: params)
-        let resultDict = (response["result"] as? [String: Any]) ?? [:]
-        let version = (resultDict["protocolVersion"] as? Int) ?? Self.protocolVersion
-        let agentInfo = resultDict["agentInfo"] as? [String: Any]
-        let agentName = agentInfo?["name"] as? String
-        let agentVersion = agentInfo?["version"] as? String
-
-        var authMethods: [ACPAuthMethod] = []
-        if let rawMethods = resultDict["authMethods"] as? [[String: Any]] {
-            for item in rawMethods {
-                guard let id = item["id"] as? String,
-                      let name = item["name"] as? String
-                else { continue }
-                authMethods.append(ACPAuthMethod(
-                    id: id,
-                    name: name,
-                    description: item["description"] as? String
-                ))
-            }
-        }
-        let parsed = ACPInitializeResult(
-            protocolVersion: version,
-            agentName: agentName,
-            agentVersion: agentVersion,
-            authMethods: authMethods
+            ] as [String: Any],
+            "clientInfo": ["name": clientName, "version": clientVersion],
+        ])
+        let result = response["result"] as? [String: Any] ?? [:]
+        let agent = result["agentInfo"] as? [String: Any]
+        return ACPInitializeResult(
+            protocolVersion: result["protocolVersion"] as? Int ?? Self.protocolVersion,
+            agentName: agent?["name"] as? String,
+            agentVersion: agent?["version"] as? String
         )
-        initializedResult = parsed
-        return parsed
     }
 
-    /// Invokes ACP `authenticate` for an advertised `authMethods` entry (e.g., `vibe-setup`).
-    public func authenticate(methodID: String) async throws {
-        ensureReaderStarted()
-        _ = try await sendRequest(method: "authenticate", params: ["methodId": methodID])
-    }
+    /// Modes in which an agent asks before it uses a tool, the most careful first.
+    private static let askingModes = ["read-only", "ask", "default"]
 
-    /// Creates a new ACP session constrained to an isolated scratch `cwd` and Brev's `brev-mcp` server only.
+    /// Creates a session in the agent's empty work folder.
+    ///
+    /// - Parameters:
+    ///   - toolServer: Brev's mail tools, or `nil` for a session without tools.
+    ///   - options: Extra options for this kind of agent, as a JSON object.
     @discardableResult
     public func newSession(
         cwd: String,
-        brevMCPServer: ACPMCPServerSpec
+        toolServer: ACPMCPServerSpec?,
+        options: String? = nil
     ) async throws -> String {
         ensureReaderStarted()
-        let mcpPayload: [[String: Any]] = [[
-            "name": brevMCPServer.name,
-            "command": brevMCPServer.command,
-            "args": brevMCPServer.args,
-            "env": [],
-        ]]
-        let params: [String: Any] = [
+        var params: [String: Any] = [
             "cwd": cwd,
-            "mcpServers": mcpPayload,
+            "mcpServers": [toolServer].compactMap { $0 }.map { server -> [String: Any] in
+                ["name": server.name, "command": server.command, "args": server.args, "env": [String]()]
+            },
         ]
+        if let options {
+            params["_meta"] = try JSONSerialization.jsonObject(with: Data(options.utf8))
+        }
         let response = try await sendRequest(method: "session/new", params: params)
-        guard let resultDict = response["result"] as? [String: Any],
-              let sessionID = resultDict["sessionId"] as? String,
+        guard let result = response["result"] as? [String: Any],
+              let sessionID = result["sessionId"] as? String,
               !sessionID.isEmpty
         else {
             throw ACPError.invalidJSONRPC("session/new missing sessionId")
+        }
+        // The user may have set the agent to approve its own actions. That must not apply to mail.
+        let modes = result["modes"] as? [String: Any]
+        let available = (modes?["availableModes"] as? [[String: Any]])?.compactMap { $0["id"] as? String } ?? []
+        if let mode = Self.askingModes.first(where: available.contains), mode != modes?["currentModeId"] as? String {
+            _ = try await sendRequest(method: "session/set_mode", params: ["sessionId": sessionID, "modeId": mode])
         }
         taintedSessionIDs.remove(sessionID)
         activeSessionID = sessionID
@@ -282,6 +289,8 @@ public actor ACPClient {
         }
         activePromptSessionID = targetSessionID
         activeStreamContinuation = continuation
+        toolCalls = [:]
+        answer = ACPAnswerText()
         defer {
             if activePromptToken == token {
                 activeStreamContinuation = nil
@@ -426,7 +435,7 @@ public actor ACPClient {
                 guard let self else { break }
                 await handleIncomingLine(line)
             }
-            await self?.failAllPending(ACPError.transportClosed)
+            await self?.transportDidEnd()
         }
     }
 
@@ -463,6 +472,11 @@ public actor ACPClient {
                 await self.failPending(id: id, error: CancellationError())
             }
         }
+    }
+
+    private func transportDidEnd() async {
+        let lastWords = await transport.lastWords
+        failAllPending(lastWords.map(ACPError.stopped) ?? ACPError.transportClosed)
     }
 
     private func failPending(id: Int, error: Error) {
@@ -509,9 +523,8 @@ public actor ACPClient {
             if let errorObj = object["error"] as? [String: Any] {
                 let code = (errorObj["code"] as? Int) ?? -32000
                 let message = (errorObj["message"] as? String) ?? "Unknown ACP error"
-                if code == -32001 || message.lowercased().contains("auth"),
-                   let methods = initializedResult?.authMethods, !methods.isEmpty {
-                    continuation.resume(throwing: ACPError.authenticationRequired(methods))
+                if code == -32001 || Self.isAboutSigningIn(message) {
+                    continuation.resume(throwing: ACPError.signInRequired)
                 } else {
                     continuation.resume(throwing: ACPError.remoteError(code: code, message: message))
                 }
@@ -524,9 +537,9 @@ public actor ACPClient {
         guard let method = object["method"] as? String else { return }
         let params = (object["params"] as? [String: Any]) ?? [:]
 
-        // 2. Inbound server-to-client requests (has `id`): FAIL CLOSED on every permission / fs / terminal call.
+        // 2. Inbound server-to-client requests (has `id`): only Brev's own tools are allowed.
         if let inboundID = object["id"] {
-            await handleInboundServerRequest(id: inboundID, method: method)
+            await handleInboundServerRequest(id: inboundID, method: method, params: params)
             return
         }
 
@@ -536,32 +549,31 @@ public actor ACPClient {
         }
     }
 
-    private func handleInboundServerRequest(id: Any, method: String) async {
-        deniedInboundRequestsCount += 1
-        let responseFrame: [String: Any]
-        if method == "session/request_permission" {
-            // Standard ACP cancelled/denied outcome — Brev never grants arbitrary host/tool permissions via ACP.
-            responseFrame = [
-                "jsonrpc": "2.0",
-                "id": id,
-                "result": [
-                    "outcome": [
-                        "outcome": "cancelled",
-                    ],
-                ],
-            ]
+    private static func isAboutSigningIn(_ message: String) -> Bool {
+        let text = message.lowercased()
+        return ["authenticat", "unauthorized", "sign in", "signed in", "log in", "logged in", "login"]
+            .contains(where: text.contains)
+    }
+
+    private func handleInboundServerRequest(id: Any, method: String, params: [String: Any]) async {
+        var reply: [String: Any] = ["jsonrpc": "2.0", "id": id]
+        if method == "session/request_permission",
+           let activePromptSessionID, params["sessionId"] as? String == activePromptSessionID,
+           let option = ACPToolPermission.allowingOption(for: params, known: toolCalls) {
+            reply["result"] = ["outcome": ["outcome": "selected", "optionId": option]]
         } else {
-            // Explicitly deny fs/*, terminal/*, or any other client callback fail-closed.
-            responseFrame = [
-                "jsonrpc": "2.0",
-                "id": id,
-                "error": [
+            deniedInboundRequestsCount += 1
+            if method == "session/request_permission" {
+                reply["result"] = ["outcome": ["outcome": "cancelled"]]
+            } else {
+                // fs/*, terminal/* and anything else an agent may ask of an editor.
+                reply["error"] = [
                     "code": -32601,
                     "message": "Client capability disabled by Brev security policy: \(method)",
-                ],
-            ]
+                ] as [String: Any]
+            }
         }
-        if let data = try? JSONSerialization.data(withJSONObject: responseFrame) {
+        if let data = try? JSONSerialization.data(withJSONObject: reply) {
             try? await transport.sendLine(data)
         }
     }
@@ -572,25 +584,26 @@ public actor ACPClient {
            incomingSessionID != activePromptSessionID {
             return
         }
-        guard let continuation = activeStreamContinuation,
-              let update = params["update"] as? [String: Any],
+        guard let update = params["update"] as? [String: Any],
               let kind = update["sessionUpdate"] as? String
         else { return }
+        if ["tool_call", "tool_call_update"].contains(kind), let id = update["toolCallId"] as? String {
+            toolCalls[id] = ACPToolPermission.combined(toolCalls[id] ?? [:], with: update)
+        }
+        guard let continuation = activeStreamContinuation else { return }
 
         switch kind {
         case "agent_message_chunk":
-            if let content = update["content"] as? [String: Any],
-               let text = content["text"] as? String, !text.isEmpty {
-                continuation.yield(.textDelta(text))
-            } else if let text = update["text"] as? String, !text.isEmpty {
-                continuation.yield(.textDelta(text))
-            }
+            let content = update["content"] as? [String: Any]
+            guard let text = (content?["text"] ?? update["text"]) as? String, !text.isEmpty else { return }
+            continuation.yield(.textDelta(answer.adding(text, messageID: update["messageId"] as? String)))
         case "agent_thought_chunk":
             if let content = update["content"] as? [String: Any],
                let text = content["text"] as? String, !text.isEmpty {
                 continuation.yield(.thinkingDelta(text))
             }
         case "tool_call", "tool_call_update":
+            if kind == "tool_call" { answer.pause() }
             let id = (update["toolCallId"] as? String) ?? UUID().uuidString
             let title = (update["title"] as? String)
                 ?? (update["kind"] as? String)

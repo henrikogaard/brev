@@ -133,8 +133,8 @@ struct AssistantDestinationView: View {
     let onReplyCard: (AssistantConversationCard) -> Void
     let onOpenSettings: (() -> Void)?
     let onScheduleFollowUpReminder: (@MainActor (FollowUpReminder, String) -> Void)?
-    let availableAIProviders: [AIProviderConfiguration]
-    let onSelectAIProvider: ((AIProviderID) -> Void)?
+    let availableAssistants: [AIAssistantOption]
+    let onSelectAssistant: ((AIAssistantChoice.Assistant) -> Void)?
     let proactiveBriefing: TodayProactiveBriefing?
     let onOpenBriefingMessage: ((MailSourceID, MessageHeader) -> Void)?
     let availabilityOverride: MailboxChatAvailabilityState?
@@ -166,8 +166,8 @@ struct AssistantDestinationView: View {
         onReplyCard: @escaping (AssistantConversationCard) -> Void,
         onOpenSettings: (() -> Void)? = nil,
         onScheduleFollowUpReminder: (@MainActor (FollowUpReminder, String) -> Void)? = nil,
-        availableAIProviders: [AIProviderConfiguration] = [],
-        onSelectAIProvider: ((AIProviderID) -> Void)? = nil,
+        availableAssistants: [AIAssistantOption] = [],
+        onSelectAssistant: ((AIAssistantChoice.Assistant) -> Void)? = nil,
         proactiveBriefing: TodayProactiveBriefing? = nil,
         onOpenBriefingMessage: ((MailSourceID, MessageHeader) -> Void)? = nil,
         availabilityOverride: MailboxChatAvailabilityState? = nil,
@@ -190,8 +190,8 @@ struct AssistantDestinationView: View {
         self.onReplyCard = onReplyCard
         self.onOpenSettings = onOpenSettings
         self.onScheduleFollowUpReminder = onScheduleFollowUpReminder
-        self.availableAIProviders = availableAIProviders
-        self.onSelectAIProvider = onSelectAIProvider
+        self.availableAssistants = availableAssistants
+        self.onSelectAssistant = onSelectAssistant
         self.proactiveBriefing = proactiveBriefing
         self.onOpenBriefingMessage = onOpenBriefingMessage
         self.availabilityOverride = availabilityOverride
@@ -288,11 +288,7 @@ struct AssistantDestinationView: View {
         .onReceive(NotificationCenter.default.publisher(for: AttachmentIndexConsentStore.didChangeNotification)) { _ in
             refreshAttachmentIndexingAvailability()
         }
-        .modifier(MailboxChatAIConsentAlert(
-            showAIConsent: $showAIConsent,
-            aiEnabled: $aiEnabled,
-            aiConsentGiven: $aiConsentGiven
-        ))
+        .modifier(AIConsentAlert(isPresented: $showAIConsent, assistant: aiBackend))
     }
 
     @ViewBuilder
@@ -455,15 +451,15 @@ struct AssistantDestinationView: View {
             }
             Spacer()
             if let label = aiBackend?.transparencyLabel {
-                if availableAIProviders.count > 1, let onSelectAIProvider {
+                if availableAssistants.count > 1, let onSelectAssistant {
                     Menu {
-                        ForEach(availableAIProviders) { provider in
+                        ForEach(availableAssistants) { option in
                             Button {
-                                onSelectAIProvider(provider.id)
+                                onSelectAssistant(option.assistant)
                             } label: {
                                 Label(
-                                    "\(provider.displayName) — \(provider.transparencyLabel)",
-                                    systemImage: provider.transparencyLabel == label ? "checkmark" : "sparkles"
+                                    "\(option.name) — \(option.label)",
+                                    systemImage: option.label == label ? "checkmark" : "sparkles"
                                 )
                             }
                         }

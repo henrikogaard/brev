@@ -168,9 +168,7 @@ final class MailWalkthroughUITests: XCTestCase {
         XCTAssertEqual(rows(containing: subject).count, 1)
         try capture("sent")
 
-        XCUIDevice.shared.press(.home)
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
-        app.activate()
+        leaveAndReturn()
         XCTAssertTrue(row(containing: subject).waitForExistence(timeout: 20), "Returning to the app loses the list")
         XCTAssertEqual(rows(containing: subject).count, 1)
 
@@ -228,9 +226,7 @@ final class MailWalkthroughUITests: XCTestCase {
         XCTAssertTrue(sendAnyway.waitForExistence(timeout: 10), "Brev does not ask about an external recipient")
         sendAnyway.tap()
         // Leaving Brev stops Undo Send. The message stays a draft and compose says so.
-        XCUIDevice.shared.press(.home)
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
-        app.activate()
+        leaveAndReturn()
         let notice = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS 'Not sent. You left Brev'")).firstMatch
         XCTAssertTrue(notice.waitForExistence(timeout: 20), "Compose does not say that the message is now a draft")
@@ -242,23 +238,26 @@ final class MailWalkthroughUITests: XCTestCase {
     /// The editor used to be presented by every row of the rules page, which
     /// closed both the editor and Settings.
     func testRuleEditorAndDeleteDialogKeepSettingsOpen() throws {
-        launch()
-        try showMailboxes()
-        app.buttons["Settings"].firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 15), "Settings does not open")
-        let rules = app.buttons["Rules"].firstMatch
-        for _ in 0 ..< 5 where !rules.isHittable {
-            app.swipeUp(velocity: .slow)
-        }
-        rules.tap()
+        try openSettings(page: "Rules")
+        // The page also holds reminders and lists of senders. Its first row leads to the rules.
+        let mailRules = row(containing: "Sort, label and move mail automatically")
+        XCTAssertTrue(mailRules.waitForExistence(timeout: 10), "The Rules page does not open")
+        mailRules.tap()
 
         let addRule = app.buttons["Add rule"].firstMatch
         XCTAssertTrue(addRule.waitForExistence(timeout: 10), "The rules page does not open")
         addRule.tap()
-        let editor = app.navigationBars["Edit local rule"]
+        let editor = app.navigationBars["New local rule"]
         XCTAssertTrue(editor.waitForExistence(timeout: 10), "The rule editor does not open")
         XCTAssertFalse(editor.waitForNonExistence(timeout: 3), "The rule editor closes by itself")
-        editor.buttons["Save"].tap()
+        let save = editor.buttons["Save"]
+        XCTAssertFalse(save.isEnabled, "A rule can be saved without the words it looks for")
+        let words = app.textFields
+            .matching(NSPredicate(format: "label == 'Value' OR placeholderValue == 'Words in the subject'")).firstMatch
+        XCTAssertTrue(words.waitForExistence(timeout: 10), "The rule has no field for the words in the subject")
+        words.tap()
+        words.typeText("Newsletter")
+        save.tap()
 
         let actions = app.buttons["Rule actions"].firstMatch
         XCTAssertTrue(actions.waitForExistence(timeout: 10), "The saved rule is not listed")
@@ -269,6 +268,33 @@ final class MailWalkthroughUITests: XCTestCase {
         confirm.tap()
         XCTAssertTrue(actions.waitForNonExistence(timeout: 10), "The rule is still listed")
         XCTAssertTrue(addRule.exists, "Settings closed")
+    }
+
+    /// Forms are pages in Settings on iPhone, because a sheet on top of Settings closed it.
+    func testTemplateFormIsAPageInSettings() throws {
+        try openSettings(page: "Writing")
+        let templates = row(containing: "Templates")
+        XCTAssertTrue(templates.waitForExistence(timeout: 10), "The Writing page does not open")
+        for _ in 0 ..< 5 where !templates.isHittable {
+            app.swipeUp(velocity: .slow)
+        }
+        templates.tap()
+
+        let add = app.buttons["New template"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 10), "The templates page does not open")
+        add.tap()
+        let form = app.navigationBars["New template"]
+        XCTAssertTrue(form.waitForExistence(timeout: 10), "The template form does not open")
+        XCTAssertFalse(form.waitForNonExistence(timeout: 3), "The template form closes by itself")
+        let name = app.textFields["Template name"].firstMatch
+        name.tap()
+        name.typeText("Thanks")
+        form.buttons["Save"].tap()
+        XCTAssertTrue(form.waitForNonExistence(timeout: 10), "The template form stays open")
+        XCTAssertTrue(
+            app.buttons["Template actions"].firstMatch.waitForExistence(timeout: 10), "The saved template is not listed"
+        )
+        XCTAssertTrue(add.exists, "Settings closed")
     }
 
     func testScreensInEnglish() throws {
@@ -288,6 +314,19 @@ final class MailWalkthroughUITests: XCTestCase {
     }
 
     // MARK: - Steps
+
+    /// Starts Brev in English and opens a page in Settings.
+    private func openSettings(page: String) throws {
+        launch()
+        try showMailboxes()
+        app.buttons["Settings"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 15), "Settings does not open")
+        let pageRow = app.buttons[page].firstMatch
+        for _ in 0 ..< 5 where !pageRow.isHittable {
+            app.swipeUp(velocity: .slow)
+        }
+        pageRow.tap()
+    }
 
     private func walkScreens(
         prefix: String,
@@ -411,6 +450,18 @@ final class MailWalkthroughUITests: XCTestCase {
         XCTAssertTrue(searchField.waitForExistence(timeout: 5))
         searchField.tap()
         searchField.typeText("\(text)\n")
+    }
+
+    /// Presses Home and opens Brev again once iOS has put it in the background. That takes a second,
+    /// but the simulator on GitHub has stood still for more than half a minute here.
+    private func leaveAndReturn() {
+        XCUIDevice.shared.press(.home)
+        let left = XCTNSPredicateExpectation(predicate: NSPredicate { [app] _, _ in
+            MainActor.assumeIsolated { [.runningBackground, .runningBackgroundSuspended].contains(app.state) }
+        }, object: nil)
+        let result = XCTWaiter.wait(for: [left], timeout: 90)
+        XCTAssertEqual(result, .completed, "Home does not leave Brev. Its state is \(app.state.rawValue)")
+        app.activate()
     }
 
     private func rotate(to orientation: UIDeviceOrientation) {

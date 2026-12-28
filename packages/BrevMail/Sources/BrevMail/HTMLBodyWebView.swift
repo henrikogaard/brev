@@ -53,7 +53,7 @@ final class HTMLBodyWebViewStore: ObservableObject {
     #if DEBUG
     /// Counts `Coordinator.load` invocations in tests to verify bounded retries.
     var loadInvocationCountForTesting = 0
-    /// Weak handle to the most recent `> 64 KiB` preparation work item so tests
+    /// Weak handle to the most recent asynchronous preparation work item so tests
     /// can assert it deallocates without a self-retain cycle.
     weak var lastAsyncPrepWorkItemForTesting: DispatchWorkItem?
     #endif
@@ -512,7 +512,7 @@ struct HTMLBodyWebView: View {
             }
             let cached = fallbackText.flatMap { $0.isEmpty ? nil : $0 }
             let immediateRecovered: String? = if cached == nil, recovered?.0 != document,
-                                                 html.utf8.count <= HTMLBodyDocument.synchronousPreparationByteLimit {
+                                                 html.utf8.count <= HTMLBodyDocument.synchronousRecoveryByteLimit {
                 HTMLTextStripper.plainText(from: html)
             } else {
                 nil
@@ -1886,9 +1886,11 @@ enum HTMLBodyLoadPlan: Equatable {
 }
 
 enum HTMLBodyDocument {
-    /// HTML payloads up to 64 KiB wrap and extract plain text directly on `@MainActor`
-    /// (<0.5 ms) so normal mail opens never stall behind Swift's cooperative pool.
-    static let synchronousPreparationByteLimit = 65536
+    /// Keep short notes on the direct path. Even below 64 KiB, rewriting
+    /// hundreds of blocked images can consume most of a frame by itself.
+    static let synchronousPreparationByteLimit = 16 * 1024
+    /// Preserve immediate plain-text fallback independently of WebKit preparation.
+    static let synchronousRecoveryByteLimit = 64 * 1024
 
     /// Extract text once off the UI thread when no plain MIME part was saved.
     nonisolated static func recoveredText(from html: String) async -> String {

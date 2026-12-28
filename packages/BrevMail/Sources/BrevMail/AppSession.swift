@@ -48,8 +48,12 @@ public final class AppSession {
     /// provider identifier stays the same.
     public private(set) var aiBackendsGeneration = 0
     public var aiBackend: (any AIBackend)?
-    /// Currently enabled local AI provider profiles surfaced to the chat header engine switcher (zero network).
-    public private(set) var availableAIProviders: [AIProviderConfiguration] = []
+    /// Assistants the user can switch between in a conversation.
+    public private(set) var availableAssistants: [AIAssistantOption] = []
+    private var aiReloadGeneration = 0
+    private var usedAIGeneration = 0
+    /// How long the first mailbox waits for its AI at launch, in nanoseconds.
+    var longestWaitForAI: UInt64 = 100_000_000
     /// Session-owned local cache and scheduler for opt-in proactive zero-network on-device triage.
     public let onDeviceThreadTriageStore = OnDeviceThreadTriageStore()
     public var theme: BrevTheme {
@@ -108,26 +112,8 @@ public final class AppSession {
     /// actions (#307, ADR-0075). Works even when no mail window is open.
     public let notificationActionExecutor: NotificationActionExecutor
     #if os(macOS)
-    /// App-sandbox-safe reverse-mux Unix domain socket host for `brev-agent-bridge` (Slice 5).
-    /// Inert until explicitly started by the user's Local CLI Agents workflow.
-    public private(set) var acpBridgeHost = ACPBridgeHost()
-    private var activeACPClient: ACPClient?
-    private var activeACPSessionID: String?
-    private var activeACPHarnessID: String?
-    private var activeACPBackend: ACPAgentBackend?
-    private var activeACPBridgeConnectionGeneration: UInt64?
-    private var acpBridgeHandlersRegistered = false
-    private var lastObservedAgentAccessSettings: AgentAccessSettings?
-
-    /// Sweeps unlocked/abandoned private local-AI prompt temp directories on macOS launch (#304).
-    public static func cleanupAbandonedLocalAIPromptFiles() {
-        DefaultLocalModelInferenceRuntime.cleanupAbandonedPromptDirectories()
-    }
-
-    /// Synchronously terminates active local-AI subprocesses and deletes their prompt temp files on app quit (#304).
-    public static func terminateLocalAIAndCleanupPromptFiles() {
-        DefaultLocalModelInferenceRuntime.terminateActiveAndCleanupAll()
-    }
+    /// Runs the AI app on this Mac that helps with mail, if the user has chosen one.
+    private var localAssistant: LocalAssistant?
 
     /// Session-owned presenter for the opt-in macOS new-mail drop-down panel (#307).
     public let newMailPanelController = NewMailDropDownPanelController()
@@ -555,6 +541,7 @@ public final class AppSession {
         backgroundIndexing backgroundIndexingCoordinator: BackgroundRecentIndexingCoordinator? = nil,
         spotlightIndexer: CoreSpotlightIndexer = CoreSpotlightIndexer(),
         agentMemoryStore: AgentMemoryStore? = nil,
+        agentAccessLog: AgentAccessAuditLogStore = .shared,
         aiSettingsDefaults: UserDefaults = .standard,
         widgetSnapshotPublisher: WidgetSnapshotPublisher? = nil
     ) {
@@ -732,7 +719,7 @@ public final class AppSession {
         let broker = LocalMCPBroker(
             backendsProvider: { [weak self] in self?.visibleBackends ?? [] },
             settingsProvider: { [aiSettingsDefaults] in AgentAccessSettings.load(from: aiSettingsDefaults) },
-            auditStore: .shared,
+            auditStore: agentAccessLog,
             approvalCoordinator: mcpApprovalCoordinator,
             calendarProvider: calendarSnapshotProvider,
             memoryStore: self.agentMemoryStore,
@@ -741,6 +728,7 @@ public final class AppSession {
         localMCPBroker = broker
         #if os(macOS)
         localMCPServer = LocalMCPUnixSocketServer(broker: broker)
+        localAssistant = LocalAssistant(defaults: aiSettingsDefaults, broker: broker)
         agentAccessSettingsObserver = notificationCenter.addObserver(
             forName: .brevAgentAccessSettingsDidChange,
             object: nil,
@@ -1209,473 +1197,108 @@ public final class AppSession {
         }
     }
 
-    /// Refreshes the account-scoped AI routes after local provider settings change.
+    /// Gives every account its assistant again after a change to accounts or AI settings.
     ///
-    /// This reads device-local metadata and Keychain secrets only. Constructing a
-    /// route never contacts an AI endpoint; endpoints are contacted only by an
-    /// explicit compose, summary, or mailbox-chat action.
+    /// This reads settings and Keychain secrets on this device only. No AI service is contacted and no app is
+    /// started before the user asks for something.
     public func reloadConfiguredAIBackends() async {
-        availableAIProviders = await aiProviderBackendResolver.availableEnabledProviders()
+        await use(readAIRoutes(for: Set(backends.keys)))
+    }
+
+    /// The assistant of every account, as the settings had it at one moment.
+    private struct AIRoutes {
+        let generation: Int
+        let backends: [BrevAccount.ID: any AIBackend]
+        let options: [AIAssistantOption]
+    }
+
+    private func readAIRoutes(for accountIDs: Set<BrevAccount.ID>) async -> AIRoutes {
+        aiReloadGeneration &+= 1
+        let generation = aiReloadGeneration
+        let providers = await aiProviderBackendResolver.availableEnabledProviders()
         var resolved = await aiProviderBackendResolver.backends(
-            forAccountIDs: Array(backends.keys),
+            forAccountIDs: Array(accountIDs),
             builtInBackends: builtInAIBackends
         )
         #if os(macOS)
-        if !acpBridgeHandlersRegistered {
-            acpBridgeHandlersRegistered = true
-            let connectionChanged: @Sendable () async -> Void = { [weak self] in
-                await self?.acpBridgeConnectionDidChange()
-            }
-            await acpBridgeHost.setConnectionHandlers(onConnected: connectionChanged, onDisconnected: connectionChanged)
-        }
-        if LocalACPAgentSettings.load(from: aiSettingsDefaults).isBridgeListenerEnabled {
-            // Restore bridge listener automatically on app startup without requiring Settings to open first.
-            try? await acpBridgeHost.start()
-        }
-        // Starting the listener can suspend while Settings activates a new agent.
-        let localACPSettings = LocalACPAgentSettings.load(from: aiSettingsDefaults)
-        if localACPSettings.isBridgeListenerEnabled {
-            if let persistedHarnessID = localACPSettings.activeHarnessID,
-               !persistedHarnessID.isEmpty {
-                let participatingAccountIDs = backends.keys.filter {
-                    localACPSettings.includes(accountID: $0)
-                }
-                let currentBridgeGeneration = await acpBridgeHost.activeBridgeConnectionGeneration
-                let bridgeConnected = await acpBridgeHost.isBridgeConnected && currentBridgeGeneration != nil
-                if !backends.isEmpty, participatingAccountIDs.isEmpty {
-                    if activeACPClient != nil || activeACPBackend != nil {
-                        await teardownActiveACPSession(clearPersistedSelection: false)
-                    }
-                } else {
-                    let isLiveReusable: Bool
-                    if bridgeConnected,
-                       let currentBridgeGeneration,
-                       let liveBackend = activeACPBackend,
-                       activeACPHarnessID == persistedHarnessID,
-                       activeACPBridgeConnectionGeneration == currentBridgeGeneration {
-                        isLiveReusable = await liveBackend.isHealthy()
-                    } else {
-                        isLiveReusable = false
-                    }
-
-                    if isLiveReusable, let liveBackend = activeACPBackend {
-                        for accountID in participatingAccountIDs {
-                            resolved[accountID] = liveBackend
-                        }
-                    } else if bridgeConnected,
-                              let rehydrated = try? await spawnAndStoreACPHarness(
-                                  persistedHarnessID,
-                                  settings: localACPSettings
-                              ) {
-                        for accountID in participatingAccountIDs {
-                            resolved[accountID] = rehydrated
-                        }
-                    } else if activeACPClient != nil || activeACPBackend != nil {
-                        await teardownActiveACPSession(clearPersistedSelection: false)
-                    }
-                }
-            } else if activeACPClient != nil || activeACPBackend != nil {
-                await teardownActiveACPSession(clearPersistedSelection: false)
-            }
-        } else if activeACPClient != nil || activeACPBackend != nil {
-            await teardownActiveACPSession(clearPersistedSelection: false)
-        }
+        let app: (any AIBackend)? = await localAssistant?.backend()
+        reconcileLocalMCPServer()
+        #else
+        let app: (any AIBackend)? = nil
         #endif
-        aiBackends = resolved
-        aiBackend = backend.flatMap { aiBackends[$0.account.id] }
-        onDeviceThreadTriageStore.clearAll()
+        let choice = AIAssistantChoiceStore(defaults: aiSettingsDefaults).load(accountIDs: accountIDs)
+        for accountID in accountIDs {
+            if choice.exceptions[accountID] == .noAI {
+                resolved[accountID] = nil
+            } else if case .client = choice.assistant(for: accountID) {
+                resolved[accountID] = app
+            }
+        }
+        var options = providers.map { provider in
+            AIAssistantOption(
+                assistant: .provider(provider.id), name: provider.displayName, label: provider.transparencyLabel
+            )
+        }
+        if let main = choice.main, case .client = main, let app {
+            options.insert(
+                AIAssistantOption(assistant: main, name: app.displayName, label: app.transparencyLabel), at: 0
+            )
+        }
+        return AIRoutes(generation: generation, backends: resolved, options: options)
     }
 
-    /// Switches the active AI provider for `accountID` (or the active account) locally in one click.
-    public func selectActiveAIProvider(_ providerID: AIProviderID, forAccountID accountID: String? = nil) async {
-        guard let selectedBackend = await aiProviderBackendResolver.backend(for: providerID) else { return }
-        if let targetAccountID = accountID ?? backend?.account.id {
-            let assignmentStore = AIProviderAccountAssignmentStore(defaults: aiSettingsDefaults)
-            var assignments = (try? assignmentStore.load()) ?? AIProviderAccountAssignments()
-            assignments.assign(providerID: providerID, toAccountID: targetAccountID)
-            try? assignmentStore.save(assignments)
-
-            #if os(macOS)
-            var acpSettings = LocalACPAgentSettings.load(from: aiSettingsDefaults)
-            if acpSettings.activeHarnessID != nil {
-                let othersStillParticipate = acpSettings.exclude(
-                    accountID: targetAccountID,
-                    knownAccountIDs: backends.keys
-                )
-                acpSettings.save(to: aiSettingsDefaults)
-                if !othersStillParticipate {
-                    if activeACPClient != nil || activeACPBackend != nil {
-                        await teardownActiveACPSession(clearPersistedSelection: true)
-                    }
-                } else {
-                    await activeACPBackend?.invalidateSessions(forAccountID: targetAccountID)
-                    await localMCPBroker?.revokeSessionScopes(forAccountID: targetAccountID)
-                }
-            } else if activeACPClient != nil || activeACPBackend != nil {
-                await teardownActiveACPSession(clearPersistedSelection: true)
-            }
-            #endif
-            var updated = aiBackends
-            #if os(macOS)
-            if activeACPBackend == nil {
-                // Rebuild routes for all accounts so no sibling account keeps pointing at a closed ACP backend.
-                let fresh = await aiProviderBackendResolver.backends(
-                    forAccountIDs: Array(backends.keys),
-                    builtInBackends: builtInAIBackends
-                )
-                for (acctID, existing) in updated where existing.capabilities.contains(.externalAgentSession) {
-                    updated[acctID] = fresh[acctID]
-                }
-            }
-            #endif
-            updated[targetAccountID] = selectedBackend
-            aiBackends = updated
-            if backend?.account.id == targetAccountID {
-                aiBackend = selectedBackend
-            }
-        } else {
-            #if os(macOS)
-            await teardownActiveACPSession(clearPersistedSelection: true)
-            #endif
-            var rebuilt = await aiProviderBackendResolver.backends(
-                forAccountIDs: Array(backends.keys),
-                builtInBackends: builtInAIBackends
-            )
-            for accountID in backends.keys {
-                rebuilt[accountID] = selectedBackend
-            }
-            aiBackends = rebuilt
-            aiBackend = selectedBackend
+    /// Gives every account the assistant in `routes`, once, and only if no newer settings have been read since.
+    /// Then ends what an AI app still has open for accounts that no longer use one.
+    private func use(_ routes: AIRoutes) async {
+        guard routes.generation == aiReloadGeneration, routes.generation != usedAIGeneration else { return }
+        usedAIGeneration = routes.generation
+        let previous = aiBackends
+        aiBackends = routes.backends
+        aiBackend = backend.flatMap { aiBackends[$0.account.id] }
+        availableAssistants = routes.options
+        onDeviceThreadTriageStore.clearAll()
+        #if os(macOS)
+        for (id, old) in previous where old is ACPAgentBackend && !(routes.backends[id] is ACPAgentBackend) {
+            await localAssistant?.endSessions(accountID: id)
         }
+        #endif
+    }
+
+    /// Gives one account, or the active one, another assistant.
+    public func selectAssistant(
+        _ assistant: AIAssistantChoice.Assistant, forAccountID accountID: String? = nil
+    ) async {
+        guard let accountID = accountID ?? backend?.account.id else { return }
+        var exception: AIAssistantChoice.Exception?
+        if case .provider(let id) = assistant {
+            guard await aiProviderBackendResolver.backend(for: id) != nil else { return }
+            exception = .provider(id)
+        }
+        try? AIAssistantChoiceStore(defaults: aiSettingsDefaults).setException(exception, accountID: accountID)
+        await reloadConfiguredAIBackends()
+    }
+
+    /// Forgets which assistant a removed account had, and ends its conversations.
+    private func removeAssistantChoice(accountID: String) async {
+        AIAssistantChoiceStore(defaults: aiSettingsDefaults).removeAccount(accountID)
+        #if os(macOS)
+        await localAssistant?.endSessions(accountID: accountID)
+        #endif
     }
 
     #if os(macOS)
-    func acpBridgeConnectionDidChange() async {
-        // A first connection can race with manual activation. Only restore a saved agent
-        // or retire a live one when its underlying connection actually changed.
-        let generation = await acpBridgeHost.activeBridgeConnectionGeneration
-        guard generation != activeACPBridgeConnectionGeneration,
-              activeACPBackend != nil || LocalACPAgentSettings.load(from: aiSettingsDefaults).activeHarnessID != nil
-        else { return }
-        await reloadConfiguredAIBackends()
+    /// What the AI page in Settings can do with AI apps on this Mac.
+    public var localAssistantActions: LocalAssistantActions? { localAssistant?.actions }
+
+    /// Removes the background program that older versions of Brev asked people to install from Terminal.
+    public func removeOldAgentBridge() async {
+        await localAssistant?.removeOldBridge()
     }
 
-    /// Builds the macOS Settings controller bridging `ACPBridgeHost`, detected local CLI harnesses,
-    /// ACP authentication (`authenticate`), and direct loopback server attach (`127.0.0.1`).
-    public func localCLIAgentsController() -> LocalCLIAgentsSettingsController {
-        LocalCLIAgentsSettingsController(
-            load: { [weak self] in
-                guard let self else {
-                    return LocalCLIAgentsSettingsSnapshot(isBridgeConnected: false)
-                }
-                return await buildLocalCLIAgentsSnapshot(probeServers: false)
-            },
-            setBridgeListenerEnabled: { [weak self] enabled in
-                guard let self else {
-                    return LocalCLIAgentsSettingsSnapshot(isBridgeConnected: false)
-                }
-                var settings = LocalACPAgentSettings.load(from: aiSettingsDefaults)
-                settings.isBridgeListenerEnabled = enabled
-                if !enabled {
-                    settings.activeHarnessID = nil
-                    settings.participatingAccountIDs = nil
-                }
-                settings.save(to: aiSettingsDefaults)
-                if enabled {
-                    try await acpBridgeHost.start()
-                } else {
-                    await teardownActiveACPSession(clearPersistedSelection: false)
-                    await acpBridgeHost.stop()
-                    await reloadConfiguredAIBackends()
-                }
-                return await buildLocalCLIAgentsSnapshot(probeServers: false)
-            },
-            refreshAgents: { [weak self] in
-                guard let self else {
-                    return LocalCLIAgentsSettingsSnapshot(isBridgeConnected: false)
-                }
-                return await buildLocalCLIAgentsSnapshot(probeServers: false)
-            },
-            probeLocalServers: { [weak self] in
-                guard let self else {
-                    return LocalCLIAgentsSettingsSnapshot(isBridgeConnected: false)
-                }
-                return await buildLocalCLIAgentsSnapshot(probeServers: true)
-            },
-            activateHarness: { [weak self] harnessID in
-                guard let self else {
-                    return LocalCLIAgentsSettingsSnapshot(isBridgeConnected: false)
-                }
-                return try await activateLocalACPHarness(harnessID)
-            },
-            authenticateHarness: { [weak self] harnessID in
-                guard let self else { throw ACPError.bridgeNotConnected }
-                return try await authenticateLocalACPHarness(harnessID)
-            },
-            updateSettings: { [weak self] updated in
-                guard let self else {
-                    return LocalCLIAgentsSettingsSnapshot(isBridgeConnected: false, settings: updated)
-                }
-                // Merge ONLY Settings-editable preference fields into freshly loaded routing settings
-                // so a stale Settings snapshot can never overwrite concurrent per-account route changes
-                // (`participatingAccountIDs`), `activeHarnessID`, or `isBridgeListenerEnabled`.
-                var current = LocalACPAgentSettings.load(from: aiSettingsDefaults)
-                current.customCommand = updated.customCommand
-                current.customArguments = updated.customArguments
-                current.mistralVibePreferSubscriptionAuth = updated.mistralVibePreferSubscriptionAuth
-                current.save(to: aiSettingsDefaults)
-                return await buildLocalCLIAgentsSnapshot(probeServers: false)
-            },
-            attachLocalServer: { [weak self] server in
-                guard let self else { throw ACPError.bridgeNotConnected }
-                return try await attachDirectLoopbackServer(server)
-            }
-        )
-    }
-
-    private func buildLocalCLIAgentsSnapshot(probeServers: Bool) async -> LocalCLIAgentsSettingsSnapshot {
-        let settings = LocalACPAgentSettings.load(from: aiSettingsDefaults)
-        if settings.isBridgeListenerEnabled {
-            try? await acpBridgeHost.start()
-        }
-        let connected = await acpBridgeHost.isBridgeConnected
-        let hello = await acpBridgeHost.connectedBridgeHello
-        let detected = await connected ? ((try? acpBridgeHost.detectAgents()) ?? []) : []
-        let localServers = probeServers ? await ACPLocalServerProbe.probeKnownLocalServers() : []
-        let socketPath = await acpBridgeHost.socketURL.path
-        return LocalCLIAgentsSettingsSnapshot(
-            isBridgeConnected: connected,
-            bridgePID: hello?.bridgePID,
-            installCommand: ACPBridgeSocketConfiguration.installCommand(
-                socketPath: socketPath
-            ),
-            uninstallCommand: ACPBridgeSocketConfiguration.uninstallCommand(),
-            detectedAgents: detected,
-            localServers: localServers,
-            settings: settings
-        )
-    }
-
-    private func teardownActiveACPSession(clearPersistedSelection: Bool) async {
-        let client = activeACPClient
-        let sessionID = activeACPSessionID
-        let backendToInvalidate = activeACPBackend
-        activeACPClient = nil
-        activeACPSessionID = nil
-        activeACPHarnessID = nil
-        activeACPBackend = nil
-        activeACPBridgeConnectionGeneration = nil
-        await localMCPBroker?.revokeAllSessionScopes()
-        await backendToInvalidate?.invalidateAllSessions()
-        if let client {
-            await client.close()
-        }
-        if let sessionID {
-            await acpBridgeHost.stopAgent(sessionID: sessionID)
-        }
-        if clearPersistedSelection {
-            var settings = LocalACPAgentSettings.load(from: aiSettingsDefaults)
-            if settings.activeHarnessID != nil || settings.participatingAccountIDs != nil {
-                settings.activeHarnessID = nil
-                settings.participatingAccountIDs = nil
-                settings.save(to: aiSettingsDefaults)
-            }
-        }
-    }
-
-    private func spawnAndStoreACPHarness(
-        _ harnessID: String,
-        settings: LocalACPAgentSettings
-    ) async throws -> ACPAgentBackend {
-        // Validate and spawn the replacement harness BEFORE tearing down any working
-        // active ACP session so a failed spawn leaves existing routes and active state intact.
-        let detected = await (try? acpBridgeHost.detectAgents()) ?? []
-        let match = detected.first { $0.id == harnessID }
-        let sessionID = "chat-\(UUID().uuidString.prefix(8))"
-        guard let spec = ACPHarnessCatalog.spawnSpec(
-            sessionID: sessionID,
-            harnessID: harnessID,
-            detectedAgent: match,
-            settings: settings
-        ) else {
-            throw ACPError.invalidJSONRPC("Harness '\(harnessID)' is not configured or installed.")
-        }
-        guard let bridgeGeneration = await acpBridgeHost.activeBridgeConnectionGeneration else {
-            throw ACPError.bridgeNotConnected
-        }
-        let (transport, scratchCWD) = try await acpBridgeHost.spawnAgent(spec)
-        guard await acpBridgeHost.activeBridgeConnectionGeneration == bridgeGeneration else {
-            throw ACPError.transportClosed
-        }
-        let client = ACPClient(transport: transport)
-        let displayName = match?.displayName
-            ?? ACPHarnessCatalog.descriptor(for: harnessID)?.displayName
-            ?? spec.command
-        let helperPath = AgentAccessSocketConfiguration.defaultHelperPath()
-        let socketPath = AgentAccessSocketConfiguration.defaultSocketURL().path
-        let fallbackMCPSpec = ACPMCPServerSpec.brevMCP(
-            helperPath: helperPath,
-            socketPath: socketPath
-        )
-        let broker = localMCPBroker
-        let sessionMCPServerProvider: @Sendable (String?) async -> ACPMCPServerSpec = { accountID in
-            guard let broker else { return fallbackMCPSpec }
-            // Session-scoped account allow-list (empty set fails closed when no account is bound).
-            let allowed: Set<String> = accountID.map { [$0] } ?? []
-            let token = await broker.registerSessionScope(allowedAccountIDs: allowed)
-            return ACPMCPServerSpec.brevMCP(
-                helperPath: helperPath,
-                socketPath: socketPath,
-                sessionToken: token
-            )
-        }
-        let acpBackend = ACPAgentBackend(
-            identifier: "acp-\(harnessID)",
-            displayName: displayName,
-            client: client,
-            sessionCWD: scratchCWD,
-            brevMCPServer: fallbackMCPSpec,
-            sessionMCPServerProvider: sessionMCPServerProvider
-        )
-
-        let previousClient = activeACPClient
-        let previousSessionID = activeACPSessionID
-        let previousBackend = activeACPBackend
-        let previousBridgeGeneration = activeACPBridgeConnectionGeneration
-        activeACPClient = client
-        activeACPSessionID = sessionID
-        activeACPHarnessID = harnessID
-        activeACPBackend = acpBackend
-        activeACPBridgeConnectionGeneration = bridgeGeneration
-
-        // Tear down the replaced session only after the replacement is live and stored.
-        if previousClient != nil || previousSessionID != nil || previousBackend != nil {
-            await localMCPBroker?.revokeAllSessionScopes()
-            await previousBackend?.invalidateAllSessions()
-            if let previousClient {
-                await previousClient.close()
-            }
-            if let previousSessionID, previousBridgeGeneration == bridgeGeneration {
-                await acpBridgeHost.stopAgent(sessionID: previousSessionID)
-            }
-        }
-        return acpBackend
-    }
-
-    private func activateLocalACPHarness(_ harnessID: String) async throws -> LocalCLIAgentsSettingsSnapshot {
-        var settings = LocalACPAgentSettings.load(from: aiSettingsDefaults)
-        let acpBackend = try await spawnAndStoreACPHarness(harnessID, settings: settings)
-        settings.activeHarnessID = harnessID
-        settings.participatingAccountIDs = backends.isEmpty ? nil : Set(backends.keys)
-        settings.save(to: aiSettingsDefaults)
-
-        var updated = aiBackends
-        for accountID in backends.keys {
-            updated[accountID] = acpBackend
-        }
-        aiBackends = updated
-        aiBackend = backend.flatMap { aiBackends[$0.account.id] }
-        return await buildLocalCLIAgentsSnapshot(probeServers: false)
-    }
-
-    private func authenticateLocalACPHarness(_ harnessID: String) async throws -> String {
-        let settings = LocalACPAgentSettings.load(from: aiSettingsDefaults)
-        let detected = await (try? acpBridgeHost.detectAgents()) ?? []
-        let match = detected.first { $0.id == harnessID }
-        let sessionID = "auth-\(UUID().uuidString.prefix(8))"
-        guard let spec = ACPHarnessCatalog.spawnSpec(
-            sessionID: sessionID,
-            harnessID: harnessID,
-            detectedAgent: match,
-            settings: settings
-        ) else {
-            throw ACPError.invalidJSONRPC("Harness '\(harnessID)' is not installed.")
-        }
-        let (transport, _) = try await acpBridgeHost.spawnAgent(spec)
-        let client = ACPClient(transport: transport)
-        defer { Task { await client.close() } }
-
-        let initResult = try await client.initialize()
-        guard let firstMethod = initResult.authMethods.first else {
-            return String(
-                localized: "This CLI agent is already authenticated or manages sign-in in Terminal.",
-                bundle: .module
-            )
-        }
-        try await client.authenticate(methodID: firstMethod.id)
-        return String(
-            localized: "Authenticated via \(firstMethod.name).",
-            bundle: .module
-        )
-    }
-
-    private func attachDirectLoopbackServer(_ server: ACPLocalServerDetection) async throws -> String {
-        let providerKind: AIProviderKind = switch server.id {
-        case "ollama": .ollamaLocal
-        case "lm-studio": .lmStudio
-        default: .customOpenAICompatible
-        }
-        let discoveredModelID: String?
-        let preloaded = server.modelIDs
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .first { !$0.isEmpty }
-        if let preloaded {
-            discoveredModelID = preloaded
-        } else {
-            discoveredModelID = await (try? AIProviderModelDiscovery.fetchModels(
-                kind: providerKind,
-                baseURL: server.baseURL,
-                apiKey: nil
-            ).map { $0.id.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty })
-        }
-        guard let modelID = discoveredModelID, !modelID.isEmpty else {
-            throw ACPError.invalidJSONRPC(
-                String(
-                    localized: "No compatible models were advertised by \(server.displayName) at \(server.baseURL.absoluteString).",
-                    bundle: .module
-                )
-            )
-        }
-        let id = AIProviderID("local-server-\(server.id)")
-        guard let config = AIProviderConfiguration(
-            id: id,
-            kind: providerKind,
-            displayName: server.displayName,
-            endpointURL: server.baseURL,
-            modelID: modelID,
-            isEnabled: true,
-            isDefault: true,
-            assignedAccountID: nil
-        ) else {
-            throw ACPError.invalidJSONRPC("Invalid loopback server URL.")
-        }
-
-        let store = AIProviderConfigurationStore(defaults: aiSettingsDefaults)
-        var configs = (try? store.load()) ?? []
-        configs.removeAll { $0.id == id }
-        configs = configs.map { item in
-            var copy = item
-            copy.isDefault = false
-            return copy
-        }
-        configs.append(config)
-        try store.save(configs)
-
-        // Update explicit account assignments so accounts with prior overrides or
-        // built-in AI backends switch immediately to the attached local server.
-        let assignmentStore = AIProviderAccountAssignmentStore(defaults: aiSettingsDefaults)
-        var assignments = (try? assignmentStore.load()) ?? AIProviderAccountAssignments()
-        for accountID in backends.keys {
-            assignments.assign(providerID: id, toAccountID: accountID)
-        }
-        try assignmentStore.save(assignments)
-
-        await teardownActiveACPSession(clearPersistedSelection: true)
-        await reloadConfiguredAIBackends()
-        return String(
-            localized: "Attached \(server.displayName) directly on \(server.baseURL.absoluteString).",
-            bundle: .module
-        )
+    /// Runs AI apps through a stand-in instead of Brev's helper.
+    func useAgentHelperForTesting(_ helper: any AgentHelping) {
+        guard let localMCPBroker else { return }
+        localAssistant = LocalAssistant(helper: helper, defaults: aiSettingsDefaults, broker: localMCPBroker)
     }
     #endif
 
@@ -2100,6 +1723,10 @@ public final class AppSession {
             return
         }
 
+        // The AI of all of them is read meanwhile.
+        let accountIDs = Set(toRestore.map(\.id)).union(backends.keys)
+        let aiRoutes = Task { await readAIRoutes(for: accountIDs) }
+
         // Restore the previously-active account first so UI can present a usable
         // mailbox ASAP. Remaining accounts restore afterward with bounded
         // concurrency so multi-account startup does not scale fully serially.
@@ -2114,7 +1741,7 @@ public final class AppSession {
         canRetrySessionRestore = false
 
         if let preferredAccount {
-            await restoreOneAccount(preferredAccount, request: request, preserveAsCurrent: true)
+            await restoreOneAccount(preferredAccount, request: request, preserveAsCurrent: true, aiRoutes: aiRoutes)
         }
 
         let remaining = toRestore
@@ -2142,6 +1769,7 @@ public final class AppSession {
         // Ensure the preferred account remains focused after secondary installs.
         if let previousCurrentID,
            let preferredBackend = backends[previousCurrentID],
+           backend.map({ ($0 as AnyObject) !== (preferredBackend as AnyObject) }) ?? true,
            canApplyRestoreResponse(request) {
             backend = preferredBackend
             aiBackend = aiBackends[previousCurrentID]
@@ -2149,12 +1777,21 @@ public final class AppSession {
         }
 
         finishRestore(request)
+        // If reading them took longer than opening the first mailbox.
+        let routes = await aiRoutes.value
+        await use(routes)
+        // Again if the settings changed meanwhile, or if the accounts aren't the expected ones.
+        if routes.generation != aiReloadGeneration || !builtInAIBackends.isEmpty
+            || !aiBackends.keys.allSatisfy({ backends[$0] != nil }) {
+            await reloadConfiguredAIBackends()
+        }
     }
 
     private func restoreOneAccount(
         _ account: BrevAccount,
         request: AppSessionRestoreRequest,
-        preserveAsCurrent: Bool
+        preserveAsCurrent: Bool,
+        aiRoutes: Task<AIRoutes, Never>? = nil
     ) async {
         guard canApplyRestoreResponse(request) else { return }
         do {
@@ -2166,11 +1803,19 @@ public final class AppSession {
                 canRetrySessionRestore = true
                 return
             }
+            // A slow Keychain must not hold up the mail, but a short wait pays off, see `install`.
+            var routes: AIRoutes?
+            if let aiRoutes {
+                routes = try? await MessageBodyLoadTimeoutRace.race(
+                    timeoutNanoseconds: longestWaitForAI, timeoutError: { CancellationError() },
+                    operation: { await aiRoutes.value }
+                )
+            }
             guard canApplyRestoreResponse(request) else {
                 await discard(result)
                 return
             }
-            await install(result, makeCurrent: preserveAsCurrent)
+            await install(result, makeCurrent: preserveAsCurrent, loadsAI: false, aiRoutes: routes)
         } catch is CancellationError {
             return
         } catch {
@@ -2227,9 +1872,7 @@ public final class AppSession {
         await localMCPBroker?.clearSemanticIndex(accountID: account.id)
         await pendingMutationCleanup(account.id)
         await aiProviderAssignmentCleanup(account.id)
-        #if os(macOS)
-        await cleanupACPAndBrokerState(forRemovedAccountID: account.id)
-        #endif
+        await removeAssistantChoice(accountID: account.id)
     }
 
     /// Signs out of the account the user chose and deletes its local data. Never call this for a backend
@@ -2245,85 +1888,15 @@ public final class AppSession {
     }
 
     #if os(macOS)
-    /// Starts or stops the user-private Unix domain socket server to match
-    /// `AgentAccessSettings.isEnabled` (off by default, ADR-0095 §1), and
-    /// revokes/invalidates external ACP sessions whenever consent changes.
+    /// Runs the user-private socket for Brev's mail tools while something may use it: the AI app that helps with mail,
+    /// or programs outside Brev if the user has let them in (off by default, ADR-0095 §1).
     public func reconcileLocalMCPServer() {
-        let settings = AgentAccessSettings.load(from: aiSettingsDefaults)
-        let previous = lastObservedAgentAccessSettings
-        lastObservedAgentAccessSettings = settings
-        if settings.isEnabled {
+        if AgentAccessSettings.load(from: aiSettingsDefaults).isEnabled
+            || LocalAssistantSettings.load(from: aiSettingsDefaults).clientID != nil {
             try? localMCPServer?.start()
         } else {
             localMCPServer?.stop()
         }
-        if let previous, previous != settings {
-            Task { @MainActor [weak self] in
-                await self?.invalidateExternalAgentSessionsForConsentChange(
-                    previous: previous,
-                    current: settings
-                )
-            }
-        }
-    }
-
-    /// Reconciles local MCP state and awaits ACP session/token invalidation immediately.
-    func reconcileLocalMCPServerAndSessions() async {
-        let settings = AgentAccessSettings.load(from: aiSettingsDefaults)
-        let previous = lastObservedAgentAccessSettings
-        lastObservedAgentAccessSettings = settings
-        if settings.isEnabled {
-            try? localMCPServer?.start()
-        } else {
-            localMCPServer?.stop()
-        }
-        if let previous, previous != settings {
-            await invalidateExternalAgentSessionsForConsentChange(
-                previous: previous,
-                current: settings
-            )
-        }
-    }
-
-    private func invalidateExternalAgentSessionsForConsentChange(
-        previous: AgentAccessSettings,
-        current: AgentAccessSettings
-    ) async {
-        let globalPermissionsChanged =
-            !current.isEnabled
-                || previous.isEnabled != current.isEnabled
-                || previous.allowCalendarAndTasksRead != current.allowCalendarAndTasksRead
-                || previous.allowAgentMemoryRead != current.allowAgentMemoryRead
-        if globalPermissionsChanged {
-            await localMCPBroker?.revokeAllSessionScopes()
-            await activeACPBackend?.invalidateAllSessions()
-            return
-        }
-        let changedAccounts = previous.enabledAccountIDs.symmetricDifference(current.enabledAccountIDs)
-        for accountID in changedAccounts {
-            await localMCPBroker?.revokeSessionScopes(forAccountID: accountID)
-            await activeACPBackend?.invalidateSessions(forAccountID: accountID)
-        }
-    }
-
-    private func cleanupACPAndBrokerState(forRemovedAccountID accountID: String) async {
-        var acpSettings = LocalACPAgentSettings.load(from: aiSettingsDefaults)
-        if acpSettings.activeHarnessID != nil {
-            let remaining = acpSettings.exclude(accountID: accountID, knownAccountIDs: backends.keys)
-            acpSettings.save(to: aiSettingsDefaults)
-            if !remaining, activeACPClient != nil || activeACPBackend != nil {
-                await teardownActiveACPSession(clearPersistedSelection: true)
-                return
-            }
-        }
-        await activeACPBackend?.invalidateSessions(forAccountID: accountID)
-        await localMCPBroker?.revokeSessionScopes(forAccountID: accountID)
-    }
-
-    /// Replaces the bridge host instance for isolated unit testing.
-    func setACPBridgeHostForTesting(_ host: ACPBridgeHost) {
-        acpBridgeHost = host
-        acpBridgeHandlersRegistered = false
     }
     #endif
 
@@ -2716,9 +2289,7 @@ public final class AppSession {
         await localMCPBroker?.clearSemanticIndex(accountID: account.id)
         await pendingMutationCleanup(account.id)
         await aiProviderAssignmentCleanup(account.id)
-        #if os(macOS)
-        await cleanupACPAndBrokerState(forRemovedAccountID: account.id)
-        #endif
+        await removeAssistantChoice(accountID: account.id)
         await removeLinkedPIMSources(
             for: account.id,
             deleteCachedContent: deleteLinkedSourceCache
@@ -2761,7 +2332,16 @@ public final class AppSession {
         pendingSourceSetup = nil
     }
 
-    private func install(_ result: LoginResult, makeCurrent: Bool = true) async {
+    /// Opens a mailbox.
+    ///
+    /// Each change to what the mail window reads makes SwiftUI go through all of the window, which takes a good part
+    /// of a second at launch. So this waits for everything first and then makes all changes at once.
+    /// - Parameters:
+    ///   - loadsAI: False while many are restored, which then load their AI together.
+    ///   - aiRoutes: The AI that opens with the mailbox, if it has been read already.
+    private func install(
+        _ result: LoginResult, makeCurrent: Bool = true, loadsAI: Bool = true, aiRoutes: AIRoutes? = nil
+    ) async {
         if let existing = backends[result.account.id],
            (existing as AnyObject) !== (result.backend as AnyObject) {
             await existing.disconnect()
@@ -2772,6 +2352,7 @@ public final class AppSession {
         if result.account.backendIdentifier != BrevAccount.demoBackendIdentifier {
             await accountStore.add(result.account)
         }
+        if makeCurrent { await accountStore.setCurrent(result.account.id) }
         // Last before the swap, so a save that fails until then is not missed.
         if let existing = backends[result.account.id] {
             result.backend.extensionService(StagedDraftAdopting.self)?.adoptStagedDrafts(from: existing)
@@ -2786,13 +2367,8 @@ public final class AppSession {
         } else {
             builtInAIBackends[result.account.id] = nil
         }
-        await reloadConfiguredAIBackends()
-        if makeCurrent {
-            await accountStore.setCurrent(result.account.id)
-            backend = result.backend
-            aiBackend = aiBackends[result.account.id]
-        } else if backend == nil {
-            await accountStore.setCurrent(result.account.id)
+        let isFirst = !makeCurrent && backend == nil
+        if makeCurrent || isFirst {
             backend = result.backend
             aiBackend = aiBackends[result.account.id]
         }
@@ -2803,6 +2379,10 @@ public final class AppSession {
         #if os(macOS)
         syncSignInCodeArrivalSubscriptions()
         #endif
+        if let aiRoutes { await use(aiRoutes) }
+        if isFirst { await accountStore.setCurrent(result.account.id) }
+        // The mailbox first: its AI may have to wait for the Keychain.
+        if loadsAI { await reloadConfiguredAIBackends() }
     }
 
     private func restoreContactsAccessIfNoDemoMailboxRemains() {

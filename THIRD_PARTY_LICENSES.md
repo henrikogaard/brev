@@ -11,7 +11,7 @@ Exact resolved revisions are recorded in `Package.resolved` files.
 
 Binary distributions must reproduce Sparkle's complete upstream license and
 its bundled component notices. Brev ships that text as `Sparkle-LICENSE.txt` and
-shows it in Settings → About & Updates → Third-Party Licenses on the Mac.
+shows it in Settings → General → About Brev → Third-Party Licenses on the Mac.
 `scripts/release-artifact-verify.sh` rejects a Mac build without it. When you
 update Sparkle, copy the `LICENSE` file from the same release.
 

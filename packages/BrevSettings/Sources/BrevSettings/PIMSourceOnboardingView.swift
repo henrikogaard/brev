@@ -16,53 +16,6 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
-enum PIMSourceSetupCopy {
-    static let syncConsent = String(
-        localized: "Brev saves a copy on this device and syncs now and in the background.",
-        bundle: .module
-    )
-
-    static let editingConsent = String(
-        localized: "Editing lets you create, change and delete items where the server allows it.",
-        bundle: .module
-    )
-    static let googleGuidance = String(
-        localized: "Choose editing or read-only access for each service before signing in with Google.",
-        bundle: .module
-    )
-
-    static let davTitle = String(localized: "addDavSource.action", bundle: .module)
-    static let connectAndSync = String(localized: "Connect and sync", bundle: .module)
-}
-
-/// Make the access level explicit before starting a single Google authorization.
-struct PIMGoogleConnectionButton<Content: View>: View {
-    let kind: PIMSourceKind
-    let connect: (Bool) -> Void
-    @ViewBuilder let button: (@escaping () -> Void) -> Content
-    @State private var choosingAccess = false
-
-    var body: some View {
-        button { choosingAccess = true }
-            .alert(title, isPresented: $choosingAccess) {
-                Button(String(localized: "Connect with editing", bundle: .module)) { connect(true) }
-                    .keyboardShortcut(.defaultAction)
-                Button(String(localized: "Connect read-only", bundle: .module)) { connect(false) }
-                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-            } message: {
-                Text(verbatim: PIMSourceSetupCopy.editingConsent)
-            }
-    }
-
-    private var title: String {
-        switch kind {
-        case .calendar: String(localized: "Connect Google Calendar?", bundle: .module)
-        case .contacts: String(localized: "Connect Google Contacts?", bundle: .module)
-        case .tasks: String(localized: "Connect Google Tasks?", bundle: .module)
-        }
-    }
-}
-
 /// Optional connections following successful new mail account setup.
 public struct PIMSourceOnboardingView: View {
     @Environment(\.brevTheme) private var theme
@@ -177,7 +130,7 @@ public struct PIMSourceOnboardingView: View {
             : AnyLayout(HStackLayout())
         return layout {
             Label {
-                Text(verbatim: title(kind))
+                Text(verbatim: kind.settingsTitle)
                     .foregroundStyle(theme.textPrimary.color)
             } icon: {
                 Image(systemName: symbol(kind))
@@ -216,22 +169,14 @@ public struct PIMSourceOnboardingView: View {
     }
 
     private func davSetup(_ kind: PIMSourceKind) -> some View {
-        var form = PIMDAVConnectForm()
-        form.address = account.emailAddress
-        form.username = account.emailAddress
-        form.kind = switch kind {
-        case .calendar: .calendar
-        case .contacts: .contacts
-        case .tasks: .tasks
-        }
-        return PIMSourceConnectSheet(
-            title: title(kind),
+        PIMSourceConnectSheet(
+            title: kind.settingsTitle,
             submitTitle: PIMSourceSetupCopy.connectAndSync,
             showsEndpointFields: true,
             isSubmitting: model.isConnecting,
             connectError: model.lastError,
             isPushed: true,
-            initialForm: form
+            initialForm: PIMSourceConnection(account: account, kind: kind).form
         ) { form in
             await model.connectDAV(form, linkedAccountID: account.id)
         }
@@ -242,14 +187,6 @@ public struct PIMSourceOnboardingView: View {
             return String(localized: "Sync paused", bundle: .module)
         }
         return PIMSourceStatusPresenter.presentation(for: source.status).title
-    }
-
-    private func title(_ kind: PIMSourceKind) -> String {
-        switch kind {
-        case .calendar: String(localized: "Calendar", bundle: .module)
-        case .contacts: String(localized: "Contacts", bundle: .module)
-        case .tasks: String(localized: "Tasks", bundle: .module)
-        }
     }
 
     private func symbol(_ kind: PIMSourceKind) -> String {

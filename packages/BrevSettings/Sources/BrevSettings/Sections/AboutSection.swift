@@ -51,6 +51,12 @@ enum AboutSectionPresentation {
         return "\(short) (\(build))"
     }
 
+    /// The version without the build number, for the row that opens the page.
+    static var shortVersion: String {
+        displayVersion(bundleIdentifier: Bundle.main.bundleIdentifier, infoDictionary: Bundle.main.infoDictionary)
+            .components(separatedBy: " ").first ?? ""
+    }
+
     #if os(macOS)
     /// The name this build goes by, such as "Brev Nightly".
     static func appName(bundleIdentifier: String?, infoDictionary: [String: Any]?) -> String {
@@ -81,12 +87,22 @@ enum AboutSectionPresentation {
     }
 }
 
+/// What this copy of Brev is, who makes it, and where to read more or report a problem.
 struct AboutSection: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.openURL) private var openURL
     #if os(macOS)
     @State private var showsLicenses = false
     #endif
-    @Environment(\.openURL) private var openURL
+
+    private let updateActions: SettingsUpdateActions
+    /// Nil where updates come from the App Store.
+    private let ring: UpdateRing?
+
+    init(updateActions: SettingsUpdateActions = .unavailable, ring: UpdateRing? = nil) {
+        self.updateActions = updateActions
+        self.ring = ring
+    }
 
     private var version: String {
         AboutSectionPresentation.displayVersion(
@@ -96,32 +112,29 @@ struct AboutSection: View {
     }
 
     var body: some View {
-        SectionScaffold(title: String(localized: "About", bundle: .module)) {
-            VStack(alignment: .leading, spacing: Self.blockSpacing) {
+        SectionScaffold(title: SettingsSubpage.about.title) {
+            SettingsGroupStack {
                 #if os(macOS)
                 identity
                 #endif
-                VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                SettingsGroup(subtitle: String(
+                    localized: "Brev is free software. You can read the source code and the privacy promise on GitHub.",
+                    bundle: .module
+                )) {
                     ForEach(infoRows, id: \.label) { item in
-                        row(label: item.label, value: item.value)
-                        Rectangle().fill(theme.separator.color).frame(height: 1)
+                        SettingsValueRow(title: item.label, value: item.value)
                     }
                     linkRow(
-                        label: String(localized: "Repository", bundle: .module),
+                        String(localized: "Repository", bundle: .module),
                         title: AboutSectionPresentation.repositoryDisplayName,
                         destination: AboutSectionPresentation.repositoryURL
                     )
-                    #if os(macOS)
-                    Rectangle().fill(theme.separator.color).frame(height: 1)
                     linkRow(
-                        label: String(localized: "Privacy promise", bundle: .module),
+                        String(localized: "Privacy promise", bundle: .module),
                         title: "PRIVACY.md",
                         destination: AboutSectionPresentation.privacyURL
                     )
-                    #endif
                 }
-                .settingsGroupedSurface()
-
                 SettingsButtonRow {
                     SettingsButton("Report a Problem", bundle: .module) {
                         openURL(AboutSectionPresentation.newIssueURL)
@@ -132,25 +145,16 @@ struct AboutSection: View {
                     }
                     #endif
                 }
-
-                #if os(iOS)
-                Text("Brev is free software. You can read the source code and the privacy promise on GitHub.", bundle: .module)
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .padding(.top, BrevSpacing.sm)
-                #endif
+                if let ring {
+                    UpdateCheckGroup(updateActions: updateActions)
+                    VersionTypeGroup(ring: ring)
+                }
             }
         }
         #if os(macOS)
         .sheet(isPresented: $showsLicenses) { ThirdPartyLicensesSheet() }
         #endif
     }
-
-    #if os(macOS)
-    private static let blockSpacing = BrevSpacing.lg
-    #else
-    private static let blockSpacing = BrevSpacing.sm
-    #endif
 
     /// The Mac shows the version beside the icon instead of in the list.
     private var infoRows: [AboutSectionInfoRow] {
@@ -198,36 +202,20 @@ struct AboutSection: View {
     }
     #endif
 
-    private func row(label: String, value: String) -> some View {
-        HStack {
-            Text(label)
-                .brevFont(.subheadline)
-                .foregroundStyle(theme.textSecondary.color)
-            Spacer()
-            Text(value)
-                .brevFont(.subheadline)
-                .foregroundStyle(theme.textPrimary.color)
-        }
-    }
-
-    private func linkRow(label: String, title: String, destination: URL) -> some View {
-        HStack {
-            Text(label)
-                .brevFont(.subheadline)
-                .foregroundStyle(theme.textSecondary.color)
-            Spacer()
+    private func linkRow(_ label: String, title: String, destination: URL) -> some View {
+        LabeledContent {
             Link(destination: destination) {
                 HStack(spacing: BrevSpacing.xxs) {
-                    Text(title)
-                    #if os(macOS)
+                    Text(verbatim: title)
                     Image(systemName: "arrow.up.right")
                         .imageScale(.small)
                         .accessibilityHidden(true)
-                    #endif
                 }
-                .brevFont(.subheadline)
-                .foregroundStyle(theme.accent.color)
+                .brevFont(.body, desktopSize: SettingsLayout.rowTitleSize)
+                .foregroundStyle(theme.semanticAccent.color)
             }
+        } label: {
+            SettingsRowLabel(title: label)
         }
     }
 }

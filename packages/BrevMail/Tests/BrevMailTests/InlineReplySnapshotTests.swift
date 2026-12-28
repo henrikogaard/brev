@@ -140,7 +140,6 @@ struct InlineReplySnapshotTests {
             replyingTo: original,
             prefill: ComposePrefill(bodyText: "Sounds good, see you Tuesday."),
             aiBackend: aiWriterOn ? StarterSnapshotAIBackend() : nil,
-            backendSupportsAIWriter: aiWriterOn,
             recoveryDefaults: defaults,
             hostStyle: .inline,
             initialAIPreview: aiPreview

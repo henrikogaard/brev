@@ -46,7 +46,7 @@ public struct SmartViewsSection: View {
     /// Rows reorder by dragging in edit mode, like `MailboxFavoritesEditor`,
     /// instead of per-row up and down buttons.
     private var iOSBody: some View {
-        SectionScaffold(title: String(localized: "Smart Views", bundle: .module),
+        SectionScaffold(title: SettingsSubpage.smartViews.title,
                         subtitle: String(
                             localized: "Choose what appears in the sidebar and arrange it in your preferred order.",
                             bundle: .module
@@ -127,7 +127,7 @@ public struct SmartViewsSection: View {
     #endif
 
     private var macBody: some View {
-        SectionScaffold(title: String(localized: "Smart Views", bundle: .module),
+        SectionScaffold(title: SettingsSubpage.smartViews.title,
                         subtitle: String(
                             localized: "Choose what appears in the sidebar and arrange it in your preferred order.",
                             bundle: .module
@@ -135,11 +135,9 @@ public struct SmartViewsSection: View {
             SettingsGroupStack {
                 SettingsGroup(
                     title: String(localized: "Sidebar", bundle: .module),
-                    subtitle: "",
-                    symbolName: "sidebar.left"
+                    subtitle: ""
                 ) {
                     SettingsToggleRow(
-                        symbolName: "sidebar.left",
                         title: String(localized: "Show Smart Views in sidebar", bundle: .module),
                         subtitle: String(localized: "List them together with your mailboxes.", bundle: .module),
                         isOn: Binding(
@@ -149,8 +147,7 @@ public struct SmartViewsSection: View {
                 }
                 SettingsGroup(
                     title: String(localized: "Display order", bundle: .module),
-                    subtitle: String(localized: "Drag a row, or use its arrows, to move it.", bundle: .module),
-                    symbolName: "list.number"
+                    subtitle: String(localized: "Drag a row, or use its arrows, to move it.", bundle: .module)
                 ) {
                     SettingsList(settings.orderedEntries) { entry in
                         row(entry)

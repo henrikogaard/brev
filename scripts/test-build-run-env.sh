@@ -662,4 +662,38 @@ case "$setup_output" in
     ;;
 esac
 
+# The app is sandboxed. The two helpers inside it must not be, or they cannot do their work.
+(
+  APP_BUNDLE="$TMP_APP_BUNDLE/Signed.app"
+  helper="$APP_BUNDLE/Contents/XPCServices/BrevAgentHelper.xpc"
+  mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Helpers" "$helper/Contents/MacOS"
+  cp /usr/bin/true "$APP_BUNDLE/Contents/MacOS/Signed"
+  cp /usr/bin/true "$APP_BUNDLE/Contents/Helpers/brev-mcp"
+  cp /usr/bin/true "$helper/Contents/MacOS/BrevAgentHelper"
+  plutil -create xml1 "$APP_BUNDLE/Contents/Info.plist"
+  plutil -insert CFBundleExecutable -string Signed "$APP_BUNDLE/Contents/Info.plist"
+  plutil -insert CFBundleIdentifier -string example.brev.signing "$APP_BUNDLE/Contents/Info.plist"
+  plutil -create xml1 "$helper/Contents/Info.plist"
+  plutil -insert CFBundleExecutable -string BrevAgentHelper "$helper/Contents/Info.plist"
+  plutil -insert CFBundleIdentifier -string example.brev.signing.agent-helper "$helper/Contents/Info.plist"
+  plutil -insert CFBundlePackageType -string 'XPC!' "$helper/Contents/Info.plist"
+  eval "$(sed -n '/^sign_app_bundle() {/,/^}/p' "$ROOT/script/build_and_run.sh")"
+  is_sandboxed() {
+    codesign -d --entitlements - --xml "$1" 2>/dev/null | grep -q 'com.apple.security.app-sandbox'
+  }
+
+  for BUILD_KIND in test release; do
+    sign_app_bundle - "$ROOT/apps/macOS/Resources/BrevMacOSMock.entitlements" 2>/dev/null
+    codesign --verify --deep --strict "$APP_BUNDLE"
+    if ! is_sandboxed "$APP_BUNDLE"; then
+      echo "expected a signed $BUILD_KIND app to keep its sandbox" >&2
+      exit 1
+    fi
+    if is_sandboxed "$APP_BUNDLE/Contents/Helpers/brev-mcp" || is_sandboxed "$helper"; then
+      echo "expected the helpers in a $BUILD_KIND app to stay outside the sandbox" >&2
+      exit 1
+    fi
+  done
+)
+
 echo "test-build-run-env: ok"

@@ -228,10 +228,14 @@ private struct MailExternalInputConsumerModifier: ViewModifier {
 /// `@State` for the active theme.
 #if os(macOS)
 private final class ReaderPaneWidthSettleTaskBox {
+    let windowOpened = ContinuousClock.now
     var task: Task<Void, Never>?
+    /// Stores the width once the window is filled.
+    var storeTask: Task<Void, Never>?
 
     deinit {
         task?.cancel()
+        storeTask?.cancel()
     }
 }
 #endif
@@ -378,10 +382,26 @@ public struct BrevMailRootView: View {
             transaction.disablesAnimations = true
             withTransaction(transaction) {
                 measuredReaderPaneWidth = width
-                lastKnownReaderPaneWidth = Double(width)
+                storeReaderPaneWidth(width)
             }
             readerPaneWidthSettleTaskBox.task = nil
         }
+    }
+
+    /// Keeps the width for the next launch. While the window fills, this waits.
+    /// See `MailRootDetailToolbarPolicy.readerWidthStoreDelay(windowAge:)`.
+    private func storeReaderPaneWidth(_ width: CGFloat) {
+        let box = readerPaneWidthSettleTaskBox
+        box.storeTask?.cancel()
+        let delay = MailRootDetailToolbarPolicy.readerWidthStoreDelay(windowAge: .now - box.windowOpened)
+        guard delay == .zero else {
+            box.storeTask = Task { @MainActor in
+                try? await Task.sleep(for: delay)
+                if !Task.isCancelled { storeReaderPaneWidth(width) }
+            }
+            return
+        }
+        if lastKnownReaderPaneWidth != Double(width) { lastKnownReaderPaneWidth = Double(width) }
     }
     #else
     /// iOS never condenses the reader toolbar by width; the shared call
@@ -594,7 +614,7 @@ public struct BrevMailRootView: View {
                 case .calendar: externalCalendar?()
                 case .contacts: externalContacts?()
                 case .tasks: externalTasks?()
-                case .mail: break
+                case .mail, .settings: break
                 }
             })
             return BrevWorkspace(route: workspace.route, selection: selection, organizer: workspace.organizer)
@@ -712,9 +732,9 @@ public struct BrevMailRootView: View {
     /// Session-owned shared Mail + Calendar + Tasks + Cleanup + Memory tool runtime.
     private let mailboxToolRuntime: MailboxToolRuntime?
     /// Enabled local AI provider configurations shown in the chat header switcher.
-    private let availableAIProviders: [AIProviderConfiguration]
+    private let availableAssistants: [AIAssistantOption]
     /// Callback when the user switches active AI provider in the chat header menu.
-    private let onSelectAIProvider: ((AIProviderID, String?) -> Void)?
+    private let onSelectAssistant: ((AIAssistantChoice.Assistant, String?) -> Void)?
 
     private let unreadCountReconciler = UnreadCountReconciler()
 
@@ -763,8 +783,8 @@ public struct BrevMailRootView: View {
         calendarSnapshotProvider: (@Sendable () async -> MailboxToolCalendarSnapshot)? = nil,
         proactiveDailyBriefGenerator: ProactiveDailyBriefGenerator? = nil,
         mailboxToolRuntime: MailboxToolRuntime? = nil,
-        availableAIProviders: [AIProviderConfiguration] = [],
-        onSelectAIProvider: ((AIProviderID, String?) -> Void)? = nil
+        availableAssistants: [AIAssistantOption] = [],
+        onSelectAssistant: ((AIAssistantChoice.Assistant, String?) -> Void)? = nil
     ) {
         self.init(
             backends: [backend],
@@ -807,8 +827,8 @@ public struct BrevMailRootView: View {
             calendarSnapshotProvider: calendarSnapshotProvider,
             proactiveDailyBriefGenerator: proactiveDailyBriefGenerator,
             mailboxToolRuntime: mailboxToolRuntime,
-            availableAIProviders: availableAIProviders,
-            onSelectAIProvider: onSelectAIProvider
+            availableAssistants: availableAssistants,
+            onSelectAssistant: onSelectAssistant
         )
     }
 
@@ -863,8 +883,8 @@ public struct BrevMailRootView: View {
         calendarSnapshotProvider: (@Sendable () async -> MailboxToolCalendarSnapshot)? = nil,
         proactiveDailyBriefGenerator: ProactiveDailyBriefGenerator? = nil,
         mailboxToolRuntime: MailboxToolRuntime? = nil,
-        availableAIProviders: [AIProviderConfiguration] = [],
-        onSelectAIProvider: ((AIProviderID, String?) -> Void)? = nil
+        availableAssistants: [AIAssistantOption] = [],
+        onSelectAssistant: ((AIAssistantChoice.Assistant, String?) -> Void)? = nil
     ) {
         let firstBackend = backends[0]
         backend = firstBackend
@@ -942,8 +962,8 @@ public struct BrevMailRootView: View {
         self.calendarSnapshotProvider = calendarSnapshotProvider
         self.proactiveDailyBriefGenerator = proactiveDailyBriefGenerator
         self.mailboxToolRuntime = mailboxToolRuntime
-        self.availableAIProviders = availableAIProviders
-        self.onSelectAIProvider = onSelectAIProvider
+        self.availableAssistants = availableAssistants
+        self.onSelectAssistant = onSelectAssistant
     }
 
     /// Internal test seam allowing unit tests to drive navigation state
@@ -1178,7 +1198,7 @@ public struct BrevMailRootView: View {
                 guard profiles != cachedCustomProfiles else { return }
                 // Settings changed them: show what the active profile holds now.
                 cachedCustomProfiles = profiles
-                activeProfileID = normalizedActiveProfileID
+                normalizeActiveProfileID()
                 applyActiveProfileSelection()
             }
             .onChange(of: vipSenderData) { _, data in
@@ -1652,7 +1672,7 @@ public struct BrevMailRootView: View {
         #endif
     }
 
-    // All four sections use one window-level switcher.
+    // All sections use one window-level switcher.
     private var switcherWorkspace: BrevWorkspace? {
         guard let workspace else { return nil }
         guard workspace.route.section == .mail else { return workspace }
@@ -1671,7 +1691,7 @@ public struct BrevMailRootView: View {
         // Read the observable route here. The switcher's binding updates its
         // selection, but does not invalidate a parent that only holds the binding.
         if let workspace, workspace.route.section != .mail {
-            workspace.organizer(workspace.route.section)
+            workspace.screen(for: workspace.route.section)
             #if os(iOS)
                 .environment(\.organizerHinge, rootHingeObservation)
             #endif
@@ -2278,6 +2298,9 @@ public struct BrevMailRootView: View {
     /// composer and lose unsaved text. Closing it refreshes like closing the
     /// compose sheet.
     private func handleInlineReplyChange(isDocked: Bool) {
+        #if os(macOS)
+        workspace?.route.hasDockedReply = isDocked
+        #endif
         if isDocked {
             dockedReadingPanePresentation = MailRootReadingPanePresentationPolicy.presentation(
                 for: readingPanePlacementRaw
@@ -2588,8 +2611,8 @@ public struct BrevMailRootView: View {
             onReplyCard: { card in handleHomeCard(card, reply: true) },
             onOpenSettings: assistantSettings,
             onScheduleFollowUpReminder: scheduleCommittedFollowUpReminder,
-            availableAIProviders: availableAIProviders,
-            onSelectAIProvider: onSelectAIProvider.map { handler in
+            availableAssistants: availableAssistants,
+            onSelectAssistant: onSelectAssistant.map { handler in
                 { providerID in
                     handler(providerID, resolvedSource?.accountID)
                 }
@@ -5740,8 +5763,8 @@ public struct BrevMailRootView: View {
         guard let spotlightIndexer, !headers.isEmpty else { return }
         let activeAccountID = selectedSourceSection?.account.id ?? selectedBackend.account.id
         let activeFolders = selectedSourceSection?.folders ?? folders
-        Task {
-            await spotlightIndexer.indexCachedHeaders(
+        Task(priority: .background) {
+            await spotlightIndexer.scheduleIndexCachedHeaders(
                 headers,
                 accountID: activeAccountID,
                 folders: activeFolders
@@ -5961,6 +5984,13 @@ public struct BrevMailRootView: View {
             customProfiles: customProfiles,
             availableSourceIDs: enabledSourceSections.map(\.id)
         )
+    }
+
+    /// Leaves a stored profile that no longer exists. Every stored setting updates the
+    /// whole window, so this stores nothing while the profile stays the same.
+    private func normalizeActiveProfileID() {
+        let profileID = normalizedActiveProfileID
+        if activeProfileID != profileID { activeProfileID = profileID }
     }
 
     private var normalizedActiveProfileID: MailProfile.ID {
@@ -8316,7 +8346,7 @@ public struct BrevMailRootView: View {
         sourceSectionsRevision += 1
         sourceSections = sections
         presentInitialMailboxSelectionIfNeeded(for: sections)
-        activeProfileID = normalizedActiveProfileID
+        normalizeActiveProfileID()
         let visibleSections = visibleSourceSections
         navigation.reconcileReaderSources(Set(visibleSections.map(\.id)))
         if let selectedSourceID = navigation.selectedSourceID,
@@ -8449,7 +8479,7 @@ public struct BrevMailRootView: View {
     }
 
     private func applyMailboxSourcePreferenceUpdate() {
-        activeProfileID = normalizedActiveProfileID
+        normalizeActiveProfileID()
         applyActiveProfileSelection()
         updateUnreadBadge()
     }
@@ -9268,7 +9298,7 @@ public struct BrevMailRootView: View {
         // Reconcile navigation against the saved membership in this same turn;
         // AppStorage's onChange callback does not run until a later view update.
         cachedCustomProfiles = normalizedProfiles
-        activeProfileID = normalizedActiveProfileID
+        normalizeActiveProfileID()
         applyActiveProfileSelection()
     }
 

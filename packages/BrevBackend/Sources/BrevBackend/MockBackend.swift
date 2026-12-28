@@ -765,7 +765,7 @@ public final class MockBackend: MailBackend, AutoReplyManaging, ServerRuleManagi
     }
 
     public var autoReplyFeatures: AutoReplyFeatures {
-        [.subject, .schedule, .weekdayRecurrence, .excludedRecipients]
+        [.subject, .schedule, .weekdayRecurrence, .excludedRecipients, .counterReset]
     }
 
     public func vacationResponderSettings(
@@ -1185,7 +1185,6 @@ public extension BackendCapabilities {
         .snooze,
         .serverSideCalendarReply,
         .serverSideIcsRender,
-        .aiWriter,
         .oauthAuth,
         .providerAPI,
         .multipleMailboxes,

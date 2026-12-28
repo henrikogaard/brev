@@ -22,7 +22,7 @@ unified log export contains timings, counts and path names only.
 
 Write down: date, commit (`git rev-parse --short HEAD`), macOS version,
 account count and provider kinds (IMAP / Gmail — no addresses), and the header
-count of the large folder (Settings › Mail Storage, or the footer stats row).
+count of the large folder (Settings › Storage, or the footer stats row).
 
 ## 1. Start capture
 
@@ -65,7 +65,7 @@ the wall-clock time at the start of each step so log lines can be attributed.
 | S7 search | Search the current folder for a common word; then All Mailboxes; then repeat the same search (cache-warm) | `ui.search`, `mail.search path=…`, `mail.search.cacheRead` |
 | S8 unified inbox | Switch to the unified inbox, reload, scroll one screen | `Unified Inbox Reload`, `Unified Inbox Presentation Build` |
 | S9 idle | Leave the app in the foreground on the large folder for 60 s without touching it | Last `rss_mb` value in `/tmp/brev-cpu.log` → `idle_resident_memory_mb`; `%cpu` should be ≈0 |
-| S10 background | Close the main window, with "Keep checking mail in the background" on, wait for two refresh ticks | `%cpu` between ticks; `mail.headers.cacheFlush` after each tick |
+| S10 background | Close the main window, with "Check mail when the window is closed" on, wait for two refresh ticks | `%cpu` between ticks; `mail.headers.cacheFlush` after each tick |
 
 Stop Instruments after S10.
 

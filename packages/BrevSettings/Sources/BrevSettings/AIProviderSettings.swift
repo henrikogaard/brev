@@ -176,7 +176,7 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
     /// that OAuth kind AND its configured endpoint matches the provider's permitted origin.
     func oauthInitiationBinding(for expectedKind: AIProviderKind) -> OAuthInitiationBinding? {
         guard kind == expectedKind,
-              let permittedOrigin = Self.normalizedOrigin(from: expectedKind.defaultEndpointString),
+              let permittedOrigin = Self.normalizedOrigin(from: expectedKind.defaultEndpointURLString),
               let currentOrigin = Self.normalizedOrigin(from: endpointURLString),
               currentOrigin == permittedOrigin
         else {
@@ -285,7 +285,7 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
             id: providerID,
             kind: kind,
             displayName: kind.settingsDisplayName,
-            endpointURLString: kind.defaultEndpointString,
+            endpointURLString: kind.defaultEndpointURLString,
             modelID: kind.defaultModelID,
             isEnabled: false,
             isDefault: true,
@@ -340,89 +340,6 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
             isDefault: isDefault,
             assignedAccountID: assignedAccountID
         )
-    }
-
-    var transparencyPreview: String {
-        if kind.isOnDevice {
-            return OnDeviceAIPlatformLabel.transparencyLabel
-        }
-        let providerName = displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? kind.settingsDisplayName
-            : displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let endpointHost = URL(
-            string: endpointURLString.trimmingCharacters(in: .whitespacesAndNewlines)
-        )?.host(percentEncoded: false) ?? String(localized: "endpoint not set", bundle: .module)
-        return String(localized: "Sent to: \(providerName) (\(endpointHost))", bundle: .module)
-    }
-
-    var apiKeyStatusText: String {
-        if kind.isOnDevice {
-            return String(localized: "Runs on this device with no API key or network requests.", bundle: .module)
-        }
-        if !requiresAPIKey {
-            return String(localized: "No API key required for local providers.", bundle: .module)
-        }
-        if kind == .chatGPTOAuth {
-            if canUsePendingAPIKey {
-                return String(localized: "ChatGPT session token ready to save in Keychain.", bundle: .module)
-            }
-            if canUseSavedAPIKey {
-                return String(localized: "Signed in with ChatGPT (stored in Keychain on this device only).", bundle: .module)
-            }
-            return String(localized: "Sign in with ChatGPT to connect this provider.", bundle: .module)
-        }
-        if canUsePendingAPIKey {
-            return String(localized: "New key will be saved in Keychain.", bundle: .module)
-        }
-        if canUseSavedAPIKey {
-            return String(localized: "Saved in Keychain.", bundle: .module)
-        }
-        return String(localized: "API key required for hosted providers.", bundle: .module)
-    }
-
-    var redactedKeyPresentation: String {
-        guard requiresAPIKey else { return "Not required" }
-        if canUseSavedAPIKey {
-            return String(localized: "savedInKeychain.badge", bundle: .module)
-        }
-        return String(localized: "Not saved", bundle: .module)
-    }
-
-    var platformCaveatMessage: String? {
-        kind.platformCaveatMessage
-    }
-
-    var transportWarning: String? {
-        guard let endpoint = URL(
-            string: endpointURLString.trimmingCharacters(in: .whitespacesAndNewlines)
-        ), endpoint.scheme?.lowercased() == "http",
-        let host = endpoint.host?.lowercased(),
-        !["localhost", "127.0.0.1", "::1"].contains(host)
-        else { return nil }
-        return String(
-            localized: "This plaintext endpoint can expose message content and your API key on its network. Use HTTPS unless you trust that local network.",
-            bundle: .module
-        )
-    }
-
-    mutating func applyPreset(_ newKind: AIProviderKind) {
-        // Keep each on-device profile separate from generic HTTP profiles
-        // so switching presets never overwrites another profile's identity, routing, or API key,
-        // while still allowing an on-device profile to restore its own default preset.
-        guard kind == newKind || (!kind.isOnDevice && !newKind.isOnDevice) else { return }
-        let kindChanged = kind != newKind
-        kind = newKind
-        displayName = newKind.settingsDisplayName
-        endpointURLString = newKind.defaultEndpointString
-        modelID = newKind.defaultModelID
-        pendingAPIKey = ""
-        pendingCredentialKind = nil
-        pendingCredentialOrigin = nil
-        if kindChanged || newKind.isLocalServer || newKind.isOnDevice {
-            hasSavedAPIKey = false
-            savedCredentialKind = nil
-            savedCredentialOrigin = nil
-        }
     }
 
     private var hasValidHTTPEndpoint: Bool {
@@ -566,20 +483,6 @@ enum AIProviderSettingsPersistence {
         try settingsStore.saveAIProviderAssignments(assignments)
     }
 
-    static func disable(
-        providerID: AIProviderID,
-        settingsStore: SettingsPersistenceStore
-    ) throws {
-        let configurations = try settingsStore.aiProviderConfigurations().map { existing in
-            var updated = existing
-            if existing.id == providerID {
-                updated.isEnabled = false
-            }
-            return updated
-        }
-        try settingsStore.saveAIProviderConfigurations(configurations)
-    }
-
     static func delete(
         providerID: AIProviderID,
         settingsStore: SettingsPersistenceStore,
@@ -616,202 +519,22 @@ enum AIProviderSettingsError: Error, LocalizedError, Sendable {
     }
 }
 
-/// Evaluates platform and installation gates before saving a provider draft in Settings.
-enum AIProviderEditorValidation {
-    static func blockingReason(
-        for draft: AIProviderSettingsDraft,
-        appleIntelligenceAvailability: AppleIntelligenceAvailability,
-        isLocalModelPlatformSupported: Bool,
-        installedLocalModelIDs: Set<String>
-    ) -> String? {
-        switch draft.kind {
-        case .appleIntelligence:
-            return appleIntelligenceAvailability.isSelectable
-                ? nil
-                : appleIntelligenceAvailability.settingsStatusMessage
-        case .onDeviceDownloadedModel:
-            guard draft.isEnabled else { return nil }
-            if !isLocalModelPlatformSupported {
-                return DefaultLocalModelInferenceRuntime.platformUnsupportedMessage
-            }
-            if !installedLocalModelIDs.contains(draft.modelID) {
-                return String(
-                    localized: "Download this model in Local Models below before enabling it.",
-                    bundle: .module
-                )
-            }
-            return nil
-        case .chatGPTOAuth:
-            guard draft.isEnabled else { return nil }
-            if !ChatGPTOAuthConfiguration.fromBundle().isConfigured,
-               !draft.canUseSavedAPIKey,
-               !draft.canUsePendingAPIKey {
-                return ChatGPTOAuthFlowError.missingClientID.errorDescription
-            }
-            return nil
-        case .openRouter, .openCode, .anthropic, .openAIResponses,
-             .openAICompatible, .mistral, .gemini, .ollamaLocal, .lmStudio,
-             .customOpenAICompatible:
-            return nil
-        }
-    }
-}
-
-extension AIProviderSetupCategory {
-    var settingsTitle: String {
-        switch self {
-        case .onDevice:
-            return String(localized: "On this device (Zero network)", bundle: .module)
-        case .subscriptionsAndSignIn:
-            return String(localized: "Subscriptions & One-Click Sign-In", bundle: .module)
-        case .apiKeysAndLocalServers:
-            return String(localized: "API Keys & Local Servers", bundle: .module)
-        }
-    }
-
-    var settingsSubtitle: String {
-        switch self {
-        case .onDevice:
-            return String(localized: "Runs completely locally with no API keys or cloud requests.", bundle: .module)
-        case .subscriptionsAndSignIn:
-            return String(localized: "Connect with OAuth sign-in or subscription presets.", bundle: .module)
-        case .apiKeysAndLocalServers:
-            return String(localized: "Direct HTTPS API providers or local servers on your machine.", bundle: .module)
-        }
-    }
-
-    var providerKinds: [AIProviderKind] {
-        AIProviderKind.allCases.filter { $0.setupCategory == self }
-    }
-}
-
 extension AIProviderKind {
+    /// What the service calls itself. Several of these are also apps, so the name must not promise the app.
     var settingsDisplayName: String {
         switch self {
-        case .appleIntelligence:
-            return OnDeviceAIPlatformLabel.appleIntelligenceDisplayName
-        case .onDeviceDownloadedModel:
-            return OnDeviceAIPlatformLabel.downloadedModelDisplayName
-        case .openRouter:
-            return String(localized: "OpenRouter", bundle: .module)
-        case .openCode:
-            return String(localized: "OpenCode", bundle: .module)
-        case .chatGPTOAuth:
-            return String(localized: "ChatGPT", bundle: .module)
-        case .anthropic:
-            return String(localized: "Anthropic", bundle: .module)
-        case .openAIResponses:
-            return String(localized: "OpenAI (Responses)", bundle: .module)
-        case .openAICompatible:
-            return String(localized: "OpenAI", bundle: .module)
-        case .mistral:
-            return String(localized: "Mistral", bundle: .module)
-        case .gemini:
-            return String(localized: "Google Gemini", bundle: .module)
-        case .ollamaLocal:
-            return String(localized: "Ollama", bundle: .module)
-        case .lmStudio:
-            return String(localized: "LM Studio", bundle: .module)
-        case .customOpenAICompatible:
-            return String(localized: "Custom endpoint", bundle: .module)
+        case .appleIntelligence: OnDeviceAIPlatformLabel.appleIntelligenceDisplayName
+        case .onDeviceDownloadedModel: OnDeviceAIPlatformLabel.downloadedModelDisplayName
+        case .openRouter: "OpenRouter"
+        case .openCode: "OpenCode Zen"
+        case .chatGPTOAuth: "ChatGPT"
+        case .anthropic: "Anthropic"
+        case .openAIResponses, .openAICompatible: "OpenAI"
+        case .mistral: "Mistral"
+        case .gemini: "Google Gemini"
+        case .ollamaLocal: "Ollama"
+        case .lmStudio: "LM Studio"
+        case .customOpenAICompatible: String(localized: "Another service", bundle: .module)
         }
-    }
-
-    var settingsTitle: String {
-        switch self {
-        case .appleIntelligence:
-            return OnDeviceAIPlatformLabel.appleIntelligenceDisplayName
-        case .onDeviceDownloadedModel:
-            return OnDeviceAIPlatformLabel.downloadedModelDisplayName
-        case .openRouter:
-            return String(localized: "OpenRouter (1-click sign-in)", bundle: .module)
-        case .openCode:
-            return String(localized: "OpenCode (Go / Zen)", bundle: .module)
-        case .chatGPTOAuth:
-            return String(localized: "ChatGPT (Sign in with OpenAI)", bundle: .module)
-        case .anthropic:
-            return String(localized: "Anthropic (Claude)", bundle: .module)
-        case .openAIResponses:
-            return String(localized: "OpenAI (Responses API)", bundle: .module)
-        case .openAICompatible:
-            return String(localized: "OpenAI-compatible", bundle: .module)
-        case .mistral:
-            return String(localized: "Mistral AI", bundle: .module)
-        case .gemini:
-            return String(localized: "Google Gemini", bundle: .module)
-        case .ollamaLocal:
-            return String(localized: "Ollama/local", bundle: .module)
-        case .lmStudio:
-            return String(localized: "LM Studio (local)", bundle: .module)
-        case .customOpenAICompatible:
-            return String(localized: "Custom endpoint", bundle: .module)
-        }
-    }
-
-    var settingsSubtitle: String {
-        switch self {
-        case .appleIntelligence:
-            return String(localized: "Built-in on-device language model; works offline with no API key.", bundle: .module)
-        case .onDeviceDownloadedModel:
-            return String(
-                localized: "Open-weights model downloaded on demand; verified by SHA-256 and runs offline with no API key.",
-                bundle: .module
-            )
-        case .openRouter:
-            return String(
-                localized: "Sign in with OpenRouter via OAuth PKCE to mint a Keychain-stored API key automatically.",
-                bundle: .module
-            )
-        case .openCode:
-            return String(
-                localized: "Pre-filled OpenCode Go / Zen endpoint with live on-demand model discovery.",
-                bundle: .module
-            )
-        case .chatGPTOAuth:
-            return String(
-                localized: "Official OAuth 2.0 + PKCE sign-in for ChatGPT subscriptions via OpenAI Responses API.",
-                bundle: .module
-            )
-        case .anthropic:
-            return String(
-                localized: "Native Anthropic Messages API with streaming, tool calling, and ephemeral prompt caching.",
-                bundle: .module
-            )
-        case .openAIResponses:
-            return String(localized: "Native OpenAI Responses API with streaming and structured tool calling.", bundle: .module)
-        case .openAICompatible:
-            return String(localized: "Hosted provider with a compatible chat-completions API.", bundle: .module)
-        case .mistral:
-            return String(localized: "Direct HTTPS Mistral AI endpoint with streaming and tool calling.", bundle: .module)
-        case .gemini:
-            return String(
-                localized: "Native Google Gemini streaming API with header-only x-goog-api-key authentication.",
-                bundle: .module
-            )
-        case .ollamaLocal:
-            return String(localized: "Local OpenAI-compatible endpoint; no API key by default.", bundle: .module)
-        case .lmStudio:
-            return String(localized: "Local LM Studio server on localhost:1234; no API key by default.", bundle: .module)
-        case .customOpenAICompatible:
-            return String(localized: "Self-hosted or OpenAI-compatible endpoint.", bundle: .module)
-        }
-    }
-
-    var platformCaveatMessage: String? {
-        switch self {
-        case .ollamaLocal, .lmStudio:
-            return String(
-                localized: "On macOS, localhost is this Mac. On iOS devices and Simulator, localhost may not be your Mac-hosted server.",
-                bundle: .module
-            )
-        case .appleIntelligence, .onDeviceDownloadedModel, .openRouter, .openCode,
-             .chatGPTOAuth, .anthropic, .openAIResponses, .openAICompatible,
-             .mistral, .gemini, .customOpenAICompatible:
-            return nil
-        }
-    }
-
-    var defaultEndpointString: String {
-        defaultEndpointURLString
     }
 }

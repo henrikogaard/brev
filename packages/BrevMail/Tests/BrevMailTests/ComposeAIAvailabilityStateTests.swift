@@ -21,7 +21,6 @@ struct ComposeAIAvailabilityStateTests {
         let disabled = ComposeAIAvailabilityState(
             settings: .defaults,
             hasProviderBackend: true,
-            backendSupportsAIWriter: true,
             isBusy: false,
             hasActiveRequest: false
         )
@@ -42,34 +41,25 @@ struct ComposeAIAvailabilityStateTests {
         ) == nil)
     }
 
-    @Test("unsupported account is distinct from provider construction failure")
-    func unsupportedAccountIsDistinctFromProviderConstructionFailure() {
-        let settings = AIWriterSettings(isEnabled: true, consentGiven: true)
-        let unsupported = ComposeAIAvailabilityState(
-            settings: settings,
-            hasProviderBackend: false,
-            backendSupportsAIWriter: false,
-            isBusy: false,
-            hasActiveRequest: false
-        )
-        let missingProvider = ComposeAIAvailabilityState(
-            settings: settings,
-            hasProviderBackend: false,
-            backendSupportsAIWriter: true,
+    @Test("an account with an assistant gets help with drafts, unless AI or that help is off", arguments: [
+        (true, true, true, true, true),
+        (false, true, true, true, false),
+        (true, false, true, true, false),
+        (true, true, false, true, false),
+        (true, true, true, false, false),
+    ])
+    func ready(hasAssistant: Bool, enabled: Bool, consent: Bool, drafting: Bool, expected: Bool) {
+        let state = ComposeAIAvailabilityState(
+            settings: AIWriterSettings(isEnabled: enabled, consentGiven: consent, isDraftingEnabled: drafting),
+            hasProviderBackend: hasAssistant,
             isBusy: false,
             hasActiveRequest: false
         )
 
-        #expect(ComposeAIActionAvailability.disabledReason(
-            for: .draftFromPrompt,
-            in: unsupported.context(bodyText: "", promptText: "Reply")
-        ) == .unsupportedAccount)
-        #expect(unsupported.providerUnavailableReason == .unsupportedAccount)
-        #expect(ComposeAIActionAvailability.disabledReason(
-            for: .draftFromPrompt,
-            in: missingProvider.context(bodyText: "", promptText: "Reply")
-        ) == .missingBackend)
-        #expect(missingProvider.providerUnavailableReason == .missingBackend)
+        #expect(state.isReady == expected)
+        let reason = ComposeAIActionAvailability.disabledReason(for: .suggestSubject, in: state.context(bodyText: "Draft"))
+        #expect((reason == nil) == expected)
+        #expect((reason == .missingBackend) == !hasAssistant)
     }
 
     @Test("busy and active request states remain visible after settings are available")
@@ -77,7 +67,6 @@ struct ComposeAIAvailabilityStateTests {
         let base = ComposeAIAvailabilityState(
             settings: AIWriterSettings(isEnabled: true, consentGiven: true),
             hasProviderBackend: true,
-            backendSupportsAIWriter: true,
             isBusy: false,
             hasActiveRequest: false
         )
@@ -102,7 +91,6 @@ private extension ComposeAIAvailabilityState {
         ComposeAIAvailabilityState(
             settings: settings ?? self.settings,
             hasProviderBackend: hasProviderBackend,
-            backendSupportsAIWriter: backendSupportsAIWriter,
             isBusy: isBusy ?? self.isBusy,
             hasActiveRequest: hasActiveRequest ?? self.hasActiveRequest
         )

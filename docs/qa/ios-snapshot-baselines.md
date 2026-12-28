@@ -6,8 +6,9 @@ the suites in `.github/snapshots/ios.txt` on GitHub's `xcode-27` runner with
 Xcode 27.2, iOS 27.2 and an iPhone 17 Pro simulator that the job creates, the
 setup most references were recorded on. It fixes the test language and region
 to `en` / `en_US` so host locale settings cannot change dates, number formatting
-or localized controls. The job never records. It uploads the expected, actual
-and difference image of every mismatch as `ios-pixel-mismatches`.
+or localized controls. The job never changes a reference. It uploads the expected,
+actual and difference image of every mismatch as `ios-pixel-mismatches`, and the
+picture of a test that has no reference yet.
 
 The job becomes a gate when every mismatch has been explained and the
 maintainer has accepted the references. Until then, a red job means "look at
@@ -61,8 +62,12 @@ The December 15 workspace pass uses Xcode 27.2 and iOS 27.2 on the iPhone 17 Pro
 | `PhoneMessageListSnapshotTests/portraitDrawerHeading()` | `PhoneMessageListSnapshotTests/portraitDrawerHeading.inbox.png` | Same environment. A 401 pt inbox drawer with the account name and a four-digit unread count below the toolbar. |
 | `SettingsFormSnapshotTests/sourceSetup(variant:)` | `SettingsFormSnapshotTests/forms.source-setup-*.png` | Same environment. DAV service choices and sync disclosure in light, dark and accessibility 3. |
 | `BrevSettingsSnapshotTests/davConnectSheetRendersSubmissionError()` | `BrevSettingsSnapshotTests/davConnectSheetRendersSubmissionError.submission-error.png` | Same environment. Editing enabled for a new connection, permission disclosure and server error. |
-| `SettingsFormSnapshotTests/pimSources(variant:)` | `SettingsFormSnapshotTests/forms.pim-sources-*.png` | Same environment. Time format above the source list in light, dark and accessibility 3. |
-| `SettingsFormSnapshotTests/signInCodes(variant:)` | `SettingsFormSnapshotTests/forms.signin-codes-*.png` | Xcode 27.2, iPhone 17 Pro, iOS 27.2, en_US (2026-12-16, #239). The new "After using a code or link" picker sits under the two switches for the eligible account. Accessibility 3 uses a 2000 pt canvas so the footer stays in view. |
+| `SettingsFormSnapshotTests/pimSources(variant:)` | `SettingsFormSnapshotTests/forms.pim-sources-*.png` | Same environment. The connected calendars, contacts and tasks with their switches, in light, dark and accessibility 3. |
+| `SettingsFormSnapshotTests/page(_:)` | `SettingsFormSnapshotTests/forms.page-*.png` | Same environment, light. The Settings pages that have no test of their own. |
+| `SettingsFormSnapshotTests/subpage(_:)` | `SettingsFormSnapshotTests/forms.subpage-*.png` | Same environment, light. The pages behind the main ones that have no test of their own, opened through the real Settings navigation with sample content. Encryption is drawn once more with its folded rows open. |
+| `SettingsFormSnapshotTests/editors()` | `SettingsFormSnapshotTests/forms.rule-*.png`, `forms.template-light.png` | Same environment, light. The form for a rule on the device and one on the server, and the form for a template. |
+| `SettingsFormSnapshotTests/assistants(_:)` | `SettingsFormSnapshotTests/forms.ai-*.png` | Same environment, light. The AI page with an assistant in use, the pages behind it, and the forms for a new assistant, a key and a remembered fact. |
+| `SettingsFormSnapshotTests/signInCodes(variant:)` | `SettingsFormSnapshotTests/forms.signin-codes-*.png` | Xcode 27.2, iPhone 17 Pro, iOS 27.2, en_US (2026-12-16, #239). The "After use" picker sits under the two switches for the eligible account. Accessibility 3 uses a 2000 pt canvas so the footer stays in view. |
 | `MegaThreadConversationSnapshotTests/megaThreadPhoneStates(_:)` | `MegaThreadConversationSnapshotTests/megaThreadPhoneStates-_.phone-*.png` | Xcode 27.2, iOS 27.2, en_US / nb_NO (#523). 80-message conversation showing starter anchors, folded `"Show 58 earlier messages"` + `"Show All"` banner in Paper light and Graphite dark, `+40` step-revealed `"Show 18 earlier messages"` (hiding `"Show All"`), fully unfolded contiguous cards, 320×960 pt narrow `AX3` stacked banner, and Norwegian Bokmål `"80 meldinger"` / `"Vis 58 tidligere meldinger"` / `"Vis alle"`. |
 | `BrevMailRootViewSnapshotTests/rootViewCompactLayout()` | `BrevMailRootViewSnapshotTests/rootViewCompactLayout.root-compact.png` | Compact Mailboxes uses the full phone viewport. The initial sync message, Check Again, Compose and all four workspace buttons remain visible. |
 | `BrevMailRootViewSnapshotTests/rootViewWideLayout()` | `BrevMailRootViewSnapshotTests/rootViewWideLayout.root-wide.png` | #53: corrected the phone-cropped capture to the actual 960×600 initial empty-reader surface. Does not prove a loaded three-column layout. |
@@ -114,9 +119,12 @@ lane; the previously pending references are no longer deferred debt.
 The AppKit suites that are compiled out of an iOS destination are listed in
 `.github/snapshots/macos.txt` and compared on `xcode-27`, which runs macOS 27.
 Record macOS references on macOS 27 too: macOS 26 draws text differently and
-leaves the sidebar of a split view blank in an offscreen picture. Both
-comparisons fail when a listed suite runs no tests, so neither job can report
-success for comparing nothing.
+leaves the sidebar of a split view blank in an offscreen picture. The runner also
+draws dark switches, pickers and selected segments a shade darker than a Mac with
+macOS 27.3. A Settings picture with many of them can fail there and pass on
+GitHub, so take its reference from the job's `.actual.png`. Both comparisons fail
+when a listed suite runs no tests, so neither job can report success for
+comparing nothing.
 
 ## Explicitly deferred suites
 

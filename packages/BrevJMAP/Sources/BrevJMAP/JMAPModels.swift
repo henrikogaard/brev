@@ -1474,21 +1474,11 @@ public struct JMAPStateChange: Codable, Equatable, Sendable {
 public enum JMAPDateCoding {
     /// Parses an RFC 3339 / ISO 8601 timestamp with or without fractional seconds.
     public static func parse(_ string: String) -> Date? {
-        let withFractional = ISO8601DateFormatter()
-        withFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let parsed = withFractional.date(from: string) {
-            return parsed
-        }
-        let standard = ISO8601DateFormatter()
-        standard.formatOptions = [.withInternetDateTime]
-        return standard.date(from: string)
+        ISO8601Time.date(from: string)
     }
 
     /// Formats a `Date` as an RFC 8620 `UTCDate` string (`YYYY-MM-DDTHH:MM:SSZ`).
     public static func formatUTC(_ date: Date) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        return formatter.string(from: date)
+        ISO8601Time.string(from: date)
     }
 }

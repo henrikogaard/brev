@@ -94,7 +94,7 @@ mkdir -p /tmp/dav-seed   # create .ics (VEVENT/VTODO) + .vcf seeds — see scrip
 python3 scripts/stub-dav-server.py --port 8643 --seed /tmp/dav-seed --log /tmp/dav.log &
 ```
 
-Connect in-app: Settings → Calendar & Contacts → Add DAV Source… → pick kind (Calendar (CalDAV) / Contacts (CardDAV) / Tasks (CalDAV) — **a Tasks source is a separate kind even though VTODOs share the calendar collection**) → "Manual server URL" → `http://localhost:8643` + any creds → Connect. Then per-source "Editing" toggle gates write affordances, "⋯" menu has Sync Now. Re-open an already-open PIM window after connecting/toggling — it doesn't live-refresh.
+Connect in-app: Settings → Accounts → Calendars, contacts and tasks → Add DAV Source… → pick kind (Calendar (CalDAV) / Contacts (CardDAV) / Tasks (CalDAV) — **a Tasks source is a separate kind even though VTODOs share the calendar collection**) → "Manual server URL" → `http://localhost:8643` + any creds → Connect. Then per-source "Editing" toggle gates write affordances, "⋯" menu has Sync Now. Re-open an already-open PIM window after connecting/toggling — it doesn't live-refresh.
 
 iOS caveat: each Connect triggers the system "Save Password?" sheet which blocks the AX tree — dismiss with "Not Now" before continuing.
 
@@ -213,7 +213,7 @@ In `PIMSourceConnectSheet`, field-box centers sit noticeably ABOVE where the pla
 
 ## Mock-mode DAV credentials are session-scoped (relaunch wipes them)
 
-Under `BREV_USE_MOCK=1`, `AppSessionFactory` wires `InMemoryCalDAVCredentialStore` — staged DAV credentials live in memory only for the app process. If the app relaunches mid-test (even without reinstall), connected DAV sources lose their credential: sync and writes then fail with "The source has no stored credential. Reconnect it first." and the source row flips to `Failed — missingCredential`. This is an environment artifact, not a product bug. Recovery that preserves cached records: Settings → Calendar & Contacts → source row `…` menu → **Reconnect…** → re-enter creds → Ready again (deleting+re-adding the source also works but drops cached event records and their record IDs). Avoid relaunching after connecting if your test needs writes.
+Under `BREV_USE_MOCK=1`, `AppSessionFactory` wires `InMemoryCalDAVCredentialStore` — staged DAV credentials live in memory only for the app process. If the app relaunches mid-test (even without reinstall), connected DAV sources lose their credential: sync and writes then fail with "The source has no stored credential. Reconnect it first." and the source row flips to `Failed — missingCredential`. This is an environment artifact, not a product bug. Recovery that preserves cached records: Settings → Accounts → Calendars, contacts and tasks → source row `…` menu → **Reconnect…** → re-enter creds → Ready again (deleting+re-adding the source also works but drops cached event records and their record IDs). Avoid relaunching after connecting if your test needs writes.
 
 ## `ios` AX target + multi-sim caveat
 
@@ -229,9 +229,9 @@ Contacts and Tasks covers (sidebar → More) each have a circular sync button at
 
 Caution on the Tasks list: each row's AX node is a "Mark as completed, <title>" button — an AX `press` toggles completion instead of opening detail. Tap the row's title text by coordinates to open TaskDetailView, then use the "Edit task"/"Delete task" buttons.
 
-## Settings sheet: use Search Settings to reach Calendar & Contacts
+## Settings sheet: use Search Settings to reach a page
 
-The iOS Settings sheet is a long scrollable list (App → Reading & Composing → Organization → …). "Calendar & Contacts" sits far down and coordinate drags often rubber-band back. Fast path: type `Calendar` in the "Search Settings" field at the bottom — results filter to the section's rows; tap one to open the section.
+The iOS Settings sheet lists ten pages (Accounts, Appearance, Mailboxes, Writing, Notifications, Rules, AI, Privacy, Storage, General). Less used settings sit one level further down, e.g. Accounts → "Calendars, contacts and tasks". Fast path: type `Calendar` in the "Search Settings" field — tap a result to open the page it is on.
 
 ## Add DAV Source sheet — all three kinds work against one stub endpoint
 
@@ -239,7 +239,7 @@ The connect sheet's "Type" combobox offers Calendar (CalDAV) / Contacts (CardDAV
 
 ## Google PIM sources: collection discovery is a manual Settings action
 
-Google Calendar/Contacts/Tasks sources sit in Settings → Calendar & Contacts. Key gotchas when testing them on the iOS sim (QA Google account):
+Google Calendar/Contacts/Tasks sources sit in Settings → Accounts → Calendars, contacts and tasks. Key gotchas when testing them on the iOS sim (QA Google account):
 
 - **"Sync calendars now" ≠ collection discovery.** Event/contact sync only pulls entities for already-discovered collections. Collections (calendarList.list, contactGroups) are discovered ONLY via the source row's `⋯` menu → **"Refresh Collections"** (explicit user action, no background traffic per ADR-0006). If a source shows "No collections discovered yet.", press Refresh Collections — that is also what surfaces the real Google error.
 - **Discovery errors classify on the source row.** A 403 `accessNotConfigured`/`SERVICE_DISABLED` → `serviceDisabled` + banner "The Google API … is not enabled for Brev's sign-in project. Enable it in Google Cloud Console — reconnecting cannot fix this." (the API is off in the OAuth client's GCP project — Henrik-side, can't be fixed in-app). Any other 403 → `authenticationRequired` ("Google rejected the account's authorization"). Check which string the row shows before assuming the fix.

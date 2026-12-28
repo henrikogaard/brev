@@ -33,7 +33,7 @@ struct SignatureSection: View {
 
     var body: some View {
         SectionScaffold(
-            title: String(localized: "Signature", bundle: .module),
+            title: SettingsSubpage.signatures.title,
             subtitle: settingsText(
                 mac: String(
                     localized: "A signature is added below the text of messages you write. Each account can use its own.",
@@ -55,25 +55,22 @@ struct SignatureSection: View {
     private var libraryGroup: some View {
         SettingsGroup(
             title: String(localized: "Signature library", bundle: .module),
-            subtitle: "",
-            symbolName: "signature"
+            subtitle: ""
         ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
-                #if os(macOS)
-                if settings.signatures.isEmpty {
-                    Text("No signatures yet. Add one with your name, title or phone number.", bundle: .module)
-                        .brevFont(.body)
-                        .foregroundStyle(theme.textSecondary.color)
-                } else {
-                    signatureList
-                }
-                #else
+            #if os(macOS)
+            if settings.signatures.isEmpty {
+                Text("No signatures yet. Add one with your name, title or phone number.", bundle: .module)
+                    .brevFont(.body)
+                    .foregroundStyle(theme.textSecondary.color)
+            } else {
                 signatureList
-                #endif
+            }
+            #else
+            signatureList
+            #endif
 
-                SettingsButton(String(localized: "Add Signature", bundle: .module), systemImage: "plus") {
-                    addSignature()
-                }
+            SettingsButton(String(localized: "Add Signature", bundle: .module), systemImage: "plus") {
+                addSignature()
             }
         }
     }
@@ -94,7 +91,7 @@ struct SignatureSection: View {
                     HStack(spacing: BrevSpacing.sm) {
                         signatureEnabledToggle(signature)
                         Spacer(minLength: 0)
-                        Menu {
+                        SettingsRowMenu(label: String(localized: "Signature actions", bundle: .module)) {
                             Button(String(localized: "Move Signature Up", bundle: .module)) {
                                 moveSignature(signature.id, direction: .up)
                             }
@@ -106,13 +103,7 @@ struct SignatureSection: View {
                             Button(String(localized: "Delete Signature", bundle: .module), role: .destructive) {
                                 removeSignature(signature.id)
                             }
-                        } label: {
-                            Image(systemName: "ellipsis")
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
                         }
-                        .foregroundStyle(theme.textPrimary.color)
-                        .accessibilityLabel(String(localized: "Signature actions", bundle: .module))
                     }
                 }
                 #else
@@ -148,15 +139,9 @@ struct SignatureSection: View {
             TextEditor(text: bodyBinding(for: signature.id))
                 .brevFont(.body)
                 .foregroundStyle(theme.textPrimary.color)
-            #if os(macOS)
                 .frame(minHeight: 96)
                 .settingsEditorSurface()
                 .accessibilityLabel(String(localized: "Signature text", bundle: .module))
-            #else
-                .scrollContentBackground(.hidden)
-                .padding(BrevSpacing.sm)
-                .frame(minHeight: 120)
-            #endif
 
             #if os(macOS)
             Text(note(for: signature))
@@ -177,7 +162,7 @@ struct SignatureSection: View {
             #endif
         }
         #if os(iOS)
-        .padding(BrevSpacing.md)
+        .padding(.vertical, BrevSpacing.sm)
         #endif
     }
 
@@ -204,14 +189,7 @@ struct SignatureSection: View {
     #endif
 
     private func signatureNameField(_ signature: SignatureSettings.Signature) -> some View {
-        TextField(
-            String(localized: "Signature name", bundle: .module),
-            text: nameBinding(for: signature.id),
-            prompt: Text("Signature name", bundle: .module)
-        )
-        .textFieldStyle(.roundedBorder)
-        .brevFont(.body)
-        .foregroundStyle(theme.textPrimary.color)
+        SettingsTextField(String(localized: "Signature name", bundle: .module), text: nameBinding(for: signature.id))
     }
 
     private func signatureEnabledToggle(_ signature: SignatureSettings.Signature) -> some View {
@@ -222,30 +200,26 @@ struct SignatureSection: View {
     private var accountDefaultsGroup: some View {
         SettingsGroup(
             title: String(localized: "Default per account", bundle: .module),
-            subtitle: "",
-            symbolName: "person.crop.circle.badge.checkmark"
+            subtitle: ""
         ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
-                if accounts.isEmpty {
-                    SettingsInfoCallout(
-                        symbolName: "person.crop.circle.badge.questionmark",
-                        message: String(localized: "Connect an account to pick per-account default signatures.", bundle: .module),
-                        tone: .info
-                    )
-                } else {
-                    ForEach(accounts) { account in
-                        SettingsPickerRow(
-                            symbolName: "envelope",
-                            title: account.displayName,
-                            subtitle: account.emailAddress,
-                            selection: defaultSignatureBinding(for: account.id),
-                            account: account
-                        ) {
-                            Text("No signature", bundle: .module).tag(String?.none)
-                            ForEach(enabledSignatures) { signature in
-                                Text(signature.name.isEmpty ? String(localized: "Signature", bundle: .module) : signature.name)
-                                    .tag(Optional(signature.id))
-                            }
+            if accounts.isEmpty {
+                SettingsInfoCallout(
+                    symbolName: "person.crop.circle.badge.questionmark",
+                    message: String(localized: "Connect an account to pick per-account default signatures.", bundle: .module),
+                    tone: .info
+                )
+            } else {
+                ForEach(accounts) { account in
+                    SettingsPickerRow(
+                        title: account.displayName,
+                        subtitle: account.emailAddress,
+                        selection: defaultSignatureBinding(for: account.id),
+                        account: account
+                    ) {
+                        Text("No signature", bundle: .module).tag(String?.none)
+                        ForEach(enabledSignatures) { signature in
+                            Text(signature.name.isEmpty ? String(localized: "Signature", bundle: .module) : signature.name)
+                                .tag(Optional(signature.id))
                         }
                     }
                 }

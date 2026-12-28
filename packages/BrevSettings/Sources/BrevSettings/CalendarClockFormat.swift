@@ -23,11 +23,6 @@ public enum CalendarClockFormat: String, CaseIterable, Sendable {
 
     static var settingTitle: String { String(localized: "Time format", bundle: .module) }
 
-    static var searchTerms: [String] {
-        ["24h", "12h", "24-hour", "12-hour", "24 hour", "12 hour", "clock", "klokke",
-         twentyFourHour.title, twelveHour.title]
-    }
-
     var title: String {
         switch self {
         case .system: String(localized: "System", bundle: .module)

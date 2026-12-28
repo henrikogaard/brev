@@ -34,17 +34,17 @@ enum ThreadAISummaryDisabledReason: Equatable, Sendable {
     var title: String {
         switch self {
         case .missingBackend:
-            "Thread summaries need an AI provider for this account."
+            String(localized: "No AI assistant for this account.", bundle: .module)
         case .notEnabled:
-            "AI is turned off."
+            String(localized: "AI is turned off.", bundle: .module)
         case .consentRequired:
-            "AI needs consent before sending message text."
+            String(localized: "AI needs your consent before it can send text.", bundle: .module)
         case .busy:
-            "Finish the current mail action first."
+            String(localized: "Finish the current mail action first.", bundle: .module)
         case .requestInFlight:
-            "A thread summary is already running."
+            String(localized: "A thread summary is already running.", bundle: .module)
         case .messageRequired:
-            "Open a thread before summarizing."
+            String(localized: "Open a thread before summarizing.", bundle: .module)
         }
     }
 }

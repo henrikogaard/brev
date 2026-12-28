@@ -10,38 +10,37 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevBackend
+import BrevPlugins
 import Foundation
 import Observation
 
+/// Whether every build has a section or only some do.
 public enum SettingsSectionAvailabilityKind: String, Sendable, Equatable {
     case shipped
     case capabilityGated
-    case featureFlagged
-    case hiddenRoadmap
 }
 
-/// Which settings section is currently visible. Drives the macOS
-/// sidebar / detail layout and iOS programmatic navigation.
-///
-/// Case order defines the sidebar display order within each
-/// `SettingsSectionGroup`. See `group` and `SettingsSectionGroup.allCases`.
+/// A stable link into Settings, for menus, the command palette and buttons
+/// elsewhere in the app. Where it leads is `place`, so a page can be moved or
+/// renamed without breaking the links to it.
 public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifiable {
-    // Group: app
     case accounts
     case appearance
     case notifications
-    // Group: reading & composing
     case mailboxView
     case compose
     case signature
     /// Message templates, snippets, and canned replies.
     case templates
-    /// Assisted drafting. Grouped with the other composition panes rather
-    /// than with Privacy: it is a writing feature, and burying it under
-    /// Privacy & Security made it read as a consent screen.
+    /// Which assistant Brev uses and what it may see.
     case aiWriter
-    /// VIP senders and follow-up reminders.
+    /// VIP senders.
     case vipAndReminders
+    case followUps
+    /// Senders whose images always load.
+    case trustedSenders
+    case blockedSenders
     /// Sets of mailboxes to switch between. Only the Mac has this as a page;
     /// iPhone and iPad open a sheet from the mailbox list.
     case profiles
@@ -51,98 +50,36 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
     case rules
     /// Vacation auto-reply.
     case autoReply
-    /// Mail-first calendar/contact scope, including current invite and
-    /// autocomplete surfaces plus future read-only browsing. Lives with Mail
-    /// because invites arrive as mail; it never had enough controls to earn
-    /// its own sidebar group.
+    /// Calendar, contact and task sources.
     case calendarContacts
-    // Group: sync & storage
     /// Per-folder retention and auto-sync overrides.
     case folderSync
     /// Local mail cache, durable search index, and full-mail download controls.
     case mailStorage
     /// Local mail import/export tools.
     case importExport
+    /// How Brev starts, opens links and shows the time.
+    case general
     /// Global preference sync, separate from account storage.
     case preferenceSync
-    // Group: privacy & security
     case privacy
     /// Message encryption, certificates, and key management.
     case security
     /// macOS-only local MCP server access for user-controlled external agents (ADR-0095).
     case agentAccess
-    // Group: advanced
     case developer
     case updates
     case about
 
     public var id: String { rawValue }
 
+    /// The name of the page the link opens, or of the setting on it.
     public var title: String {
         switch self {
-        case .accounts: return String(localized: "Accounts", bundle: .module)
-        case .appearance: return String(localized: "Appearance", bundle: .module)
-        case .mailboxView: return String(localized: "Mailbox View", bundle: .module)
-        case .signature: return String(localized: "Signature", bundle: .module)
-        case .compose: return String(localized: "Compose", bundle: .module)
-        case .templates: return String(localized: "Templates", bundle: .module)
-        case .vipAndReminders: return String(localized: "VIP & Reminders", bundle: .module)
-        case .profiles: return String(localized: "Profiles", bundle: .module)
-        case .smartViews: return String(localized: "Smart Views", bundle: .module)
-        case .rules: return String(localized: "Rules", bundle: .module)
-        case .autoReply: return String(localized: "Auto-Reply", bundle: .module)
-        case .folderSync: return String(localized: "Folder Sync", bundle: .module)
-        case .mailStorage: return String(localized: "Mail Storage", bundle: .module)
-        case .calendarContacts: return String(localized: "Calendar, Contacts & Tasks", bundle: .module)
-        case .preferenceSync:
-            #if os(macOS)
-            return String(localized: "iCloud & Backup", bundle: .module)
-            #else
-            return String(localized: "Preferences", bundle: .module)
-            #endif
-        case .importExport: return String(localized: "Import / Export", bundle: .module)
-        case .security: return String(localized: "Security", bundle: .module)
-        case .privacy: return String(localized: "Privacy", bundle: .module)
-        case .agentAccess: return String(localized: "Agent access", bundle: .module)
-        case .notifications: return String(localized: "Notifications", bundle: .module)
-        case .updates: return String(localized: "Updates", bundle: .module)
-        case .aiWriter: return String(localized: "AI Writer", bundle: .module)
-        case .developer: return String(localized: "Developer", bundle: .module)
-        case .about: return String(localized: "About", bundle: .module)
-        }
-    }
-
-    /// Long service names wrap in the list but would truncate in a phone toolbar.
-    var compactTitle: String {
-        self == .calendarContacts ? String(localized: "Services", bundle: .module) : title
-    }
-
-    public var symbolName: String {
-        switch self {
-        case .accounts: return "person.crop.circle"
-        case .appearance: return "paintpalette"
-        case .mailboxView: return "list.bullet.rectangle"
-        case .signature: return "signature"
-        case .compose: return "square.and.pencil"
-        case .templates: return "doc.text"
-        case .vipAndReminders: return "star"
-        case .profiles: return "person.crop.rectangle.stack"
-        case .smartViews: return "rectangle.stack"
-        case .rules: return "line.3.horizontal.decrease.circle"
-        case .autoReply: return "airplane.departure"
-        case .folderSync: return "folder.badge.gearshape"
-        case .mailStorage: return "internaldrive"
-        case .calendarContacts: return "calendar"
-        case .preferenceSync: return "icloud"
-        case .importExport: return "square.and.arrow.up.on.square"
-        case .security: return "lock.shield"
-        case .privacy: return "hand.raised"
-        case .agentAccess: return "terminal"
-        case .notifications: return "bell"
-        case .updates: return "arrow.triangle.2.circlepath"
-        case .aiWriter: return "wand.and.stars"
-        case .developer: return "hammer"
-        case .about: return "info.circle"
+        case .importExport: String(localized: "Import and export", bundle: .module)
+        case .preferenceSync: String(localized: "iCloud sync", bundle: .module)
+        case .updates: String(localized: "Updates", bundle: .module)
+        default: place.title
         }
     }
 
@@ -156,138 +93,22 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
             #else
             return .capabilityGated
             #endif
-        case .security:
-            return .shipped
         case .accounts, .appearance, .mailboxView, .signature, .compose,
-             .templates, .vipAndReminders, .smartViews, .rules, .autoReply,
-             .folderSync, .mailStorage, .calendarContacts, .importExport, .preferenceSync, .privacy,
-             .notifications, .aiWriter, .about:
+             .templates, .vipAndReminders, .followUps, .trustedSenders, .blockedSenders, .smartViews, .rules,
+             .autoReply, .folderSync, .mailStorage, .calendarContacts, .importExport, .general, .preferenceSync, .privacy,
+             .security, .notifications, .aiWriter, .about:
             return .shipped
         }
     }
 
-    public var isRoadmapOnly: Bool {
-        availability == .hiddenRoadmap
-    }
-
-    /// Sidebar group this section belongs to. Accounts and Appearance share
-    /// App; Advanced uses the same heading and flat row alignment as other groups.
-    public var group: SettingsSectionGroup {
-        switch self {
-        case .accounts, .appearance: return .app
-        case .notifications, .mailboxView, .compose, .signature, .templates, .aiWriter:
-            return .readingComposing
-        case .vipAndReminders, .profiles, .smartViews, .rules, .autoReply, .calendarContacts:
-            return .organization
-        case .folderSync, .mailStorage, .importExport, .preferenceSync: return .syncStorage
-        case .privacy, .security, .agentAccess: return .privacySecurity
-        case .developer, .updates, .about: return .advanced
-        }
-    }
-
-    /// Plain-language terms that make Settings search useful without requiring
-    /// users to remember Brev's exact section titles.
-    public var searchKeywords: [String] {
-        switch self {
-        case .accounts: return ["email", "mail account", "provider", "gmail", "google workspace", "imap"]
-        case .appearance:
-            #if os(macOS)
-            return ["theme", "dark mode", "light mode", "color", "icon", "text size", "density", "compact"]
-                + CalendarClockFormat.searchTerms
-            #else
-            return ["theme", "dark mode", "light mode", "color", "icon"]
-            #endif
-        case .notifications: return ["alerts", "badges", "sounds"]
-        case .mailboxView:
-            #if os(macOS)
-            return ["inbox", "message list", "reading pane", "sidebar"]
-            #else
-            return ["inbox", "message list", "reading pane", "density", "sidebar"]
-            #endif
-        case .compose: return ["new message", "sending", "editor", "formatting"]
-        case .signature: return ["sign-off", "footer"]
-        case .templates: return ["snippets", "canned replies"]
-        case .aiWriter: return ["writing", "assistant", "provider"]
-        case .vipAndReminders: return ["important senders", "follow up", "reminders"]
-        case .profiles: return ["work", "personal", "mailboxes", "switch", "workspace", "sidebar"]
-        case .smartViews: return ["saved search", "conditions", "filter", "display order", "hide", "sidebar"]
-        case .rules: return ["filters", "automation", "sieve"]
-        case .autoReply: return ["vacation", "out of office"]
-        case .calendarContacts:
-            #if os(macOS)
-            return ["invites", "address book", "autocomplete"]
-            #else
-            return ["invites", "address book", "autocomplete"] + CalendarClockFormat.searchTerms
-            #endif
-        case .folderSync: return ["folders", "download", "offline", "retention"]
-        case .mailStorage: return ["cache", "disk", "index", "download", "reset"]
-        case .importExport:
-            #if os(macOS)
-            return ["archive", "move mail", "mbox", "eml"]
-            #else
-            return ["backup", "archive", "move mail"]
-            #endif
-        case .preferenceSync:
-            #if os(macOS)
-            return ["icloud", "sync preferences", "settings sync", "backup", "restore"]
-            #else
-            return ["icloud", "sync preferences", "settings sync"]
-            #endif
-        case .privacy: return ["remote images", "tracking", "avatars", "sender images"]
-        case .security: return ["encryption", "certificates", "keys", "smime"]
-        case .agentAccess: return ["mcp", "agent", "claude", "codex", "cursor", "audit log", "socket"]
-        case .developer: return ["debug", "diagnostics"]
-        case .updates: return ["version", "download"]
-        case .about: return ["license", "credits", "version"]
-        }
-    }
-
-    /// Returns whether the section title, group, or plain-language keywords match a Settings query.
+    /// Returns whether the section's name, page or settings match a query. The
+    /// command palette uses this to find Settings pages by what is on them.
     public func matches(searchQuery query: String) -> Bool {
-        let normalizedQuery = Self.normalizedSearchText(query)
-        guard !normalizedQuery.isEmpty else { return true }
-        let terms = [title, category.title, group.headerLabel ?? ""] + searchKeywords + searchableControlTitles
-        return terms.contains { Self.normalizedSearchText($0).contains(normalizedQuery) }
-    }
-
-    private static func normalizedSearchText(_ value: String) -> String {
-        value
-            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        SettingsSearch.matches(query, section: self)
     }
 }
 
-/// Task-oriented sidebar grouping. Every group has a matching header and flat rows.
-public enum SettingsSectionGroup: String, Sendable, Hashable, CaseIterable, Identifiable {
-    case app
-    case readingComposing
-    case organization
-    case syncStorage
-    case privacySecurity
-    case advanced
-
-    public var id: String { rawValue }
-
-    /// Header label shown above the group's rows in the sidebar.
-    /// All built-in groups have a visible heading.
-    public var headerLabel: String? {
-        switch self {
-        case .app: return String(localized: "App", bundle: .module)
-        case .readingComposing: return String(localized: "Reading & Composing", bundle: .module)
-        case .organization: return String(localized: "Organization", bundle: .module)
-        case .syncStorage: return String(localized: "Sync & Storage", bundle: .module)
-        case .privacySecurity: return String(localized: "Privacy & Security", bundle: .module)
-        case .advanced: return String(localized: "Advanced", bundle: .module)
-        }
-    }
-
-    /// Display order. Matches `CaseIterable` order, but explicit so future
-    /// reordering is self-documenting.
-    public var sortOrder: Int {
-        SettingsSectionGroup.allCases.firstIndex(of: self) ?? 0
-    }
-}
-
+/// The Settings sections a build offers.
 public struct SettingsSectionAvailability: Sendable, Equatable {
     public static let v1Default = SettingsSectionAvailability(
         visibleSections: SettingsSection.allCases.filter { $0.availability == .shipped }
@@ -322,53 +143,131 @@ public struct SettingsSectionAvailability: Sendable, Equatable {
     public func fallback(for section: SettingsSection) -> SettingsSection {
         contains(section) ? section : visibleSections[0]
     }
-
-    /// Visible sections grouped by `SettingsSectionGroup`, in group-then-case
-    /// order. Drives the grouped sidebar layout. Empty groups are omitted.
-    public var groupedVisibleSections: [(group: SettingsSectionGroup, sections: [SettingsSection])] {
-        groupedVisibleSections(matching: "")
-    }
-
-    /// Returns visible sections grouped in navigation order after applying a Settings query.
-    public func groupedVisibleSections(
-        matching query: String
-    ) -> [(group: SettingsSectionGroup, sections: [SettingsSection])] {
-        let visible = Set(visibleSections)
-        return SettingsSectionGroup.allCases.compactMap { group in
-            let sections = SettingsSection.allCases.filter {
-                $0.group == group
-                    && visible.contains($0)
-                    && $0.matches(searchQuery: query)
-            }
-            return sections.isEmpty ? nil : (group, sections)
-        }
-    }
 }
 
+/// Where someone is in Settings, what they search for and how they got there.
 @MainActor
 @Observable
 public final class SettingsNavigationState {
     public private(set) var availability: SettingsSectionAvailability
-    public private(set) var selected: SettingsSection
+    private(set) var place: SettingsPlace
+    /// An extension's page, shown instead of Brev's own.
+    private(set) var extensionPage: RegisteredContribution?
+    /// Whether a phone shows a page, or the list of them.
+    private(set) var showsPage: Bool
+    var searchText = ""
+    /// The search result that led here. Two results can share a page, so the
+    /// page alone does not say which one it was.
+    private(set) var openedResult: SettingsSearchEntry?
 
-    public var visibleSections: [SettingsSection] {
-        availability.visibleSections
-    }
-
+    /// - Parameter showsPage: Whether a phone starts on the page and not on the list.
     public init(
         selected: SettingsSection = .accounts,
-        availability: SettingsSectionAvailability = .v1Default
+        availability: SettingsSectionAvailability = .v1Default,
+        showsPage: Bool = false
     ) {
         self.availability = availability
-        self.selected = availability.fallback(for: selected)
+        self.showsPage = showsPage
+        place = availability.fallback(for: selected).place
     }
 
+    /// Starts at a place, or as close to it as this build and the accounts allow.
+    init(place: SettingsPlace, availability: SettingsSectionAvailability, accountIDs: Set<BrevAccount.ID>) {
+        self.availability = availability
+        self.place = place
+        showsPage = true
+        self.place = reachable(place)
+        keepAccounts(accountIDs)
+    }
+
+    /// Opens the page a link leads to.
     public func select(_ section: SettingsSection) {
-        selected = availability.fallback(for: section)
+        go(to: availability.fallback(for: section).place)
     }
 
+    /// Replaces what the build offers, and leaves a page that is gone.
     public func updateAvailability(_ availability: SettingsSectionAvailability) {
         self.availability = availability
-        selected = availability.fallback(for: selected)
+        place = reachable(place)
+    }
+
+    /// Opens a sidebar page from its top.
+    func open(_ page: SettingsPage) {
+        go(to: SettingsPlace(page))
+    }
+
+    /// Opens a subpage of the page on screen.
+    func open(_ subpage: SettingsSubpage) {
+        go(to: SettingsPlace(place.page, path: place.path + [subpage]))
+    }
+
+    /// Opens what search found.
+    func open(_ result: SettingsSearchEntry) {
+        go(to: result.place)
+        openedResult = result
+    }
+
+    /// Opens an extension's page.
+    func open(_ extensionPage: RegisteredContribution) {
+        openedResult = nil
+        self.extensionPage = extensionPage
+    }
+
+    /// Goes to a place, or as close to it as this build allows.
+    func go(to target: SettingsPlace) {
+        place = reachable(target)
+        extensionPage = nil
+        openedResult = nil
+        showsPage = true
+    }
+
+    /// Leaves the last subpage. Does nothing on a sidebar page.
+    func back() {
+        guard !place.path.isEmpty else { return }
+        go(to: SettingsPlace(place.page, path: place.path.dropLast()))
+    }
+
+    /// Leaves the pages of accounts that are gone.
+    func keepAccounts(_ accountIDs: Set<BrevAccount.ID>) {
+        guard let index = place.path.firstIndex(where: { subpage in
+            subpage.accountID.map { !accountIDs.contains($0) } ?? false
+        }) else { return }
+        go(to: SettingsPlace(place.page, path: Array(place.path[..<index])))
+    }
+
+    /// The row to scroll to on the page on screen.
+    var searchTarget: String? {
+        openedResult?.place == place ? openedResult?.row : nil
+    }
+
+    private func reachable(_ target: SettingsPlace) -> SettingsPlace {
+        let pages = availability.visiblePages
+        guard pages.contains(target.page) else { return SettingsPlace(pages.first ?? .accounts) }
+        return SettingsPlace(target.page, path: Array(target.path.prefix { availability.contains($0) }))
+    }
+
+    // MARK: - Navigation stacks
+
+    /// What a phone has on top of its list of pages.
+    var phonePath: [SettingsRoute] {
+        get { showsPage ? [.page(place.page)] + place.path.map(SettingsRoute.subpage) : [] }
+        set {
+            guard newValue != phonePath else { return }
+            if case .page(let page)? = newValue.first {
+                go(to: SettingsPlace(page, path: newValue.compactMap(\.subpage)))
+            } else {
+                showsPage = false
+                openedResult = nil
+            }
+        }
+    }
+
+    /// What a tablet has on top of the page its sidebar shows.
+    var tabletPath: [SettingsRoute] {
+        get { place.path.map(SettingsRoute.subpage) }
+        set {
+            guard newValue != tabletPath else { return }
+            go(to: SettingsPlace(place.page, path: newValue.compactMap(\.subpage)))
+        }
     }
 }

@@ -62,6 +62,9 @@ public struct GmailSyncConfiguration: Sendable, Equatable {
     public let maxHistoryPages: Int
     /// Maximum history events assembled before one atomic commit.
     public let maxHistoryEvents: Int
+    /// Minimum interval between `labels.list` catalog refreshes on delta polls
+    /// when no unknown label ID appears (seconds). Defaults to 300s (5 min).
+    public let labelListRefreshInterval: TimeInterval
 
     /// Creates sync bounds, clamping concurrency to Gmail's safe batch range.
     public init(
@@ -69,13 +72,15 @@ public struct GmailSyncConfiguration: Sendable, Equatable {
         pageSize: Int = 100,
         maxInitialMessages: Int = 250,
         maxHistoryPages: Int = 100,
-        maxHistoryEvents: Int = 10000
+        maxHistoryEvents: Int = 10000,
+        labelListRefreshInterval: TimeInterval = 300
     ) {
         self.maxConcurrentDetailFetches = min(50, max(1, maxConcurrentDetailFetches))
         self.pageSize = min(500, max(1, pageSize))
         self.maxInitialMessages = max(1, maxInitialMessages)
         self.maxHistoryPages = max(1, maxHistoryPages)
         self.maxHistoryEvents = max(1, maxHistoryEvents)
+        self.labelListRefreshInterval = max(0, labelListRefreshInterval)
     }
 }
 
@@ -97,20 +102,25 @@ public final class GmailSyncReconciler: @unchecked Sendable {
     private let store: any GmailAccountStore
     private let accountID: String
     private let configuration: GmailSyncConfiguration
+    private let now: @Sendable () -> Date
     private let inboxRepairLock = NSLock()
     private var didRepairInbox = false
+    private let labelSyncLock = NSLock()
+    private var lastLabelListSyncedAt: Date?
 
     /// Creates a reconciler for one stable Gmail account identifier.
     public init(
         client: any GmailAPIClientProtocol,
         store: any GmailAccountStore,
         accountID: String,
-        configuration: GmailSyncConfiguration = .init()
+        configuration: GmailSyncConfiguration = .init(),
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.client = client
         self.store = store
         self.accountID = accountID
         self.configuration = configuration
+        self.now = now
     }
 
     /// Reconciles the initial listing atomically. A capped refresh of the same
@@ -126,6 +136,9 @@ public final class GmailSyncReconciler: @unchecked Sendable {
         try Task.checkCancellation()
         let profile = try await api { try await client.getProfile() }
         let rawLabels = try await api { try await client.listLabels() }
+        if !rawLabels.isEmpty {
+            markLabelListSynced(at: now())
+        }
         let labels = await hydrateSystemLabelCounts(rawLabels)
         let (references, complete) = try await collectMessageReferences()
         let details = try await fetchDetails(for: references.map(\.id))
@@ -260,16 +273,59 @@ public final class GmailSyncReconciler: @unchecked Sendable {
         let removedIDs = Array(removedIDSet).sorted()
         let details = try await fetchDetails(for: changedIDs)
         let currentLabels = try await store.labels(accountID: accountID)
-        let rawLabels = try await api { try await client.listLabels() }
         let currentLabelByID = Dictionary(uniqueKeysWithValues: currentLabels.map { ($0.id, $0) })
-        let needsCountRefresh = !changedIDs.isEmpty
-            || !removedIDs.isEmpty
-            || Self.hydratedCountLabelIDs.contains { id in
-                rawLabels.contains(where: { $0.id == id }) && currentLabelByID[id]?.messagesUnread == nil
+
+        var referencedLabelIDs = Set<String>()
+        for message in details.messages {
+            referencedLabelIDs.formUnion(message.labelIDs)
+        }
+        for page in pages {
+            for event in page.history {
+                for change in event.labelsAdded {
+                    referencedLabelIDs.formUnion(change.labelIDs)
+                }
+                for change in event.labelsRemoved {
+                    referencedLabelIDs.formUnion(change.labelIDs)
+                }
             }
-        let labels = needsCountRefresh
-            ? await hydrateSystemLabelCounts(rawLabels, existing: currentLabelByID)
-            : Self.preservingCachedCounts(rawLabels, existing: currentLabelByID)
+        }
+        let hasUnknownLabelID = referencedLabelIDs.contains { currentLabelByID[$0] == nil }
+        let pollTimestamp = now()
+        let shouldFetchLabelList = currentLabels.isEmpty
+            || needsMetadataBackfill
+            || hasUnknownLabelID
+            || !isLabelListFresh(at: pollTimestamp)
+        let rawLabels: [GmailLabel]
+        if shouldFetchLabelList {
+            rawLabels = try await api { try await client.listLabels() }
+            if !rawLabels.isEmpty {
+                markLabelListSynced(at: pollTimestamp)
+            }
+        } else {
+            rawLabels = currentLabels
+        }
+
+        let targetHydrationIDs = await affectedHydratedLabelIDs(
+            pages: pages,
+            fetchedMessages: details.messages,
+            missingIDs: details.missingIDs,
+            removedIDSet: removedIDSet,
+            rawLabels: rawLabels,
+            existingLabels: currentLabelByID
+        )
+        let labels: [GmailLabel]
+        if !targetHydrationIDs.isEmpty {
+            labels = await hydrateSystemLabelCounts(
+                rawLabels,
+                existing: currentLabelByID,
+                targetLabelIDs: targetHydrationIDs,
+                forceRefreshTargets: !shouldFetchLabelList
+            )
+        } else if shouldFetchLabelList {
+            labels = Self.preservingCachedCounts(rawLabels, existing: currentLabelByID)
+        } else {
+            labels = rawLabels
+        }
         let changedLabels = labels.filter { currentLabelByID[$0.id] != $0 }
         let currentLabelIDs = Set(currentLabels.map(\.id))
         let nextLabelIDs = Set(labels.map(\.id))
@@ -289,7 +345,7 @@ public final class GmailSyncReconciler: @unchecked Sendable {
             // server-side, so it is removed locally instead of aborting the delta.
             removedMessageIDs: (removedIDs + details.missingIDs).sorted(),
             historyID: finalHistoryID,
-            lastDeltaSyncAt: Date(),
+            lastDeltaSyncAt: pollTimestamp,
             metadataHeadersVersion: needsMetadataBackfill ? GmailAPIClient.metadataHeadersVersion : nil
         )
         // Removing a label also rewrites cached members absent from this history page.
@@ -331,14 +387,106 @@ public final class GmailSyncReconciler: @unchecked Sendable {
     /// System labels whose exact server unread/total counts are hydrated via
     /// `labels.get` because Gmail's `labels.list` endpoint omits count fields.
     private static let hydratedCountLabelIDs: [String] = ["INBOX", "DRAFT", "SPAM", "STARRED"]
+    private static let hydratedCountLabelIDSet = Set(hydratedCountLabelIDs)
+
+    private func markLabelListSynced(at timestamp: Date) {
+        labelSyncLock.withLock { lastLabelListSyncedAt = timestamp }
+    }
+
+    private func isLabelListFresh(at timestamp: Date) -> Bool {
+        guard configuration.labelListRefreshInterval > 0 else { return false }
+        return labelSyncLock.withLock {
+            guard let last = lastLabelListSyncedAt else { return false }
+            let elapsed = timestamp.timeIntervalSince(last)
+            return elapsed >= 0 && elapsed < configuration.labelListRefreshInterval
+        }
+    }
+
+    /// Computes the exact subset of `hydratedCountLabelIDs` whose server unread
+    /// or total count could have changed in this delta, avoiding redundant
+    /// `labels.get` calls for untouched system labels.
+    private func affectedHydratedLabelIDs(
+        pages: [GmailHistoryPage],
+        fetchedMessages: [GmailMessage],
+        missingIDs: [String],
+        removedIDSet: Set<String>,
+        rawLabels: [GmailLabel],
+        existingLabels: [String: GmailLabel]
+    ) async -> Set<String> {
+        var targets = Set<String>()
+        for id in Self.hydratedCountLabelIDs where rawLabels.contains(where: { $0.id == id }) {
+            let cached = existingLabels[id]
+            if cached?.messagesUnread == nil || cached?.messagesTotal == nil {
+                targets.insert(id)
+            }
+        }
+
+        let fetchedByID = Dictionary(fetchedMessages.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var fallbackAll = false
+        for page in pages {
+            for event in page.history {
+                for change in event.messagesAdded {
+                    if let fetched = fetchedByID[change.message.id] {
+                        targets.formUnion(Self.hydratedCountLabelIDSet.intersection(fetched.labelIDs))
+                    } else if !removedIDSet.contains(change.message.id) {
+                        fallbackAll = true
+                    }
+                }
+                for change in event.labelsAdded + event.labelsRemoved {
+                    if change.labelIDs.isEmpty {
+                        fallbackAll = true
+                        continue
+                    }
+                    targets.formUnion(Self.hydratedCountLabelIDSet.intersection(change.labelIDs))
+                    if change.labelIDs.contains("UNREAD") {
+                        if let fetched = fetchedByID[change.message.id] {
+                            targets.formUnion(Self.hydratedCountLabelIDSet.intersection(fetched.labelIDs))
+                        } else if let cached = try? await store.messageLabelIDs(
+                            accountID: accountID,
+                            messageID: change.message.id
+                        ), !cached.isEmpty {
+                            targets.formUnion(Self.hydratedCountLabelIDSet.intersection(cached))
+                        } else {
+                            fallbackAll = true
+                        }
+                    }
+                }
+                for change in event.messagesDeleted {
+                    if let cached = try? await store.messageLabelIDs(
+                        accountID: accountID,
+                        messageID: change.message.id
+                    ), !cached.isEmpty {
+                        targets.formUnion(Self.hydratedCountLabelIDSet.intersection(cached))
+                    } else {
+                        fallbackAll = true
+                    }
+                }
+            }
+        }
+        for id in missingIDs {
+            if let cached = try? await store.messageLabelIDs(accountID: accountID, messageID: id),
+               !cached.isEmpty {
+                targets.formUnion(Self.hydratedCountLabelIDSet.intersection(cached))
+            } else {
+                fallbackAll = true
+            }
+        }
+        if fallbackAll {
+            targets.formUnion(Self.hydratedCountLabelIDSet)
+        }
+        return targets
+    }
 
     private func hydrateSystemLabelCounts(
         _ labels: [GmailLabel],
-        existing: [String: GmailLabel] = [:]
+        existing: [String: GmailLabel] = [:],
+        targetLabelIDs: Set<String>? = nil,
+        forceRefreshTargets: Bool = false
     ) async -> [GmailLabel] {
         let missingIDs = Self.hydratedCountLabelIDs.filter { id in
+            if let targetLabelIDs, !targetLabelIDs.contains(id) { return false }
             guard let label = labels.first(where: { $0.id == id }) else { return false }
-            return label.messagesUnread == nil || label.messagesTotal == nil
+            return forceRefreshTargets || label.messagesUnread == nil || label.messagesTotal == nil
         }
         guard !missingIDs.isEmpty else {
             return Self.preservingCachedCounts(labels, existing: existing)

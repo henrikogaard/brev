@@ -67,20 +67,18 @@ struct InlineReplyStarterTests {
     }
 
     @Test("starters show only in the docked reply with AI Writer ready", arguments: [
-        (true, true, true, true, true, true),
-        (false, true, true, true, true, false),
-        (true, false, true, true, true, false),
-        (true, true, false, true, true, false),
-        (true, true, true, false, true, false),
-        (true, true, true, true, false, false),
+        (true, true, true, true, true),
+        (false, true, true, true, false),
+        (true, false, true, true, false),
+        (true, true, false, true, false),
+        (true, true, true, false, false),
     ])
     func visibility(
-        isInline: Bool, enabled: Bool, consent: Bool, supported: Bool, hasBackend: Bool, expected: Bool
+        isInline: Bool, enabled: Bool, drafting: Bool, hasBackend: Bool, expected: Bool
     ) {
         let availability = ComposeAIAvailabilityState(
-            settings: AIWriterSettings(isEnabled: enabled, consentGiven: consent),
+            settings: AIWriterSettings(isEnabled: enabled, consentGiven: enabled, isDraftingEnabled: drafting),
             hasProviderBackend: hasBackend,
-            backendSupportsAIWriter: supported,
             isBusy: false,
             hasActiveRequest: false
         )

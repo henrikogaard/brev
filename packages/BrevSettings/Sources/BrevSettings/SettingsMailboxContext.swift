@@ -42,6 +42,14 @@ public struct SettingsMailbox: Equatable, Sendable, Identifiable {
         self.mailbox = mailbox
         self.folders = folders
     }
+
+    /// Display names stay short in a menu; the address is only used when two
+    /// mailboxes would otherwise read the same.
+    static func pickerTitle(_ item: SettingsMailbox, among mailboxes: [SettingsMailbox]) -> String {
+        let name = item.mailbox.displayName
+        let isAmbiguous = name.isEmpty || mailboxes.filter { $0.mailbox.displayName == name }.count > 1
+        return isAmbiguous ? item.mailbox.email : name
+    }
 }
 
 /// The mail workspace's current selection and available mailbox choices.

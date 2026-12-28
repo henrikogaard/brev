@@ -42,35 +42,31 @@ struct FontSectionSettings: View {
             subtitle: String(
                 localized: "Pick a font for each part of the mail window. Compose uses the reading font.",
                 bundle: .module
-            ),
-            symbolName: "textformat"
+            )
         ) {
-            SettingsRowStack {
-                ForEach(BrevFontSection.allCases) { section in
-                    SettingsPickerRow(
-                        symbolName: section.symbolName,
-                        title: section.title,
-                        subtitle: family(for: section).subtitle,
-                        selection: binding(for: section)
-                    ) {
-                        ForEach(MailboxFontFamily.allCases) { family in
-                            Text(family.title).tag(family)
-                        }
-                    }
-                }
-
-                // No fixedSize: at accessibility sizes the label must wrap
-                // rather than widen the whole pane.
-                Menu(String(localized: "Use One Font Everywhere", bundle: .module)) {
+            ForEach(BrevFontSection.allCases) { section in
+                SettingsPickerRow(
+                    title: section.title,
+                    subtitle: family(for: section).subtitle,
+                    selection: binding(for: section)
+                ) {
                     ForEach(MailboxFontFamily.allCases) { family in
-                        Button(family.title) {
-                            Self.applyToAll(family, in: defaults)
-                        }
+                        Text(family.title).tag(family)
                     }
                 }
-
-                preview
             }
+
+            // No fixedSize: at accessibility sizes the label must wrap
+            // rather than widen the whole pane.
+            Menu(String(localized: "Use One Font Everywhere", bundle: .module)) {
+                ForEach(MailboxFontFamily.allCases) { family in
+                    Button(family.title) {
+                        Self.applyToAll(family, in: defaults)
+                    }
+                }
+            }
+
+            preview
         }
     }
 

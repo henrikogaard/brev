@@ -808,7 +808,8 @@ struct AttachmentQAAndHybridSearchTests {
                 toolCalls: [AIToolCall(
                     id: "raw-1",
                     name: "read_attachment_text",
-                    argumentsJSON: #"{"message_id":"msg-comp-1","query":"salary 950000"}"#
+                    argumentsJSON: #"{"message_id":"msg-comp-1","query":"salary 950000"}"#,
+                    signature: "thoughts about 950000"
                 )]
             ),
             .toolResult(AIToolResult(
@@ -833,7 +834,7 @@ struct AttachmentQAAndHybridSearchTests {
             switch message {
             case .system(let text), .user(let text): text
             case .assistant(let text, let calls):
-                ([text] + calls.map(\.argumentsJSON)).joined(separator: "\n")
+                ([text] + calls.map(\.argumentsJSON) + calls.compactMap(\.signature)).joined(separator: "\n")
             case .toolResult(let result): result.content
             }
         }.joined(separator: "\n")
@@ -1262,9 +1263,9 @@ struct AttachmentQAAndHybridSearchTests {
         #expect(await brokerIndex.documentCount(accountID: "acc-broker-sem") == 0)
     }
 
-    @Test("Per-message attachment toggle capability gate excludes external ACP and non-tool-calling backends")
+    @Test("Attachments can be included for every assistant that uses tools")
     @MainActor
-    func supportsPerMessageAttachmentReadingExcludesACPAndNonToolBackends() {
+    func supportsPerMessageAttachmentReading() {
         let builtInToolBackend = ScriptedAttachmentQAAIBackend(
             rounds: [],
             capabilities: [.streaming, .toolCalling]
@@ -1280,7 +1281,7 @@ struct AttachmentQAAndHybridSearchTests {
 
         #expect(MailboxAgentRunner.supportsPerMessageAttachmentReading(for: builtInToolBackend))
         #expect(!MailboxAgentRunner.supportsPerMessageAttachmentReading(for: streamingOnlyBackend))
-        #expect(!MailboxAgentRunner.supportsPerMessageAttachmentReading(for: externalACPBackend))
+        #expect(MailboxAgentRunner.supportsPerMessageAttachmentReading(for: externalACPBackend))
         #expect(!MailboxAgentRunner.supportsPerMessageAttachmentReading(for: nil))
     }
 

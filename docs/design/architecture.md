@@ -18,7 +18,7 @@ Brev uses **Tuist** for Xcode project generation (`Workspace.swift`, `apps/*/Pro
 
 | Path | Role |
 | --- | --- |
-| `apps/macOS/` | Native macOS AppKit/SwiftUI shell (`BrevMacOS`), `BrevMacWidgets`, and bundled `BrevMCPHelper` (`Contents/Helpers/brev-mcp`) |
+| `apps/macOS/` | Native macOS AppKit/SwiftUI shell (`BrevMacOS`), `BrevMacWidgets`, and two bundled helpers: `BrevMCPHelper` (`Contents/Helpers/brev-mcp`) and `BrevAgentHelper` (`Contents/XPCServices`), which starts AI apps outside the sandbox |
 | `apps/iOS/` | Native iOS/iPadOS SwiftUI shell (`BrevIOS`), `BrevMailWidgets`, `BrevShareExtension`, `BrevNotificationContent` |
 | `packages/BrevBackend/` | Domain models, `MailBackend` protocol, extension services (`CachedMessageBodyProviding`, raw-source/copy seams, search progress), `IMAPSMTPBackend`, `LocalMailBackend`, `MockBackend` |
 | `packages/BrevGmail/` | Native Gmail API adapter (`GmailAPIBackend`) and Google OAuth/account wiring |
@@ -31,7 +31,7 @@ Brev uses **Tuist** for Xcode project generation (`Workspace.swift`, `apps/*/Pro
 | `packages/BrevThemes/` | `BrevTheme`, `BrevColor`, semantic theme tokens, built-in and JSON theme loader |
 | `packages/BrevAvatars/` | Cascading sender avatar resolution and privacy-gated lookup pipeline |
 | `packages/BrevCalendar/` | Provider-neutral CalDAV/CardDAV/Google Calendar/Contacts/Tasks sync, authoring, ICS/vCard parsing |
-| `packages/BrevAI/` | `AIBackend` protocol, Apple Intelligence backend, OpenAI-compatible/Ollama BYOK backends, AI Writer/Summary/Assistant plumbing |
+| `packages/BrevAI/` | `AIBackend` protocol, Apple Intelligence backend, OpenAI-compatible/Ollama BYOK backends, AI apps over ACP, AI Writer/Summary/Assistant plumbing. Its second library, `BrevAgentKit` (macOS), finds and starts AI apps and is shared with `BrevAgentHelper` |
 | `packages/BrevCrypto/` | Local S/MIME detection, signing and encryption, and at-rest store encryption helpers |
 | `packages/BrevWidgets/` | Dependency-free App Group snapshot models and shared widget views |
 | `packages/BrevPlugins/` | Build-time UI extension plugin API (toolbar, message actions, reader cards, sidebar slots) |
@@ -52,7 +52,12 @@ Optional provider capabilities extend `MailBackend` through `backend.extensionSe
 
 ## Settings Surface (`BrevSettings`)
 
-Settings lives in its own SPM package shared between macOS (`Settings` window + in-window sheet) and iOS (grouped push navigation), organized by user task: Accounts & Connections, Appearance, Mailboxes & Reading, Writing, Notifications, Rules & Organisation, Privacy & Security, Sync & Storage, and About & Updates. Section visibility is driven by platform capabilities so macOS-only panels (e.g. local MCP Agent access) stay hidden on iOS.
+Settings lives in its own SPM package shared between macOS and iOS. It has ten pages, named after what someone wants to change (`SettingsPage`): Accounts, Appearance, Mailboxes, Writing, Notifications, Rules, AI, Privacy, Storage and General. A page holds the few choices most people make. Lists and rare choices are a `SettingsSubpage` one click further in, often called Advanced. Pages and subpages that a platform can't use stay hidden (`SettingsSectionAvailability`).
+
+- **In the mail window (macOS):** Settings takes the place of the mail window's panes (`MailWindowSettings`, `SettingsHost`). Its pages are in the sidebar, and the first row leads back to Mail or whichever section was open. Settings opens in a window of its own when no mail window can show it: nobody is signed in, no mail window is open, or the one in front has a sheet, an editor or a docked reply. A settings window that is already open is used again.
+- **On iPhone and iPad:** The same pages in a native `Form`, pushed on iPhone and in a split view on iPad.
+- **Links:** `SettingsSection` is the stable identity that menus, the command palette and other views link to. `SettingsSection.place` says which page or subpage it leads to, so pages can move without breaking links. Search covers every page and scrolls to the row it finds (`SettingsSearchEntries`).
+- **State:** `StoredSettings` reads and writes one settings value and saves only on a change. Pages post a notification when the mail window has to act. Settings itself deletes no mail when a retention choice changes.
 
 ## UI Extension Plugin API (`BrevPlugins`)
 

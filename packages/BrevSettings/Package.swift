@@ -29,7 +29,16 @@ let package = Package(
     targets: [
         .target(
             name: "BrevSettings",
-            dependencies: ["BrevAI", "BrevAvatars", "BrevBackend", "BrevCalendar", "BrevDesign", "BrevPlugins", "BrevThemes"],
+            dependencies: [
+                "BrevAI",
+                .product(name: "BrevAgentKit", package: "BrevAI", condition: .when(platforms: [.macOS])),
+                "BrevAvatars",
+                "BrevBackend",
+                "BrevCalendar",
+                "BrevDesign",
+                "BrevPlugins",
+                "BrevThemes"
+            ],
             path: "Sources/BrevSettings",
             resources: [.process("Resources")]
         ),
@@ -38,6 +47,7 @@ let package = Package(
             dependencies: [
                 "BrevSettings",
                 "BrevAI",
+                .product(name: "BrevAgentKit", package: "BrevAI", condition: .when(platforms: [.macOS])),
                 "BrevAvatars",
                 "BrevBackend",
                 "BrevThemes",

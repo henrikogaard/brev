@@ -75,7 +75,7 @@ public enum PrivacyOnboardingCopy {
     ) -> String {
         guard useRichRenderer else {
             return String(
-                localized: "Requires the rich HTML reader in Settings → Reading → Mailbox View before remote images can load automatically.",
+                localized: "Messages show as plain text. Turn on formatting in Settings → Mailboxes first.",
                 bundle: .module
             )
         }
@@ -90,28 +90,12 @@ public enum PrivacyOnboardingCopy {
             bundle: .module
         )
     }
-
-    /// Explanation shown when turning on global AI consent from the walkthrough is blocked
-    /// because an external per-account AI override is configured while AI Writer is disabled.
-    public static let externalAccountAIRouteBlockedMessage = String(
-        localized: "An external AI provider is assigned to an account. Review per-account routing in Settings → Writing → AI Writer before turning AI on.",
-        bundle: .module
-    )
-
-    /// Explanation shown when toggling Apple Intelligence from the walkthrough is blocked
-    /// because Apple Intelligence is assigned to a specific account alongside another default
-    /// provider, so opting out would either leave a dead override or silently reroute that
-    /// account to the other default.
-    public static let customPerAccountAIRoutingMessage = String(
-        localized: "Apple Intelligence is assigned to a specific account alongside another default provider. Manage per-account routing in Settings → Writing → AI Writer.",
-        bundle: .module
-    )
 }
 
 /// Reason why the walkthrough disables its simplified On-Device AI toggle to fail closed.
 public enum PrivacyOnboardingAIControlBlockReason: Equatable, Sendable {
-    /// Turning on global AI consent would immediately activate an external per-account route.
-    case externalAccountOverrideRequiresAISettings
+    /// Another assistant helps with at least one account. The switch wouldn't change that, or would turn it on.
+    case anotherAssistantIsChosen
     /// Turning off per-account Apple Intelligence would leave a dead override or silently
     /// reroute that account to another default provider.
     case appleIntelligenceAccountOverrideWithOtherDefault
@@ -119,10 +103,10 @@ public enum PrivacyOnboardingAIControlBlockReason: Equatable, Sendable {
     /// Plain-language localized message shown under the disabled walkthrough toggle.
     public var message: String {
         switch self {
-        case .externalAccountOverrideRequiresAISettings:
-            PrivacyOnboardingCopy.externalAccountAIRouteBlockedMessage
+        case .anotherAssistantIsChosen:
+            String(localized: "You have chosen another assistant. Change it in Settings → AI.", bundle: .module)
         case .appleIntelligenceAccountOverrideWithOtherDefault:
-            PrivacyOnboardingCopy.customPerAccountAIRoutingMessage
+            String(localized: "Some accounts have their own assistant. Change that in Settings → AI.", bundle: .module)
         }
     }
 }
@@ -209,6 +193,7 @@ public struct PrivacyOnboardingChoices: Equatable, Sendable {
         let onDeviceAIActive = resolvedAvailability.isSelectable
             && aiWriter.isAvailable
             && hasActiveAppleIntelligence
+            && LocalAssistantSettings.load(from: settingsStore.defaults).clientID == nil
 
         return PrivacyOnboardingChoices(
             useDomainAvatars: avatars.useBIMI || avatars.useFavicon,
@@ -235,17 +220,16 @@ public struct PrivacyOnboardingChoices: Equatable, Sendable {
         let assignments = (try? settingsStore.aiProviderAssignments()) ?? AIProviderAccountAssignments()
         let assignedIDs = assignments.assignedProviderIDs
 
-        if !aiWriter.isAvailable {
-            let hasExternalOverride = assignedIDs.contains(legacyBuiltInExternalProviderID)
-                || configs.contains { config in
-                    !config.kind.isOnDevice
-                        && config.isEnabled
-                        && config.validationIssues.isEmpty
-                        && assignedIDs.contains(config.id)
-                }
-            if hasExternalOverride {
-                return .externalAccountOverrideRequiresAISettings
+        let hasAnotherAssistant = LocalAssistantSettings.load(from: settingsStore.defaults).clientID != nil
+            || assignedIDs.contains(legacyBuiltInExternalProviderID)
+            || configs.contains { config in
+                config.kind != .appleIntelligence
+                    && config.isEnabled
+                    && config.validationIssues.isEmpty
+                    && assignedIDs.contains(config.id)
             }
+        if hasAnotherAssistant {
+            return .anotherAssistantIsChosen
         }
 
         let hasAssignedAppleIntelligence = configs.contains { config in
@@ -279,14 +263,6 @@ public struct PrivacyOnboardingChoices: Equatable, Sendable {
         }
 
         return nil
-    }
-
-    /// Returns `true` when turning on global AI consent from the walkthrough would immediately
-    /// activate an external/non-on-device per-account AI override without separate endpoint consent.
-    public static func blocksOnDeviceAIOptInDueToExternalAccountRoutes(
-        in settingsStore: SettingsPersistenceStore = .standard
-    ) -> Bool {
-        onDeviceAIBlockReason(in: settingsStore) == .externalAccountOverrideRequiresAISettings
     }
 
     /// Result describing which subsystems changed when applying walkthrough choices.
@@ -413,10 +389,12 @@ public struct PrivacyOnboardingChoices: Equatable, Sendable {
         relativeTo initial: PrivacyOnboardingChoices,
         appleIntelligenceAvailability: AppleIntelligenceAvailability
     ) -> Bool {
-        guard Self.onDeviceAIBlockReason(in: settingsStore) == nil else {
+        // Saving other choices during a probe must never disable an existing provider.
+        guard appleIntelligenceAvailability.isSelectable,
+              Self.onDeviceAIBlockReason(in: settingsStore) == nil else {
             return false
         }
-        let effectiveOnDeviceAI = appleIntelligenceAvailability.isSelectable && onDeviceAIEnabled
+        let effectiveOnDeviceAI = onDeviceAIEnabled
         let effectiveProactive = effectiveOnDeviceAI && proactiveOnDeviceTriageEnabled
         let initialProactive = initial.onDeviceAIEnabled && initial.proactiveOnDeviceTriageEnabled
 

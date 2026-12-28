@@ -25,15 +25,6 @@ public struct AIProviderID: RawRepresentable, Codable, Hashable, Sendable {
     }
 }
 
-/// Goal-oriented setup categories presented in the Settings provider picker.
-public enum AIProviderSetupCategory: String, CaseIterable, Sendable, Identifiable {
-    case onDevice
-    case subscriptionsAndSignIn
-    case apiKeysAndLocalServers
-
-    public var id: String { rawValue }
-}
-
 public enum AIProviderKind: String, Codable, CaseIterable, Sendable {
     case appleIntelligence
     case onDeviceDownloadedModel
@@ -69,19 +60,6 @@ public enum AIProviderKind: String, Codable, CaseIterable, Sendable {
         !isOnDevice
     }
 
-    /// Setup category used to group providers cleanly in the goal-first Settings picker.
-    public var setupCategory: AIProviderSetupCategory {
-        switch self {
-        case .appleIntelligence, .onDeviceDownloadedModel:
-            return .onDevice
-        case .openRouter, .openCode, .chatGPTOAuth:
-            return .subscriptionsAndSignIn
-        case .anthropic, .openAIResponses, .openAICompatible, .mistral, .gemini,
-             .ollamaLocal, .lmStudio, .customOpenAICompatible:
-            return .apiKeysAndLocalServers
-        }
-    }
-
     /// Default HTTPS/HTTP base URL string for this preset (empty for custom endpoints).
     public var defaultEndpointURLString: String {
         switch self {
@@ -110,7 +88,9 @@ public enum AIProviderKind: String, Codable, CaseIterable, Sendable {
         }
     }
 
-    /// Suggested default model identifier for this preset.
+    /// Suggested default model identifier for this preset. Services shut models down, so check these against the
+    /// services' own lists before a release. Last checked on 2026-12-28. Mistral's pages don't mention the `-latest`
+    /// name, so that one was only found in the public list at models.dev.
     public var defaultModelID: String {
         switch self {
         case .appleIntelligence:
@@ -118,19 +98,19 @@ public enum AIProviderKind: String, Codable, CaseIterable, Sendable {
         case .onDeviceDownloadedModel:
             return LocalModelCatalog.defaultModelID
         case .openRouter:
-            return "anthropic/claude-sonnet-4.5"
+            return "anthropic/claude-sonnet-5.6"
         case .openCode:
             return "big-pickle"
         case .chatGPTOAuth, .openAIResponses:
-            return "gpt-5-mini"
+            return "gpt-6.1-terra"
         case .openAICompatible:
-            return "gpt-4.1-mini"
+            return "gpt-6-luna"
         case .anthropic:
-            return "claude-sonnet-4-5"
+            return "claude-sonnet-5-6"
         case .mistral:
             return "mistral-large-latest"
         case .gemini:
-            return "gemini-2.5-flash"
+            return "gemini-3.5-flash-lite"
         case .ollamaLocal, .lmStudio, .customOpenAICompatible:
             return ""
         }
@@ -295,6 +275,13 @@ public struct AIProviderConfiguration: Codable, Equatable, Identifiable, Sendabl
 
     public var requiresAPIKey: Bool {
         !kind.isLocalServer && !kind.isOnDevice
+    }
+
+    /// The most a model may write in one answer. A server of one's own can refuse a limit above what its model holds, so
+    /// only a service at its usual address gets the full one.
+    var maxOutputTokens: Int {
+        let usual = URL(string: kind.defaultEndpointURLString)?.host()
+        return !kind.isLocalServer && usual == endpointURL.host() ? 16000 : 2048
     }
 
     public var transparencyLabel: String {

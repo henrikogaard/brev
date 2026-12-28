@@ -522,11 +522,25 @@ final class SplitViewTransparencyPassCoordinator {
     /// layers don't count as work — the settled pass re-arms on this signal,
     /// and counting no-op writes would make every pass look like a restore.
     @discardableResult
-    private static func clearOpaqueFills(in root: NSView) -> Bool {
+    static func clearOpaqueFills(in splitView: NSSplitView) -> Bool {
+        var clearedFill = false
+        if let background = splitView.layer?.backgroundColor, background.alpha > 0 {
+            splitView.layer?.backgroundColor = NSColor.clear.cgColor
+            clearedFill = true
+        }
+        for column in splitView.subviews where clearOpaqueFills(in: column, column: column.bounds.size) {
+            clearedFill = true
+        }
+        return clearedFill
+    }
+
+    private static func clearOpaqueFills(in root: NSView, column: CGSize) -> Bool {
         var clearedFill = false
         if !(root is NSVisualEffectView) {
-            if let background = root.layer?.backgroundColor, background.alpha > 0 {
-                root.wantsLayer = true
+            // SwiftUI draws the row lines, badges and swatches of a page as plain layer colours
+            // too. Only a fill that covers the column can hide the window behind it.
+            if let background = root.layer?.backgroundColor, background.alpha > 0,
+               covers(root.bounds.size, column: column) {
                 root.layer?.backgroundColor = NSColor.clear.cgColor
                 clearedFill = true
             }
@@ -553,12 +567,16 @@ final class SplitViewTransparencyPassCoordinator {
             return clearedFill
         }
 
-        for child in root.subviews {
-            if clearOpaqueFills(in: child) {
-                clearedFill = true
-            }
+        for child in root.subviews where clearOpaqueFills(in: child, column: column) {
+            clearedFill = true
         }
         return clearedFill
+    }
+
+    /// Whether a fill of `size` is the background of its column. The part under the
+    /// title bar may be left out, which is most of a small window.
+    private static func covers(_ size: CGSize, column: CGSize) -> Bool {
+        size.width >= column.width * 0.9 && size.height >= column.height * 0.5
     }
 }
 

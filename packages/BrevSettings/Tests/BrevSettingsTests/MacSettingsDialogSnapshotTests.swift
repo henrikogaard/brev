@@ -20,7 +20,7 @@ import SnapshotTesting
 import SwiftUI
 import Testing
 
-/// The dialogs Settings opens on the Mac.
+/// The dialogs Settings opens on the Mac. Those of the AI page are in ``AISettingsSnapshotTests``.
 @Suite("Mac settings dialog snapshots", .serialized)
 @MainActor
 struct MacSettingsDialogSnapshotTests {
@@ -33,18 +33,30 @@ struct MacSettingsDialogSnapshotTests {
     )
 
     @Test("rules use the same form on this Mac and on the server")
-    func rules() {
-        snapshot("local-rule", size: CGSize(width: 560, height: 460)) {
+    func rules() async throws {
+        try await snapshot("local-rule", size: CGSize(width: 560, height: 460), showing: "Receipts") {
             LocalRuleEditorSheet(draft: RuleEditorDraft(rule: Self.rule), onSave: { _ in }, onClose: {})
         }
-        snapshot("new-server-rule", size: CGSize(width: 560, height: 500)) {
+        try await snapshot("new-server-rule", size: CGSize(width: 560, height: 500), showing: "Cancel") {
             ServerRuleEditorView(draft: .newServerRule(), backend: MockBackend(), onSave: { _ in }, onClose: {})
         }
     }
 
+    @Test("a template opens in a dialog of its own")
+    func template() async throws {
+        try await snapshot("template", size: CGSize(width: 560, height: 520), showing: "Can we meet on Thursday?") {
+            TemplateEditorView(
+                template: MessageTemplate(name: "Meeting", body: "Can we meet on Thursday?", subject: "Meeting"),
+                accounts: SettingsFixture.accounts,
+                onSave: { _ in },
+                onClose: {}
+            )
+        }
+    }
+
     @Test("connecting a calendar server follows the theme")
-    func calendarServer() {
-        snapshot("calendar-server", size: CGSize(width: 500, height: 640)) {
+    func calendarServer() async throws {
+        try await snapshot("calendar-server", size: CGSize(width: 500, height: 640), showing: "Connect") {
             PIMSourceConnectSheet(
                 title: "Connect Calendar or Contacts Server",
                 submitTitle: "Connect",
@@ -54,7 +66,7 @@ struct MacSettingsDialogSnapshotTests {
                 onSubmit: { _ in false }
             )
         }
-        snapshot("calendar-server-failed", size: CGSize(width: 500, height: 420)) {
+        try await snapshot("calendar-server-failed", size: CGSize(width: 500, height: 420), showing: "rejected") {
             PIMSourceConnectSheet(
                 title: "Reconnect",
                 submitTitle: "Reconnect",
@@ -66,38 +78,77 @@ struct MacSettingsDialogSnapshotTests {
             )
         }
     }
-}
 
-/// Draws a Mac dialog at a fixed size in one light and one dark theme.
-@MainActor
-private func snapshot(
-    _ name: String,
-    size: CGSize,
-    testName: String = #function,
-    @ViewBuilder _ content: () -> some View
-) {
-    let isRecording = ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES"
-    for theme in [BrevTheme.brevMonoLight, .brevMonoDark] {
-        let isDark = theme.mode == .dark
-        let view = content()
-            .frame(width: size.width, height: size.height)
-            .background(theme.bgPrimary.color)
-            .brevTheme(theme)
-            .tint(theme.accent.color)
-            .environment(\.colorScheme, isDark ? .dark : .light)
-            .environment(\.controlActiveState, .key)
-            .environment(\.locale, Locale(identifier: "en_US"))
-            .environment(\.timeZone, .gmt)
-        let host = NSHostingController(rootView: view)
-        host.view.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
-        host.view.frame = CGRect(origin: .zero, size: size)
-        assertSnapshot(
-            of: host,
-            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: size),
-            named: name + (isDark ? "-dark" : "-light"),
-            record: isRecording ? .all : nil,
-            testName: testName
+    @Test("a profile is a name and a set of mailboxes")
+    func profile() async throws {
+        let work = MailProfile(id: "p1", name: "Work", sourceIDs: [SettingsFixture.mailboxes[1].id])
+        try await snapshot("profile", size: CGSize(width: 440, height: 440), showing: "robin@example.com") {
+            MailProfileEditorSheet(profile: work, mailboxes: SettingsFixture.mailboxes, onSave: { _ in })
+        }
+    }
+
+    @Test("a message that may have been sent says so before it is sent again")
+    func conflicts() async throws {
+        let conflict = ReplayConflict(
+            id: UUID(), folderName: "robin@example.org", operationDescription: "Send draft",
+            failureReason: "The message may have been delivered. Check Sent before retrying.", detectedAt: .distantPast
         )
+        try await snapshot("conflicts", size: CGSize(width: 480, height: 420), showing: "may have been delivered") {
+            ConflictReviewSheet(
+                conflicts: .constant([conflict]), onDismissConflict: { _ in }, onDismissAll: {},
+                onRetryConflict: { _ in }, onRetryAll: {}
+            )
+        }
+    }
+
+    @Test("an exported certificate can be checked before it is saved")
+    func exportedCertificate() async throws {
+        let certificate = [
+            "-----BEGIN CERTIFICATE-----",
+            "MIIDXTCCAkWgAwIBAgIJAJC1HiIAZAiUMA0GCSqGSIb3DQEBCwUAMEUxCzAJBgNV",
+            "BAYTAlVTMRMwEQYDVQQIDApDYWxpZm9ybmlhMSEwHwYDVQQKDBhOb3J0aHdpbmQg",
+            "U2VjdXJpdHkgQ2VydDAeFw0yNjAxMDEwMDAwMDBaFw0yNzAxMDEwMDAwMDBaMEUx",
+            "-----END CERTIFICATE-----",
+        ].joined(separator: "\n")
+        try await snapshot("certificate", size: CGSize(width: 560, height: 380), showing: "Peer Public Certificate") {
+            SecurityMaterialExportPreviewSheet(preview: ExportPreview(
+                title: "Peer Public Certificate", payload: certificate,
+                formatNote: "Exported as PEM because this record is a public certificate without a private key."
+            )) {}
+        }
+    }
+
+    @Test("licences stay readable")
+    func licenses() async throws {
+        try await snapshot("licenses", size: CGSize(width: 560, height: 480), showing: "Sparkle") {
+            ThirdPartyLicensesSheet()
+        }
+    }
+
+    @Test("the theme picker shows the themes in their own colours", arguments: [BrevTheme.basaltShore, .carbonNight])
+    func themes(_ theme: BrevTheme) async throws {
+        var settings = AppearanceThemeSettings.defaults
+        settings.selectTheme(theme)
+        let picker = ThemePickerSheet(themeSettings: .constant(settings), initialMode: .dark, onSettingsChanged: {})
+        let image = try await LoadedSettingsImage.capture(
+            SettingsFixture.host(picker, theme: theme), size: CGSize(width: 640, height: 560), showing: theme.name
+        )
+        LoadedSettingsImage.assert(image, named: theme.id, testName: #function)
+    }
+
+    /// Draws a dialog in one light and one dark theme.
+    private func snapshot(
+        _ name: String, size: CGSize, showing text: String, testName: String = #function,
+        @ViewBuilder _ content: () -> some View
+    ) async throws {
+        for theme in [BrevTheme.brevMonoLight, .brevMonoDark] {
+            let image = try await LoadedSettingsImage.capture(
+                SettingsFixture.host(content(), theme: theme), size: size, showing: text
+            )
+            LoadedSettingsImage.assert(
+                image, named: name + (theme.mode == .dark ? "-dark" : "-light"), testName: testName
+            )
+        }
     }
 }
 #endif
