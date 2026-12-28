@@ -186,7 +186,7 @@ check_has_match \
 
 check_has_match \
   "Desktop smoke covers local AI without network probing" \
-  'Local/Ollama setup does not probe localhost or make public-internet' \
+  'Opening Settings → AI contacts no server, local or remote' \
   docs/qa/desktop-smoke.md
 
 check_has_match \

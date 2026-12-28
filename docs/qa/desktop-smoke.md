@@ -257,7 +257,9 @@ test account once local OAuth and mailbox setup are ready.
       generated text is applied.
 - [ ] A provider can't be added with an invalid address, and its key is
       never shown again after it is saved.
-- [ ] Opening Settings → AI contacts no server, local or remote.
+- [ ] Opening Settings → AI contacts no server, local or remote. A model
+      server on this Mac, such as Ollama, is asked for its models only after
+      Use or Add.
 - [ ] Removing a provider deletes its stored API key from the device
       Keychain and leaves its accounts without AI.
 
