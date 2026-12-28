@@ -230,7 +230,7 @@ struct PIMNativeChromeSnapshotTests {
 
     @Test("Mailbox and organizer toolbars keep one bottom edge for all four modes")
     func workspacePositions() {
-        for section in BrevSection.allCases {
+        for section in BrevSection.switcher {
             let view = Group {
                 switch section {
                 case .mail:

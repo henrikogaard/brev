@@ -594,7 +594,7 @@ public struct BrevMailRootView: View {
                 case .calendar: externalCalendar?()
                 case .contacts: externalContacts?()
                 case .tasks: externalTasks?()
-                case .mail: break
+                case .mail, .settings: break
                 }
             })
             return BrevWorkspace(route: workspace.route, selection: selection, organizer: workspace.organizer)
@@ -1652,7 +1652,7 @@ public struct BrevMailRootView: View {
         #endif
     }
 
-    // All four sections use one window-level switcher.
+    // All sections use one window-level switcher.
     private var switcherWorkspace: BrevWorkspace? {
         guard let workspace else { return nil }
         guard workspace.route.section == .mail else { return workspace }
@@ -1671,7 +1671,7 @@ public struct BrevMailRootView: View {
         // Read the observable route here. The switcher's binding updates its
         // selection, but does not invalidate a parent that only holds the binding.
         if let workspace, workspace.route.section != .mail {
-            workspace.organizer(workspace.route.section)
+            workspace.screen(for: workspace.route.section)
             #if os(iOS)
                 .environment(\.organizerHinge, rootHingeObservation)
             #endif
@@ -2278,6 +2278,9 @@ public struct BrevMailRootView: View {
     /// composer and lose unsaved text. Closing it refreshes like closing the
     /// compose sheet.
     private func handleInlineReplyChange(isDocked: Bool) {
+        #if os(macOS)
+        workspace?.route.hasDockedReply = isDocked
+        #endif
         if isDocked {
             dockedReadingPanePresentation = MailRootReadingPanePresentationPolicy.presentation(
                 for: readingPanePlacementRaw

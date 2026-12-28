@@ -171,6 +171,15 @@ public final class SettingsNavigationState {
         place = availability.fallback(for: selected).place
     }
 
+    /// Starts at a place, or as close to it as this build and the accounts allow.
+    init(place: SettingsPlace, availability: SettingsSectionAvailability, accountIDs: Set<BrevAccount.ID>) {
+        self.availability = availability
+        self.place = place
+        showsPage = true
+        self.place = reachable(place)
+        keepAccounts(accountIDs)
+    }
+
     /// Opens the page a link leads to.
     public func select(_ section: SettingsSection) {
         go(to: availability.fallback(for: section).place)

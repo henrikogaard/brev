@@ -22,24 +22,38 @@ public struct SettingsHost {
 
     let backTitle: String
     let back: @MainActor () -> Void
+    let lastPlace: SettingsLastPlace
     let sidebarColumn: Column
     let detailColumn: Column
 
     /// - Parameters:
     ///   - backTitle: Where `back` leads, such as "Mail". The sidebar's first row shows it.
     ///   - back: Leaves Settings.
+    ///   - lastPlace: Where Settings opens, and where it notes the page someone left.
     ///   - sidebarColumn: Gives the sidebar the window's surface, width and room for its section switcher.
     ///   - detailColumn: Gives the page the window's surface.
     public init(
         backTitle: String,
         back: @escaping @MainActor () -> Void,
+        lastPlace: SettingsLastPlace,
         sidebarColumn: @escaping Column,
         detailColumn: @escaping Column
     ) {
         self.backTitle = backTitle
         self.back = back
+        self.lastPlace = lastPlace
         self.sidebarColumn = sidebarColumn
         self.detailColumn = detailColumn
     }
+}
+
+/// The page someone left Settings on, so a look at the mail doesn't lose it.
+/// A mail window keeps one while it is open.
+@MainActor
+public final class SettingsLastPlace {
+    var place: SettingsPlace?
+
+    /// Starts without a page. Settings then opens on its first one.
+    public init() {}
 }
 #endif

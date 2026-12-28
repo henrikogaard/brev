@@ -910,7 +910,7 @@ public struct ComposeView: View {
         #if os(macOS)
             // Tab reaches the banner's button only when keyboard navigation is on in System Settings.
             .onExitCommand(perform: shownErrorMessage == nil ? nil : dismissError)
-            .background(ComposeWindowReader { [inlineAttachmentSession] in inlineAttachmentSession.window = $0 })
+            .background(MacWindowReader { [inlineAttachmentSession] in inlineAttachmentSession.window = $0 })
             .background {
                 if hostStyle == .window {
                     ZStack {
@@ -6843,8 +6843,8 @@ private struct ComposeNativeToolbarContentBridge: NSViewRepresentable {
     }
 }
 
-/// Reports the window a compose is in.
-private struct ComposeWindowReader: NSViewRepresentable {
+/// Reports the window a view is in.
+struct MacWindowReader: NSViewRepresentable {
     let onChange: (NSWindow?) -> Void
 
     func makeNSView(context _: Context) -> ReaderView {

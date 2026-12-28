@@ -41,6 +41,7 @@ public struct SettingsView: View {
     @State private var selectedSourceID: MailSourceID?
 
     private let accountStore: any AccountStore
+    private let sectionAvailability: SettingsSectionAvailability
     private let accountIDs: @MainActor () -> [BrevAccount.ID]
     private let settingsStore: SettingsPersistenceStore
     private let mailboxContext: SettingsMailboxContext
@@ -102,6 +103,7 @@ public struct SettingsView: View {
         onClose: (() -> Void)? = nil
     ) {
         self.accountStore = accountStore
+        self.sectionAvailability = sectionAvailability
         self.settingsStore = settingsStore
         self.mailboxContext = mailboxContext
         self.updateActions = updateActions
@@ -117,7 +119,8 @@ public struct SettingsView: View {
         _sectionRequest = sectionRequest
         _selectedSourceID = State(initialValue: mailboxContext.selectedSourceID)
         _navigation = State(initialValue: SettingsNavigationState(
-            selected: initialSection, availability: sectionAvailability, showsPage: pushesInitialSection
+            selected: sectionRequest.wrappedValue ?? initialSection,
+            availability: sectionAvailability, showsPage: pushesInitialSection
         ))
         let sourceModel = pimSourceCoordinator.map {
             PIMSourceSettingsModel(
@@ -165,6 +168,11 @@ public struct SettingsView: View {
     public func hosted(in host: SettingsHost) -> SettingsView {
         var view = self
         view.host = host
+        if sectionRequest == nil, let place = host.lastPlace.place {
+            view._navigation = State(initialValue: SettingsNavigationState(
+                place: place, availability: sectionAvailability, accountIDs: Set(accountIDs())
+            ))
+        }
         return view
     }
 
@@ -187,7 +195,11 @@ public struct SettingsView: View {
             .environment(\.settingsAccountSources, accountSourceOrder)
             .brevDesktopSizing()
             .defaultAppStorage(settingsStore.defaults)
+        #if os(macOS)
+            .onChange(of: navigation.place, initial: true) { _, place in host?.lastPlace.place = place }
+        #else
             .safeAreaInset(edge: .bottom, spacing: 0) { exportStatus }
+        #endif
             .tint(theme.accent.color)
             .onChange(of: exportBackendSessionIDs) { previous, current in
                 folderExportController.reconcileSessions(previous: previous, current: current)
@@ -229,7 +241,7 @@ public struct SettingsView: View {
             NavigationSplitView {
                 host.sidebarColumn(AnyView(sidebar))
             } detail: {
-                host.detailColumn(AnyView(macPage))
+                host.detailColumn(AnyView(macDetail))
             }
         } else {
             NavigationSplitView {
@@ -242,7 +254,7 @@ public struct SettingsView: View {
                     // The modifier belongs on the column that contributes the item.
                     .toolbar(removing: .sidebarToggle)
             } detail: {
-                macPage
+                macDetail
                     .frame(minWidth: 620, idealWidth: 740, minHeight: 540)
             }
             .frame(minWidth: 900, minHeight: 600)
@@ -258,6 +270,10 @@ public struct SettingsView: View {
             backTitle: host?.backTitle,
             back: host?.back
         )
+    }
+
+    private var macDetail: some View {
+        macPage.safeAreaInset(edge: .bottom, spacing: 0) { exportStatus }
     }
 
     /// The last page someone opened, with a link to the one before it.
