@@ -1057,6 +1057,8 @@ struct MicrosoftGraphBackendTests {
         // Restore succeeds from saved metadata + token.
         let restored = try await connector.restore(connected.account)
         #expect(restored?.account.id == connected.account.id)
+        await restored?.backend.disconnect()
+        await connected.backend.disconnect()
 
         // Fail-closed removal: if Keychain clear fails, metadata is retained so removal can be retried.
         await tokenStore.setFailClear(true)

@@ -300,7 +300,11 @@ public struct MicrosoftGraphAccountConnector: Sendable {
         do {
             try await tokenStore.setToken(installedToken, for: accountID)
             try await configurationStore.setConfiguration(initialConfiguration)
-            let connected = try await connect(configuration: initialConfiguration)
+            let connected = try await connect(
+                configuration: initialConfiguration,
+                preopenedStore: nil,
+                allowCacheFirst: false
+            )
 
             if let profileName = connected.backend.currentProfile?.displayName?
                 .trimmingCharacters(in: .whitespacesAndNewlines),
@@ -342,7 +346,13 @@ public struct MicrosoftGraphAccountConnector: Sendable {
         }
     }
 
-    /// Restores a previously provisioned `microsoft-graph:` account from metadata and its Keychain token.
+    /// Restores a previously provisioned `microsoft-graph:` account.
+    ///
+    /// When cached primary folders are already persisted locally, the mailbox
+    /// mounts immediately before reading Keychain or contacting Graph; missing
+    /// or expired credentials surface through sync health once the background
+    /// initial sync runs. Cold restores with an empty cache still verify the
+    /// Keychain token and fail closed with `.missingToken`.
     public func restore(_ account: BrevAccount) async throws -> MicrosoftGraphConnectedAccount? {
         guard account.backendIdentifier == BrevAccount.microsoftGraphBackendIdentifier else {
             return nil
@@ -352,10 +362,21 @@ public struct MicrosoftGraphAccountConnector: Sendable {
         else {
             throw MicrosoftGraphAccountConnectorError.configurationMismatch
         }
-        guard await tokenStore.token(for: account.id) != nil else {
-            throw MicrosoftGraphAccountConnectorError.missingToken
+        let store = try storeFactory(account.id)
+        let cachedPrimaryFolders = await (try? store.folders(
+            accountID: account.id,
+            mailboxKey: MicrosoftGraphMailboxScope.me.mailboxKey
+        )) ?? []
+        if cachedPrimaryFolders.isEmpty {
+            guard await tokenStore.token(for: account.id) != nil else {
+                throw MicrosoftGraphAccountConnectorError.missingToken
+            }
         }
-        return try await connect(configuration: configuration)
+        return try await connect(
+            configuration: configuration,
+            preopenedStore: store,
+            allowCacheFirst: true
+        )
     }
 
     /// Safely removes a `microsoft-graph:` account: purges SQLite rows, clears Keychain tokens,
@@ -381,7 +402,9 @@ public struct MicrosoftGraphAccountConnector: Sendable {
     }
 
     private func connect(
-        configuration: MicrosoftGraphAccountConfiguration
+        configuration: MicrosoftGraphAccountConfiguration,
+        preopenedStore: (any MicrosoftGraphAccountStore)? = nil,
+        allowCacheFirst: Bool = false
     ) async throws -> MicrosoftGraphConnectedAccount {
         let account = BrevAccount(
             id: configuration.accountID,
@@ -390,7 +413,7 @@ public struct MicrosoftGraphAccountConnector: Sendable {
             backendIdentifier: BrevAccount.microsoftGraphBackendIdentifier,
             backendDisplayName: BrevAccount.microsoftGraphBackendDisplayName
         )
-        let store = try storeFactory(configuration.accountID)
+        let store = try preopenedStore ?? storeFactory(configuration.accountID)
         let tokenProvider = MicrosoftGraphOAuthAccessTokenProvider(
             accountID: configuration.accountID,
             tokenStore: tokenStore,
@@ -404,7 +427,7 @@ public struct MicrosoftGraphAccountConnector: Sendable {
             grantedScopes: configuration.grantedScopes,
             liveSyncConfiguration: .live()
         )
-        try await backend.connect()
+        try await backend.connect(allowCacheFirst: allowCacheFirst)
         return MicrosoftGraphConnectedAccount(account: account, backend: backend)
     }
 
