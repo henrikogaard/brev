@@ -770,11 +770,13 @@ struct ReaderQuickReplyBar: View {
                     Image(systemName: "paperplane.fill")
                         .font(.system(size: sendGlyphSize, weight: .semibold))
                         .foregroundStyle(canSend ? theme.onAccent.color : theme.textTertiary.color)
+                        // As tall as the field. The glass button styles add a margin around this.
                         .frame(width: Self.sendButtonSize, height: Self.sendButtonSize)
+                        .background { if canSend { Circle().fill(theme.accent.color) } }
+                        .brevGlassCapsule(interactive: true)
                         .contentShape(Circle())
                 }
-                .buttonBorderShape(.circle)
-                .brevGlassButtonStyle(prominent: canSend, tint: theme.accent.color)
+                .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Send reply", bundle: .module))
                 .disabled(!canSend)
                 #endif

@@ -103,17 +103,6 @@ public extension View {
             tint: tint
         ))
     }
-
-    /// Applies native Liquid Glass button chrome on OS 26+ with a bordered or capsule fallback.
-    /// - Parameters:
-    ///   - prominent: Uses prominent tinted glass when `true`, neutral glass when `false`.
-    ///   - tint: Optional accent tint; defaults to `theme.accent.color` for prominent buttons.
-    func brevGlassButtonStyle(
-        prominent: Bool = false,
-        tint: Color? = nil
-    ) -> some View {
-        modifier(BrevGlassButtonStyleModifier(prominent: prominent, tint: tint))
-    }
 }
 
 private struct BrevGlassCapsuleModifier: ViewModifier {
@@ -264,55 +253,6 @@ private struct BrevGlassRoundedSurfaceModifier: ViewModifier {
                     shape.strokeBorder(theme.border.color, lineWidth: 0.5)
                 }
                 .clipShape(shape)
-        }
-    }
-}
-
-private struct BrevGlassButtonStyleModifier: ViewModifier {
-    @Environment(\.brevTheme) private var theme
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    let prominent: Bool
-    let tint: Color?
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, iOS 26.0, *),
-           BrevLiquidGlassPolicy.usesNativeLiquidGlass(
-               reduceTransparency: reduceTransparency,
-               isAvailableOnOS: true
-           ) {
-            if prominent {
-                content
-                    .buttonStyle(.glassProminent)
-                    .tint(tint ?? theme.accent.color)
-            } else if let tint {
-                content
-                    .buttonStyle(.glass)
-                    .tint(tint)
-            } else {
-                content
-                    .buttonStyle(.glass)
-            }
-        } else {
-            fallback(content)
-        }
-        #else
-        fallback(content)
-        #endif
-    }
-
-    @ViewBuilder
-    private func fallback(_ content: Content) -> some View {
-        if prominent {
-            content
-                .buttonStyle(.borderedProminent)
-                .tint(tint ?? theme.accent.color)
-        } else {
-            content
-                .buttonStyle(.plain)
-                .brevGlassCapsule(interactive: true, tint: tint)
         }
     }
 }
