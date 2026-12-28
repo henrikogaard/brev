@@ -63,11 +63,11 @@ Mailbox View's Browser tab; iCloud preference sync moves to Preferences under
 Sync & Storage. Search lists the category and exact leaf destination and opens
 the matching control. No new endpoint or external network behavior was added.
 
-Desktop render evidence is in the committed snapshot references:
+Desktop render evidence is in the snapshot references of that time:
 
-- [Writing, light](../../../packages/BrevSettings/Tests/BrevSettingsTests/__Snapshots__/BrevSettingsSnapshotTests/capture-_-theme-name-size.compose-light.png)
-- [Privacy, dark](../../../packages/BrevSettings/Tests/BrevSettingsTests/__Snapshots__/BrevSettingsSnapshotTests/capture-_-theme-name-size.privacy-dark.png)
-- [Large text with spacious density](../../../packages/BrevSettings/Tests/BrevSettingsTests/__Snapshots__/BrevSettingsSnapshotTests/capture-_-theme-name-size.desktop-large-spacious.png)
+- [Writing, light](https://github.com/henrikogaard/brev/blob/feaa5cff05b9e02af912973411cac8ba602513b3/packages/BrevSettings/Tests/BrevSettingsTests/__Snapshots__/BrevSettingsSnapshotTests/capture-_-theme-name-size.compose-light.png)
+- [Privacy, dark](https://github.com/henrikogaard/brev/blob/feaa5cff05b9e02af912973411cac8ba602513b3/packages/BrevSettings/Tests/BrevSettingsTests/__Snapshots__/BrevSettingsSnapshotTests/capture-_-theme-name-size.privacy-dark.png)
+- [Large text with spacious density](https://github.com/henrikogaard/brev/blob/feaa5cff05b9e02af912973411cac8ba602513b3/packages/BrevSettings/Tests/BrevSettingsTests/__Snapshots__/BrevSettingsSnapshotTests/capture-_-theme-name-size.desktop-large-spacious.png)
 
 These are AppKit-rendered snapshots, not interactive desktop-window captures.
 

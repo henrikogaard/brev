@@ -21,6 +21,7 @@ import XCTest
 @MainActor
 final class MailWalkthroughUITests: XCTestCase {
     private struct Labels {
+        var accounts = "Accounts"
         var allInboxes = "All Inboxes"
         var cancel = "Cancel"
         var compose = "Compose"
@@ -28,6 +29,7 @@ final class MailWalkthroughUITests: XCTestCase {
         var settings = "Settings"
 
         static let norwegian = Labels(
+            accounts: "Kontoer",
             allInboxes: "Alle innbokser",
             cancel: "Avbryt",
             compose: "Ny melding",
@@ -43,6 +45,8 @@ final class MailWalkthroughUITests: XCTestCase {
 
     /// The four-message thread in the private demo account.
     private static let threadSubject = "Hytte weekend in Hemsedal"
+    private static let accountName = "Henrik Øgård"
+    private static let accountAddress = "henrik@ogard.example"
     /// The draft and file that `BREV_MOCK_ATTACHED_DRAFT=1` adds to the private demo account.
     private static let attachedDraft = (subject: "Packing list for Hemsedal", file: "Packing list.txt")
 
@@ -250,9 +254,9 @@ final class MailWalkthroughUITests: XCTestCase {
         try openFolder("Inbox")
         try startMessage(subject: subject)
         app.buttons["Attach"].firstMatch.tap()
-        let attachFile = app.buttons["Attach File"].firstMatch
-        XCTAssertTrue(attachFile.waitForExistence(timeout: 5))
-        attachFile.tap()
+        let chooseFile = app.buttons["Choose File…"].firstMatch
+        XCTAssertTrue(chooseFile.waitForExistence(timeout: 5))
+        chooseFile.tap()
 
         let picker = app.navigationBars["FullDocumentManagerViewControllerNavigationBar"]
         XCTAssertTrue(picker.waitForExistence(timeout: 20), "The system file picker does not open")
@@ -309,19 +313,23 @@ final class MailWalkthroughUITests: XCTestCase {
         XCTAssertTrue(mailRules.waitForExistence(timeout: 10), "The Rules page does not open")
         mailRules.tap()
 
-        let addRule = app.buttons["Add rule"].firstMatch
+        let addRule = app.buttons["New Rule…"].firstMatch
         XCTAssertTrue(addRule.waitForExistence(timeout: 10), "The rules page does not open")
         addRule.tap()
-        let editor = app.navigationBars["Edit local rule"]
+        let editor = app.navigationBars["New Rule"]
         XCTAssertTrue(editor.waitForExistence(timeout: 10), "The rule editor does not open")
         XCTAssertFalse(editor.waitForNonExistence(timeout: 3), "The rule editor closes by itself")
+        let sender = app.textFields["Name or address"].firstMatch
+        XCTAssertTrue(sender.waitForExistence(timeout: 5), "A new rule does not start with the sender")
+        sender.tap()
+        sender.typeText("news")
         editor.buttons["Save"].tap()
 
-        let actions = app.buttons["Rule actions"].firstMatch
+        let actions = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Actions for '")).firstMatch
         XCTAssertTrue(actions.waitForExistence(timeout: 10), "The saved rule is not listed")
         actions.tap()
-        app.buttons["Delete"].firstMatch.tap()
-        let confirm = app.buttons["Delete rule"].firstMatch
+        app.buttons["Delete…"].firstMatch.tap()
+        let confirm = app.buttons["Delete"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 10), "Brev does not ask before deleting a rule")
         confirm.tap()
         XCTAssertTrue(actions.waitForNonExistence(timeout: 10), "The rule is still listed")
@@ -375,6 +383,14 @@ final class MailWalkthroughUITests: XCTestCase {
         app.buttons[labels.settings].firstMatch.tap()
         XCTAssertTrue(app.navigationBars[labels.settings].waitForExistence(timeout: 15), "Settings does not open")
         try capture("\(prefix)-settings")
+
+        // Everything about one account is on that account's page.
+        app.buttons[labels.accounts].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars[labels.accounts].waitForExistence(timeout: 10), "Accounts does not open")
+        try capture("\(prefix)-accounts")
+        row(containing: "\(Self.accountAddress) · ").tap()
+        XCTAssertTrue(app.navigationBars[Self.accountName].waitForExistence(timeout: 10), "The account does not open")
+        try capture("\(prefix)-account")
         assertEveryElementIsNamed()
     }
 

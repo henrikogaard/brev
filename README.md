@@ -75,8 +75,8 @@ check a date without leaving Brev.
 
 ### See the week on a bigger screen
 
-Choose Agenda, Day, Week or Month. In Settings, search for **24h** to set the
-calendar clock independently of the system. The time zone of each event stays
+Choose Agenda, Day, Week or Month. In Settings, search for **24h** to give
+Brev a 12-hour or 24-hour clock of its own. The time zone of each event stays
 the same.
 
 <picture>
@@ -211,13 +211,13 @@ All screenshots use fictional data.
   for that service. Google may ask you to authorize the change. Server
   restrictions still apply.
 - Search Settings for **24h** and open **Time format** to choose a
-  24-hour or 12-hour calendar clock. **System** follows your device.
-  This changes how Brev displays times on this device. Event times and
-  time zones stay the same.
+  24-hour or 12-hour clock for mail, events and tasks. **System** follows
+  your device. This changes how Brev displays times on this device. Event
+  times and time zones stay the same.
 - On iPhone, tap the date at the top of Calendar to switch views. Swipe
   across Week to move by a day or tap the calendar icon beside the dates
   to see the whole week. In Month, tap the chevron beside the selected
-  date to expand the schedule. Timed tasks also use the calendar clock.
+  date to expand the schedule.
 - Events: agenda/day/week/month browsing, event detail with attendee state,
   and create/edit/delete for a single occurrence, this and future
   occurrences, or the whole series.
