@@ -272,12 +272,14 @@ struct MailSearchScopeRow: View {
     }
 
     var body: some View {
-        Picker(String(localized: "Search folder scope", bundle: .module), selection: $scope) {
-            Text("Current mailbox", bundle: .module).tag(MailSearchMailboxScope.currentMailbox)
-            Text("All mailboxes", bundle: .module).tag(MailSearchMailboxScope.allMailboxes)
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
+        BrevSegmentedControl(
+            String(localized: "Search folder scope", bundle: .module), selection: $scope,
+            segments: [
+                .init(String(localized: "Current mailbox", bundle: .module), value: MailSearchMailboxScope.currentMailbox),
+                .init(String(localized: "All mailboxes", bundle: .module), value: .allMailboxes)
+            ],
+            expands: true
+        )
         .padding(.horizontal, BrevSpacing.xl)
         .padding(.vertical, BrevSpacing.xs)
         .background { BottomControlsSurface() }

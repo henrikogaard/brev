@@ -54,7 +54,7 @@ struct SnoozePickerSnapshotTests {
         let view = SnoozePickerView(
             header: Self.header(),
             sourceID: nil,
-            now: Self.now,
+            now: { Self.now },
             calendar: Self.calendar,
             onConfirm: { _ in },
             onCancel: {}
@@ -77,7 +77,7 @@ struct SnoozePickerSnapshotTests {
         let view = SnoozePickerView(
             header: Self.header(),
             sourceID: nil,
-            now: Self.now,
+            now: { Self.now },
             calendar: Self.calendar,
             onConfirm: { _ in },
             onCancel: {}

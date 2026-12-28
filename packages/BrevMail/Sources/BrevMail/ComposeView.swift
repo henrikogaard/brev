@@ -982,7 +982,8 @@ public struct ComposeView: View {
             }
             .sheet(isPresented: $isScheduleSheetPresented) {
                 ScheduleSendSheet(
-                    initiallyScheduledDate: scheduledSendDate,
+                    scheduledDate: scheduledSendDate,
+                    unscheduled: .removesSchedule,
                     onConfirm: { chosenDate in
                         scheduledSendDate = chosenDate
                     }

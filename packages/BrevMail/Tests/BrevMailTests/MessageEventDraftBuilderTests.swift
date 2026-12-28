@@ -45,8 +45,8 @@ struct MessageEventDraftBuilderTests {
         #expect(blank?.title == "Meeting about email from Bob")
     }
 
-    @Test("attendees are the deduplicated sender + recipients")
-    func attendeesFromSenderAndRecipients() {
+    @Test("the people are the deduplicated sender + recipients")
+    func peopleFromSenderAndRecipients() {
         let draft = MessageEventDraftBuilder.draft(
             for: header(
                 from: Correspondent(name: "Bob", email: "bob@example.org"),
@@ -56,7 +56,7 @@ struct MessageEventDraftBuilderTests {
             accountID: "a",
             referenceDate: Date(timeIntervalSince1970: 0)
         )
-        #expect(draft?.attendees == ["bob@example.org", "team@example.org"])
+        #expect(draft?.people == ["bob@example.org", "team@example.org"])
     }
 
     @Test("defaults to a one-hour event starting at the reference date")
@@ -68,14 +68,21 @@ struct MessageEventDraftBuilderTests {
         #expect(draft?.isCreateEnabled == true)
     }
 
-    @Test("notes carry the attendees and the Brev deep link")
-    func notesCarryAttendeesAndLink() throws {
-        let draft = try #require(
+    @Test("the form starts with empty notes and saves the people and the Brev link")
+    func savedNotesCarryPeopleAndLink() throws {
+        var draft = try #require(
             MessageEventDraftBuilder.draft(for: header(), accountID: "acct-1", referenceDate: Date(timeIntervalSince1970: 0))
         )
-        #expect(draft.notes.contains("Attendees: bob@example.org, team@example.org"))
-        #expect(!draft.notes.contains("brev://"))
+        #expect(draft.notes.isEmpty)
+        #expect(draft.savedNotes.contains("Attendees: bob@example.org, team@example.org"))
+        #expect(draft.savedNotes.contains("From: Bob <bob@example.org>"))
         #expect(draft.savedNotes.contains("brev://message?accountID=acct-1"))
+        // The title already says the subject, until it is changed.
+        #expect(!draft.savedNotes.contains("Subject:"))
+        draft.title = "Planning"
+        draft.notes = "Bring the plan. "
+        #expect(draft.savedNotes.hasPrefix("Bring the plan.\n\nFrom: Bob"))
+        #expect(draft.savedNotes.contains("Subject: Project sync"))
     }
 
     @Test("calendar draft pre-fills the shared editor fields (#10)")
@@ -93,6 +100,8 @@ struct MessageEventDraftBuilderTests {
         #expect(draft.end == ref.addingTimeInterval(3600))
         #expect(draft.attendeeEmails == ["bob@example.org", "team@example.org"])
         #expect(draft.notes.contains("brev://message?accountID=acct-1"))
+        // They are attendees of the event, so the notes don't repeat them.
+        #expect(!draft.notes.contains("team@example.org"))
         #expect(draft.isEditing == false)
         #expect(draft.isValid)
         #expect(draft.targetCollectionID == nil)

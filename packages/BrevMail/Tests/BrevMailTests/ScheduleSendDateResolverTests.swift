@@ -44,7 +44,7 @@ struct ScheduleSendDateResolverTests {
                 hour: 1
             )))
             let options = ScheduleSendDateResolver.options(now: sunday, calendar: calendar)
-            #expect(options == [.sendNow, .inOneHour, .tonightEight, .tomorrowNine, .custom])
+            #expect(options == [.inOneHour, .tonightEight, .tomorrowNine])
             let monday = try #require(calendar.date(byAdding: .day, value: 1, to: sunday))
             #expect(ScheduleSendDateResolver.options(now: monday, calendar: calendar) == ScheduleSendDateResolver.Option.allCases)
         }
@@ -54,10 +54,25 @@ struct ScheduleSendDateResolverTests {
         #expect(!picks.contains(.tonightEight))
     }
 
-    @Test("send now resolves to nil")
-    func sendNowResolvesToNil() {
-        #expect(ScheduleSendDateResolver.date(for: .sendNow, now: Date()) == nil)
-        #expect(ScheduleSendDateResolver.date(for: .custom, now: Date()) == nil)
+    @Test("a row names the day and leaves the hour to the reader's own format")
+    func rowsNameTheDay() {
+        let choices = ScheduleSendDateResolver.choices(now: Self.mondayMorningUTC, calendar: Self.utc)
+        #expect(choices.map(\.title) == ["In 1 hour", "This evening", "Tomorrow morning", "Next Monday"])
+        #expect(choices.allSatisfy { $0.title.rangeOfCharacter(from: .decimalDigits) == nil || $0.id == "inOneHour" })
+        #expect(choices.allSatisfy { $0.date > Self.mondayMorningUTC })
+    }
+
+    @Test("a date of your own starts at the time the message has, or tomorrow morning")
+    func initialCustomDate() {
+        let now = Self.mondayMorningUTC
+        let tomorrow = ScheduleSendDateResolver.date(for: .tomorrowNine, now: now, calendar: Self.utc)
+        func initial(_ scheduled: Date?) -> Date {
+            ScheduleSendDateResolver.initialCustomDate(scheduled: scheduled, now: now, calendar: Self.utc)
+        }
+        #expect(initial(nil) == tomorrow)
+        #expect(initial(now.addingTimeInterval(7200)) == now.addingTimeInterval(7200))
+        // A time that has passed can't be chosen again.
+        #expect(initial(now.addingTimeInterval(-60)) == tomorrow)
     }
 
     @Test("in one hour adds exactly sixty minutes")
@@ -81,12 +96,12 @@ struct ScheduleSendDateResolverTests {
         let morning = Self.utc.date(from: DateComponents(year: 2026, month: 6, day: 8, hour: 8))!
         let morningResult = ScheduleSendDateResolver.date(for: .tonightEight, now: morning, calendar: Self.utc)
         let option = ScheduleSendDateResolver.Option.tonightEight
-        #expect(option.title(now: morning, calendar: Self.utc) == "Tonight 8:00 PM")
+        #expect(option.title(now: morning, calendar: Self.utc) == "This evening")
         #expect(morningResult == Self.utc.date(from: DateComponents(year: 2026, month: 6, day: 8, hour: 20, minute: 0)))
 
         let lateEvening = Self.utc.date(from: DateComponents(year: 2026, month: 6, day: 8, hour: 22))!
         let lateResult = ScheduleSendDateResolver.date(for: .tonightEight, now: lateEvening, calendar: Self.utc)
-        #expect(option.title(now: lateEvening, calendar: Self.utc) == "Tomorrow 8:00 PM")
+        #expect(option.title(now: lateEvening, calendar: Self.utc) == "Tomorrow evening")
         #expect(lateResult == Self.utc.date(from: DateComponents(year: 2026, month: 6, day: 9, hour: 20, minute: 0)))
     }
 
@@ -146,7 +161,7 @@ struct ScheduleSendDateResolverTests {
 
     @Test("scheduled send notice surfaces fully quit behavior")
     func scheduledSendNoticeSurfacesFullyQuitBehavior() {
-        #expect(ScheduleSendReliabilityPresentation.localDeliveryNotice.contains("fully quit"))
+        #expect(ScheduleSendReliabilityPresentation.localDeliveryNotice.contains("must be open"))
         #expect(ScheduleSendReliabilityPresentation.localDeliveryNotice.contains("next time you open Brev"))
     }
 }

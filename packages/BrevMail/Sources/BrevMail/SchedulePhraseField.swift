@@ -42,8 +42,10 @@ struct SchedulePhraseField: View {
         #if os(macOS)
         return BrevTextField(title, text: text)
         #else
+        // Always in a form or list row, which has a surface of its own.
         return TextField(title, text: text)
-            .textFieldStyle(.roundedBorder)
+            .textFieldStyle(.plain)
+            .frame(minHeight: 28)
         #endif
     }
 

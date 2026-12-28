@@ -23,22 +23,29 @@ import Foundation
 /// (ADR-0007): no sync, no browsing, write-only on explicit user action.
 struct MessageEventDraft: Equatable, Sendable {
     var title: String
-    var notes: String
+    /// What the person writes. What the message adds is in `source`.
+    var notes: String = ""
     var startDate: Date
     var endDate: Date
-    /// Attendee email addresses (sender + recipients). Surfaced in the notes —
-    /// EventKit's attendee list is read-only through the public API.
-    var attendees: [String]
-    var deepLink: URL
+    /// Email addresses of the sender and the recipients. They are saved in the
+    /// notes, because EventKit's attendee list is read-only through the public
+    /// API and nobody can be invited.
+    let people: [String]
+    let source: MessageHandoffSource
 
     var isCreateEnabled: Bool {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && endDate >= startDate
     }
 
-    /// The notes as they are saved: the text the person edited, then the link
-    /// back to the message, which the editor does not show as raw text.
+    /// The notes as they are saved: the person's own text, then the message.
     var savedNotes: String {
-        MessageHandoffNotes.appending(deepLink, to: notes)
+        source.savedNotes(
+            after: notes,
+            title: title,
+            extraLines: people.isEmpty
+                ? []
+                : [String(localized: "Attendees: \(people.joined(separator: ", "))", bundle: .module)]
+        )
     }
 }
 
@@ -67,7 +74,7 @@ enum MessageEventCreationError: LocalizedError, Equatable {
 enum MessageEventDraftBuilder {
     /// Builds an event draft from a message. The start defaults to
     /// `referenceDate` for a `defaultDuration`-long event; the user adjusts the
-    /// time in the editor. Attendees are the deduplicated sender + recipients.
+    /// time in the editor. The people are the deduplicated sender + recipients.
     static func draft(
         for header: MessageHeader,
         accountID: String,
@@ -77,23 +84,21 @@ enum MessageEventDraftBuilder {
         guard let deepLink = MessageTaskDeepLinkBuilder.url(for: header, accountID: accountID) else {
             return nil
         }
-        let attendees = attendees(for: header)
         return MessageEventDraft(
             title: title(for: header),
-            notes: notes(for: header, attendees: attendees),
             startDate: referenceDate,
             endDate: referenceDate.addingTimeInterval(defaultDuration),
-            attendees: attendees,
-            deepLink: deepLink
+            people: people(in: header),
+            source: MessageHandoffSource(header: header, link: deepLink)
         )
     }
 
     /// Builds a shared-editor draft from a message (#10). Same pre-fill
-    /// contract as the EventKit path: subject as title, sender +
-    /// recipients as attendees, received timestamp and Brev deep link
-    /// in the notes, and a defaultDuration-long event anchored at
-    /// referenceDate. The user picks the writable calendar target in
-    /// the editor itself.
+    /// contract as the EventKit path: subject as title, the message in
+    /// the notes, and a defaultDuration-long event anchored at
+    /// referenceDate. Sender and recipients are real attendees here, so
+    /// the notes leave them out. The user picks the writable calendar
+    /// target in the editor itself.
     static func calendarDraft(
         for header: MessageHeader,
         accountID: String,
@@ -103,15 +108,15 @@ enum MessageEventDraftBuilder {
         guard let deepLink = MessageTaskDeepLinkBuilder.url(for: header, accountID: accountID) else {
             return nil
         }
-        let attendees = attendees(for: header)
         var draft = CalendarEventDraft(
             start: referenceDate,
             duration: defaultDuration
         )
         draft.summary = title(for: header)
         // The shared editor saves its notes as they are, so the link is part of them.
-        draft.notes = MessageHandoffNotes.appending(deepLink, to: notes(for: header, attendees: attendees))
-        draft.attendeeEmails = attendees
+        draft.notes = MessageHandoffSource(header: header, link: deepLink)
+            .savedNotes(after: "", title: draft.summary)
+        draft.attendeeEmails = people(in: header)
         return draft
     }
 
@@ -123,7 +128,7 @@ enum MessageEventDraftBuilder {
     }
 
     /// Sender + To + Cc emails, deduplicated case-insensitively, order preserved.
-    static func attendees(for header: MessageHeader) -> [String] {
+    static func people(in header: MessageHeader) -> [String] {
         var seen = Set<String>()
         var result: [String] = []
         for correspondent in [header.from] + header.to + header.cc {
@@ -132,19 +137,6 @@ enum MessageEventDraftBuilder {
             result.append(email)
         }
         return result
-    }
-
-    private static func notes(for header: MessageHeader, attendees: [String]) -> String {
-        let subject = header.subject.trimmingCharacters(in: .whitespacesAndNewlines)
-        return [
-            attendees.isEmpty
-                ? nil
-                : String(localized: "Attendees: \(attendees.joined(separator: ", "))", bundle: .module),
-            subject.isEmpty ? nil : String(localized: "Subject: \(subject)", bundle: .module),
-            String(localized: "Received: \(MessageHandoffNotes.dateText(header.date))", bundle: .module)
-        ]
-        .compactMap { $0 }
-        .joined(separator: "\n")
     }
 }
 
@@ -168,7 +160,7 @@ final class AppleCalendarEventCreator: MessageEventCreating {
         event.calendar = calendar
         event.title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
         event.notes = draft.savedNotes
-        event.url = draft.deepLink
+        event.url = draft.source.link
         event.startDate = draft.startDate
         event.endDate = draft.endDate
         try eventStore.save(event, span: .thisEvent, commit: true)

@@ -45,7 +45,6 @@ struct PIMDoneButton: View {
 
 /// On a phone's vertical toolbar, Sync occupies the slot Mail uses for Back.
 struct PIMSyncItem<Content: View>: ToolbarContent {
-    var prominent = false
     @ViewBuilder let content: () -> Content
 
     #if os(iOS)
@@ -54,7 +53,7 @@ struct PIMSyncItem<Content: View>: ToolbarContent {
 
     var body: some ToolbarContent {
         #if os(iOS)
-        ToolbarItem(placement: vertical ? .topBarLeading : (prominent ? .primaryAction : .secondaryAction)) {
+        ToolbarItem(placement: vertical ? .topBarLeading : .secondaryAction) {
             content()
         }
         #else
@@ -125,6 +124,16 @@ enum PIMColumnLayout {
     /// In a narrower window they stay behind the sidebar button.
     func fitsSidebar(in width: CGFloat) -> Bool {
         width >= (self == .calendarGrid ? 1180 : 900)
+    }
+    #else
+    /// The width of the pane beside the list or the grid. The agenda is narrow, so the days
+    /// beside it get the rest.
+    func detailWidth(in width: CGFloat) -> CGFloat {
+        switch self {
+        case .calendarGrid: min(390, max(320, width / 3))
+        case .agenda: width - min(440, width * 0.42)
+        case .contacts, .tasks: min(560, width * 0.48)
+        }
     }
     #endif
 }
@@ -199,15 +208,19 @@ struct PIMNavigation<Sidebar: View, ListColumn: View, Detail: View>: View {
         return layout == .calendarGrid && (hinge.isFlatPortrait || (split.orientation == .vertical && split.frame.width == 0))
     }
 
+    /// From here a list and an overview both have room, as on every iPad in landscape.
+    private static var overviewWidth: CGFloat { 1000 }
+
     private var adaptiveColumns: some View {
         GeometryReader { proxy in
-            let showDetail = selection.wrappedValue != nil && preferredCompactColumn == .detail
+            let hasSelection = selection.wrappedValue != nil && preferredCompactColumn == .detail
             let directory = layout != .calendarGrid
             let wide = proxy.size.width >= 760
-            let showList = !showDetail || (wide && (!directory || columnVisibility != .detailOnly))
-            let detailWidth = directory
-                ? min(560, proxy.size.width * 0.48)
-                : min(390, max(320, proxy.size.width / 3))
+            // A list on its own leaves most of a landscape iPad empty.
+            let showsOverview = !hasSelection && directory && proxy.size.width >= Self.overviewWidth
+            let showDetail = hasSelection || showsOverview
+            let showList = !hasSelection || (wide && (!directory || columnVisibility != .detailOnly))
+            let detailWidth = layout.detailWidth(in: proxy.size.width)
             HStack(spacing: 0) {
                 if showList {
                     NavigationStack {
@@ -222,17 +235,19 @@ struct PIMNavigation<Sidebar: View, ListColumn: View, Detail: View>: View {
                         detail()
                             .navigationBarTitleDisplayMode(.inline)
                             .toolbar {
-                                ToolbarItem(placement: .topBarLeading) {
-                                    Button {
-                                        // Close also clears the ID so the same deep link can reopen it.
-                                        selection.wrappedValue = nil
-                                        preferredCompactColumn = .sidebar
-                                        columnVisibility = .all
-                                    } label: {
-                                        Label(String(localized: "Close", bundle: .module), systemImage: "xmark")
+                                if hasSelection {
+                                    ToolbarItem(placement: .topBarLeading) {
+                                        Button {
+                                            // Close also clears the ID so the same deep link can reopen it.
+                                            selection.wrappedValue = nil
+                                            preferredCompactColumn = .sidebar
+                                            columnVisibility = .all
+                                        } label: {
+                                            Label(String(localized: "Close", bundle: .module), systemImage: "xmark")
+                                        }
                                     }
                                 }
-                                if directory, wide {
+                                if hasSelection, directory, wide {
                                     ToolbarItem(placement: .topBarLeading) {
                                         Button { columnVisibility = showList ? .detailOnly : .all } label: {
                                             Label(showList ? String(localized: "Hide Sidebar", bundle: .module)

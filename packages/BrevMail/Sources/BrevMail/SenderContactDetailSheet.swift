@@ -40,72 +40,84 @@ struct SenderContactDetailSheet: View {
     @State private var errorMessage: String?
 
     var body: some View {
+        card
+            .task { await loadProvenance() }
+            .sheet(isPresented: $isEditing) {
+                if let editing = actions.editing {
+                    ContactEditorView(
+                        editing: editing,
+                        contact: contact,
+                        source: source,
+                        onSaved: { onChanged() }
+                    )
+                }
+            }
+    }
+
+    #if os(iOS)
+    private var card: some View {
         NavigationStack {
-            PIMDetailEditor(
-                source: source,
-                collection: collection,
-                canAuthor: actions.editing?.canAuthor == true,
-                canEdit: actions.canEdit(contact),
-                openEditor: {
-                    await actions.editing?.load()
-                    guard !Task.isCancelled, actions.canEdit(contact) else { return }
-                    await loadProvenance()
-                    if !Task.isCancelled { isEditing = true }
-                }
-            ) { onEdit in
-                ContactDetailView(
-                    contact: contact,
-                    collection: collection,
-                    source: source,
-                    groupNames: groupNames,
-                    onEdit: onEdit,
-                    onDelete: actions.canEdit(contact) ? { Task { await delete() } } : nil
-                )
-            }
-            .navigationTitle(
-                String(localized: "Contact", bundle: .module)
-            )
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(String(localized: "Done", bundle: .module)) {
-                        onClose()
+            page
+                .safeAreaInset(edge: .bottom) { failure }
+                .navigationTitle(String(localized: "Contact", bundle: .module))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(String(localized: "Done", bundle: .module), action: onClose)
                     }
                 }
-                if let onOpenInContacts {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button(
-                            String(
-                                localized: "Open in Contacts",
-                                bundle: .module
-                            )
-                        ) {
-                            onOpenInContacts()
-                        }
-                    }
-                }
-            }
-            .overlay(alignment: .bottom) {
-                if let errorMessage {
-                    Text(errorMessage)
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.danger.color)
-                        .padding(BrevSpacing.sm)
-                }
-            }
         }
-        .task { await loadProvenance() }
-        .sheet(isPresented: $isEditing) {
-            if let editing = actions.editing {
-                ContactEditorView(
-                    editing: editing,
-                    contact: contact,
-                    source: source,
-                    onSaved: { onChanged() }
-                )
+    }
+    #else
+    private var card: some View {
+        VStack(spacing: 0) {
+            page
+            BrevDivider()
+            HStack(spacing: BrevSpacing.md) {
+                failure
+                Spacer(minLength: 0)
+                BrevButton("Done", style: .secondary, bundle: .module, action: onClose)
+                    .keyboardShortcut(.cancelAction)
             }
+            .padding(BrevSpacing.lg)
+        }
+        .frame(width: 480, height: 520)
+    }
+    #endif
+
+    private var page: some View {
+        PIMDetailEditor(
+            source: source,
+            collection: collection,
+            canAuthor: actions.editing?.canAuthor == true,
+            canEdit: actions.canEdit(contact),
+            openEditor: {
+                await actions.editing?.load()
+                guard !Task.isCancelled, actions.canEdit(contact) else { return }
+                await loadProvenance()
+                if !Task.isCancelled { isEditing = true }
+            }
+        ) { onEdit in
+            ContactDetailView(
+                contact: contact,
+                collection: collection,
+                source: source,
+                groupNames: groupNames,
+                onEdit: onEdit,
+                onDelete: actions.canEdit(contact) ? { Task { await delete() } } : nil,
+                onOpenInContacts: onOpenInContacts
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var failure: some View {
+        if let errorMessage {
+            BrevInlineStatus(message: errorMessage, tone: .danger, lineLimit: nil)
+                .brevInlineStatusPlacement(.form)
+            #if os(iOS)
+                .padding(BrevSpacing.md)
+            #endif
         }
     }
 

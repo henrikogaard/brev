@@ -191,8 +191,7 @@ struct ComposeLinkSheet: View {
                 }
             }
         }
-        .frame(minWidth: 400, idealWidth: 440)
-        .fixedSize(horizontal: false, vertical: true)
+        .brevDialogSize(width: 440)
     }
     #endif
 

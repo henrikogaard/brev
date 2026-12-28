@@ -18,73 +18,74 @@ import Foundation
 /// uses the user's current calendar so "Tonight 8pm" lands on the
 /// right day in the right timezone.
 enum ScheduleSendDateResolver {
-    /// Catalog of quick-pick options exposed by the schedule sheet.
-    /// The `.custom` case carries no date; the sheet reveals a
-    /// `DatePicker` only after the user picks it.
+    /// The ready-made times in the schedule sheet, in the order they are shown.
     enum Option: String, CaseIterable, Identifiable, Sendable {
-        case sendNow
         case inOneHour
         case tonightEight
         case tomorrowNine
         case nextMonday
-        case custom
 
         var id: String { rawValue }
 
+        /// Names the day. The row shows the hour in the reader's own format.
         func title(now: Date, calendar: Calendar) -> String {
             switch self {
-            case .sendNow: String(localized: "Send now", bundle: .module)
             case .inOneHour: String(localized: "In 1 hour", bundle: .module)
             case .tonightEight:
                 if calendar.isDate(eveningAnchor(now: now, calendar: calendar), inSameDayAs: now) {
-                    String(localized: "Tonight 8:00 PM", bundle: .module)
+                    String(localized: "This evening", bundle: .module)
                 } else {
-                    String(localized: "Tomorrow 8:00 PM", bundle: .module)
+                    String(localized: "Tomorrow evening", bundle: .module)
                 }
-            case .tomorrowNine: String(localized: "Tomorrow 9:00 AM", bundle: .module)
-            case .nextMonday: String(localized: "Next Monday 9:00 AM", bundle: .module)
-            case .custom: String(localized: "Custom…", bundle: .module)
+            case .tomorrowNine: String(localized: "Tomorrow morning", bundle: .module)
+            case .nextMonday: String(localized: "Next Monday", bundle: .module)
             }
         }
 
         /// System symbol used in the row.
         var symbolName: String {
             switch self {
-            case .sendNow: "paperplane"
             case .inOneHour: "clock"
-            case .tonightEight: "moon.stars"
+            case .tonightEight: "moon"
             case .tomorrowNine: "sunrise"
-            case .nextMonday: "calendar"
-            case .custom: "calendar.badge.plus"
+            case .nextMonday: "calendar.badge.plus"
             }
         }
-
-        /// `true` for non-custom options, `false` for the date-picker
-        /// case. Used by the sheet to decide when to reveal the picker.
-        var isQuickPick: Bool { self != .custom }
     }
 
-    /// Keep the first name for each time. Send Now and Custom have no fixed date.
+    /// The ready-made times. Two names for the same time appear once, under the
+    /// first name.
     static func options(now: Date, calendar: Calendar) -> [Option] {
         var times = Set<Date>()
-        return Option.allCases.filter { option in
-            guard let time = date(for: option, now: now, calendar: calendar) else { return true }
-            return times.insert(time).inserted
+        return Option.allCases.filter { times.insert(date(for: $0, now: now, calendar: calendar)).inserted }
+    }
+
+    /// The rows of the schedule sheet.
+    static func choices(now: Date, calendar: Calendar) -> [TimeChoice] {
+        options(now: now, calendar: calendar).map { option in
+            TimeChoice(
+                id: option.id,
+                title: option.title(now: now, calendar: calendar),
+                symbolName: option.symbolName,
+                date: date(for: option, now: now, calendar: calendar)
+            )
         }
     }
 
-    /// Resolves a quick-pick option to a concrete `Date` in the
-    /// supplied calendar relative to `now`. `Option.custom` returns
-    /// `nil` because the sheet handles custom dates via the
-    /// `DatePicker`.
+    /// Where the date of your own starts: the time the message has, or tomorrow
+    /// morning when it has none or that time has passed.
+    static func initialCustomDate(scheduled: Date?, now: Date, calendar: Calendar) -> Date {
+        if let scheduled, scheduled > now { return scheduled }
+        return date(for: .tomorrowNine, now: now, calendar: calendar)
+    }
+
+    /// Resolves a ready-made time to a date in the supplied calendar.
     static func date(
         for option: Option,
         now: Date = Date(),
         calendar: Calendar = .current
-    ) -> Date? {
+    ) -> Date {
         switch option {
-        case .sendNow:
-            return nil
         case .inOneHour:
             return now.addingTimeInterval(60 * 60)
         case .tonightEight:
@@ -93,8 +94,6 @@ enum ScheduleSendDateResolver {
             return morningAnchor(now: now, calendar: calendar, dayOffset: 1)
         case .nextMonday:
             return nextMondayMorning(now: now, calendar: calendar)
-        case .custom:
-            return nil
         }
     }
 
@@ -165,7 +164,7 @@ enum ScheduleSendDateResolver {
     /// Foundation's weekday numbering is Sunday = 1, Monday = 2.
     private static let mondayWeekday = 2
 
-    /// Lightweight formatter for the inline status banner and the quick picks.
+    /// Lightweight formatter for the line that says when a message is sent.
     /// A date formatter does not take its time zone from the calendar.
     static func formattedScheduleDate(
         _ date: Date,
@@ -185,7 +184,7 @@ enum ScheduleSendDateResolver {
 /// Copy shared by the schedule-send sheet and the app-level quit warning.
 public enum ScheduleSendReliabilityPresentation {
     static let localDeliveryNotice = String(
-        localized: "Brev sends scheduled messages while it is running and connected. If Brev is fully quit, waiting messages are checked the next time you open Brev. Messages needing review will not retry automatically.",
+        localized: "Brev must be open to send it. If Brev is closed at that time, the message is sent the next time you open Brev.",
         bundle: .module
     )
 

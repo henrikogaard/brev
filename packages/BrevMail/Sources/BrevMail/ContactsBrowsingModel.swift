@@ -330,6 +330,12 @@ public final class ContactsBrowsingModel {
 
     // MARK: - Deep links
 
+    /// Hides the notice about a link that could not be opened. Following
+    /// another link also clears it.
+    public func dismissDeepLinkNotice() {
+        deepLinkNotice = nil
+    }
+
     /// Reveals the contact a brev://contact link names (#10).
     ///
     /// Ensures the cache has loaded at least once, then clears the

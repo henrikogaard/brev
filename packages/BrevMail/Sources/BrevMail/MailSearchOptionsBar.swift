@@ -101,13 +101,14 @@ struct MailSearchOptionsBar: View {
     private var mailboxScope: some View {
         if let folderScope {
             #if os(macOS)
-            Picker(String(localized: "Search folder scope", bundle: .module), selection: folderScope) {
-                Text("This folder", bundle: .module).tag(false)
-                Text("All mailboxes", bundle: .module).tag(true)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .accessibilityLabel(String(localized: "Search folder scope", bundle: .module))
+            BrevSegmentedControl(
+                String(localized: "Search folder scope", bundle: .module), selection: folderScope,
+                segments: [
+                    .init(String(localized: "This folder", bundle: .module), value: false),
+                    .init(String(localized: "All mailboxes", bundle: .module), value: true)
+                ],
+                expands: true
+            )
             #else
             scopeMenu(folderScope)
             #endif

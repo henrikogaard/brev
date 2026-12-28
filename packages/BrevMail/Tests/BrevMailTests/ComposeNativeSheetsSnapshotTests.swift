@@ -99,7 +99,7 @@ struct ComposeNativeSheetsSnapshotTests {
         )
     }
 
-    @Test("Schedule Send sheet is a scrolling form with a custom date picker")
+    @Test("Schedule Send offers ready-made times and a page for a date of your own")
     func scheduleSendSheet() {
         let now = Date(timeIntervalSince1970: 1_779_960_600)
         var calendar = Calendar(identifier: .gregorian)
@@ -108,7 +108,8 @@ struct ComposeNativeSheetsSnapshotTests {
         let locale = Locale(identifier: "en_US")
         snapshot(
             ScheduleSendSheet(
-                initiallyScheduledDate: nil,
+                scheduledDate: nil,
+                unscheduled: .removesSchedule,
                 now: { now },
                 calendar: calendar,
                 locale: locale,
@@ -118,7 +119,9 @@ struct ComposeNativeSheetsSnapshotTests {
         )
         snapshot(
             ScheduleSendSheet(
-                initiallyScheduledDate: now.addingTimeInterval(60 * 60 * 30),
+                scheduledDate: now.addingTimeInterval(60 * 60 * 30),
+                unscheduled: .removesSchedule,
+                showsCustomDate: true,
                 now: { now },
                 calendar: calendar,
                 locale: locale,

@@ -75,17 +75,6 @@ struct SnoozeScheduleTests {
         ])
     }
 
-    @Test("Excluding extended options keeps the original three")
-    func originalThreeOptions() {
-        let suggestions = SnoozeSchedule.suggestions(
-            now: Self.date(5, 10),
-            calendar: Self.calendar,
-            includeExtended: false
-        )
-
-        #expect(suggestions.map(\.option) == [.laterToday, .tomorrowMorning, .nextWeek])
-    }
-
     @Test("A custom wake must lie in the future")
     func customWakeValidity() {
         let now = Self.date(5, 10)

@@ -127,10 +127,31 @@ enum TaskRowPresentation {
 
     static func dateColumn(for task: PIMTask, now: Date, calendar: Calendar) -> String {
         if task.isCompleted { return completedText(for: task) }
-        guard let due = dueText(for: task, calendar: calendar) else { return DueGroup.undated.title }
+        guard task.due != nil else { return DueGroup.undated.title }
         let localDue = TaskDraft.initialPickerDueDate(for: task, calendar: calendar)
-        guard calendar.isDate(localDue, inSameDayAs: now) else { return due }
-        return dueTime(for: task, calendar: calendar) ?? String(localized: "Today", bundle: .module)
+        if calendar.isDate(localDue, inSameDayAs: now), let time = dueTime(for: task, calendar: calendar) {
+            return time
+        }
+        return shortDay(localDue, now: now, calendar: calendar)
+    }
+
+    /// The shortest text that still tells which day it is: "Tomorrow", "Thursday", "May 26" or,
+    /// in another year, "May 26, 2027".
+    static func shortDay(_ day: Date, now: Date, calendar: Calendar) -> String {
+        let days = calendar.dateComponents(
+            [.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: day)
+        ).day ?? 0
+        let style: Date.FormatStyle
+        switch days {
+        case -1: return String(localized: "Yesterday", bundle: .module)
+        case 0: return String(localized: "Today", bundle: .module)
+        case 1: return String(localized: "Tomorrow", bundle: .module)
+        case 2 ... 6: style = .dateTime.weekday(.wide)
+        default:
+            let isThisYear = calendar.isDate(day, equalTo: now, toGranularity: .year)
+            style = isThisYear ? .dateTime.day().month(.abbreviated) : .dateTime.day().month(.abbreviated).year()
+        }
+        return day.formatted(CalendarGridLayout.displayStyle(style, calendar: calendar))
     }
 
     private static func dueTime(for task: PIMTask, calendar: Calendar) -> String? {

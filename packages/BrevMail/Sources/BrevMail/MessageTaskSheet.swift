@@ -14,19 +14,34 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
+/// How far a sheet that creates something outside Brev has come.
+enum MessageHandoffPhase: Equatable {
+    case editing
+    case creating
+    /// Done, with what was created and where.
+    case created(String)
+
+    var isCreating: Bool { self == .creating }
+
+    var createdMessage: String? {
+        if case .created(let message) = self { return message }
+        return nil
+    }
+}
+
+/// Makes a task from a message: in Reminders, in a task list that can be
+/// changed, or in another app through the share sheet.
 struct MessageTaskSheet: View {
     @Environment(\.brevTheme) private var theme
     @State private var draft: MessageTaskDraft
-    @State private var includesDueDate: Bool
-    @State private var selectedDueDate: Date
-    @State private var isCreating = false
-    @State private var statusMessage: String?
+    @State private var due: TaskDueChoice
+    @State private var phase = MessageHandoffPhase.editing
     @State private var errorMessage: String?
 
     private let create: (MessageTaskDraft) async throws -> MessageTaskCreationResult
     private let onClose: () -> Void
     /// Writable task lists for the target picker (#12); nil offers
-    /// only Reminders and Share. The sheet observes the model so a
+    /// only Reminders and another app. The sheet observes the model so a
     /// late load() still updates the picker.
     private let editing: TasksEditingModel?
 
@@ -37,8 +52,7 @@ struct MessageTaskSheet: View {
         onClose: @escaping () -> Void
     ) {
         _draft = State(initialValue: draft)
-        _includesDueDate = State(initialValue: draft.dueDate != nil)
-        _selectedDueDate = State(initialValue: draft.dueDate ?? Date().addingTimeInterval(86400))
+        _due = State(initialValue: TaskDueChoice(date: draft.dueDate, hasTime: draft.dueHasTime))
         self.editing = editing
         self.create = create
         self.onClose = onClose
@@ -50,236 +64,208 @@ struct MessageTaskSheet: View {
         MessageTaskTarget.all(providerTargets: editing?.targets ?? [])
     }
 
+    private var isShared: Bool { draft.target.kind == .systemShare }
+
+    private var canCreate: Bool { draft.isCreateEnabled && !phase.isCreating }
+
     var body: some View {
-        #if os(iOS)
-        nativeBody
-        #else
-        desktopBody
-        #endif
+        platformBody
+            .onChange(of: due) { _, due in
+                draft.dueDate = due.isOn ? due.date : nil
+                draft.dueHasTime = due.hasTime
+            }
+    }
+
+    /// Reminders and other apps take a time. A task list of an account may not.
+    private var keepsDueTime: Bool {
+        guard case .providerTaskList(let id) = draft.target.kind else { return true }
+        return editing?.target(for: id)?.keepsDueTime ?? true
+    }
+
+    private var targetPicker: some View {
+        Picker(String(localized: "Save to", bundle: .module), selection: $draft.target) {
+            ForEach(targets) { target in
+                Text(verbatim: target.title).tag(target)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var outcome: some View {
+        if let message = phase.createdMessage {
+            BrevInlineStatus(message: message, tone: .success, lineLimit: nil)
+        } else if let errorMessage {
+            BrevInlineStatus(message: errorMessage, tone: .danger, lineLimit: nil)
+        }
     }
 
     #if os(iOS)
     /// iOS: a standard form sheet with Cancel / Create in the navigation bar.
-    private var nativeBody: some View {
+    private var platformBody: some View {
         NavigationStack {
             Form {
-                Section {
-                    TextField(String(localized: "Task title", bundle: .module), text: $draft.title)
-                        .brevFont(.body)
-                        .accessibilityLabel(Text("Title", bundle: .module))
-                    Picker(selection: $draft.target) {
-                        ForEach(targets) { target in
-                            Text(target.title).tag(target)
-                        }
-                    } label: {
-                        Text("Target", bundle: .module)
-                    }
-                    .brevFont(.body)
+                if phase.createdMessage != nil || errorMessage != nil {
+                    Section { outcome }
+                        .brevSheetRow()
                 }
-                .brevSheetRow()
 
-                Section {
-                    Toggle(isOn: $includesDueDate) {
-                        Text("Add due date", bundle: .module)
-                    }
-                    .onChange(of: includesDueDate) { _, newValue in
-                        draft.dueDate = newValue ? selectedDueDate : nil
-                    }
-                    if includesDueDate {
-                        DatePicker(
-                            String(localized: "Due date", bundle: .module),
-                            selection: $selectedDueDate,
-                            displayedComponents: [.date, .hourAndMinute]
-                        )
-                        .onChange(of: selectedDueDate) { _, newValue in
-                            draft.dueDate = newValue
-                        }
-                    }
-                }
-                .brevFont(.body)
-                .brevSheetRow()
-
-                Section {
-                    TextEditor(text: $draft.notes)
-                        .brevFont(.body)
-                        .foregroundStyle(theme.textPrimary.color)
-                        .frame(minHeight: 120)
-                        .accessibilityLabel(Text("Notes", bundle: .module))
-                } header: {
-                    sectionHeader("Notes")
-                }
-                .brevSheetRow()
-
-                Section {
-                    Text(draft.deepLink.absoluteString)
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .textSelection(.enabled)
-                        .lineLimit(2)
-                    if draft.target.kind == .systemShare {
-                        ShareLink(item: MessageTaskSharePayload.text(for: draft)) {
-                            Label {
-                                Text("Share", bundle: .module)
-                            } icon: {
-                                Image(systemName: "square.and.arrow.up")
-                            }
-                        }
-                    }
-                } header: {
-                    sectionHeader("Link")
-                }
-                .brevSheetRow()
-
-                if statusMessage != nil || errorMessage != nil {
+                Group {
                     Section {
-                        if let statusMessage {
-                            BrevInlineStatus(message: statusMessage, tone: .success)
-                        }
-                        if let errorMessage {
-                            BrevInlineStatus(message: errorMessage, tone: .danger)
-                        }
+                        TextField(String(localized: "Task title", bundle: .module), text: $draft.title)
+                            .accessibilityLabel(Text("Title", bundle: .module))
+                        targetPicker
+                    }
+                    .brevSheetRow()
+
+                    Section { TaskDueField(due: $due, keepsTime: keepsDueTime) }
+                    .brevSheetRow()
+
+                    Section {
+                        TextField(
+                            String(localized: "Notes", bundle: .module), text: $draft.notes, axis: .vertical
+                        )
+                        .lineLimit(3...)
                     }
                     .brevSheetRow()
                 }
+                .brevFont(.body)
+                .disabled(phase != .editing)
+
+                Section {
+                    MessageHandoffCard(source: draft.source)
+                }
+                .brevSheetRow()
             }
             .navigationTitle(Text("Create Task", bundle: .module))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button {
-                        onClose()
-                    } label: {
-                        // Once the task exists there is nothing left to cancel.
-                        Text(statusMessage == nil ? LocalizedStringKey("Cancel") : LocalizedStringKey("Done"), bundle: .module)
+                if phase.createdMessage == nil {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(String(localized: "Cancel", bundle: .module), action: onClose)
                     }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button {
-                        Task { await createTask() }
-                    } label: {
-                        Text(isCreating ? LocalizedStringKey("Creating...") : LocalizedStringKey("Create"), bundle: .module)
+                    ToolbarItem(placement: .confirmationAction) {
+                        if isShared {
+                            ShareLink(item: MessageTaskSharePayload.text(for: draft)) {
+                                Text("Share", bundle: .module)
+                            }
+                            .disabled(!canCreate)
+                        } else {
+                            Button {
+                                Task { await createTask() }
+                            } label: {
+                                Text(phase.isCreating ? "Creating..." : "Create", bundle: .module)
+                            }
+                            .disabled(!canCreate)
+                        }
                     }
-                    .disabled(
-                        isCreating || !draft.isCreateEnabled
-                            || draft.target.kind == .systemShare
-                    )
+                } else {
+                    // Once the task exists there is nothing left to cancel or create.
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(String(localized: "Done", bundle: .module), action: onClose)
+                    }
                 }
             }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
     }
-
-    private func sectionHeader(_ key: LocalizedStringKey) -> some View {
-        Text(key, bundle: .module)
-            .brevFont(.footnote)
-            .foregroundStyle(theme.textSecondary.color)
-            .textCase(nil)
-    }
     #endif
 
     #if os(macOS)
-    private var desktopBody: some View {
+    private var platformBody: some View {
         BrevDialog(String(localized: "Create Task", bundle: .module), systemImage: "checklist") {
-            form
+            VStack(alignment: .leading, spacing: BrevSpacing.lg) {
+                VStack(alignment: .leading, spacing: BrevSpacing.lg) {
+                    BrevFormField(String(localized: "Title", bundle: .module)) {
+                        BrevTextField(String(localized: "Task title", bundle: .module), text: $draft.title)
+                    }
+                    BrevFormField(String(localized: "Save to", bundle: .module)) {
+                        targetPicker
+                            .labelsHidden()
+                            .brevFittedWidth()
+                    }
+                    TaskDueField(due: $due, keepsTime: keepsDueTime)
+                    BrevFormField(String(localized: "Notes", bundle: .module)) {
+                        TextEditor(text: $draft.notes)
+                            .brevTextArea(String(localized: "Notes", bundle: .module), minHeight: 72)
+                    }
+                }
+                .disabled(phase != .editing)
+                MessageHandoffCard(source: draft.source)
+                outcome
+            }
         } footer: {
-            footer
-        }
-        .frame(minWidth: 380, idealWidth: 460, minHeight: 440, idealHeight: 520)
-        .presentationDetents([.medium, .large])
-    }
-
-    private var form: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-            BrevFormField(String(localized: "Title", bundle: .module)) {
-                BrevTextField(String(localized: "Task title", bundle: .module), text: $draft.title)
-            }
-
-            BrevFormField(String(localized: "Target", bundle: .module)) {
-                Picker(String(localized: "Target", bundle: .module), selection: $draft.target) {
-                    ForEach(targets) { target in
-                        Text(target.title).tag(target)
-                    }
-                }
-                .labelsHidden()
-            }
-
-            BrevFormField(String(localized: "dueDate.title", bundle: .module)) {
-                Toggle(String(localized: "Add due date", bundle: .module), isOn: $includesDueDate)
-                    .onChange(of: includesDueDate) { _, newValue in
-                        draft.dueDate = newValue ? selectedDueDate : nil
-                    }
-                if includesDueDate {
-                    DatePicker(
-                        String(localized: "Due date", bundle: .module),
-                        selection: $selectedDueDate,
-                        displayedComponents: [.date, .hourAndMinute]
-                    )
-                    .onChange(of: selectedDueDate) { _, newValue in
-                        draft.dueDate = newValue
-                    }
-                }
-            }
-
-            BrevFormField(String(localized: "Notes", bundle: .module)) {
-                TextEditor(text: $draft.notes)
-                    .brevTextArea(String(localized: "Notes", bundle: .module), minHeight: 110)
-            }
-
-            Label {
-                Text("A link back to the message is added.", bundle: .module)
-            } icon: {
-                Image(systemName: "link")
-            }
-            .brevFont(.caption)
-            .foregroundStyle(theme.textSecondary.color)
-
-            if let statusMessage {
-                BrevInlineStatus(message: statusMessage, tone: .success)
-            }
-            if let errorMessage {
-                BrevInlineStatus(message: errorMessage, tone: .danger)
+            MessageHandoffActions(
+                phase: phase,
+                createTitle: String(localized: "Create Task", bundle: .module),
+                canCreate: canCreate,
+                sharedText: isShared ? MessageTaskSharePayload.text(for: draft) : nil,
+                onClose: onClose
+            ) {
+                Task { await createTask() }
             }
         }
-    }
-
-    private var footer: some View {
-        BrevDialogActions(
-            // Once the task exists there is nothing left to cancel.
-            cancelTitle: statusMessage == nil
-                ? String(localized: "Cancel", bundle: .module)
-                : String(localized: "Done", bundle: .module),
-            confirmTitle: isCreating
-                ? String(localized: "Creating...", bundle: .module)
-                : String(localized: "Create Task", bundle: .module),
-            canConfirm: !isCreating && draft.isCreateEnabled && draft.target.kind != .systemShare,
-            onCancel: onClose,
-            onConfirm: { Task { await createTask() } },
-            leading: {
-                if draft.target.kind == .systemShare {
-                    ShareLink(item: MessageTaskSharePayload.text(for: draft)) {
-                        Label(String(localized: "Share", bundle: .module), systemImage: "square.and.arrow.up")
-                    }
-                    .buttonStyle(.bordered)
-                }
-            }
-        )
+        .brevDialogSize(width: 460)
     }
     #endif
 
     private func createTask() async {
-        isCreating = true
+        guard canCreate else { return }
+        phase = .creating
         errorMessage = nil
-        statusMessage = nil
         do {
-            let result = try await create(draft)
-            statusMessage = result.message
+            phase = try await .created(create(draft).message)
         } catch {
+            phase = .editing
             errorMessage = MessageTaskSheetPresentation.errorMessage(for: error)
         }
-        isCreating = false
     }
 }
+
+#if os(macOS)
+/// The buttons under a task or meeting made from a message. When it exists,
+/// Done is the only one left, so it can't be made twice.
+struct MessageHandoffActions: View {
+    let phase: MessageHandoffPhase
+    let createTitle: String
+    let canCreate: Bool
+    /// Set when another app gets the text instead.
+    var sharedText: String?
+    let onClose: () -> Void
+    let onCreate: () -> Void
+
+    var body: some View {
+        if phase.createdMessage != nil {
+            BrevDialogActions(
+                cancelTitle: nil,
+                confirmTitle: String(localized: "Done", bundle: .module),
+                onCancel: onClose,
+                onConfirm: onClose
+            )
+        } else if let sharedText {
+            HStack(spacing: BrevSpacing.sm) {
+                Spacer(minLength: BrevSpacing.sm)
+                BrevButton(verbatim: String(localized: "Cancel", bundle: .module), style: .secondary, action: onClose)
+                    .keyboardShortcut(.cancelAction)
+                ShareLink(item: sharedText) {
+                    Text("Share", bundle: .module)
+                }
+                .buttonStyle(BrevPrimaryLinkStyle())
+                .keyboardShortcut(.defaultAction)
+                .disabled(!canCreate)
+            }
+        } else {
+            BrevDialogActions(
+                cancelTitle: String(localized: "Cancel", bundle: .module),
+                confirmTitle: phase.isCreating ? String(localized: "Creating...", bundle: .module) : createTitle,
+                canConfirm: canCreate,
+                onCancel: onClose,
+                onConfirm: onCreate
+            )
+        }
+    }
+}
+#endif
 
 enum MessageTaskSheetPresentation {
     static func errorMessage(for error: any Error) -> String {
@@ -290,59 +276,48 @@ enum MessageTaskSheetPresentation {
     }
 }
 
-struct MessageTaskUnavailableSheet: View {
+/// Shown when the message a task or meeting should be made from can't be found.
+struct MessageHandoffUnavailableSheet: View {
+    let title: String
+    let systemImage: String
+    let message: String
     let onClose: () -> Void
 
     var body: some View {
         #if os(iOS)
         NavigationStack {
-            List {
-                BrevInlineStatus(
-                    message: String(
-                        localized: "Open the message again before creating a task.",
-                        bundle: .module
-                    ),
-                    tone: .info
-                )
-                .brevSheetRow()
+            ContentUnavailableView {
+                Label(title, systemImage: systemImage)
+            } description: {
+                Text(verbatim: message)
             }
-            .listStyle(.insetGrouped)
-            .navigationTitle(Text("Create Task", bundle: .module))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button {
-                        onClose()
-                    } label: {
-                        Text("Done", bundle: .module)
-                    }
+                    Button(String(localized: "Done", bundle: .module), action: onClose)
                 }
             }
         }
         .presentationDetents([.medium])
         .presentationDragIndicator(.visible)
         #else
-        desktopBody
+        BrevDialog(title, systemImage: systemImage, onClose: onClose) {
+            BrevInlineStatus(message: message, tone: .info, lineLimit: nil)
+        }
+        .brevDialogSize(width: 400)
         #endif
     }
+}
 
-    #if os(macOS)
-    private var desktopBody: some View {
-        BrevDialog(
-            String(localized: "Create Task", bundle: .module),
+struct MessageTaskUnavailableSheet: View {
+    let onClose: () -> Void
+
+    var body: some View {
+        MessageHandoffUnavailableSheet(
+            title: String(localized: "Create Task", bundle: .module),
             systemImage: "checklist",
+            message: String(localized: "Open the message again before creating a task.", bundle: .module),
             onClose: onClose
-        ) {
-            BrevInlineStatus(
-                message: String(
-                    localized: "Open the message again before creating a task.",
-                    bundle: .module
-                ),
-                tone: .info,
-                lineLimit: nil
-            )
-        }
-        .frame(minWidth: 340, idealWidth: 400)
+        )
     }
-    #endif
 }

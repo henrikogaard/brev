@@ -128,13 +128,9 @@ public struct TaskRowView: View {
         self.listTitle = listTitle
         self.isSelected = isSelected
         self.onSelect = onSelect
-        #if os(iOS)
+        // The section heading already says one of them.
         visibleListTitle = listTitle == section?.title ? nil : listTitle
         showsDateColumn = section.map { TaskRowPresentation.showsDateColumn(for: task, sectionID: $0.id) } ?? true
-        #else
-        visibleListTitle = listTitle
-        showsDateColumn = true
-        #endif
     }
 
     public var body: some View {
@@ -147,15 +143,9 @@ public struct TaskRowView: View {
                 .accessibilityValue(TaskRowPresentation.toggleValue(for: task))
                 .accessibilityAddTraits(.isToggle)
             } else {
-                #if os(macOS)
                 symbol(task.isCompleted ? "checkmark.circle.fill" : "circle", color: theme.textTertiary)
                     .accessibilityHidden(true)
                     .help(String(localized: "Read-only", bundle: .module))
-                #else
-                symbol("lock")
-                    .accessibilityHidden(true)
-                    .help(String(localized: "Read-only", bundle: .module))
-                #endif
             }
             if let onSelect {
                 Button(action: onSelect) { textColumn }

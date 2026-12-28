@@ -153,6 +153,56 @@ public enum CalendarEventPresentation {
         )
     }
 
+    /// The day and the hours on lines of their own, for the top of the event's page.
+    /// An event that ends on another day has both ends in full on the first line.
+    static func detailTimes(
+        start: Date?, end: Date?, isAllDay: Bool, calendar: Calendar
+    ) -> (day: String, hours: String?) {
+        guard let start else { return (String(localized: "No scheduled time", bundle: .module), nil) }
+        if isAllDay {
+            return (
+                CalendarEventRangeFormatter.string(
+                    start: start, end: end, isAllDay: true, separator: "–", calendar: calendar
+                ),
+                String(localized: "All day", bundle: .module)
+            )
+        }
+        if let end, !calendar.isDate(start, inSameDayAs: end) {
+            return (
+                CalendarEventRangeFormatter.string(
+                    start: start, end: end, isAllDay: false, separator: "–", calendar: calendar
+                ),
+                nil
+            )
+        }
+        let day = start.formatted(CalendarGridLayout.displayStyle(
+            .dateTime.weekday(.wide).month(.wide).day().year(), calendar: calendar
+        ))
+        return (day, hours(start: start, end: end, calendar: calendar))
+    }
+
+    /// Where and when it is for people in the event's own time zone, when that isn't this one.
+    static func elsewhere(event: PIMEvent, occurrence: PIMEventOccurrence?, calendar: Calendar) -> String? {
+        guard !event.isAllDay, let identifier = event.timeZoneIdentifier, let zone = TimeZone(identifier: identifier),
+              let start = occurrence.map(\.start) ?? event.start,
+              zone.secondsFromGMT(for: start) != calendar.timeZone.secondsFromGMT(for: start) else { return nil }
+        var there = calendar
+        there.timeZone = zone
+        let end = occurrence.map(\.end) ?? event.end
+        return "\(TimeZonePresentation.title(for: identifier, at: start)), \(hours(start: start, end: end, calendar: there))"
+    }
+
+    private static func hours(start: Date, end: Date?, calendar: Calendar) -> String {
+        guard let end, end > start else {
+            return start.formatted(CalendarGridLayout.displayStyle(.dateTime.hour().minute(), calendar: calendar))
+        }
+        var style = Date.IntervalFormatStyle().hour().minute()
+        style.calendar = calendar
+        style.timeZone = calendar.timeZone
+        style.locale = calendar.locale ?? .current
+        return (start ..< end).formatted(style)
+    }
+
     /// Human-readable repeat rule: "Every 2 weeks on Monday and Friday",
     /// "Daily", "Monthly, until June 1, 2027". Falls back to a plain
     /// frequency word when the rule carries no modifiers.
@@ -160,43 +210,7 @@ public enum CalendarEventPresentation {
         for rule: ICSParser.RecurrenceRule,
         calendar: Calendar
     ) -> String {
-        var parts: [String] = []
-        let frequencyWord: String
-        switch rule.frequency {
-        case .daily:
-            frequencyWord = rule.interval > 1
-                ? String(localized: "days", bundle: .module)
-                : String(localized: "day", bundle: .module)
-        case .weekly:
-            frequencyWord = rule.interval > 1
-                ? String(localized: "weeks", bundle: .module)
-                : String(localized: "week.lower", bundle: .module)
-        case .monthly:
-            frequencyWord = rule.interval > 1
-                ? String(localized: "months", bundle: .module)
-                : String(localized: "month.lower", bundle: .module)
-        case .yearly:
-            frequencyWord = rule.interval > 1
-                ? String(localized: "years", bundle: .module)
-                : String(localized: "year.lower", bundle: .module)
-        }
-        if rule.interval > 1 {
-            parts.append(
-                String(
-                    localized: "Every \(rule.interval) \(frequencyWord)",
-                    bundle: .module
-                )
-            )
-        } else {
-            let capitalized = frequencyWord.prefix(1).uppercased()
-                + frequencyWord.dropFirst()
-            parts.append(
-                String(
-                    localized: "Every \(capitalized)",
-                    bundle: .module
-                )
-            )
-        }
+        var parts = [frequencyText(rule.frequency, interval: rule.interval)]
         if let byDay = rule.byDay, !byDay.isEmpty {
             let names = byDay
                 .sorted { weekdayIndex($0) < weekdayIndex($1) }
@@ -225,7 +239,25 @@ public enum CalendarEventPresentation {
         return parts.joined(separator: " ")
     }
 
-    /// RSVP badge text for an attendee row.
+    /// Whole phrases, because "every" follows the word after it in Norwegian and other languages.
+    static func frequencyText(_ frequency: ICSParser.Frequency, interval: Int) -> String {
+        guard interval > 1 else {
+            return switch frequency {
+            case .daily: String(localized: "Every day", bundle: .module)
+            case .weekly: String(localized: "Every week", bundle: .module)
+            case .monthly: String(localized: "Every month", bundle: .module)
+            case .yearly: String(localized: "Every year", bundle: .module)
+            }
+        }
+        return switch frequency {
+        case .daily: String(localized: "Every \(interval) days", bundle: .module)
+        case .weekly: String(localized: "Every \(interval) weeks", bundle: .module)
+        case .monthly: String(localized: "Every \(interval) months", bundle: .module)
+        case .yearly: String(localized: "Every \(interval) years", bundle: .module)
+        }
+    }
+
+    /// The answer of an attendee.
     public static func rsvpText(for rsvp: PIMEventPerson.RSVP) -> String {
         switch rsvp {
         case .accepted:

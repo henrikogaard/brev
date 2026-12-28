@@ -44,6 +44,17 @@ public struct CalendarEventDraft: Sendable, Hashable {
                 String(localized: "Yearly", bundle: .module)
             }
         }
+
+        /// How often the event comes back, such as “Every 2 weeks”.
+        func phrase(interval: Int) -> String {
+            switch self {
+            case .never: title
+            case .daily: CalendarEventPresentation.frequencyText(.daily, interval: interval)
+            case .weekly: CalendarEventPresentation.frequencyText(.weekly, interval: interval)
+            case .monthly: CalendarEventPresentation.frequencyText(.monthly, interval: interval)
+            case .yearly: CalendarEventPresentation.frequencyText(.yearly, interval: interval)
+            }
+        }
     }
 
     /// How a repeating series ends.

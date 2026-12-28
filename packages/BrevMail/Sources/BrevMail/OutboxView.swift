@@ -229,7 +229,7 @@ public struct OutboxView: View {
                 }
             }
             .sheet(item: $changingSchedule) { entry in
-                ScheduleSendSheet(initiallyScheduledDate: entry.scheduledFor) { date in
+                ScheduleSendSheet(scheduledDate: entry.scheduledFor, unscheduled: .sendsNow) { date in
                     changingSchedule = nil
                     Task { await changeSchedule(entry, to: date ?? Date()) }
                 }

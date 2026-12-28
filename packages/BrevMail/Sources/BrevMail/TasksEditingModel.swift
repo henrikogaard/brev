@@ -108,6 +108,14 @@ public struct TaskWriteTarget: Sendable, Hashable, Identifiable {
     public var title: String {
         collection.displayName + " · " + source.displayName
     }
+
+    /// Whether the list keeps the time of a due date. Google Tasks only keeps the day.
+    var keepsDueTime: Bool { source.provider != .google }
+
+    /// The states the list can store. Google Tasks only knows open and completed.
+    var statuses: [PIMTaskStatus] {
+        source.provider == .google ? [.needsAction, .completed] : PIMTaskStatus.allCases
+    }
 }
 
 /// Observable owner of task authoring for the Tasks surface

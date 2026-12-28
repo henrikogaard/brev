@@ -14,11 +14,6 @@ import BrevBackend
 import BrevCalendar
 import Foundation
 import SwiftUI
-#if canImport(AppKit)
-import AppKit
-#elseif canImport(UIKit)
-import UIKit
-#endif
 
 /// A `brev://` deep link that targets one synced PIM record (#10).
 ///
@@ -97,12 +92,7 @@ public enum PIMDeepLinkPolicy {
 /// action on the event and contact detail panes.
 enum PIMDeepLinkCopy {
     static func copy(_ url: URL) {
-        #if canImport(AppKit)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(url.absoluteString, forType: .string)
-        #elseif canImport(UIKit)
-        UIPasteboard.general.string = url.absoluteString
-        #endif
+        PIMClipboard.copy(url.absoluteString)
     }
 }
 

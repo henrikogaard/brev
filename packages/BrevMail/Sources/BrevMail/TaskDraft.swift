@@ -46,6 +46,8 @@ public struct TaskDraft: Sendable, Hashable {
     /// ensuring timed conversions survive even when the chosen local instant
     /// equals the original UTC midnight instant (e.g. 01:00 CET or Dec 11 16:00 PST).
     public private(set) var didExplicitlySetTimedDue = false
+    /// The day the user chose without a time, stored like every such day, at midnight UTC.
+    private var chosenDay: Date?
     /// The collection the edited task belongs to, for move detection.
     var originalCollectionID: PIMCollection.ID?
 
@@ -74,11 +76,34 @@ public struct TaskDraft: Sendable, Hashable {
         dueIsDateOnly = task.isDueDateOnly
     }
 
-    /// Whether the draft's due date stays a floating calendar date:
-    /// true only when the original task had a date-only due, the user did not
-    /// explicitly pick a concrete date/time, and `due` was not changed.
+    /// Whether the due date is a day without a time: the user chose one, or the
+    /// task had one and `due` was not changed.
     var resolvedDueIsDateOnly: Bool {
-        !didExplicitlySetTimedDue && due != nil && due == originalDue && dueIsDateOnly
+        guard let due, !didExplicitlySetTimedDue else { return false }
+        return due == chosenDay || (dueIsDateOnly && due == originalDue)
+    }
+
+    /// Sets the due date the way the editor shows it.
+    /// - Parameters:
+    ///   - date: A moment in the user's time zone, or `nil` for no due date.
+    ///   - hasTime: Whether the hour counts, or only the day.
+    ///   - calendar: The user's calendar, which decides the day `date` is on.
+    public mutating func setDue(_ date: Date?, hasTime: Bool, calendar: Calendar = .current) {
+        guard let date else {
+            due = nil
+            return
+        }
+        guard !hasTime else {
+            setDueFromPicker(date)
+            return
+        }
+        var local = Calendar(identifier: .gregorian)
+        local.timeZone = calendar.timeZone
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = .gmt
+        chosenDay = utc.date(from: local.dateComponents([.year, .month, .day], from: date))
+        due = chosenDay
+        didExplicitlySetTimedDue = false
     }
 
     /// Updates `due` from an explicit date+time picker edit, marking the draft
@@ -110,24 +135,6 @@ public struct TaskDraft: Sendable, Hashable {
         var localGregorian = Calendar(identifier: .gregorian)
         localGregorian.timeZone = calendar.timeZone
         return localGregorian.date(from: floatingDay) ?? due
-    }
-
-    /// Applies the "Add due date" toggle without discarding an untouched floating due date.
-    mutating func setDueEnabled(
-        _ enabled: Bool,
-        pickerDate: Date,
-        initialPickerDate: Date
-    ) {
-        guard enabled else {
-            due = nil
-            return
-        }
-        if !didExplicitlySetTimedDue, pickerDate == initialPickerDate, dueIsDateOnly, let originalDue {
-            due = originalDue
-        } else {
-            due = pickerDate
-            didExplicitlySetTimedDue = true
-        }
     }
 
     /// Whether the draft has enough to save — a non-empty title.

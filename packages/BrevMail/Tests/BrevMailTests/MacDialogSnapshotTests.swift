@@ -118,15 +118,27 @@ struct MacDialogSnapshotTests {
             SnoozePickerView(
                 header: Self.header,
                 sourceID: nil,
-                now: Self.now,
+                now: { Self.now },
                 calendar: Self.calendar,
                 onConfirm: { _ in },
                 onCancel: {}
             )
         }
-        snapshot("schedule-send", fittingWidth: 420) {
+        snapshot("schedule-send", fittingWidth: 400) {
             ScheduleSendSheet(
-                initiallyScheduledDate: nil,
+                scheduledDate: nil,
+                unscheduled: .removesSchedule,
+                now: { Self.now },
+                calendar: Self.calendar,
+                locale: Locale(identifier: "en_US"),
+                onConfirm: { _ in }
+            )
+        }
+        snapshot("schedule-send-own-date", fittingWidth: 400) {
+            ScheduleSendSheet(
+                scheduledDate: Self.now.addingTimeInterval(60 * 60 * 30),
+                unscheduled: .sendsNow,
+                showsCustomDate: true,
                 now: { Self.now },
                 calendar: Self.calendar,
                 locale: Locale(identifier: "en_US"),

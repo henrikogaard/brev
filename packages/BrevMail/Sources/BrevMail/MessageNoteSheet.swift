@@ -158,7 +158,7 @@ struct MessageNoteSheet: View {
                 }
             )
         }
-        .frame(minWidth: 380, idealWidth: 460, minHeight: 320, idealHeight: 360)
+        .brevDialogSize(width: 460)
         .presentationDetents([.medium, .large])
     }
     #endif

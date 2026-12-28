@@ -109,84 +109,133 @@ public struct ContactEditorView: View {
     #if os(iOS)
     private var platformBody: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-                    // Save failures surface at the top of the form so a
-                    // conflict on a long contact is visible without
-                    // scrolling to the notes section.
-                    if let lastError = editing.lastError {
-                        BrevInlineStatus(
-                            message: lastError,
-                            tone: .danger,
-                            lineLimit: nil
-                        )
+            Form {
+                // Save failures surface at the top of the form so a
+                // conflict on a long contact is visible without
+                // scrolling to the notes section.
+                if let lastError = editing.lastError {
+                    Section {
+                        BrevInlineStatus(message: lastError, tone: .danger, lineLimit: nil)
                     }
-                    photoSection
-                    namesSection
-                    organizationSection
-                    targetSection
-                    fieldsSection(
-                        title: String(
-                            localized: "Email",
-                            bundle: .module
-                        ),
-                        symbol: "envelope",
-                        placeholder: String(
-                            localized: "name@example.com",
-                            bundle: .module
-                        ),
-                        addTitle: String(
-                            localized: "Add email",
-                            bundle: .module
-                        ),
-                        fields: $draft.emails
-                    )
-                    fieldsSection(
-                        title: String(
-                            localized: "Phone",
-                            bundle: .module
-                        ),
-                        symbol: "phone",
-                        placeholder: String(
-                            localized: "+47 000 00 000",
-                            bundle: .module
-                        ),
-                        addTitle: String(
-                            localized: "Add phone",
-                            bundle: .module
-                        ),
-                        fields: $draft.phones
-                    )
-                    fieldsSection(
-                        title: String(
-                            localized: "URLs",
-                            bundle: .module
-                        ),
-                        symbol: "link",
-                        placeholder: String(
-                            localized: "https://example.com",
-                            bundle: .module
-                        ),
-                        addTitle: String(
-                            localized: "Add URL",
-                            bundle: .module
-                        ),
-                        fields: $draft.urls
-                    )
-                    datesSection
-                    addressesSection
-                    groupsSection
-                    notesSection
+                    .brevSheetRow()
                 }
-                .padding(BrevSpacing.lg)
+                Section {
+                    photoSection
+                        .frame(maxWidth: .infinity)
+                }
+                .listRowBackground(Color.clear)
+                Section {
+                    nameRow(String(localized: "First name", bundle: .module), $draft.givenName, .givenName)
+                    nameRow(String(localized: "Last name", bundle: .module), $draft.familyName, .familyName)
+                    nameRow(String(localized: "Nickname", bundle: .module), $draft.nickname, .nickname)
+                    nameRow(String(localized: "Company", bundle: .module), $draft.organization, .organizationName)
+                    nameRow(String(localized: "Job title", bundle: .module), $draft.jobTitle, .jobTitle)
+                }
+                .brevSheetRow()
+                if editing.targets(for: draft).count > 1 {
+                    Section { targetSection }
+                        .brevSheetRow()
+                }
+                valueSection(
+                    title: String(localized: "Email", bundle: .module),
+                    placeholder: String(localized: "name@example.com", bundle: .module),
+                    addTitle: String(localized: "Add email", bundle: .module),
+                    kinds: ContactKind.email,
+                    keyboard: .emailAddress,
+                    fields: $draft.emails
+                )
+                valueSection(
+                    title: String(localized: "Phone", bundle: .module),
+                    placeholder: String(localized: "+47 000 00 000", bundle: .module),
+                    addTitle: String(localized: "Add phone", bundle: .module),
+                    kinds: ContactKind.phone,
+                    keyboard: .phonePad,
+                    fields: $draft.phones
+                )
+                valueSection(
+                    title: String(localized: "Websites", bundle: .module),
+                    placeholder: String(localized: "https://example.com", bundle: .module),
+                    addTitle: String(localized: "Add website", bundle: .module),
+                    kinds: ContactKind.website,
+                    keyboard: .URL,
+                    fields: $draft.urls
+                )
+                datesSection
+                addressesSection
+                groupsSection
+                Section {
+                    TextField(String(localized: "Notes", bundle: .module), text: $draft.note, axis: .vertical)
+                        .lineLimit(4...)
+                }
+                .brevSheetRow()
             }
+            .brevFont(.body)
+            .scrollContentBackground(.hidden)
             .background(theme.bgPrimary.color)
             .navigationTitle(editorTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbarContent }
         }
     }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(verbatim: title)
+            .brevFont(.footnote)
+            .foregroundStyle(theme.textSecondary.color)
+            .textCase(nil)
+    }
+
+    private func nameRow(_ title: String, _ text: Binding<String>, _ content: UITextContentType) -> some View {
+        TextField(title, text: text)
+            .textContentType(content)
+    }
+
+    private func addRow(_ title: String, action: @escaping () -> Void) -> some View {
+        Button {
+            withAnimation { action() }
+        } label: {
+            Label(title, systemImage: "plus.circle.fill")
+                .foregroundStyle(theme.accent.color)
+        }
+    }
+
+    /// Email addresses, phone numbers and websites: a kind, a value and a remove
+    /// button per entry.
+    private func valueSection(
+        title: String,
+        placeholder: String,
+        addTitle: String,
+        kinds: [String],
+        keyboard: UIKeyboardType,
+        fields: Binding<[PIMContactField]>
+    ) -> some View {
+        Section {
+            ForEach(Array(fields.wrappedValue.enumerated()), id: \.offset) { index, _ in
+                RemovableFormRow(removeLabel: removeLabel(title)) {
+                    fields.wrappedValue.remove(at: index)
+                } content: {
+                    HStack(spacing: BrevSpacing.sm) {
+                        ContactKindMenu(kinds: kinds, kind: labelBinding(for: fields, at: index))
+                        TextField(placeholder, text: valueBinding(for: fields, at: index))
+                            .keyboardType(keyboard)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .accessibilityLabel(Text(verbatim: title))
+                    }
+                }
+            }
+            addRow(addTitle) { fields.wrappedValue.append(PIMContactField(label: nil, value: "")) }
+        } header: {
+            sectionHeader(title)
+        }
+        .brevSheetRow()
+    }
     #endif
+
+    /// Names what a remove button removes.
+    private func removeLabel(_ title: String) -> String {
+        String(localized: "Remove \(title)", bundle: .module)
+    }
 
     // MARK: - Sections
 
@@ -194,51 +243,49 @@ public struct ContactEditorView: View {
     /// Preview shows only bytes Brev holds — a provider-hosted photoURL
     /// is never fetched (ADR-0006), so it renders as the placeholder.
     private var photoSection: some View {
-        HStack(spacing: BrevSpacing.md) {
+        #if os(iOS)
+        let layout = AnyLayout(VStackLayout(spacing: BrevSpacing.sm)), size: CGFloat = 96
+        #else
+        let layout = AnyLayout(HStackLayout(spacing: BrevSpacing.md)), size: CGFloat = 56
+        #endif
+        return layout {
             photoPreview
-                .frame(width: 56, height: 56)
+                .frame(width: size, height: size)
                 .clipShape(Circle())
-                .overlay(
-                    Circle().stroke(
-                        theme.textSecondary.color.opacity(0.3)
-                    )
-                )
-            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                PhotosPicker(
-                    selection: $pickedPhotoItem,
-                    matching: .images
-                ) {
+                .accessibilityHidden(true)
+            VStack(alignment: photoActionsAlignment, spacing: BrevSpacing.xxs) {
+                PhotosPicker(selection: $pickedPhotoItem, matching: .images) {
                     Text(
-                        hasPhoto
-                            ? String(
-                                localized: "Change Photo",
-                                bundle: .module
-                            )
-                            : String(
-                                localized: "Choose Photo",
-                                bundle: .module
-                            )
+                        verbatim: hasPhoto
+                            ? String(localized: "Change Photo", bundle: .module)
+                            : String(localized: "Choose Photo", bundle: .module)
                     )
                 }
+                #if os(macOS)
+                .buttonStyle(BrevCompactButtonStyle())
+                #else
                 .brevFont(.body)
+                #endif
                 if hasPhoto {
-                    Button(
-                        String(
-                            localized: "Remove Photo",
-                            bundle: .module
-                        ),
-                        role: .destructive
-                    ) {
+                    Button(String(localized: "Remove Photo", bundle: .module), role: .destructive) {
                         draft.photoRemoved = true
                         draft.photoData = nil
                         draft.photoURL = nil
                     }
-                    .brevFont(.caption)
+                    .brevFont(.callout)
                     .buttonStyle(.plain)
                     .foregroundStyle(theme.danger.color)
                 }
             }
         }
+    }
+
+    private var photoActionsAlignment: HorizontalAlignment {
+        #if os(iOS)
+        .center
+        #else
+        .leading
+        #endif
     }
 
     @ViewBuilder
@@ -299,61 +346,35 @@ public struct ContactEditorView: View {
     }
 
     #if os(iOS)
-    /// A labeled editable-date list: each row is a label field, a date
-    /// picker, an "include year" toggle, and a remove button.
     private var datesSection: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            Label(
-                String(localized: "Dates", bundle: .module),
-                systemImage: "calendar"
-            )
-            .brevFont(.subheadline)
-            .foregroundStyle(theme.textSecondary.color)
-            ForEach(
-                Array($draft.dates.enumerated()),
-                id: \.offset
-            ) { index, _ in
-                HStack(spacing: BrevSpacing.sm) {
-                    TextField(
-                        String(localized: "Label", bundle: .module),
-                        text: dateLabelBinding(at: index)
-                    )
-                    .frame(width: 72)
-                    .brevFont(.caption)
-                    DatePicker(
-                        "",
-                        selection: dateBinding(at: index),
-                        displayedComponents: .date
-                    )
-                    // PIMContactDate.date and withDate both use the current calendar.
-                    .environment(\.timeZone, Calendar.current.timeZone)
-                    .labelsHidden()
-                    Toggle(
-                        String(localized: "Year", bundle: .module),
-                        isOn: yearBinding(at: index)
-                    )
-                    .brevFont(.caption)
-                    Button {
-                        draft.dates.remove(at: index)
-                    } label: {
-                        Image(systemName: "minus.circle")
-                            .foregroundStyle(theme.danger.color)
+        let title = String(localized: "Dates", bundle: .module)
+        return Section {
+            ForEach(Array(draft.dates.enumerated()), id: \.offset) { index, _ in
+                RemovableFormRow(removeLabel: removeLabel(String(localized: "Date", bundle: .module))) {
+                    draft.dates.remove(at: index)
+                } content: {
+                    VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                        HStack(spacing: BrevSpacing.sm) {
+                            ContactKindMenu(kinds: ContactKind.date, kind: dateLabelBinding(at: index))
+                            Spacer(minLength: 0)
+                            DatePicker(
+                                String(localized: "Date", bundle: .module),
+                                selection: dateBinding(at: index),
+                                displayedComponents: .date
+                            )
+                            // PIMContactDate.date and withDate both use the current calendar.
+                            .environment(\.timeZone, Calendar.current.timeZone)
+                            .labelsHidden()
+                        }
+                        Toggle(String(localized: "Include the year", bundle: .module), isOn: yearBinding(at: index))
                     }
-                    .buttonStyle(.plain)
                 }
             }
-            Button {
-                addDate()
-            } label: {
-                Label(
-                    String(localized: "Add date", bundle: .module),
-                    systemImage: "plus.circle"
-                )
-                .brevFont(.body)
-                .foregroundStyle(theme.accent.color)
-            }
-            .buttonStyle(.plain)
+            addRow(String(localized: "Add date", bundle: .module), action: addDate)
+        } header: {
+            sectionHeader(title)
         }
+        .brevSheetRow()
     }
 
     #endif
@@ -402,117 +423,6 @@ public struct ContactEditorView: View {
             }
         )
     }
-
-    #if os(iOS)
-    private var namesSection: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            TextField(
-                String(localized: "First name", bundle: .module),
-                text: $draft.givenName
-            )
-            .textFieldStyle(.plain)
-            .brevFont(.title)
-            .fixedSize(horizontal: false, vertical: true)
-            .foregroundStyle(theme.textPrimary.color)
-            TextField(
-                String(localized: "Last name", bundle: .module),
-                text: $draft.familyName
-            )
-            .textFieldStyle(.plain)
-            .brevFont(.title)
-            .fixedSize(horizontal: false, vertical: true)
-            .foregroundStyle(theme.textPrimary.color)
-            LabeledContent(
-                String(localized: "Nickname", bundle: .module)
-            ) {
-                TextField(
-                    String(localized: "Optional", bundle: .module),
-                    text: $draft.nickname
-                )
-                .multilineTextAlignment(.trailing)
-            }
-        }
-    }
-
-    private var organizationSection: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            LabeledContent(
-                String(localized: "Organization", bundle: .module)
-            ) {
-                TextField(
-                    String(localized: "Company", bundle: .module),
-                    text: $draft.organization
-                )
-                .multilineTextAlignment(.trailing)
-            }
-            LabeledContent(
-                String(localized: "Job title", bundle: .module)
-            ) {
-                TextField(
-                    String(localized: "Role", bundle: .module),
-                    text: $draft.jobTitle
-                )
-                .multilineTextAlignment(.trailing)
-            }
-        }
-    }
-
-    /// A labeled multi-value section (emails or phones): each row is a
-    /// label field plus a value field plus a remove button, with an
-    /// add affordance under the list.
-    private func fieldsSection(
-        title: String,
-        symbol: String,
-        placeholder: String,
-        addTitle: String,
-        fields: Binding<[PIMContactField]>
-    ) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            Label(title, systemImage: symbol)
-                .brevFont(.subheadline)
-                .foregroundStyle(theme.textSecondary.color)
-            ForEach(
-                Array(fields.wrappedValue.enumerated()),
-                id: \.offset
-            ) { index, _ in
-                HStack(spacing: BrevSpacing.sm) {
-                    TextField(
-                        String(localized: "Label", bundle: .module),
-                        text: labelBinding(for: fields, at: index)
-                    )
-                    .frame(width: 72)
-                    .brevFont(.caption)
-                    TextField(placeholder, text: valueBinding(
-                        for: fields,
-                        at: index
-                    ))
-                    #if os(iOS)
-                    .autocapitalization(.none)
-                    #endif
-                    .disableAutocorrection(true)
-                    Button {
-                        fields.wrappedValue.remove(at: index)
-                    } label: {
-                        Image(systemName: "minus.circle")
-                            .foregroundStyle(theme.danger.color)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            Button {
-                fields.wrappedValue.append(
-                    PIMContactField(label: nil, value: "")
-                )
-            } label: {
-                Label(addTitle, systemImage: "plus.circle")
-                    .brevFont(.body)
-                    .foregroundStyle(theme.accent.color)
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    #endif
 
     /// The address-book picker — explicit target selection for new
     /// contacts and moves between CardDAV books. Google has a single
@@ -568,81 +478,26 @@ public struct ContactEditorView: View {
 
     #if os(iOS)
     private var addressesSection: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            Label(
-                String(localized: "Addresses", bundle: .module),
-                systemImage: "mappin"
-            )
-            .brevFont(.subheadline)
-            .foregroundStyle(theme.textSecondary.color)
-            ForEach(
-                Array($draft.addresses.enumerated()),
-                id: \.offset
-            ) { index, _ in
-                VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                    HStack(spacing: BrevSpacing.sm) {
-                        TextField(
-                            String(localized: "Label", bundle: .module),
-                            text: addressLabelBinding(at: index)
-                        )
-                        .frame(width: 72)
-                        .brevFont(.caption)
-                        Spacer()
-                        Button {
-                            draft.addresses.remove(at: index)
-                        } label: {
-                            Image(systemName: "minus.circle")
-                                .foregroundStyle(theme.danger.color)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    TextField(
-                        String(localized: "Street", bundle: .module),
-                        text: addressBinding(at: index, \.street)
-                    )
-                    HStack(spacing: BrevSpacing.sm) {
-                        TextField(
-                            String(localized: "City", bundle: .module),
-                            text: addressBinding(at: index, \.city)
-                        )
-                        TextField(
-                            String(
-                                localized: "Postal code",
-                                bundle: .module
-                            ),
-                            text: addressBinding(at: index, \.postalCode)
-                        )
-                        .frame(maxWidth: 110)
-                    }
-                    HStack(spacing: BrevSpacing.sm) {
-                        TextField(
-                            String(localized: "Region", bundle: .module),
-                            text: addressBinding(at: index, \.region)
-                        )
-                        TextField(
-                            String(localized: "Country", bundle: .module),
-                            text: addressBinding(at: index, \.country)
-                        )
-                    }
+        Section {
+            ForEach(Array(draft.addresses.enumerated()), id: \.offset) { index, _ in
+                RemovableFormRow(removeLabel: removeLabel(String(localized: "Address", bundle: .module))) {
+                    draft.addresses.remove(at: index)
+                } content: {
+                    ContactKindMenu(kinds: ContactKind.address, kind: addressLabelBinding(at: index))
                 }
-                .padding(BrevSpacing.sm)
-                .background(theme.bgSecondary.color)
-                .clipShape(
-                    RoundedRectangle(cornerRadius: BrevRadius.sm)
+                TextField(String(localized: "Street", bundle: .module), text: addressBinding(at: index, \.street))
+                TextField(
+                    String(localized: "Postal code", bundle: .module), text: addressBinding(at: index, \.postalCode)
                 )
+                TextField(String(localized: "City", bundle: .module), text: addressBinding(at: index, \.city))
+                TextField(String(localized: "Region", bundle: .module), text: addressBinding(at: index, \.region))
+                TextField(String(localized: "Country", bundle: .module), text: addressBinding(at: index, \.country))
             }
-            Button {
-                draft.addresses.append(PIMContactAddress())
-            } label: {
-                Label(
-                    String(localized: "Add address", bundle: .module),
-                    systemImage: "plus.circle"
-                )
-                .brevFont(.body)
-                .foregroundStyle(theme.accent.color)
-            }
-            .buttonStyle(.plain)
+            addRow(String(localized: "Add address", bundle: .module)) { draft.addresses.append(PIMContactAddress()) }
+        } header: {
+            sectionHeader(String(localized: "Addresses", bundle: .module))
         }
+        .brevSheetRow()
     }
 
     #endif
@@ -686,35 +541,24 @@ public struct ContactEditorView: View {
         if let groupSource, groupSource.provider == .google {
             let groups = editing.editableGroups(for: groupSource.id)
             if !groups.isEmpty {
-                VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                    Label(
-                        String(localized: "Groups", bundle: .module),
-                        systemImage: "person.3"
-                    )
-                    .brevFont(.subheadline)
-                    .foregroundStyle(theme.textSecondary.color)
+                Section {
                     ForEach(groups) { group in
-                        Toggle(
-                            group.displayName,
-                            isOn: groupBinding(group.providerKey)
-                        )
-                        .toggleStyle(.switch)
+                        Toggle(group.displayName, isOn: groupBinding(group.providerKey))
                     }
+                } header: {
+                    sectionHeader(String(localized: "Groups", bundle: .module))
                 }
+                .brevSheetRow()
             }
         } else if groupSource?.provider == .cardDAV {
-            LabeledContent(
-                String(localized: "Groups", bundle: .module)
-            ) {
-                TextField(
-                    String(
-                        localized: "Comma-separated",
-                        bundle: .module
-                    ),
-                    text: categoriesBinding
-                )
-                .multilineTextAlignment(.trailing)
+            Section {
+                TextField(String(localized: "Groups", bundle: .module), text: categoriesBinding)
+            } footer: {
+                Text("Separate groups with commas.", bundle: .module)
+                    .brevFont(.footnote)
+                    .foregroundStyle(theme.textSecondary.color)
             }
+            .brevSheetRow()
         }
     }
 
@@ -752,25 +596,6 @@ public struct ContactEditorView: View {
     }
 
     #if os(iOS)
-    private var notesSection: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            Label(
-                String(localized: "Notes", bundle: .module),
-                systemImage: "text.alignleft"
-            )
-            .brevFont(.subheadline)
-            .foregroundStyle(theme.textSecondary.color)
-            TextEditor(text: $draft.note)
-                .brevFont(.body)
-                .foregroundStyle(theme.textPrimary.color)
-                .frame(minHeight: 96)
-                .scrollContentBackground(.hidden)
-                .background(theme.bgSecondary.color)
-                .clipShape(
-                    RoundedRectangle(cornerRadius: BrevRadius.sm)
-                )
-        }
-    }
 
     // MARK: - Toolbar + actions
 
@@ -831,18 +656,21 @@ private extension ContactEditorView {
                     title: String(localized: "Email", bundle: .module),
                     placeholder: String(localized: "name@example.com", bundle: .module),
                     addTitle: String(localized: "Add email", bundle: .module),
+                    kinds: ContactKind.email,
                     fields: $draft.emails
                 )
                 valueFields(
                     title: String(localized: "Phone", bundle: .module),
                     placeholder: String(localized: "+47 000 00 000", bundle: .module),
                     addTitle: String(localized: "Add phone", bundle: .module),
+                    kinds: ContactKind.phone,
                     fields: $draft.phones
                 )
                 valueFields(
-                    title: String(localized: "URLs", bundle: .module),
+                    title: String(localized: "Websites", bundle: .module),
                     placeholder: String(localized: "https://example.com", bundle: .module),
-                    addTitle: String(localized: "Add URL", bundle: .module),
+                    addTitle: String(localized: "Add website", bundle: .module),
+                    kinds: ContactKind.website,
                     fields: $draft.urls
                 )
                 dateFields
@@ -865,7 +693,7 @@ private extension ContactEditorView {
                 onConfirm: { Task { await commitSave() } }
             )
         }
-        .frame(minWidth: 460, idealWidth: 500, minHeight: 520, idealHeight: 640)
+        .brevDialogSize(width: 500, maxHeight: 680)
     }
 
     var nameFields: some View {
@@ -910,6 +738,7 @@ private extension ContactEditorView {
         title: String,
         placeholder: String,
         addTitle: String,
+        kinds: [String],
         fields: Binding<[PIMContactField]>
     ) -> some View {
         BrevFormField(title) {
@@ -919,7 +748,7 @@ private extension ContactEditorView {
                         fields.wrappedValue.remove(at: index)
                     } content: {
                         HStack(spacing: BrevSpacing.sm) {
-                            kindField(labelBinding(for: fields, at: index))
+                            kindField(kinds, labelBinding(for: fields, at: index))
                             BrevTextField(placeholder, text: valueBinding(for: fields, at: index))
                                 .disableAutocorrection(true)
                                 .accessibilityLabel(Text(verbatim: title))
@@ -941,7 +770,7 @@ private extension ContactEditorView {
                         draft.dates.remove(at: index)
                     } content: {
                         HStack(spacing: BrevSpacing.sm) {
-                            kindField(dateLabelBinding(at: index))
+                            kindField(ContactKind.date, dateLabelBinding(at: index))
                             DatePicker(
                                 String(localized: "Date", bundle: .module),
                                 selection: dateBinding(at: index),
@@ -950,7 +779,7 @@ private extension ContactEditorView {
                             // PIMContactDate.date and withDate both use the current calendar.
                             .environment(\.timeZone, Calendar.current.timeZone)
                             .labelsHidden()
-                            Toggle(String(localized: "Year", bundle: .module), isOn: yearBinding(at: index))
+                            Toggle(String(localized: "Include the year", bundle: .module), isOn: yearBinding(at: index))
                         }
                     }
                 }
@@ -970,7 +799,7 @@ private extension ContactEditorView {
                             draft.addresses.remove(at: index)
                         } content: {
                             HStack(spacing: BrevSpacing.sm) {
-                                kindField(addressLabelBinding(at: index))
+                                kindField(ContactKind.address, addressLabelBinding(at: index))
                                 addressField(String(localized: "Street", bundle: .module), index, \.street)
                             }
                         }
@@ -986,7 +815,8 @@ private extension ContactEditorView {
                     }
                     if index < draft.addresses.count - 1 { BrevDivider() }
                 }
-                BrevAddRowButton(String(localized: "Add address", bundle: .module)) { draft.addresses.append(PIMContactAddress())
+                BrevAddRowButton(String(localized: "Add address", bundle: .module)) {
+                    draft.addresses.append(PIMContactAddress())
                 }
             }
         }
@@ -1024,14 +854,10 @@ private extension ContactEditorView {
         }
     }
 
-    /// What kind of entry this is, such as “home” or “work”.
-    func kindField(_ text: Binding<String>) -> some View {
-        BrevTextField(String(localized: "Label", bundle: .module), text: text)
-            .frame(width: 96)
-    }
-
-    func removeLabel(_ title: String) -> String {
-        String(localized: "Remove \(title)", bundle: .module)
+    /// What kind of entry this is. The width keeps the values in one line.
+    func kindField(_ kinds: [String], _ kind: Binding<String>) -> some View {
+        ContactKindMenu(kinds: kinds, kind: kind)
+            .frame(width: 96, alignment: .leading)
     }
 }
 #endif

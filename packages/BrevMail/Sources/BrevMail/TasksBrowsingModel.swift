@@ -349,6 +349,12 @@ public final class TasksBrowsingModel {
 
     // MARK: - Deep links
 
+    /// Hides the notice about a link that could not be opened. Following
+    /// another link also clears it.
+    public func dismissDeepLinkNotice() {
+        deepLinkNotice = nil
+    }
+
     /// Reveals the task a brev://task link names.
     ///
     /// Ensures the cache has loaded at least once, then clears the

@@ -131,34 +131,50 @@ public struct CalendarEventEditorView: View {
     #if os(iOS)
     private var platformBody: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-                    // Save failures surface at the top of the form so a
-                    // conflict on a long event is visible without
-                    // scrolling to the notes section.
-                    if let lastError = editing.lastError {
-                        BrevInlineStatus(
-                            message: lastError,
-                            tone: .danger,
-                            lineLimit: nil
-                        )
+            Form {
+                // Save failures surface at the top of the form so a
+                // conflict on a long event is visible without
+                // scrolling to the notes section.
+                if let lastError = editing.lastError {
+                    Section {
+                        BrevInlineStatus(message: lastError, tone: .danger, lineLimit: nil)
                     }
-                    basicsSection
-                    schedulingSection
-                    if !draft.isAllDay {
-                        timeZoneField
-                    }
-                    repeatSection
-                    targetPicker
-                    locationField
-                    conferenceSection
-                    attendeesSection
-                    remindersSection
-                    attachmentsSection
-                    notesSection
+                    .brevSheetRow()
                 }
-                .padding(BrevSpacing.lg)
+                Section {
+                    TextField(String(localized: "Event title", bundle: .module), text: $draft.summary)
+                        .accessibilityLabel(Text("Title", bundle: .module))
+                    TextField(String(localized: "Add a place", bundle: .module), text: $draft.location)
+                        .accessibilityLabel(Text("Location", bundle: .module))
+                }
+                .brevSheetRow()
+                Section { timeRows }
+                    .brevSheetRow()
+                Section { repeatControls }
+                    .brevSheetRow()
+                Section {
+                    targetPicker
+                    conferenceSection
+                }
+                .brevSheetRow()
+                attendeesSection
+                remindersSection
+                if showsAttachments {
+                    Section {
+                        attachmentRows
+                    } header: {
+                        sectionHeader(String(localized: "Attachments", bundle: .module))
+                    }
+                    .brevSheetRow()
+                }
+                Section {
+                    TextField(String(localized: "Notes", bundle: .module), text: $draft.notes, axis: .vertical)
+                        .lineLimit(4...)
+                }
+                .brevSheetRow()
             }
+            .brevFont(.body)
+            .scrollContentBackground(.hidden)
             .background(theme.bgPrimary.color)
             .navigationTitle(editorTitle)
             .navigationBarTitleDisplayMode(.inline)
@@ -166,7 +182,20 @@ public struct CalendarEventEditorView: View {
             .modifier(savePrompts)
         }
     }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(verbatim: title)
+            .brevFont(.footnote)
+            .foregroundStyle(theme.textSecondary.color)
+            .textCase(nil)
+    }
     #endif
+
+    /// Hidden when the calendar can hold no attachments, so the form does not
+    /// show a heading with nothing under it.
+    private var showsAttachments: Bool {
+        !draft.attachments.isEmpty || editing.driveAttachAccountID(for: draft.targetCollectionID) != nil
+    }
 
     /// The questions a save can ask before it commits.
     private var savePrompts: CalendarEventSavePrompts {
@@ -182,30 +211,18 @@ public struct CalendarEventEditorView: View {
     // MARK: - Sections
 
     #if os(iOS)
-    private var basicsSection: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            TextField(
-                String(localized: "Title", bundle: .module),
-                text: $draft.summary
-            )
-            .textFieldStyle(.plain)
-            .brevFont(.title)
-            .foregroundStyle(theme.textPrimary.color)
-            Toggle(
-                String(localized: "All day", bundle: .module),
-                isOn: Binding(get: { draft.isAllDay }, set: { draft.setAllDay($0, timeZone: timeZone) })
-            )
-            .toggleStyle(.switch)
-        }
-    }
-
-    private var schedulingSection: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            if !draft.isEditing, !draft.isAllDay {
-                SchedulePhraseField(phrase: $phrase) { date in
-                    draft.applySuggestedStart(date)
-                }
+    @ViewBuilder
+    private var timeRows: some View {
+        Toggle(
+            String(localized: "All day", bundle: .module),
+            isOn: Binding(get: { draft.isAllDay }, set: { draft.setAllDay($0, timeZone: timeZone) })
+        )
+        if !draft.isEditing, !draft.isAllDay {
+            SchedulePhraseField(phrase: $phrase) { date in
+                draft.applySuggestedStart(date)
             }
+        }
+        Group {
             DatePicker(
                 String(localized: "Starts", bundle: .module),
                 selection: Binding(get: { draft.start }, set: { date in
@@ -228,92 +245,72 @@ public struct CalendarEventEditorView: View {
         .environment(\.timeZone, draft.isAllDay ? .gmt : timeZone)
         .onChange(of: draft.start) { phrase = SchedulePhrase() }
         .onChange(of: draft.isAllDay) { phrase = SchedulePhrase() }
-    }
-
-    private var timeZoneField: some View {
-        LabeledContent(
-            String(localized: "Time zone", bundle: .module)
-        ) {
-            TextField(
-                String(
-                    localized: "Local (floating)",
-                    bundle: .module
-                ),
-                text: $draft.timeZoneIdentifier
-            )
-            .multilineTextAlignment(.trailing)
-            #if os(iOS)
-                .autocapitalization(.none)
-            #endif
-                .disableAutocorrection(true)
+        if !draft.isAllDay {
+            TimeZoneField(identifier: $draft.timeZoneIdentifier, date: draft.start)
         }
     }
 
     #endif
 
+    /// How the event repeats, one control per row. The Mac names the first one
+    /// in the heading above it.
     @ViewBuilder
-    private var repeatSection: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+    private var repeatControls: some View {
+        Picker(
+            String(localized: "Repeat", bundle: .module),
+            selection: $draft.repeatFrequency
+        ) {
+            ForEach(
+                CalendarEventDraft.RepeatFrequency.allCases,
+                id: \.self
+            ) { frequency in
+                Text(frequency.title).tag(frequency)
+            }
+        }
+        #if os(macOS)
+        .labelsHidden()
+        .fixedSize()
+        #endif
+        if draft.repeats {
+            Stepper(draft.repeatFrequency.phrase(interval: draft.repeatInterval), value: $draft.repeatInterval, in: 1 ... 99)
+            if draft.repeatFrequency == .weekly {
+                weekdayPicker
+            }
             Picker(
-                String(localized: "Repeat", bundle: .module),
-                selection: $draft.repeatFrequency
+                String(localized: "Ends", bundle: .module),
+                selection: $draft.repeatEnd
             ) {
                 ForEach(
-                    CalendarEventDraft.RepeatFrequency.allCases,
+                    CalendarEventDraft.RepeatEnd.allCases,
                     id: \.self
-                ) { frequency in
-                    Text(frequency.title).tag(frequency)
+                ) { end in
+                    Text(end.title).tag(end)
                 }
             }
             #if os(macOS)
-            .labelsHidden()
+            .fixedSize()
             #endif
-            if draft.repeats {
+            switch draft.repeatEnd {
+            case .never:
+                EmptyView()
+            case .onDate:
+                DatePicker(
+                    String(localized: "End date", bundle: .module),
+                    selection: $draft.repeatUntil,
+                    in: draft.start...,
+                    displayedComponents: [.date]
+                )
+                .environment(\.timeZone, draft.isAllDay ? .gmt : timeZone)
+            case .afterCount:
                 Stepper(
                     String(
                         localized:
-                        "Every \(draft.repeatInterval)",
+                        "\(draft.repeatCount) times",
                         bundle: .module
                     ),
-                    value: $draft.repeatInterval,
-                    in: 1 ... 99
+                    value: $draft.repeatCount,
+                    in: 1 ... 999
                 )
-                if draft.repeatFrequency == .weekly {
-                    weekdayPicker
-                }
-                Picker(
-                    String(localized: "Ends", bundle: .module),
-                    selection: $draft.repeatEnd
-                ) {
-                    ForEach(
-                        CalendarEventDraft.RepeatEnd.allCases,
-                        id: \.self
-                    ) { end in
-                        Text(end.title).tag(end)
-                    }
-                }
-                switch draft.repeatEnd {
-                case .never:
-                    EmptyView()
-                case .onDate:
-                    DatePicker(
-                        String(localized: "End date", bundle: .module),
-                        selection: $draft.repeatUntil,
-                        in: draft.start...,
-                        displayedComponents: [.date]
-                    )
-                    .environment(\.timeZone, draft.isAllDay ? .gmt : timeZone)
-                case .afterCount:
-                    Stepper(
-                        String(
-                            localized:
-                            "\(draft.repeatCount) times",
-                            bundle: .module
-                        ),
-                        value: $draft.repeatCount,
-                        in: 1 ... 999
-                    )
-                }
             }
         }
     }
@@ -404,21 +401,6 @@ public struct CalendarEventEditorView: View {
         .disabled(draft.isEditing && editing.targets.count < 2)
     }
 
-    #if os(iOS)
-    private var locationField: some View {
-        LabeledContent(
-            String(localized: "Location", bundle: .module)
-        ) {
-            TextField(
-                String(localized: "Add a place", bundle: .module),
-                text: $draft.location
-            )
-            .multilineTextAlignment(.trailing)
-        }
-    }
-
-    #endif
-
     /// Conference controls (#13): a synced conference renders
     /// read-only — provider-assigned data the editor never mutates —
     /// while a Google target without one offers Meet creation. Other
@@ -492,83 +474,44 @@ public struct CalendarEventEditorView: View {
 
     #if os(iOS)
     private var attendeesSection: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            Label(
-                String(localized: "Attendees", bundle: .module),
-                systemImage: "person.2"
-            )
-            .brevFont(.subheadline)
-            .foregroundStyle(theme.textSecondary.color)
-            ForEach(
-                Array(draft.attendeeEmails.enumerated()),
-                id: \.offset
-            ) { index, email in
-                HStack(spacing: BrevSpacing.sm) {
-                    Text(email)
-                        .brevFont(.body)
+        Section {
+            ForEach(Array(draft.attendeeEmails.enumerated()), id: \.offset) { index, email in
+                RemovableFormRow(removeLabel: String(localized: "Remove \(email)", bundle: .module)) {
+                    draft.attendeeEmails.remove(at: index)
+                } content: {
+                    Text(verbatim: email)
                         .foregroundStyle(theme.textPrimary.color)
-                    Spacer()
-                    Button {
-                        draft.attendeeEmails.remove(at: index)
-                    } label: {
-                        Image(systemName: "minus.circle")
-                            .foregroundStyle(theme.danger.color)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(
-                        String(
-                            localized: "Remove \(email)",
-                            bundle: .module
-                        )
-                    )
                 }
             }
             HStack(spacing: BrevSpacing.sm) {
-                TextField(
-                    String(
-                        localized: "name@example.com",
-                        bundle: .module
-                    ),
-                    text: $newAttendee
-                )
-                #if os(iOS)
-                .keyboardType(.emailAddress)
-                .autocapitalization(.none)
-                #endif
-                .disableAutocorrection(true)
-                .onSubmit(addAttendee)
-                Button {
-                    addAttendee()
-                } label: {
-                    Image(systemName: "plus.circle")
-                        .foregroundStyle(theme.accent.color)
+                TextField(String(localized: "Email address", bundle: .module), text: $newAttendee)
+                    .keyboardType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .onSubmit(addAttendee)
+                    .accessibilityLabel(Text("Add attendee", bundle: .module))
+                if !newAttendee.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button(String(localized: "Add", bundle: .module), action: addAttendee)
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel(Text("Add attendee", bundle: .module))
                 }
-                .buttonStyle(.plain)
-                .disabled(
-                    newAttendee.trimmingCharacters(
-                        in: .whitespacesAndNewlines
-                    ).isEmpty
-                )
-                .accessibilityLabel(
-                    String(localized: "Add attendee", bundle: .module)
-                )
             }
             .onChange(of: newAttendee) { attendeeError = nil }
             if let attendeeError {
-                Text(attendeeError)
-                    .brevFont(.caption)
+                Text(verbatim: attendeeError)
+                    .brevFont(.footnote)
                     .foregroundStyle(theme.danger.color)
             }
+        } header: {
+            sectionHeader(String(localized: "Attendees", bundle: .module))
+        } footer: {
             if !draft.attendeeEmails.isEmpty {
-                Text(String(
-                    localized:
-                    "The provider may notify attendees when you save.",
-                    bundle: .module
-                ))
-                .brevFont(.caption)
-                .foregroundStyle(theme.textTertiary.color)
+                Text("They may get an invitation by email when you save.", bundle: .module)
+                    .brevFont(.footnote)
+                    .foregroundStyle(theme.textSecondary.color)
             }
         }
+        .brevSheetRow()
     }
 
     #endif
@@ -592,39 +535,20 @@ public struct CalendarEventEditorView: View {
 
     #if os(iOS)
     private var remindersSection: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            Label(
-                String(localized: "Reminders", bundle: .module),
-                systemImage: "bell"
-            )
-            .brevFont(.subheadline)
-            .foregroundStyle(theme.textSecondary.color)
-            ForEach(
-                Array(draft.reminderMinutes.enumerated()),
-                id: \.offset
-            ) { index, minutes in
-                HStack(spacing: BrevSpacing.sm) {
-                    Text(reminderLabel(minutes))
-                        .brevFont(.body)
+        Section {
+            ForEach(Array(draft.reminderMinutes.enumerated()), id: \.offset) { index, minutes in
+                RemovableFormRow(removeLabel: String(localized: "Remove reminder", bundle: .module)) {
+                    draft.reminderMinutes.remove(at: index)
+                } content: {
+                    Text(verbatim: reminderLabel(minutes))
                         .foregroundStyle(theme.textPrimary.color)
-                    Spacer()
-                    Button {
-                        draft.reminderMinutes.remove(at: index)
-                    } label: {
-                        Image(systemName: "minus.circle")
-                            .foregroundStyle(theme.danger.color)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(
-                        String(
-                            localized: "Remove reminder",
-                            bundle: .module
-                        )
-                    )
                 }
             }
             addReminderMenu
+        } header: {
+            sectionHeader(String(localized: "Reminders", bundle: .module))
         }
+        .brevSheetRow()
     }
     #endif
 
@@ -675,93 +599,59 @@ public struct CalendarEventEditorView: View {
     /// Drive link attachments (#14): listed with a remove action and
     /// an add button when the target source's linked Gmail account
     /// can present the picker.
-    private var attachmentsSection: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            #if os(iOS)
-            Label(
-                String(localized: "Attachments", bundle: .module),
-                systemImage: "paperclip"
-            )
-            .brevFont(.subheadline)
-            .foregroundStyle(theme.textSecondary.color)
-            #endif
-            ForEach(
-                Array(draft.attachments.enumerated()),
-                id: \.offset
-            ) { index, attachment in
-                HStack(spacing: BrevSpacing.sm) {
-                    Image(systemName: "link")
-                        .foregroundStyle(theme.accent.color)
-                    Text(attachment.title ?? attachment.url)
-                        .brevFont(.body)
-                        .foregroundStyle(theme.textPrimary.color)
+    @ViewBuilder
+    private var attachmentRows: some View {
+        ForEach(Array(draft.attachments.enumerated()), id: \.offset) { index, attachment in
+            removableRow(String(localized: "Remove attachment", bundle: .module)) {
+                draft.attachments.remove(at: index)
+            } content: {
+                Label {
+                    Text(verbatim: attachment.title ?? attachment.url)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    Spacer()
-                    Button {
-                        draft.attachments.remove(at: index)
-                    } label: {
-                        Image(systemName: "minus.circle")
-                            .foregroundStyle(theme.danger.color)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(
-                        String(
-                            localized: "Remove attachment",
-                            bundle: .module
-                        )
-                    )
+                } icon: {
+                    Image(systemName: "link")
+                        .foregroundStyle(theme.textSecondary.color)
                 }
+                .brevFont(.body)
+                .foregroundStyle(theme.textPrimary.color)
             }
-            if let accountID = editing.driveAttachAccountID(
-                for: draft.targetCollectionID
-            ), let driveFeature = editing.driveFeature {
-                Button {
-                    isShowingDriveAttach = true
-                } label: {
-                    Label(
-                        String(
-                            localized: "Attach from Google Drive",
-                            bundle: .module
-                        ),
-                        systemImage: "plus.circle"
-                    )
+        }
+        if let accountID = editing.driveAttachAccountID(
+            for: draft.targetCollectionID
+        ), let driveFeature = editing.driveFeature {
+            Button {
+                isShowingDriveAttach = true
+            } label: {
+                Label(String(localized: "Attach from Google Drive", bundle: .module), systemImage: "plus.circle")
                     .brevFont(.body)
                     .foregroundStyle(theme.accent.color)
-                }
-                .buttonStyle(.plain)
-                .sheet(isPresented: $isShowingDriveAttach) {
-                    GoogleDriveEventAttachSheet(
-                        accountID: accountID,
-                        feature: driveFeature
-                    ) { attachment in
-                        draft.attachments.append(attachment)
-                    }
+            }
+            .buttonStyle(.plain)
+            .sheet(isPresented: $isShowingDriveAttach) {
+                GoogleDriveEventAttachSheet(
+                    accountID: accountID,
+                    feature: driveFeature
+                ) { attachment in
+                    draft.attachments.append(attachment)
                 }
             }
         }
     }
 
-    #if os(iOS)
-    private var notesSection: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            Label(
-                String(localized: "Notes", bundle: .module),
-                systemImage: "text.alignleft"
-            )
-            .brevFont(.subheadline)
-            .foregroundStyle(theme.textSecondary.color)
-            TextEditor(text: $draft.notes)
-                .brevFont(.body)
-                .foregroundStyle(theme.textPrimary.color)
-                .frame(minHeight: 96)
-                .scrollContentBackground(.hidden)
-                .background(theme.bgSecondary.color)
-                .clipShape(
-                    RoundedRectangle(cornerRadius: BrevRadius.sm)
-                )
-        }
+    private func removableRow(
+        _ removeLabel: String,
+        onRemove: @escaping () -> Void,
+        @ViewBuilder content: () -> some View
+    ) -> some View {
+        #if os(macOS)
+        BrevRemovableRow(removeLabel: removeLabel, onRemove: onRemove, content: content)
+        #else
+        RemovableFormRow(removeLabel: removeLabel, onRemove: onRemove, content: content)
+        #endif
     }
+
+    #if os(iOS)
 
     // MARK: - Toolbar + actions
 
@@ -844,10 +734,14 @@ private extension CalendarEventEditorView {
                     BrevTextField(String(localized: "Event title", bundle: .module), text: $draft.summary)
                 }
                 BrevFormField(String(localized: "Calendar", bundle: .module)) {
-                    targetPicker.labelsHidden()
+                    targetPicker
+                        .labelsHidden()
+                        .brevFittedWidth()
                 }
                 BrevFormField(String(localized: "When", bundle: .module)) { timeFields }
-                BrevFormField(String(localized: "Repeat", bundle: .module)) { repeatSection }
+                BrevFormField(String(localized: "Repeat", bundle: .module)) {
+                    VStack(alignment: .leading, spacing: BrevSpacing.sm) { repeatControls }
+                }
                 BrevFormField(String(localized: "Location", bundle: .module)) {
                     BrevTextField(String(localized: "Add a place", bundle: .module), text: $draft.location)
                 }
@@ -855,7 +749,9 @@ private extension CalendarEventEditorView {
                 BrevFormField(String(localized: "Attendees", bundle: .module)) { attendeeFields }
                 BrevFormField(String(localized: "Reminders", bundle: .module)) { reminderFields }
                 if showsAttachments {
-                    BrevFormField(String(localized: "Attachments", bundle: .module)) { attachmentsSection }
+                    BrevFormField(String(localized: "Attachments", bundle: .module)) {
+                        VStack(alignment: .leading, spacing: BrevSpacing.sm) { attachmentRows }
+                    }
                 }
                 BrevFormField(String(localized: "Notes", bundle: .module)) {
                     TextEditor(text: $draft.notes)
@@ -875,13 +771,7 @@ private extension CalendarEventEditorView {
             )
         }
         .modifier(savePrompts)
-        .frame(minWidth: 460, idealWidth: 500, minHeight: 520, idealHeight: 640)
-    }
-
-    /// Hidden when the calendar can hold no attachments, so the form does not
-    /// show a heading with nothing under it.
-    var showsAttachments: Bool {
-        !draft.attachments.isEmpty || editing.driveAttachAccountID(for: draft.targetCollectionID) != nil
+        .brevDialogSize(width: 500, maxHeight: 680)
     }
 
     var timeFields: some View {
@@ -921,12 +811,7 @@ private extension CalendarEventEditorView {
                 if !draft.isAllDay {
                     GridRow {
                         rowLabel(String(localized: "Time zone", bundle: .module))
-                        BrevTextField(
-                            String(localized: "Local (floating)", bundle: .module),
-                            text: $draft.timeZoneIdentifier
-                        )
-                        .disableAutocorrection(true)
-                        .accessibilityLabel(Text("Time zone", bundle: .module))
+                        TimeZoneField(identifier: $draft.timeZoneIdentifier, date: draft.start)
                     }
                 }
             }
@@ -963,7 +848,7 @@ private extension CalendarEventEditorView {
                 }
             }
             HStack(spacing: BrevSpacing.sm) {
-                BrevTextField(String(localized: "name@example.com", bundle: .module), text: $newAttendee)
+                BrevTextField(String(localized: "Email address", bundle: .module), text: $newAttendee)
                     .disableAutocorrection(true)
                     .onSubmit(addAttendee)
                     .accessibilityLabel(Text("Add attendee", bundle: .module))
@@ -976,7 +861,7 @@ private extension CalendarEventEditorView {
                 BrevInlineStatus(message: attendeeError, tone: .danger, lineLimit: nil)
             }
             if !draft.attendeeEmails.isEmpty {
-                Text("The provider may notify attendees when you save.", bundle: .module)
+                Text("They may get an invitation by email when you save.", bundle: .module)
                     .brevFont(.caption)
                     .foregroundStyle(theme.textSecondary.color)
                     .fixedSize(horizontal: false, vertical: true)
