@@ -94,7 +94,7 @@ mkdir -p /tmp/dav-seed   # create .ics (VEVENT/VTODO) + .vcf seeds — see scrip
 python3 scripts/stub-dav-server.py --port 8643 --seed /tmp/dav-seed --log /tmp/dav.log &
 ```
 
-Connect in-app: Settings → Accounts → Calendars, contacts and tasks → Add DAV Source… → pick kind (Calendar (CalDAV) / Contacts (CardDAV) / Tasks (CalDAV) — **a Tasks source is a separate kind even though VTODOs share the calendar collection**) → "Manual server URL" → `http://localhost:8643` + any creds → Connect. Then per-source "Editing" toggle gates write affordances, "⋯" menu has Sync Now. Re-open an already-open PIM window after connecting/toggling — it doesn't live-refresh.
+Connect in-app: Settings → Accounts → Other calendars and contacts → Connect a Server… → choose Calendar, Contacts or Tasks under "What to connect" (**Tasks is its own choice even though VTODOs share the calendar collection**) → type `http://localhost:8643` in "Email or server address" + any username and password → Connect. Open the new row for the server's own page: "Allow editing" gates write affordances, and Sync Now is a button there. Re-open an already-open PIM window after connecting/toggling — it doesn't live-refresh.
 
 iOS caveat: each Connect triggers the system "Save Password?" sheet which blocks the AX tree — dismiss with "Not Now" before continuing.
 
@@ -207,13 +207,13 @@ while True:
 
 Verify the stall with `time curl -sk -m 20 https://127.0.0.1:8643/` (must run the full 20s; `nc -l` does NOT work — macOS BSD nc closes on stdin EOF). Confirm the app connected via `lsof -i :8643`. To time the UI failure, note `date +%s` at Connect-tap and poll `simctl io … screenshot` every ~3s: the toolbar Connect button dims while `isConnecting` and re-enables when the request fails — on branches without the in-sheet callout (pre-D1), that clear is the only observable.
 
-### iOS sheet field taps (DAV connect sheet)
+### Filling in Connect a Server on iOS
 
-In `PIMSourceConnectSheet`, field-box centers sit noticeably ABOVE where the placeholder text visually reads: with sheet top at ~y140, Server URL box ≈y307-319, Username ≈y428, App-password ≈y463 — a tap ~20px low lands between fields and typed text goes to the previously focused field. Verify each field's content in a screenshot after typing.
+The form (`PIMServerConnectForm`) is a page of rows with a heading above each. Press a field by its spoken name ("Email or server address", "Username", "Password", "Name (optional)") instead of by coordinates, and check each field's content in a screenshot after typing.
 
 ## Mock-mode DAV credentials are session-scoped (relaunch wipes them)
 
-Under `BREV_USE_MOCK=1`, `AppSessionFactory` wires `InMemoryCalDAVCredentialStore` — staged DAV credentials live in memory only for the app process. If the app relaunches mid-test (even without reinstall), connected DAV sources lose their credential: sync and writes then fail with "The source has no stored credential. Reconnect it first." and the source row flips to `Failed — missingCredential`. This is an environment artifact, not a product bug. Recovery that preserves cached records: Settings → Accounts → Calendars, contacts and tasks → source row `…` menu → **Reconnect…** → re-enter creds → Ready again (deleting+re-adding the source also works but drops cached event records and their record IDs). Avoid relaunching after connecting if your test needs writes.
+Under `BREV_USE_MOCK=1`, `AppSessionFactory` wires `InMemoryCalDAVCredentialStore` — staged DAV credentials live in memory only for the app process. If the app relaunches mid-test (even without reinstall), connected DAV sources lose their credential: sync and writes then fail with "Brev has no saved sign-in for this account. …" and the server's row in Settings asks for attention. This is an environment artifact, not a product bug. Recovery that preserves cached records: Settings → Accounts → Other calendars and contacts → the server → **Sign In Again** → re-enter creds (removing and adding the server also works but drops cached event records and their record IDs). Avoid relaunching after connecting if your test needs writes.
 
 ## `ios` AX target + multi-sim caveat
 
@@ -225,26 +225,26 @@ The `computer` `ios` accessibility target binds the FIRST booted simulator. If s
 
 ## Contacts/Tasks covers: sync affordance + row-tap gotcha
 
-Contacts and Tasks covers (sidebar → More) each have a circular sync button at the top-right of the cover nav bar — tapping it fires a DAV REPORT that merges remote bumps into cache (pull-to-refresh on the lists does NOT trigger a DAV sync). On a non-maximized sim window the button sits partly clipped at the top edge but remains tappable. Conflict errors from editors propagate to a banner at the top of the Contacts/Tasks list on dismiss.
+Contacts and Tasks covers (sidebar → More) have Sync Now in the "…" menu of the nav bar, and pulling the list down does the same — both fire a DAV REPORT that merges remote bumps into cache. On a non-maximized sim window the button sits partly clipped at the top edge but remains tappable. Conflict errors from editors propagate to a banner at the top of the Contacts/Tasks list on dismiss.
 
 Caution on the Tasks list: each row's AX node is a "Mark as completed, <title>" button — an AX `press` toggles completion instead of opening detail. Tap the row's title text by coordinates to open TaskDetailView, then use the "Edit task"/"Delete task" buttons.
 
 ## Settings sheet: use Search Settings to reach a page
 
-The iOS Settings sheet lists ten pages (Accounts, Appearance, Mailboxes, Writing, Notifications, Rules, AI, Privacy, Storage, General). Less used settings sit one level further down, e.g. Accounts → "Calendars, contacts and tasks". Fast path: type `Calendar` in the "Search Settings" field — tap a result to open the page it is on.
+The iOS Settings sheet lists ten pages (Accounts, Appearance, Mailboxes, Writing, Notifications, Rules, AI, Privacy, Storage, General). Less used settings sit one level further down, e.g. Accounts → the account → Calendar. Fast path: type `Calendar` in the "Search Settings" field — tap a result to open the page it is on.
 
-## Add DAV Source sheet — all three kinds work against one stub endpoint
+## Connect a Server — all three kinds work against one stub endpoint
 
-The connect sheet's "Type" combobox offers Calendar (CalDAV) / Contacts (CardDAV) / Tasks (CalDAV) — press it to open a context menu, then press the option. Tasks-kind sources discover the VTODO-capable /cal/ home set on the same stub endpoint (no separate tasks port needed). Fill Server URL first via set_text, then scroll down for Username/App-specific password/Display name — Connect enables once all are non-empty.
+"What to connect" offers Calendar, Contacts and Tasks. Tasks discovers the VTODO-capable /cal/ home set on the same stub endpoint (no separate tasks port needed). A mail address in the first field looks the server up; an address such as `http://localhost:8643` is used as it is (`http` only for this machine). Connect enables once the address, username and password are filled in.
 
 ## Google PIM sources: collection discovery is a manual Settings action
 
-Google Calendar/Contacts/Tasks sources sit in Settings → Accounts → Calendars, contacts and tasks. Key gotchas when testing them on the iOS sim (QA Google account):
+Google Calendar, Contacts and Tasks are rows on the account's page in Settings → Accounts. Key gotchas when testing them on the iOS sim (QA Google account):
 
-- **"Sync calendars now" ≠ collection discovery.** Event/contact sync only pulls entities for already-discovered collections. Collections (calendarList.list, contactGroups) are discovered ONLY via the source row's `⋯` menu → **"Refresh Collections"** (explicit user action, no background traffic per ADR-0006). If a source shows "No collections discovered yet.", press Refresh Collections — that is also what surfaces the real Google error.
-- **Discovery errors classify on the source row.** A 403 `accessNotConfigured`/`SERVICE_DISABLED` → `serviceDisabled` + banner "The Google API … is not enabled for Brev's sign-in project. Enable it in Google Cloud Console — reconnecting cannot fix this." (the API is off in the OAuth client's GCP project — Henrik-side, can't be fixed in-app). Any other 403 → `authenticationRequired` ("Google rejected the account's authorization"). Check which string the row shows before assuming the fix.
-- **Write ops need "Allow editing".** The Calendar cover's `+` new-event button renders only `if editing.canAuthor && defaultTarget != nil` — gated by the "Allow editing" toggle on the source row, which runs `enableGooglePIMWriteFeature` → ASWebAuthenticationSession re-auth with the write scope. On the QA account Google may SMS-challenge a fresh device fingerprint on Henrik's phone (+47 …55); it returns "Google har ikke bekreftet appen" → tap "Avansert" → "Gå til Brev (utrygt)" → "Fortsett" (scroll the consent page for the button). A second re-auth shortly after often skips the SMS (session cookie).
-- **No `+` = no writable collection.** Even with "Allow editing" ON, `+` stays hidden until ≥1 writable collection is discovered — so enable editing, then Refresh Collections. A `serviceDisabled` source never reaches a writable target.
+- **Sync Now in the Calendar window ≠ collection discovery.** Event/contact sync only pulls entities for already-discovered collections. Collections (calendarList.list, contactGroups) are discovered ONLY by **Sync Now on the service's own page** in Settings (explicit user action, no background traffic per ADR-0006). If the page says "Nothing found here yet.", press Sync Now there — that is also what surfaces the real Google error.
+- **Discovery errors are classified.** A 403 `accessNotConfigured`/`SERVICE_DISABLED` → `serviceDisabled` + "This Google service isn't turned on for this version of Brev. Connecting again won't help." (the API is off in the OAuth client's GCP project — Henrik-side, can't be fixed in-app). Any other 403 → `authenticationRequired` ("Google no longer gives Brev access. …"). Check which text the page shows before assuming the fix.
+- **Write ops need "Allow editing".** The Calendar cover's `+` new-event button renders only `if editing.canAuthor && defaultTarget != nil` — gated by the "Allow editing" toggle on the service's page, which runs `enableGooglePIMWriteFeature` → ASWebAuthenticationSession re-auth with the write scope. On the QA account Google may SMS-challenge a fresh device fingerprint on Henrik's phone (+47 …55); it returns "Google har ikke bekreftet appen" → tap "Avansert" → "Gå til Brev (utrygt)" → "Fortsett" (scroll the consent page for the button). A second re-auth shortly after often skips the SMS (session cookie).
+- **No `+` = no writable collection.** Even with "Allow editing" ON, `+` stays hidden until ≥1 writable collection is discovered — so enable editing, then press Sync Now on the service's page. A `serviceDisabled` source never reaches a writable target.
 - **Failed sources hide create UI (correct):** a source at `Failed`/`authenticationRequired` gives `editing.canEdit=false` → its cover shows "No contacts/events" with no create button and no Allow-editing toggle — capability-driven UI, not a bug.
 - **Preflight for Henrik:** if a Google PIM source reports `serviceDisabled`, the fix is enabling Google Calendar / People / Tasks APIs in the OAuth client's GCP project (client id `879180545678-…`) — it is NOT an OAuth/grant problem, so don't re-run sign-in expecting it to resolve.
 
@@ -271,7 +271,7 @@ SIMCTL_CHILD_BREV_USE_MOCK=1 xcrun simctl launch <udid> eu.brevmail.brev.ios -Ap
 
 - Interpolated strings (`%lld`/`%@` keys) are the ones that silently fall back to English when a catalog key is wrong — prefer them over static strings when checking a l10n change. The folder-stats footer ("N meldinger · M uleste" nb) is always visible at the bottom of the macOS message list and uses three interpolated keys.
 - macOS toolbar Menu buttons are icon-only; their `.help` tooltip == the accessibility label — hover the button to read localized AX copy without VoiceOver, or query it via osascript System Events.
-- The thread "N hidden read messages" footer needs `Kun uleste` (Unread only) active AND at least one read message in the thread — mark a card read via its right-click context menu to force it.
+- The conversation's "N hidden read messages" footer needs `Vis bare uleste` (Show Unread Only) active AND at least one read message in the thread — mark a card read via its right-click context menu to force it.
 - iOS: the `ios` AX target reads the sim's full tree (button labels like "Sorter og filtrer, sortert nyeste først" appear in nb); the folder-stats footer does NOT render on the iOS list — verify counts via section-header AX labels ("I dag, 3 meldinger, utvidet") or the toolbar filter label instead.
 - xcstringstool symbol collisions: two catalog keys that differ only by case (or produce the same `word(_:)` signature, e.g. `Foo %@` vs `foo %@`) hard-fail at build time. Fast pre-build check: normalize keys to camelCase + arity and look for duplicates — the `no two catalog keys generate the same symbol` guards in `MailStatusCopyLocalizationTests`/`BackendCatalogKeyFormatTests` encode this.
 
@@ -280,8 +280,8 @@ SIMCTL_CHILD_BREV_USE_MOCK=1 xcrun simctl launch <udid> eu.brevmail.brev.ios -Ap
 - `python3 scripts/stub-dav-server.py --port 8643 --seed <dir-of-.ics-files> --log /tmp/dav.log &` — accepts ANY credentials. Use a **mailbox-shaped username** (e.g. `qa@local.test`) when checking ORGANIZER emission — the write path claims the username only when it looks like an email, else falls back to `source.principalURL`.
 - The `--log` file only records request lines (`PUT /cal/u/main/x.ics -> 204`), never bodies. To inspect written ICS: `curl http://localhost:8643/<stored-href>` and grep `ORGANIZER`/`ATTENDEE`/`PARTSTAT`.
 - `POST /__control/add` with `{"href":"/cal/u/main/x.ics","body":"<ics>"}` injects items for live sync tests; `GET /__control/log` returns the request log.
-- **Mock-mode DAV credentials are session-scoped** (in-memory store): relaunching drops the credential but keeps the source (`~/Library/Application Support/Brev/pim-sources.json`) → next sync marks the row failed — a natural readable-error trigger. Restore via row ⋯ menu → reconnect; labels sit ABOVE the credential fields, click inside them.
-- Reaching the event editor: source row "Tillat redigering" (Allow editing) must be ON or the detail pane has no Rediger button → Vindu → Calendar → Agenda → event row → detail pane → "Rediger".
+- **Mock-mode DAV credentials are session-scoped** (in-memory store): relaunching drops the credential but keeps the source (`~/Library/Application Support/Brev/pim-sources.json`) → next sync marks the row failed — a natural readable-error trigger. Restore on the server's page in Settings → Accounts with Sign In Again; labels sit ABOVE the credential fields, click inside them.
+- Reaching the event editor: "Tillat redigering" (Allow editing) on the service's page must be ON or the detail pane has no Rediger button → Vindu → Calendar → Agenda → event row → detail pane → "Rediger".
 - Live Settings-row refresh proof: keep Settings open, sync from the Calendar window's toolbar or kill the stub — the row's status/count must change without reopening Settings.
 - `osascript -e 'tell application "Brev Test …" to quit'` BLOCKS behind a modal dialog; prefer `kill <pid>`.
 - `-AppleLanguages "(nb)"` only works via direct binary exec, not `open`-launched instances.
