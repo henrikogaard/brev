@@ -26,23 +26,43 @@ enum SignInCandidate: Equatable, Sendable, CustomStringConvertible, CustomDebugS
 /// HTML/Markdown must not be flattened into this input: doing so loses visible-link
 /// evidence. Consent, provider trust and fresh-delivery checks belong outside it.
 enum SignInCodeDetector {
+    private struct PreScreen {
+        let hasNonASCII: Bool
+        let hasASCIIDigit: Bool
+        let hasSchemeSeparator: Bool
+        let rejected: Bool
+    }
+
+    /// Fast-reject predicate proving `detect(in:)` will return `nil` without
+    /// invoking `NSRegularExpression` or `CharacterSet` scans.
+    static func mayContainCandidate(_ text: String) -> Bool {
+        !preScreen(text).rejected
+    }
+
     /// Returns at most one untrusted candidate, without fetching, caching or logging.
     static func detect(in text: String) -> SignInCandidate? {
-        guard text.utf8.count <= 65536,
-              !text.unicodeScalars.contains(where: { scalar in
-                  CharacterSet.controlCharacters.contains(scalar)
-                      && scalar != "\n" && scalar != "\r" && scalar != "\t"
-              }),
-              !contains(forbiddenBracketRegex, in: text),
-              !contains(excludedContextRegex, in: text)
-        else { return nil }
+        let screen = preScreen(text)
+        guard !screen.rejected else { return nil }
+        if screen.hasNonASCII,
+           text.unicodeScalars.contains(where: { scalar in
+               CharacterSet.controlCharacters.contains(scalar)
+                   && scalar != "\n" && scalar != "\r" && scalar != "\t"
+           }) {
+            return nil
+        }
+        guard !contains(excludedContextRegex, in: text) else { return nil }
 
-        let tokens = matches(tokenRegex, in: text).filter { range in
-            text[range].contains(where: \.isNumber)
+        let tokens: [Range<String.Index>]
+        if screen.hasASCIIDigit || screen.hasNonASCII {
+            tokens = matches(tokenRegex, in: text).filter { range in
+                text[range].contains(where: \.isNumber)
+            }
+        } else {
+            tokens = []
         }
         guard tokens.count <= 128 else { return nil }
         let contextual = tokens.filter { hasCodeContext(at: $0, in: text) }
-        let links = matches(linkRegex, in: text)
+        let links = screen.hasSchemeSeparator ? matches(linkRegex, in: text) : []
 
         if !contextual.isEmpty {
             guard links.isEmpty, contextual.count == 1,
@@ -57,7 +77,70 @@ enum SignInCodeDetector {
         return linkCandidate(at: range, in: text)
     }
 
-    private static let forbiddenBracketRegex = compile(#"[<>\[\]{}]"#)
+    /// Single UTF-8 byte pass rejecting oversized inputs, forbidden brackets,
+    /// ASCII control characters, and strings lacking both ASCII digits (required
+    /// by `validCode`) and ASCII `"://"` (required by `linkRegex`).
+    private static func preScreen(_ text: String) -> PreScreen {
+        let utf8 = text.utf8
+        guard utf8.count <= 65536 else {
+            return PreScreen(hasNonASCII: false, hasASCIIDigit: false, hasSchemeSeparator: false, rejected: true)
+        }
+        var hasNonASCII = false
+        var hasASCIIDigit = false
+        var hasSchemeSeparator = false
+        var schemeState: UInt8 = 0
+        for byte in utf8 {
+            if byte >= 0x80 {
+                hasNonASCII = true
+                schemeState = 0
+                continue
+            }
+            if isDisallowedASCIIByte(byte) {
+                return PreScreen(
+                    hasNonASCII: hasNonASCII,
+                    hasASCIIDigit: hasASCIIDigit,
+                    hasSchemeSeparator: hasSchemeSeparator,
+                    rejected: true
+                )
+            }
+            if byte >= 0x30, byte <= 0x39 {
+                hasASCIIDigit = true
+                schemeState = 0
+            } else if byte == 0x3A {
+                schemeState = 1
+            } else if byte == 0x2F {
+                if schemeState == 1 {
+                    schemeState = 2
+                } else if schemeState == 2 {
+                    hasSchemeSeparator = true
+                    schemeState = 0
+                } else {
+                    schemeState = 0
+                }
+            } else {
+                schemeState = 0
+            }
+        }
+        return PreScreen(
+            hasNonASCII: hasNonASCII,
+            hasASCIIDigit: hasASCIIDigit,
+            hasSchemeSeparator: hasSchemeSeparator,
+            rejected: !hasASCIIDigit && !hasSchemeSeparator
+        )
+    }
+
+    private static func isDisallowedASCIIByte(_ byte: UInt8) -> Bool {
+        if byte < 0x20 {
+            return byte != 0x09 && byte != 0x0A && byte != 0x0D
+        }
+        switch byte {
+        case 0x3C, 0x3E, 0x5B, 0x5D, 0x7B, 0x7D, 0x7F:
+            return true
+        default:
+            return false
+        }
+    }
+
     private static let excludedContextRegex = compile(
         #"\b(?:order|order\s+number|ordre\w*|bestilling\w*|invoice|faktura\w*|price|pris|amount|beløp|phone|telefon\w*|date|dato|unsubscribe|avmeld\w*|meld\s+av)\b"#
     )

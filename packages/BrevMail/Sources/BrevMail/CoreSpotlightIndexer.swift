@@ -129,14 +129,26 @@ public actor CoreSpotlightIndexer {
     private static let maxContentDescriptionLength = 500
     private static let redactedCodePlaceholder = "••••••"
 
+    private struct PendingDonation {
+        var headersByKey: [String: MessageHeader] = [:]
+        var headerOrder: [String] = []
+        var foldersByID: [Folder.ID: Folder] = [:]
+    }
+
     private let client: any SpotlightIndexClient
     private let isEnabled: @Sendable () -> Bool
     private let isMockMode: @Sendable () -> Bool
     private let batchSize: Int
+    private let launchDeferral: Duration
+    private let debounceDuration: Duration
+    private let createdAt: ContinuousClock.Instant
     private var accountGenerations: [BrevAccount.ID: UInt64] = [:]
     private var globalPurgeGeneration: UInt64 = 0
     private static let maxFingerprintsPerAccount = 50000
     private var indexedFingerprintsByAccount: [BrevAccount.ID: [String: Int]] = [:]
+    private var pendingDonationsByAccount: [BrevAccount.ID: PendingDonation] = [:]
+    private var scheduledDonationTasks: [BrevAccount.ID: (token: UInt64, task: Task<Void, Never>)] = [:]
+    private var nextScheduleToken: UInt64 = 0
 
     private static func itemCacheKey(folderID: Folder.ID, messageID: MessageHeader.ID) -> String {
         "\(folderID)\u{1F}\(messageID)"
@@ -163,16 +175,23 @@ public actor CoreSpotlightIndexer {
     ///   - isEnabled: Closure reporting whether the user opted in to Spotlight indexing.
     ///   - isMockMode: Closure reporting whether Brev is running in mock/demo mode.
     ///   - batchSize: Maximum number of items written per Spotlight batch.
+    ///   - launchDeferral: Minimum grace period after creation before scheduled donations flush.
+    ///   - debounceDuration: Coalescing delay for rapid scheduled header updates.
     public init(
         client: any SpotlightIndexClient = SystemSpotlightIndexClient(),
         isEnabled: @escaping @Sendable () -> Bool = { SpotlightIndexingSettings.load().isEnabled },
         isMockMode: @escaping @Sendable () -> Bool = { CoreSpotlightIndexer.isRunningInMockMode() },
-        batchSize: Int = 50
+        batchSize: Int = 50,
+        launchDeferral: Duration = .seconds(5),
+        debounceDuration: Duration = .milliseconds(750)
     ) {
         self.client = client
         self.isEnabled = isEnabled
         self.isMockMode = isMockMode
         self.batchSize = max(1, batchSize)
+        self.launchDeferral = launchDeferral
+        self.debounceDuration = debounceDuration
+        createdAt = ContinuousClock.now
     }
 
     /// Returns the stable Spotlight domain identifier for an account.
@@ -274,29 +293,128 @@ public actor CoreSpotlightIndexer {
         var safeSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
         var safeSnippet = snippet.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        let candidates: [SignInCandidate] = [
-            SignInCodeDetector.detect(in: safeSubject),
-            SignInCodeDetector.detect(in: safeSnippet),
-            SignInCodeDetector.detect(in: "\(safeSubject)\n\(safeSnippet)")
-        ].compactMap { $0 }
+        let subjectMayMatch = SignInCodeDetector.mayContainCandidate(safeSubject)
+        let snippetMayMatch = SignInCodeDetector.mayContainCandidate(safeSnippet)
+        if subjectMayMatch || snippetMayMatch {
+            var candidates: [SignInCandidate] = []
+            candidates.reserveCapacity(3)
+            if subjectMayMatch, let match = SignInCodeDetector.detect(in: safeSubject) {
+                candidates.append(match)
+            }
+            if snippetMayMatch, let match = SignInCodeDetector.detect(in: safeSnippet) {
+                candidates.append(match)
+            }
+            if let combinedMatch = SignInCodeDetector.detect(in: "\(safeSubject)\n\(safeSnippet)") {
+                candidates.append(combinedMatch)
+            }
 
-        for candidate in candidates {
-            switch candidate {
-            case .code(let code):
-                safeSubject = safeSubject.replacingOccurrences(of: code, with: redactedCodePlaceholder)
-                safeSnippet = safeSnippet.replacingOccurrences(of: code, with: redactedCodePlaceholder)
-            case .link(let destination, _):
-                safeSubject = safeSubject.replacingOccurrences(of: destination, with: "")
-                safeSnippet = safeSnippet.replacingOccurrences(of: destination, with: "")
+            if !candidates.isEmpty {
+                for candidate in candidates {
+                    switch candidate {
+                    case .code(let code):
+                        safeSubject = safeSubject.replacingOccurrences(of: code, with: redactedCodePlaceholder)
+                        safeSnippet = safeSnippet.replacingOccurrences(of: code, with: redactedCodePlaceholder)
+                    case .link(let destination, _):
+                        safeSubject = safeSubject.replacingOccurrences(of: destination, with: "")
+                        safeSnippet = safeSnippet.replacingOccurrences(of: destination, with: "")
+                    }
+                }
+                safeSubject = safeSubject.trimmingCharacters(in: .whitespacesAndNewlines)
+                safeSnippet = safeSnippet.trimmingCharacters(in: .whitespacesAndNewlines)
             }
         }
 
-        safeSubject = safeSubject.trimmingCharacters(in: .whitespacesAndNewlines)
-        safeSnippet = safeSnippet.trimmingCharacters(in: .whitespacesAndNewlines)
         if safeSnippet.count > maxContentDescriptionLength {
             safeSnippet = String(safeSnippet.prefix(maxContentDescriptionLength))
         }
         return (safeSubject, safeSnippet.isEmpty ? nil : safeSnippet)
+    }
+
+    /// Coalesces and defers Spotlight header donations off the launch and pagination hot path.
+    ///
+    /// Rapid updates for the same account merge into one pending batch and flush at
+    /// `.background` priority once both the initial launch deferral window and debounce
+    /// interval have elapsed. Account purge, global opt-out, or message deletion cancel
+    /// or remove queued entries before they are ever written to CoreSpotlight.
+    public func scheduleIndexCachedHeaders(
+        _ headers: [MessageHeader],
+        accountID: BrevAccount.ID,
+        folders: [Folder]
+    ) {
+        guard !isMockMode(),
+              isEnabled(),
+              !accountID.isEmpty,
+              accountID != BrevAccount.demoBackendIdentifier,
+              !headers.isEmpty
+        else {
+            return
+        }
+
+        var pending = pendingDonationsByAccount[accountID] ?? PendingDonation()
+        for folder in folders {
+            pending.foldersByID[folder.id] = folder
+        }
+        for header in headers {
+            let key = Self.itemCacheKey(folderID: header.folderID, messageID: header.id)
+            if pending.headersByKey[key] == nil {
+                pending.headerOrder.append(key)
+            }
+            pending.headersByKey[key] = header
+        }
+        pendingDonationsByAccount[accountID] = pending
+
+        let now = ContinuousClock.now
+        let launchDeadline = createdAt.advanced(by: launchDeferral)
+        let debounceDeadline = now.advanced(by: debounceDuration)
+        let targetDeadline = launchDeadline > debounceDeadline ? launchDeadline : debounceDeadline
+        let delay = now.duration(to: targetDeadline)
+
+        nextScheduleToken &+= 1
+        let token = nextScheduleToken
+        let capturedGlobalGeneration = globalPurgeGeneration
+        let capturedAccountGeneration = accountGenerations[accountID, default: 0]
+
+        scheduledDonationTasks[accountID]?.task.cancel()
+        let task = Task(priority: .background) { [weak self] in
+            if delay > .zero {
+                do {
+                    try await Task.sleep(for: delay)
+                } catch {
+                    return
+                }
+            }
+            guard !Task.isCancelled, let self else { return }
+            await flushScheduledHeaders(
+                accountID: accountID,
+                token: token,
+                expectedGlobalGeneration: capturedGlobalGeneration,
+                expectedAccountGeneration: capturedAccountGeneration
+            )
+        }
+        scheduledDonationTasks[accountID] = (token: token, task: task)
+    }
+
+    private func flushScheduledHeaders(
+        accountID: BrevAccount.ID,
+        token: UInt64,
+        expectedGlobalGeneration: UInt64,
+        expectedAccountGeneration: UInt64
+    ) async {
+        guard scheduledDonationTasks[accountID]?.token == token else { return }
+        scheduledDonationTasks.removeValue(forKey: accountID)
+        guard globalPurgeGeneration == expectedGlobalGeneration,
+              accountGenerations[accountID, default: 0] == expectedAccountGeneration,
+              let pending = pendingDonationsByAccount.removeValue(forKey: accountID)
+        else {
+            return
+        }
+        let orderedHeaders = pending.headerOrder.compactMap { pending.headersByKey[$0] }
+        guard !orderedHeaders.isEmpty else { return }
+        await indexCachedHeaders(
+            orderedHeaders,
+            accountID: accountID,
+            folders: Array(pending.foldersByID.values)
+        )
     }
 
     /// Indexes already-cached headers in bounded batches when Spotlight opt-in is enabled outside mock mode.
@@ -396,9 +514,9 @@ public actor CoreSpotlightIndexer {
         }
 
         for messageID in messageIDs where !messageID.isEmpty {
-            indexedFingerprintsByAccount[accountID]?.removeValue(
-                forKey: Self.itemCacheKey(folderID: folderID, messageID: messageID)
-            )
+            let key = Self.itemCacheKey(folderID: folderID, messageID: messageID)
+            indexedFingerprintsByAccount[accountID]?.removeValue(forKey: key)
+            pendingDonationsByAccount[accountID]?.headersByKey.removeValue(forKey: key)
         }
         let identifiers = messageIDs.compactMap { messageID -> String? in
             guard !messageID.isEmpty else { return nil }
@@ -423,6 +541,8 @@ public actor CoreSpotlightIndexer {
     public func purgeAccount(accountID: BrevAccount.ID) async {
         guard !isMockMode(), !accountID.isEmpty else { return }
         accountGenerations[accountID, default: 0] &+= 1
+        scheduledDonationTasks.removeValue(forKey: accountID)?.task.cancel()
+        pendingDonationsByAccount.removeValue(forKey: accountID)
         indexedFingerprintsByAccount.removeValue(forKey: accountID)
         try? await client.deleteSearchableItems(
             withDomainIdentifiers: [Self.domainIdentifier(for: accountID)]
@@ -433,6 +553,11 @@ public actor CoreSpotlightIndexer {
     public func purgeAll() async {
         guard !isMockMode() else { return }
         globalPurgeGeneration &+= 1
+        for scheduled in scheduledDonationTasks.values {
+            scheduled.task.cancel()
+        }
+        scheduledDonationTasks.removeAll()
+        pendingDonationsByAccount.removeAll()
         indexedFingerprintsByAccount.removeAll()
         try? await client.deleteAllSearchableItems()
     }
