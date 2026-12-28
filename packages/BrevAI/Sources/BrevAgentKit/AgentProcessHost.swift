@@ -16,12 +16,13 @@ import Foundation
 
 /// Runs clients under their limits and carries lines between them and the app.
 final class AgentProcessHost: @unchecked Sendable {
-    /// The longest line a client may send, in bytes.
+    /// The longest line a client may send, in bytes. Also the most a program may write in all when it writes text.
     static let longestLine = 32 << 20
 
     private struct Running {
         let process: Process
         let input: AgentInput
+        let ending: Ending
     }
 
     private let lock = NSLock()
@@ -60,11 +61,11 @@ final class AgentProcessHost: @unchecked Sendable {
     /// Starts a planned client.
     ///
     /// - Parameters:
-    ///   - onLine: Receives each line from the client, in order.
-    ///   - onEnd: Called once when the client has ended, with its last words if it failed.
+    ///   - onOutput: Receives each line from the client, in order, or all of its text at once.
+    ///   - onEnd: Called once when the client has ended, with its last words if it failed. They may be empty.
     func start(
         _ plan: AgentLaunchPlan, id: String, scratch: String,
-        onLine: @escaping @Sendable (Data) -> Void, onEnd: @escaping @Sendable (String?) -> Void
+        onOutput: @escaping @Sendable (Data) -> Void, onEnd: @escaping @Sendable (String?) -> Void
     ) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
@@ -82,27 +83,34 @@ final class AgentProcessHost: @unchecked Sendable {
         } catch {
             throw AgentLaunchError.failed(error.localizedDescription)
         }
+        let ending = Ending()
         let session = Running(
             process: process,
-            input: AgentInput(input.fileHandleForWriting) { [weak self] in self?.stop(id: id, only: process) }
+            input: AgentInput(input.fileHandleForWriting) { [weak self] in self?.stop(id: id, only: process) },
+            ending: ending
         )
         lock.withLock { running[id] = session }
         // Something the client started may live on and hold its output open.
         process.terminationHandler = { [weak self] in self?.stop(id: id, only: $0) }
 
-        let lastWords = LastWords()
+        let hasReadProblems = DispatchSemaphore(value: 0)
         DispatchQueue.global(qos: .utility).async {
             while case let part = problems.fileHandleForReading.availableData, !part.isEmpty {
-                lastWords.add(part)
+                ending.add(part)
             }
+            hasReadProblems.signal()
         }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            Self.readLines(output.fileHandleForReading, onLine)
+            switch plan.output {
+            case .lines: Self.readLines(output.fileHandleForReading, onOutput)
+            case .text: onOutput((try? output.fileHandleForReading.read(upToCount: Self.longestLine)) ?? Data())
+            }
             self?.stop(id: id, only: process)
             process.waitUntilExit()
             try? FileManager.default.removeItem(atPath: scratch)
-            let failed = process.terminationReason == .exit && process.terminationStatus != 0
-            onEnd(failed ? lastWords.text : nil)
+            // The last words may still be on their way.
+            _ = hasReadProblems.wait(timeout: .now() + 1)
+            onEnd(ending.problem(with: process))
         }
     }
 
@@ -122,6 +130,7 @@ final class AgentProcessHost: @unchecked Sendable {
         let group = session.process.processIdentifier
         killpg(group, SIGTERM)
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) {
+            if session.process.isRunning { session.ending.isForced = true }
             killpg(group, SIGKILL)
         }
     }
@@ -187,20 +196,38 @@ private final class AgentInput: @unchecked Sendable {
     }
 }
 
-/// Keeps the end of what a client writes to its error output.
-private final class LastWords: @unchecked Sendable {
+/// How a client ended: the end of what it wrote to its error output, and whether Brev had to force it.
+private final class Ending: @unchecked Sendable {
     private let lock = NSLock()
     private var data = Data()
+    private var wasForced = false
+
+    var isForced: Bool {
+        get { lock.withLock { wasForced } }
+        set { lock.withLock { wasForced = newValue } }
+    }
 
     func add(_ part: Data) {
         lock.withLock { data = (data + part).suffix(4096) }
     }
 
+    /// The last words of a client that failed, or `nil` when it ended as it should.
+    func problem(with process: Process) -> String? {
+        let status = process.terminationStatus
+        let hasFailed = switch process.terminationReason {
+        case .exit: status != 0
+        // Brev ends a client with the first signal, and with the second if it won't go. Any other end is a crash.
+        case .uncaughtSignal: status != SIGTERM && !(status == SIGKILL && isForced)
+        @unknown default: true
+        }
+        return hasFailed ? lastLine : nil
+    }
+
     /// The last line, short enough to show.
-    var text: String? {
+    private var lastLine: String {
         let all = lock.withLock { String(decoding: data, as: UTF8.self) }
-        let line = all.split(whereSeparator: \.isNewline).last.map { $0.trimmingCharacters(in: .whitespaces) }
-        return line.flatMap { $0.isEmpty ? nil : String($0.suffix(300)) }
+        let lines = all.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        return String((lines.last { !$0.isEmpty } ?? "").suffix(300))
     }
 }
 #endif

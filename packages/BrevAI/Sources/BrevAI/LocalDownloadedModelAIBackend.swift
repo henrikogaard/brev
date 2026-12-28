@@ -71,7 +71,22 @@ public struct DefaultLocalModelInferenceRuntime: LocalModelInferenceRuntime {
         instructions: String,
         prompt: String
     ) async throws -> String {
-        try await helper.runLocalModel(at: modelURL.path, instructions: instructions, prompt: prompt, maxTokens: 512)
+        let answer: String
+        do {
+            answer = try await helper.runLocalModel(
+                at: modelURL.path, instructions: instructions, prompt: prompt, maxTokens: 512
+            )
+        } catch AgentLaunchError.failed(let detail) where !detail.isEmpty {
+            throw AIBackendError.unavailable(
+                String(localized: "The model gave no answer: \(detail)", bundle: .module)
+            )
+        } catch AgentLaunchError.failed {
+            answer = ""
+        }
+        guard !answer.isEmpty else {
+            throw AIBackendError.unavailable(String(localized: "The model gave no answer. Try again.", bundle: .module))
+        }
+        return answer
     }
     #else
     /// Creates a runtime that explains why it can't be used here.

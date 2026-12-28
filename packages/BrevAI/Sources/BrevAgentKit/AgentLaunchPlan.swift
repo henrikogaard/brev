@@ -25,16 +25,29 @@ public enum AgentLaunchError: Error, Equatable, Sendable {
 
 /// How to start one client: the program, its environment and its limits.
 struct AgentLaunchPlan: Equatable, Sendable {
+    /// How a program's output reaches Brev.
+    enum Output: Sendable {
+        /// One message per line, as clients send them. Empty lines are skipped.
+        case lines
+        /// All of it at once when the program has ended, as a model writes it.
+        case text
+    }
+
     let program: String
     let arguments: [String]
     let environment: [String: String]
     let containment: AgentContainment
+    let output: Output
 
-    init(program: String, arguments: [String], environment: [String: String], containment: AgentContainment) {
+    init(
+        program: String, arguments: [String], environment: [String: String], containment: AgentContainment,
+        output: Output = .lines
+    ) {
         self.program = program
         self.arguments = arguments
         self.environment = environment
         self.containment = containment
+        self.output = output
     }
 
     /// Plans the start of a client from the catalog.
@@ -106,6 +119,7 @@ struct AgentLaunchPlan: Equatable, Sendable {
             "PATH": places.programFolders.joined(separator: ":"), "TMPDIR": scratch + "/tmp",
         ].merging(environment.mapValues { $0.replacingOccurrences(of: "{scratch}", with: scratch) }) { $1 }
         func inHome(_ paths: [String]) -> [String] { paths.map { places.home + "/" + $0 } }
+        output = .lines
         containment = AgentContainment(
             home: places.home,
             programs: [start.program] + otherPrograms,

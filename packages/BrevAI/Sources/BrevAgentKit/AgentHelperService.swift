@@ -130,7 +130,7 @@ private final class AgentHelperSession: NSObject, AgentHelperCommands, @unchecke
                         toolSocket: request.toolSocket
                     )
                 }
-            } onLine: { [weak self] line in
+            } onOutput: { [weak self] line in
                 self?.events?.received(line, from: id)
             } onEnd: { [weak self] problem in
                 self?.events?.ended(id, problem: problem)
@@ -190,7 +190,7 @@ private final class AgentHelperSession: NSObject, AgentHelperCommands, @unchecke
             let request = try JSONDecoder().decode(AgentLocalModel.Request.self, from: data)
             _ = try run(id: id) { scratch in
                 try AgentLocalModel.plan(for: request, places: places, scratch: scratch)
-            } onLine: { answer.add($0) } onEnd: { answer.finish(problem: $0) }
+            } onOutput: { answer.set($0) } onEnd: { answer.finish(problem: $0) }
         } catch {
             reply(nil, AgentHelperFailure(error).data)
         }
@@ -204,12 +204,12 @@ private final class AgentHelperSession: NSObject, AgentHelperCommands, @unchecke
     /// Plans and runs a client in a new work folder, and keeps macOS from ending the helper meanwhile.
     private func run(
         id: String, plan: (_ scratch: String) throws -> AgentLaunchPlan,
-        onLine: @escaping @Sendable (Data) -> Void, onEnd: @escaping @Sendable (String?) -> Void
+        onOutput: @escaping @Sendable (Data) -> Void, onEnd: @escaping @Sendable (String?) -> Void
     ) throws -> String {
         let scratch = try AgentProcessHost.makeScratch()
         xpc_transaction_begin()
         do {
-            try host.start(plan(scratch), id: id, scratch: scratch, onLine: onLine) { problem in
+            try host.start(plan(scratch), id: id, scratch: scratch, onOutput: onOutput) { problem in
                 onEnd(problem)
                 xpc_transaction_end()
             }
@@ -228,21 +228,21 @@ private struct Reply: @unchecked Sendable {
     init(_ send: @escaping (Data?) -> Void) { self.send = send }
 }
 
-/// Collects what a local model prints and replies once.
+/// Keeps what a local model writes and replies once.
 private final class Answer: @unchecked Sendable {
     private let lock = NSLock()
-    private var lines: [String] = []
+    private var output = Data()
     private let reply: (String?, Data?) -> Void
 
     init(_ reply: @escaping (String?, Data?) -> Void) { self.reply = reply }
 
-    func add(_ line: Data) {
-        lock.withLock { lines.append(String(decoding: line, as: UTF8.self)) }
+    func set(_ output: Data) {
+        lock.withLock { self.output = output }
     }
 
     func finish(problem: String?) {
         if let problem { return reply(nil, AgentHelperFailure.failed(problem).data) }
-        reply(lock.withLock { lines.joined(separator: "\n") }.trimmingCharacters(in: .whitespacesAndNewlines), nil)
+        reply(AgentLocalModel.answer(in: lock.withLock { output }), nil)
     }
 }
 

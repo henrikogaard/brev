@@ -48,9 +48,37 @@ enum AgentLocalModel {
             environment: ["HOME": places.home, "TMPDIR": scratch + "/tmp", "PATH": "/usr/bin:/bin"],
             containment: AgentContainment(
                 home: places.home, programs: [start.program], programFolders: start.programFolders,
-                writable: [scratch], readable: [request.modelPath] + start.readable, hasNetwork: false
-            )
+                writable: [scratch] + [graphicsCache].compactMap { $0 },
+                readable: [request.modelPath] + start.readable + libraries(of: start.program, home: places.home),
+                hasNetwork: false
+            ),
+            output: .text
         )
+    }
+
+    /// The model's answer in what the program wrote, without the mark it ends with.
+    static func answer(in output: Data) -> String {
+        let text = String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.hasSuffix(endMark) else { return text }
+        return text.dropLast(endMark.count).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static let endMark = "[end of text]"
+
+    /// Folders with the program's own libraries. The limits hide them when llama.cpp is in the home folder or on
+    /// another disk.
+    private static func libraries(of program: String, home: String) -> [String] {
+        let folder = (program as NSString).deletingLastPathComponent
+        return [folder, (folder as NSString).deletingLastPathComponent + "/lib"]
+            .filter { !(home + "/").hasPrefix($0 + "/") }
+    }
+
+    /// Where macOS keeps graphics code it has compiled for command-line programs. Without it, a model needs about ten
+    /// seconds more to start, every time.
+    private static var graphicsCache: String? {
+        var path = [CChar](repeating: 0, count: Int(PATH_MAX))
+        guard confstr(_CS_DARWIN_USER_CACHE_DIR, &path, path.count) > 0 else { return nil }
+        return String(cString: path) + "com.apple.metal"
     }
 }
 #endif

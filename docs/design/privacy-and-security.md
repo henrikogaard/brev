@@ -151,7 +151,7 @@ commands, stop rules and results are in
 - **Not under Brev's control:** The app keeps its own history. Devin and Grok may contact services connected to the user's own account with them.
 - **Session keys:** `LocalMCPBroker` gives each conversation a random key for one account. It opens nothing after the app has stopped or the account has got another assistant.
 - **Connectors:** Downloaded only on a click, with address, size and checksum fixed in the source, into a new folder that replaces the old one when the file is right. No install script runs. `/usr/bin/unzip` takes out one named program and `/usr/bin/tar` unpacks the npm package.
-- **Downloaded models:** Run without network access and read the text from `0600` files in a work folder that is removed afterwards.
+- **Downloaded models:** Run without network access and read the text from `0600` files in a work folder that is removed afterwards. Outside that folder they can write only to macOS's cache of compiled graphics code.
 - **Checks:** `AgentContainmentTests` start small programs under the real limits and check what they can and can't do. `AgentHelperTests` go through the real XPC connection.
 
 ## On-Device Spotlight Search & Apple Handoff

@@ -122,6 +122,53 @@ struct AgentHelperTests {
         withExtendedLifetime(helper) {}
     }
 
+    @Test("A model's answer keeps its empty lines and loses the program's end mark", arguments: [
+        (#"Hi Kim,\n\nSee you at 11.\n\nBest,\nJo [end of text]\n\n\n"#, "Hi Kim,\n\nSee you at 11.\n\nBest,\nJo"),
+        (#"One line without an end"#, "One line without an end"),
+        (#"\n\n"#, ""),
+    ])
+    func localModelText(written: String, answer: String) async throws {
+        let home = try TestHome()
+        let model = try home.write("weights", to: "models/model.gguf")
+        try home.program("llama-completion", "#!/bin/bash\nprintf '\(written)'\n")
+        let helper = Helper(home)
+        #expect(try await helper.link.runLocalModel(at: model, instructions: "", prompt: "", maxTokens: 64) == answer)
+        withExtendedLifetime(helper) {}
+    }
+
+    @Test("A model program that crashes, is killed or fails is an error, not an empty answer", arguments: [
+        ("echo 'Library not loaded' >&2; kill -ABRT $$", "Library not loaded"),
+        ("kill -KILL $$", ""),
+        ("exit 3", ""),
+    ])
+    func localModelCrash(script: String, problem: String) async throws {
+        let home = try TestHome()
+        let model = try home.write("weights", to: "models/model.gguf")
+        try home.program("llama-completion", "#!/bin/bash\necho half an answer\n\(script)\n")
+        let helper = Helper(home)
+        await #expect(throws: AgentLaunchError.failed(problem)) {
+            _ = try await helper.link.runLocalModel(at: model, instructions: "", prompt: "", maxTokens: 64)
+        }
+        withExtendedLifetime(helper) {}
+    }
+
+    @Test("A model program may read its own libraries, but never the home folder")
+    func localModelLibraries() throws {
+        let home = try TestHome()
+        let request = AgentLocalModel.Request(modelPath: "/m.gguf", instructions: "", prompt: "", maxTokens: 64)
+        let program = try home.write("program", to: "llama/build/bin/llama-completion", isProgram: true)
+        let places = AgentPlaces(home: home.path, programFolders: [home.path + "/llama/build/bin"])
+        let plan = try AgentLocalModel.plan(for: request, places: places, scratch: home.path)
+        let folder = (AgentContainment.realPath(program) as NSString).deletingLastPathComponent
+        #expect(plan.containment.readable.contains(folder))
+        #expect(!plan.containment.hasNetwork)
+
+        try home.write("program", to: "llama-completion", isProgram: true)
+        let loose = AgentPlaces(home: AgentContainment.realPath(home.path), programFolders: [home.path])
+        let second = try AgentLocalModel.plan(for: request, places: loose, scratch: home.path)
+        #expect(!second.containment.readable.contains(loose.home))
+    }
+
     @Test("The old background program is removed")
     func oldBridge() async throws {
         let home = try TestHome()
