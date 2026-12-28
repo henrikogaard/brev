@@ -637,7 +637,8 @@ public final class BrevLocalNotificationCenter {
     }
 
     private func saveFollowUpReminderNotificationLedger(_ ledger: FollowUpReminderNotificationLedger) {
-        guard let data = try? JSONEncoder().encode(ledger) else { return }
+        // It is usually the same, and every stored setting updates the whole mail window.
+        guard ledger != loadFollowUpReminderNotificationLedger(), let data = try? JSONEncoder().encode(ledger) else { return }
         userDefaults.set(data, forKey: FollowUpReminderNotificationLedger.userDefaultsKey)
     }
 

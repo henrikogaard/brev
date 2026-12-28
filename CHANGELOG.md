@@ -76,7 +76,7 @@ All notable changes to Brev are documented here.
 - On Mac, Brev no longer stops responding when you return to Mail after resizing the window in Calendar, Contacts or Tasks, or open Subscriptions in a narrow window with the AI Sidebar open. In a narrow window, the sender's name is shown before the address.
 - On Mac, one click confirms when the assistant archives messages, and Undo brings them back. For other bulk changes you still type a phrase.
 - On Mac, point at a message to archive, delete, flag or mark it. Arrow keys open and close conversations and step through replies.
-- Large folders open, scroll and refresh faster. The Mac window is ready sooner at launch.
+- Large folders open, scroll and refresh faster. On Mac, your mail is on screen up to a second sooner at launch.
 - Mail that is already on your device shows at launch before Brev has signed in or reached the network. A slow Keychain or mail server no longer holds the window back. If a sign-in is missing, your mail is still there, and Brev asks you to sign in again.
 - Newsletters with many pictures, long lists and Settings take less work to show. Preparing cached mail for Spotlight waits until Brev has started.
 - Brev asks Gmail about new mail with about half as many requests. A label that you rename or delete in another app can take up to five minutes to change in Brev.

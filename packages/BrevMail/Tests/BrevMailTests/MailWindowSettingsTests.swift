@@ -93,12 +93,44 @@ struct MailWindowSettingsTests {
         #expect(mail.windows.open(.accounts))
     }
 
+    @Test("A mail window that opens again stores no setting that is still the same")
+    func storesOnlyChanges() async throws {
+        let suiteName = "MailWindowSettings-" + UUID().uuidString
+        let defaults = try #require(RecordingDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        for _ in 1 ... 2 {
+            let mail = try MailWindow(defaults: defaults)
+            defer { mail.window.close() }
+            try await mail.wait { mail.navigation.selectedMessageID != nil }
+        }
+        // Every stored setting updates the whole window, changed or not.
+        #expect(defaults.keysStoredAgain == [])
+    }
+
     @Test("Without a mail window Settings needs a window of its own")
     func noMailWindow() throws {
         #expect(!MailWindowSettings().open())
         let mail = try MailWindow()
         mail.close()
         #expect(!mail.windows.open())
+    }
+}
+
+/// Remembers which settings are stored with the value they already have.
+private final class RecordingDefaults: UserDefaults, @unchecked Sendable {
+    private(set) var keysStoredAgain: [String] = []
+
+    override func set(_ value: Any?, forKey key: String) {
+        if let value = value as? NSObject, value == object(forKey: key) as? NSObject { keysStoredAgain.append(key) }
+        super.set(value, forKey: key)
+    }
+
+    override func set(_ value: Bool, forKey key: String) {
+        set(value as Any?, forKey: key)
+    }
+
+    override func set(_ value: Double, forKey key: String) {
+        set(value as Any?, forKey: key)
     }
 }
 
@@ -112,8 +144,8 @@ private final class MailWindow {
     private let defaults: UserDefaults
     private let suiteName = "MailWindowSettings-" + UUID().uuidString
 
-    init() throws {
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+    init(defaults: UserDefaults? = nil) throws {
+        let defaults = try defaults ?? #require(UserDefaults(suiteName: suiteName))
         self.defaults = defaults
         let store = SettingsPersistenceStore(defaults: defaults)
         let route = BrevWorkspaceRoute()

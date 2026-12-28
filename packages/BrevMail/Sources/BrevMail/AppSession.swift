@@ -51,6 +51,9 @@ public final class AppSession {
     /// Assistants the user can switch between in a conversation.
     public private(set) var availableAssistants: [AIAssistantOption] = []
     private var aiReloadGeneration = 0
+    private var usedAIGeneration = 0
+    /// How long the first mailbox waits for its AI at launch, in nanoseconds.
+    var longestWaitForAI: UInt64 = 100_000_000
     /// Session-owned local cache and scheduler for opt-in proactive zero-network on-device triage.
     public let onDeviceThreadTriageStore = OnDeviceThreadTriageStore()
     public var theme: BrevTheme {
@@ -1199,11 +1202,22 @@ public final class AppSession {
     /// This reads settings and Keychain secrets on this device only. No AI service is contacted and no app is
     /// started before the user asks for something.
     public func reloadConfiguredAIBackends() async {
+        await use(readAIRoutes(for: Set(backends.keys)))
+    }
+
+    /// The assistant of every account, as the settings had it at one moment.
+    private struct AIRoutes {
+        let generation: Int
+        let backends: [BrevAccount.ID: any AIBackend]
+        let options: [AIAssistantOption]
+    }
+
+    private func readAIRoutes(for accountIDs: Set<BrevAccount.ID>) async -> AIRoutes {
         aiReloadGeneration &+= 1
         let generation = aiReloadGeneration
         let providers = await aiProviderBackendResolver.availableEnabledProviders()
         var resolved = await aiProviderBackendResolver.backends(
-            forAccountIDs: Array(backends.keys),
+            forAccountIDs: Array(accountIDs),
             builtInBackends: builtInAIBackends
         )
         #if os(macOS)
@@ -1212,33 +1226,40 @@ public final class AppSession {
         #else
         let app: (any AIBackend)? = nil
         #endif
-        // A newer reload has read newer settings.
-        guard generation == aiReloadGeneration else { return }
-        let choice = AIAssistantChoiceStore(defaults: aiSettingsDefaults).load(accountIDs: backends.keys)
-        for accountID in backends.keys {
+        let choice = AIAssistantChoiceStore(defaults: aiSettingsDefaults).load(accountIDs: accountIDs)
+        for accountID in accountIDs {
             if choice.exceptions[accountID] == .noAI {
                 resolved[accountID] = nil
             } else if case .client = choice.assistant(for: accountID) {
                 resolved[accountID] = app
             }
         }
-        let previous = aiBackends
-        aiBackends = resolved
-        aiBackend = backend.flatMap { aiBackends[$0.account.id] }
-        availableAssistants = providers.map { provider in
+        var options = providers.map { provider in
             AIAssistantOption(
                 assistant: .provider(provider.id), name: provider.displayName, label: provider.transparencyLabel
             )
         }
         if let main = choice.main, case .client = main, let app {
-            availableAssistants.insert(
+            options.insert(
                 AIAssistantOption(assistant: main, name: app.displayName, label: app.transparencyLabel), at: 0
             )
         }
+        return AIRoutes(generation: generation, backends: resolved, options: options)
+    }
+
+    /// Gives every account the assistant in `routes`, once, and only if no newer settings have been read since.
+    /// Then ends what an AI app still has open for accounts that no longer use one.
+    private func use(_ routes: AIRoutes) async {
+        guard routes.generation == aiReloadGeneration, routes.generation != usedAIGeneration else { return }
+        usedAIGeneration = routes.generation
+        let previous = aiBackends
+        aiBackends = routes.backends
+        aiBackend = backend.flatMap { aiBackends[$0.account.id] }
+        availableAssistants = routes.options
         onDeviceThreadTriageStore.clearAll()
         #if os(macOS)
-        for (accountID, old) in previous where old is ACPAgentBackend && !(resolved[accountID] is ACPAgentBackend) {
-            await localAssistant?.endSessions(accountID: accountID)
+        for (id, old) in previous where old is ACPAgentBackend && !(routes.backends[id] is ACPAgentBackend) {
+            await localAssistant?.endSessions(accountID: id)
         }
         #endif
     }
@@ -1702,6 +1723,10 @@ public final class AppSession {
             return
         }
 
+        // The AI of all of them is read meanwhile.
+        let accountIDs = Set(toRestore.map(\.id)).union(backends.keys)
+        let aiRoutes = Task { await readAIRoutes(for: accountIDs) }
+
         // Restore the previously-active account first so UI can present a usable
         // mailbox ASAP. Remaining accounts restore afterward with bounded
         // concurrency so multi-account startup does not scale fully serially.
@@ -1716,7 +1741,7 @@ public final class AppSession {
         canRetrySessionRestore = false
 
         if let preferredAccount {
-            await restoreOneAccount(preferredAccount, request: request, preserveAsCurrent: true)
+            await restoreOneAccount(preferredAccount, request: request, preserveAsCurrent: true, aiRoutes: aiRoutes)
         }
 
         let remaining = toRestore
@@ -1744,6 +1769,7 @@ public final class AppSession {
         // Ensure the preferred account remains focused after secondary installs.
         if let previousCurrentID,
            let preferredBackend = backends[previousCurrentID],
+           backend.map({ ($0 as AnyObject) !== (preferredBackend as AnyObject) }) ?? true,
            canApplyRestoreResponse(request) {
             backend = preferredBackend
             aiBackend = aiBackends[previousCurrentID]
@@ -1751,14 +1777,21 @@ public final class AppSession {
         }
 
         finishRestore(request)
-        // Once for all of them, with the mailboxes already open.
-        if !backends.isEmpty { await reloadConfiguredAIBackends() }
+        // If reading them took longer than opening the first mailbox.
+        let routes = await aiRoutes.value
+        await use(routes)
+        // Again if the settings changed meanwhile, or if the accounts aren't the expected ones.
+        if routes.generation != aiReloadGeneration || !builtInAIBackends.isEmpty
+            || !aiBackends.keys.allSatisfy({ backends[$0] != nil }) {
+            await reloadConfiguredAIBackends()
+        }
     }
 
     private func restoreOneAccount(
         _ account: BrevAccount,
         request: AppSessionRestoreRequest,
-        preserveAsCurrent: Bool
+        preserveAsCurrent: Bool,
+        aiRoutes: Task<AIRoutes, Never>? = nil
     ) async {
         guard canApplyRestoreResponse(request) else { return }
         do {
@@ -1770,11 +1803,19 @@ public final class AppSession {
                 canRetrySessionRestore = true
                 return
             }
+            // A slow Keychain must not hold up the mail, but a short wait pays off, see `install`.
+            var routes: AIRoutes?
+            if let aiRoutes {
+                routes = try? await MessageBodyLoadTimeoutRace.race(
+                    timeoutNanoseconds: longestWaitForAI, timeoutError: { CancellationError() },
+                    operation: { await aiRoutes.value }
+                )
+            }
             guard canApplyRestoreResponse(request) else {
                 await discard(result)
                 return
             }
-            await install(result, makeCurrent: preserveAsCurrent, loadsAI: false)
+            await install(result, makeCurrent: preserveAsCurrent, loadsAI: false, aiRoutes: routes)
         } catch is CancellationError {
             return
         } catch {
@@ -2292,8 +2333,15 @@ public final class AppSession {
     }
 
     /// Opens a mailbox.
-    /// - Parameter loadsAI: False while many are restored, which then load their AI together.
-    private func install(_ result: LoginResult, makeCurrent: Bool = true, loadsAI: Bool = true) async {
+    ///
+    /// Each change to what the mail window reads makes SwiftUI go through all of the window, which takes a good part
+    /// of a second at launch. So this waits for everything first and then makes all changes at once.
+    /// - Parameters:
+    ///   - loadsAI: False while many are restored, which then load their AI together.
+    ///   - aiRoutes: The AI that opens with the mailbox, if it has been read already.
+    private func install(
+        _ result: LoginResult, makeCurrent: Bool = true, loadsAI: Bool = true, aiRoutes: AIRoutes? = nil
+    ) async {
         if let existing = backends[result.account.id],
            (existing as AnyObject) !== (result.backend as AnyObject) {
             await existing.disconnect()
@@ -2304,6 +2352,7 @@ public final class AppSession {
         if result.account.backendIdentifier != BrevAccount.demoBackendIdentifier {
             await accountStore.add(result.account)
         }
+        if makeCurrent { await accountStore.setCurrent(result.account.id) }
         // Last before the swap, so a save that fails until then is not missed.
         if let existing = backends[result.account.id] {
             result.backend.extensionService(StagedDraftAdopting.self)?.adoptStagedDrafts(from: existing)
@@ -2318,13 +2367,8 @@ public final class AppSession {
         } else {
             builtInAIBackends[result.account.id] = nil
         }
-        // The mailbox first: its AI may have to wait for the Keychain.
-        if makeCurrent {
-            await accountStore.setCurrent(result.account.id)
-            backend = result.backend
-            aiBackend = aiBackends[result.account.id]
-        } else if backend == nil {
-            await accountStore.setCurrent(result.account.id)
+        let isFirst = !makeCurrent && backend == nil
+        if makeCurrent || isFirst {
             backend = result.backend
             aiBackend = aiBackends[result.account.id]
         }
@@ -2335,6 +2379,9 @@ public final class AppSession {
         #if os(macOS)
         syncSignInCodeArrivalSubscriptions()
         #endif
+        if let aiRoutes { await use(aiRoutes) }
+        if isFirst { await accountStore.setCurrent(result.account.id) }
+        // The mailbox first: its AI may have to wait for the Keychain.
         if loadsAI { await reloadConfiguredAIBackends() }
     }
 

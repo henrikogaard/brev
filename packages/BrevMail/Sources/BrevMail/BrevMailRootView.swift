@@ -228,10 +228,14 @@ private struct MailExternalInputConsumerModifier: ViewModifier {
 /// `@State` for the active theme.
 #if os(macOS)
 private final class ReaderPaneWidthSettleTaskBox {
+    let windowOpened = ContinuousClock.now
     var task: Task<Void, Never>?
+    /// Stores the width once the window is filled.
+    var storeTask: Task<Void, Never>?
 
     deinit {
         task?.cancel()
+        storeTask?.cancel()
     }
 }
 #endif
@@ -378,10 +382,26 @@ public struct BrevMailRootView: View {
             transaction.disablesAnimations = true
             withTransaction(transaction) {
                 measuredReaderPaneWidth = width
-                lastKnownReaderPaneWidth = Double(width)
+                storeReaderPaneWidth(width)
             }
             readerPaneWidthSettleTaskBox.task = nil
         }
+    }
+
+    /// Keeps the width for the next launch. While the window fills, this waits.
+    /// See `MailRootDetailToolbarPolicy.readerWidthStoreDelay(windowAge:)`.
+    private func storeReaderPaneWidth(_ width: CGFloat) {
+        let box = readerPaneWidthSettleTaskBox
+        box.storeTask?.cancel()
+        let delay = MailRootDetailToolbarPolicy.readerWidthStoreDelay(windowAge: .now - box.windowOpened)
+        guard delay == .zero else {
+            box.storeTask = Task { @MainActor in
+                try? await Task.sleep(for: delay)
+                if !Task.isCancelled { storeReaderPaneWidth(width) }
+            }
+            return
+        }
+        if lastKnownReaderPaneWidth != Double(width) { lastKnownReaderPaneWidth = Double(width) }
     }
     #else
     /// iOS never condenses the reader toolbar by width; the shared call
@@ -1178,7 +1198,7 @@ public struct BrevMailRootView: View {
                 guard profiles != cachedCustomProfiles else { return }
                 // Settings changed them: show what the active profile holds now.
                 cachedCustomProfiles = profiles
-                activeProfileID = normalizedActiveProfileID
+                normalizeActiveProfileID()
                 applyActiveProfileSelection()
             }
             .onChange(of: vipSenderData) { _, data in
@@ -5966,6 +5986,13 @@ public struct BrevMailRootView: View {
         )
     }
 
+    /// Leaves a stored profile that no longer exists. Every stored setting updates the
+    /// whole window, so this stores nothing while the profile stays the same.
+    private func normalizeActiveProfileID() {
+        let profileID = normalizedActiveProfileID
+        if activeProfileID != profileID { activeProfileID = profileID }
+    }
+
     private var normalizedActiveProfileID: MailProfile.ID {
         MailProfileSelectionPolicy.selectedProfileID(activeProfileID, profiles: profiles)
     }
@@ -8319,7 +8346,7 @@ public struct BrevMailRootView: View {
         sourceSectionsRevision += 1
         sourceSections = sections
         presentInitialMailboxSelectionIfNeeded(for: sections)
-        activeProfileID = normalizedActiveProfileID
+        normalizeActiveProfileID()
         let visibleSections = visibleSourceSections
         navigation.reconcileReaderSources(Set(visibleSections.map(\.id)))
         if let selectedSourceID = navigation.selectedSourceID,
@@ -8452,7 +8479,7 @@ public struct BrevMailRootView: View {
     }
 
     private func applyMailboxSourcePreferenceUpdate() {
-        activeProfileID = normalizedActiveProfileID
+        normalizeActiveProfileID()
         applyActiveProfileSelection()
         updateUnreadBadge()
     }
@@ -9271,7 +9298,7 @@ public struct BrevMailRootView: View {
         // Reconcile navigation against the saved membership in this same turn;
         // AppStorage's onChange callback does not run until a later view update.
         cachedCustomProfiles = normalizedProfiles
-        activeProfileID = normalizedActiveProfileID
+        normalizeActiveProfileID()
         applyActiveProfileSelection()
     }
 

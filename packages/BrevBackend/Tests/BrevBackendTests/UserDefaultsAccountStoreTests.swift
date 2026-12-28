@@ -75,6 +75,23 @@ struct UserDefaultsAccountStoreTests {
         #expect(await restored.current == refined)
     }
 
+    @Test("adding and selecting the same account at the next launch stores nothing")
+    func sameAccountIsNotStoredAgain() async throws {
+        let defaults = try Self.makeDefaults()
+        let account = BrevAccount(id: "a", displayName: "A", emailAddress: "a@example.org")
+        await UserDefaultsAccountStore(userDefaults: defaults, key: "accounts").add(account)
+
+        let nextLaunch = UserDefaultsAccountStore(userDefaults: defaults, key: "accounts")
+        // Whatever the store writes now would replace this.
+        defaults.set("not stored again", forKey: "accounts")
+        await nextLaunch.add(account)
+        await nextLaunch.setCurrent(account.id)
+        #expect(defaults.string(forKey: "accounts") == "not stored again")
+
+        await nextLaunch.add(BrevAccount(id: "b", displayName: "B", emailAddress: "b@example.org"))
+        #expect(await UserDefaultsAccountStore(userDefaults: defaults, key: "accounts").accounts.map(\.id) == ["a", "b"])
+    }
+
     @Test("stale persisted current selection falls back to the first saved account")
     func stalePersistedCurrentSelectionFallsBack() async throws {
         let defaults = try Self.makeDefaults()

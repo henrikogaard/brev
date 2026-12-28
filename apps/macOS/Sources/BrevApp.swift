@@ -38,8 +38,7 @@ struct BrevApp: App {
     @State private var session: AppSession
     @State private var updateController = MacUpdateController()
     @State private var networkMonitor = NetworkReachabilityMonitor()
-    @State private var sessionRestoreAttempted = false
-    @State private var didStartWithoutAccounts = false
+    @State private var launch = LaunchProgress()
     @State private var isShowingPrivacyOnboardingSheet = false
     @State private var settingsMailboxContextStore = SettingsMailboxContextStore()
     /// Finds the mail window that shows Settings when a menu or another window asks for it.
@@ -52,10 +51,6 @@ struct BrevApp: App {
     @State private var pendingComposePrefill: ComposePrefill?
     @State private var pendingNotificationRoute: NotificationMailRoute?
     @State private var showRestoreErrorAlert = false
-    @AppStorage(NotificationSettings.backgroundMailEnabledStorageKey)
-    private var storedBackgroundMailEnabled = false
-    @AppStorage(FetchScheduleSettings.Key.interval)
-    private var storedFetchIntervalRaw = FetchScheduleSettings.defaults.interval.rawValue
     /// Menu-bar presence mirrors the per-device setting (ADR-0075); reconciled
     /// on launch and whenever the background-mail or fetch-interval keys change.
     @State private var backgroundMailInserted = NotificationSettings.load().backgroundMailEnabled
@@ -232,7 +227,7 @@ struct BrevApp: App {
                 } else if AppSessionRestorePresentationPolicy.shouldShowRestoreProgress(
                     visibleBackendCount: session.visibleBackends.count,
                     isRestoringSession: session.isRestoringSession,
-                    sessionRestoreAttempted: sessionRestoreAttempted
+                    sessionRestoreAttempted: launch.sessionRestoreAttempted
                 ) {
                     BrevProgressSurface(label: "Restoring mailbox...")
                         .frame(minWidth: 960, minHeight: 600)
@@ -318,14 +313,14 @@ struct BrevApp: App {
                 // app was still launching; drain it once accounts exist.
                 consumeIntentHandoff()
                 await session.ensureAccountsRestored()
-                sessionRestoreAttempted = true
+                launch.sessionRestoreAttempted = true
                 let storedAccountBackendIdentifiers = await (session.accountStore.accounts).map(\.backendIdentifier)
                 // Runs before anything can be sent, using the stored accounts as the
                 // existing-install marker.
                 ComposeUndoSendDefaultMigration.run(
                     hasExistingAccounts: storedAccountBackendIdentifiers.contains { $0 != BrevAccount.demoBackendIdentifier }
                 )
-                didStartWithoutAccounts = PrivacyOnboardingPresentationPolicy.didStartWithoutAccounts(
+                launch.didStartWithoutAccounts = PrivacyOnboardingPresentationPolicy.didStartWithoutAccounts(
                     storedAccountBackendIdentifiers: storedAccountBackendIdentifiers,
                     visibleBackendIdentifiers: session.visibleBackends.map(\.account.backendIdentifier),
                     demoBackendIdentifier: BrevAccount.demoBackendIdentifier,
@@ -341,19 +336,21 @@ struct BrevApp: App {
                 session.syncBackgroundPanelSubscriptions()
                 session.syncSignInCodeArrivalSubscriptions()
                 BrevMacOSAppDelegate.currentSession = session
-                // After the mail is on screen: these read the Keychain.
+                if !session.accountRestoreErrors.isEmpty,
+                   !session.visibleBackends.isEmpty {
+                    showRestoreErrorAlert = true
+                }
+                // Out of the way of the launch: the window fills now, and these
+                // read the Keychain.
+                try? await Task.sleep(for: .seconds(3))
                 reconcileBackgroundMail()
                 if !IsolatedMockConfiguration.isRequested() {
                     Task.detached(priority: .utility) {
                         await RetiredSecurityMaterialMigration.run()
                         RetiredPushRelayCleanup.run()
                     }
+                    await session.removeOldAgentBridge()
                 }
-                if !session.accountRestoreErrors.isEmpty,
-                   !session.visibleBackends.isEmpty {
-                    showRestoreErrorAlert = true
-                }
-                if !IsolatedMockConfiguration.isRequested() { await session.removeOldAgentBridge() }
             }
             .task {
                 // Out of the way of the launch, and on its own: a mailbox that
@@ -403,12 +400,7 @@ struct BrevApp: App {
             ) { _ in
                 consumePendingBrevURL()
             }
-            .onChange(of: storedBackgroundMailEnabled) { _, _ in
-                reconcileBackgroundMail()
-            }
-            .onChange(of: storedFetchIntervalRaw) { _, _ in
-                reconcileBackgroundMail()
-            }
+            .modifier(BackgroundMailSettingsListener { reconcileBackgroundMail() })
             .onReceive(
                 NotificationCenter.default.publisher(for: .brevNotificationSettingsDidChange)
             ) { _ in
@@ -484,7 +476,7 @@ struct BrevApp: App {
         .windowResizability(.contentMinSize)
 
         Window("Brev Settings", id: BrevWindowID.settings) {
-            settingsView(sectionRequest: $settingsSectionRequest)
+            BuiltWhenShown { settingsView(sectionRequest: $settingsSectionRequest) }
                 .brevWindowTranslucency(windowRole: .settings)
                 .brevTransparentWindowToolbarBackground(theme: session.theme)
                 .brevHiddenWindowTitle()
@@ -502,33 +494,37 @@ struct BrevApp: App {
 
         // ADR-0075: the visible proof that background checking is active.
         MenuBarExtra(isInserted: $backgroundMailInserted) {
-            BackgroundMailStatusView(
-                presentation: BackgroundMailStatusPresentation(coordinator: session.backgroundMail),
-                onOpenInbox: { source in
-                    session.backgroundMail.requestInbox(source)
-                    showMailWindow()
-                },
-                onNewMessage: session.visibleBackends.isEmpty ? nil : { source in
-                    session.backgroundMail.requestNewMessage(from: source)
-                    showMailWindow()
-                },
-                onCheckNow: {
-                    Task { await session.backgroundMail.refreshNow() }
-                },
-                onOpenBrev: showMailWindow,
-                onQuitBrev: {
-                    // Goes through `applicationShouldTerminate`, keeping the
-                    // scheduled-send warning and the bounded cache flush.
-                    NSApp.terminate(nil)
-                }
-            )
+            BuiltWhenShown {
+                BackgroundMailStatusView(
+                    presentation: BackgroundMailStatusPresentation(coordinator: session.backgroundMail),
+                    onOpenInbox: { source in
+                        session.backgroundMail.requestInbox(source)
+                        showMailWindow()
+                    },
+                    onNewMessage: session.visibleBackends.isEmpty ? nil : { source in
+                        session.backgroundMail.requestNewMessage(from: source)
+                        showMailWindow()
+                    },
+                    onCheckNow: {
+                        Task { await session.backgroundMail.refreshNow() }
+                    },
+                    onOpenBrev: showMailWindow,
+                    onQuitBrev: {
+                        // Goes through `applicationShouldTerminate`, keeping the
+                        // scheduled-send warning and the bounded cache flush.
+                        NSApp.terminate(nil)
+                    }
+                )
+            }
             .environment(\.openURL, browserOpenURLAction)
         } label: {
-            let unread = session.backgroundMail.menuUnreadCount
-            Image(systemName: "envelope")
-                .accessibilityLabel("Brev")
-            if unread > 0 {
-                Text(verbatim: String(unread))
+            BuiltWhenShown {
+                let unread = session.backgroundMail.menuUnreadCount
+                Image(systemName: "envelope")
+                    .accessibilityLabel("Brev")
+                if unread > 0 {
+                    Text(verbatim: String(unread))
+                }
             }
         }
         .menuBarExtraStyle(.menu)
@@ -645,7 +641,7 @@ struct BrevApp: App {
 
     @MainActor
     private func presentPrivacyOnboardingIfNeeded() {
-        guard sessionRestoreAttempted, !isShowingPrivacyOnboardingSheet else { return }
+        guard launch.sessionRestoreAttempted, !isShowingPrivacyOnboardingSheet else { return }
         let isDeveloperBuild: Bool = {
             #if DEBUG
             true
@@ -663,7 +659,7 @@ struct BrevApp: App {
                 isDeveloperBuild: isDeveloperBuild
             ),
             isDemoSession: isDemoSession,
-            didStartWithoutAccounts: didStartWithoutAccounts,
+            didStartWithoutAccounts: launch.didStartWithoutAccounts,
             hasVisibleRealAccount: hasRealAccount,
             isSigningIn: session.isSigningIn,
             isRestoringSession: session.isRestoringSession,
@@ -782,6 +778,48 @@ struct BrevApp: App {
         // self-relaunch or mutate the launchd environment.
         assertionFailure("Developer-mode restart is unavailable outside DEBUG builds")
         #endif
+    }
+}
+
+/// What the app has found out during this launch.
+///
+/// Observed, so a change only updates a view that is showing it. A state of the app updates the whole mail window.
+@MainActor
+@Observable
+private final class LaunchProgress {
+    var sessionRestoreAttempted = false
+    var didStartWithoutAccounts = false
+}
+
+/// Builds the content of a window or the menu bar item in a body of its own, once it is on screen.
+///
+/// SwiftUI builds what is in `Window` and `MenuBarExtra` together with the app's body, even while it is closed.
+/// Each change to something it reads there would go through the app and the whole mail window again.
+private struct BuiltWhenShown<Content: View>: View {
+    private let content: () -> Content
+
+    init(@ViewBuilder content: @escaping () -> Content) {
+        self.content = content
+    }
+
+    var body: some View {
+        content()
+    }
+}
+
+/// Runs an action when background mail is switched on or off, or when its interval changes.
+///
+/// SwiftUI can't follow a single setting whose key has a dot in it. Whatever holds the `AppStorage` is updated at every
+/// write to any setting. Here that is only this modifier. In the app it was the whole mail window.
+private struct BackgroundMailSettingsListener: ViewModifier {
+    @AppStorage(NotificationSettings.backgroundMailEnabledStorageKey) private var isEnabled = false
+    @AppStorage(FetchScheduleSettings.Key.interval) private var interval = FetchScheduleSettings.defaults.interval.rawValue
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: isEnabled) { action() }
+            .onChange(of: interval) { action() }
     }
 }
 

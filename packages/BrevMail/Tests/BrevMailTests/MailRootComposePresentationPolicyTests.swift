@@ -682,6 +682,13 @@ struct MailboxFilterControlPolicyTests {
         #expect(MailRootDetailToolbarPolicy.readerWidthSettleDuration <= .milliseconds(300))
     }
 
+    @Test("A new reader width is stored at once, except while the window still fills")
+    func readerWidthStoreDelay() {
+        #expect(MailRootDetailToolbarPolicy.readerWidthStoreDelay(windowAge: .seconds(1)) == .seconds(4))
+        #expect(MailRootDetailToolbarPolicy.readerWidthStoreDelay(windowAge: .seconds(5)) == .zero)
+        #expect(MailRootDetailToolbarPolicy.readerWidthStoreDelay(windowAge: .seconds(3600)) == .zero)
+    }
+
     @Test("message-list account context prefers a quiet display name")
     func messageListAccountContextPrefersQuietDisplayName() {
         #expect(MailRootMessageListTitlePolicy.accountContext(

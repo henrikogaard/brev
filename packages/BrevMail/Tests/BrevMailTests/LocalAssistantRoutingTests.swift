@@ -137,6 +137,7 @@ struct LocalAssistantRoutingTests {
             accountStore: InMemoryAccountStore(accounts: [Self.work], current: Self.work),
             tokenStore: NoTokens(),
             loginCoordinator: { AppSession.LoginResult(backend: MockBackend(account: Self.home), account: Self.home) },
+            restoreCoordinator: { AppSession.LoginResult(backend: MockBackend(account: $0), account: $0) },
             aiProviderBackendResolver: AIProviderBackendResolver(defaults: defaults, secretStore: Keys()),
             agentMemoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral()),
             agentAccessLog: AgentAccessAuditLogStore(fileURL: nil, postsChangeNotification: false),
@@ -223,6 +224,18 @@ struct LocalAssistantRoutingTests {
 
         try choices.setException(.noAI, accountID: "home")
         await session.reloadConfiguredAIBackends()
+        #expect(try await call("list_accounts", key: key).contains("has ended"))
+    }
+
+    @Test("Access ends as well when a restore is the first to read the changed settings")
+    func endsWithRestore() async throws {
+        try await use("opencode")
+        _ = try await ask(as: "home")
+        let key = try #require(await helper.toolArguments.last?.last)
+        try choices.setException(.noAI, accountID: "home")
+        await session.accountStore.add(BrevAccount(id: "new", displayName: "New", emailAddress: "new@example.org"))
+        await session.restoreAllAccounts()
+        #expect(Set(session.aiBackends.keys) == ["work", "new"])
         #expect(try await call("list_accounts", key: key).contains("has ended"))
     }
 
