@@ -119,7 +119,8 @@ struct SettingsFormSnapshotTests {
 
     @Test("regular width shows the selected category alongside its pane")
     func splitRoot() throws {
-        try snapshot("split-root", variant: .dark, sizeClass: .regular, height: 640) { fixture in
+        // About the height Settings gets on the smallest iPad on its side.
+        try snapshot("split-root", variant: .dark, sizeClass: .regular, height: 700) { fixture in
             SettingsView(
                 accountStore: fixture.accountStore,
                 activeTheme: .constant(fixture.theme),
@@ -174,6 +175,7 @@ struct SettingsFormSnapshotTests {
                     isAvailable: { $0 == fixture.account.id }
                 )
                 .navigationTitle(SettingsSubpage.signInCodes.title)
+                .navigationBarTitleDisplayMode(.inline)
             }
         }
     }

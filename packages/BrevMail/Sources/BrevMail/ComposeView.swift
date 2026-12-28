@@ -4041,10 +4041,10 @@ public struct ComposeView: View {
         } else if !hasTrustedSigningIdentity || !hasTrustedEncryptionIdentity {
             Divider()
             if !hasTrustedSigningIdentity {
-                Text("To sign, add your certificate in Settings → Encryption.", bundle: .module)
+                Text("To sign, add your certificate in Settings → Privacy.", bundle: .module)
             }
             if !hasTrustedEncryptionIdentity {
-                Text("To encrypt, add certificates in Settings → Encryption.", bundle: .module)
+                Text("To encrypt, add certificates in Settings → Privacy.", bundle: .module)
             }
         }
     }

@@ -154,10 +154,10 @@ struct SettingsSearchTests {
         let found = titles(.v1Default)
         #if os(macOS)
         #expect(found.isSuperset(of: macOnly))
-        #expect(!found.contains("Number on the app icon"))
+        #expect(!found.contains("Number on app icon"))
         #else
         #expect(found.isDisjoint(with: macOnly))
-        #expect(found.contains("Number on the app icon"))
+        #expect(found.contains("Number on app icon"))
         #endif
     }
 

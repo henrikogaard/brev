@@ -37,7 +37,7 @@ public enum AppleIntelligenceAvailability: Equatable, Sendable {
         switch self {
         case .available:
             return String(
-                localized: "Ready on this device. Text stays local and works offline.",
+                localized: "Ready. Your text stays on this device.",
                 bundle: .module
             )
         case .unsupportedOS:
@@ -58,10 +58,11 @@ public enum AppleIntelligenceAvailability: Equatable, Sendable {
                 bundle: .module
             )
         case .appleIntelligenceNotEnabled:
-            return String(
-                localized: "Turn on Apple Intelligence in System Settings to use on-device AI.",
-                bundle: .module
-            )
+            #if os(macOS)
+            return String(localized: "Turn on Apple Intelligence in System Settings first.", bundle: .module)
+            #else
+            return String(localized: "Turn on Apple Intelligence in the Settings app first.", bundle: .module)
+            #endif
         case .modelNotReady:
             return String(
                 localized: "Apple Intelligence is still getting ready. Try again in a while.",

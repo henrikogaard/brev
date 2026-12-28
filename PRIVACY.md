@@ -282,13 +282,14 @@ may load. Turning this setting off does not enable remote content.
 
 Brev blocks remote HTML assets by default. You can load remote content once
 for a single message, always allow a sender, always allow a domain, choose
-"Only from trusted senders" under "Load images in mail" in Settings → Privacy
-(which matches exact sender addresses locally against your already-authorized
-Contacts and people you have previously emailed, without prompting for
-Contacts access or making extra network calls; tracking pixels remain
-stripped), or choose "Always" there.
+"Only from trusted senders" under "Load images in mail" ("Load images" on iPhone
+and iPad) in Settings → Privacy (which matches exact sender addresses locally
+against your already-authorized Contacts and people you have previously emailed,
+without prompting for Contacts access or making extra network calls; tracking
+pixels remain stripped), or choose "Always" there.
 
-**How to disable:** Settings → Privacy → "Load images in mail" → "Never".
+**How to disable:** Settings → Privacy → "Load images in mail" ("Load images" on
+iPhone and iPad) → "Never".
 Senders and domains you have allowed are listed under Settings → Rules →
 Trusted senders, where you can remove them. Defaults to blocked.
 
@@ -1046,6 +1047,9 @@ endpoint in the background.
   Mac uses its own sign-in, and Brev never reads it.
 - Local endpoints are still network calls from Brev to the configured
   host, but can avoid public-internet transit when they stay local.
+- Brev asks OpenAI not to store its answers (`"store": false`). OpenAI
+  otherwise keeps them for 30 days so that an app can fetch them again, which
+  Brev never does.
 - Brev cannot enforce the retention, training, or logging policy of a
   provider you configure. Review that provider's privacy policy before
   sending message content.

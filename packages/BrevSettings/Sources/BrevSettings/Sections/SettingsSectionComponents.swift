@@ -85,20 +85,6 @@ enum SettingsLayout {
     }
 }
 
-enum SettingsCalloutTone {
-    case info
-    case success
-    case warning
-
-    var symbolColor: KeyPath<BrevTheme, BrevColor> {
-        switch self {
-        case .info: return \.info
-        case .success: return \.success
-        case .warning: return \.warning
-        }
-    }
-}
-
 /// Picks between the Mac's wording and the one iPhone and iPad use, for a page
 /// both share.
 func settingsText(mac: @autoclosure () -> String, phone: @autoclosure () -> String) -> String {
@@ -203,18 +189,17 @@ struct SettingsGroup<Content: View>: View {
 struct SettingsFootnote: View {
     @Environment(\.brevTheme) private var theme
     private let text: String
+    private let endsPage: Bool
 
-    init(_ text: String) {
+    /// - Parameter endsPage: Whether nothing follows it. iPhone then keeps it near the group above.
+    init(_ text: String, endsPage: Bool = false) {
         self.text = text
+        self.endsPage = endsPage
     }
 
     var body: some View {
         #if os(iOS)
-        Section {} footer: {
-            Text(verbatim: text)
-                .brevFont(.footnote)
-                .foregroundStyle(theme.textSecondary.color)
-        }
+        if endsPage { section.listSectionSpacing(0) } else { section }
         #else
         Text(verbatim: text)
             .brevFont(.callout)
@@ -223,6 +208,16 @@ struct SettingsFootnote: View {
             .padding(.horizontal, BrevSpacing.xxs)
         #endif
     }
+
+    #if os(iOS)
+    private var section: some View {
+        Section {} footer: {
+            Text(verbatim: text)
+                .brevFont(.footnote)
+                .foregroundStyle(theme.textSecondary.color)
+        }
+    }
+    #endif
 }
 
 #if os(macOS)
@@ -714,6 +709,8 @@ struct SettingsPickerRow<Selection: Hashable, Content: View>: View {
         }
         .pickerStyle(.menu)
         .tint(theme.textSecondary.color)
+        // The row is measured for a value on one line, so one that wraps fills it to its edges.
+        .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? BrevSpacing.sm : 0)
         .accessibilityHint(subtitle)
         #else
         ViewThatFits(in: .horizontal) {
@@ -939,45 +936,6 @@ struct SettingsEqualWidthSegmentedControl<Selection: Hashable>: NSViewRepresenta
 }
 #endif
 
-/// A note under the rows it explains, on their left edge. It has no surface of
-/// its own, which would be a card in a card. On the Mac only a warning has a
-/// symbol, so the one note that needs attention stands out.
-struct SettingsInfoCallout: View {
-    @Environment(\.brevTheme) private var theme
-    let symbolName: String
-    let message: String
-    let tone: SettingsCalloutTone
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: SettingsLayout.symbolSpacing) {
-            if showsSymbol {
-                SettingsSymbol(symbolName: symbolName, color: theme[keyPath: tone.symbolColor])
-            }
-            Text(message)
-                .brevFont(.caption, desktopSize: 12)
-                .foregroundStyle(textColor)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var showsSymbol: Bool {
-        #if os(macOS)
-        tone == .warning
-        #else
-        true
-        #endif
-    }
-
-    private var textColor: Color {
-        #if os(macOS)
-        (tone == .warning ? theme.textPrimary : theme.textSecondary).color
-        #else
-        theme.textSecondary.color
-        #endif
-    }
-}
-
 /// The text of a row, after the badge of the account, mailbox or folder it
 /// stands for. iPhone and iPad also draw the row's symbol.
 struct SettingsRowLabel: View {
@@ -1147,6 +1105,7 @@ struct SettingsAccountBadge: View {
             .frame(width: diameter, height: diameter)
             .background(Circle().fill(theme.categoryColor(category).color))
             .accessibilityHidden(true)
+            .settingsBadgeSeparator()
     }
 
     private var category: BrevCategoryColor {
@@ -1445,6 +1404,16 @@ extension View {
         modifier(SettingsRowFill(color: color))
     }
     #endif
+
+    /// Starts the line below an iPhone row at the row's text. The line would otherwise
+    /// start at the letter in this badge, the first text of the row.
+    func settingsBadgeSeparator() -> some View {
+        #if os(iOS)
+        alignmentGuide(.listRowSeparatorLeading) { $0[.trailing] + BrevSpacing.md }
+        #else
+        self
+        #endif
+    }
 
     /// Puts a list row's symbol in the shared symbol column on macOS.
     @ViewBuilder

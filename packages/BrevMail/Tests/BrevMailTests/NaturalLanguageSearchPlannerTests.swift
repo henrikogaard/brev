@@ -75,7 +75,7 @@ struct NaturalLanguageSearchPlannerTests {
         let strings = try LocalizationCatalogTestSupport.loadCatalogStrings()
         for (key, expected) in [
             "Has PDF, on this device": "Har: PDF (lokalt)",
-            "PDF search uses downloaded mail. Choose an on-device search.": "PDF-søk bruker nedlastet e-post. Velg søk på enheten."
+            "Brev finds PDFs only in downloaded mail. Search on this device instead.": "Brev finner PDF-er bare i nedlastet e-post. Søk på enheten i stedet."
         ] {
             let entry = strings[key] as? [String: Any]
             let locales = entry?["localizations"] as? [String: Any]

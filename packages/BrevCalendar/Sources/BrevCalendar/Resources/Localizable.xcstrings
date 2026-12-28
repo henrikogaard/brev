@@ -34,17 +34,6 @@
         }
       }
     },
-    "Enter a valid email address or server URL.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skriv inn en gyldig e-postadresse eller server-URL."
-          }
-        }
-      }
-    },
     "Ready": {
       "extractionState": "manual",
       "localizations": {
@@ -329,7 +318,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Logg inn på nytt"
+            "value": "Logg inn igjen"
           }
         }
       }
@@ -889,6 +878,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Serveren avviste endringen (%@)."
+          }
+        }
+      }
+    },
+    "Enter an email address or a server address.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter an email address or a server address."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skriv inn en e-postadresse eller en serveradresse."
           }
         }
       }

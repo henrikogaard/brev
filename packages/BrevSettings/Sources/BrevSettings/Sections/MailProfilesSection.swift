@@ -181,7 +181,7 @@ struct MailProfileEditorSheet: View {
     }
 
     private func label(of mailbox: SettingsMailbox) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
+        HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.md) {
             // Level with the checkbox and the name.
             SettingsAccountBadge(mailbox: mailbox, diameter: SettingsLayout.symbolWidth)
                 .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }

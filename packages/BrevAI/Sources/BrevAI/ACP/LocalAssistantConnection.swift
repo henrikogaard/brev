@@ -135,13 +135,13 @@ extension AgentLaunchError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .notInstalled(let name):
-            String(localized: "\(name) is not installed on this Mac.", bundle: .module)
+            String(localized: "\(name) isn't installed on this Mac.", bundle: .module)
         case .missingInterpreter(let name):
             String(localized: "\(name) is missing on this Mac. Install it and try again.", bundle: .module)
         case .failed(""):
-            String(localized: "The assistant app did not start. Try again.", bundle: .module)
+            String(localized: "The assistant app didn't start. Try again.", bundle: .module)
         case .failed(let detail):
-            String(localized: "The assistant app did not start: \(detail)", bundle: .module)
+            String(localized: "The assistant app didn't start: \(detail)", bundle: .module)
         }
     }
 }
@@ -153,11 +153,11 @@ extension AgentConnectorError: LocalizedError {
         case .unavailable:
             String(localized: "There is no connector for this app on this Mac.", bundle: .module)
         case .download(let detail):
-            String(localized: "The connector could not be downloaded: \(detail)", bundle: .module)
+            String(localized: "The connector couldn't be downloaded: \(detail)", bundle: .module)
         case .unexpectedFile:
-            String(localized: "The downloaded file is not the one Brev expects, so it was removed.", bundle: .module)
+            String(localized: "The downloaded file isn't the one Brev expects, so it was removed.", bundle: .module)
         case .unpack:
-            String(localized: "The connector could not be unpacked.", bundle: .module)
+            String(localized: "The connector couldn't be unpacked.", bundle: .module)
         }
     }
 }

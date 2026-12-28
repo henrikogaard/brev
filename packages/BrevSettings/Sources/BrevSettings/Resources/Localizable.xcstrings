@@ -4008,7 +4008,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kopierer e-post fra en MBOX-fil, en EML-fil eller en Maildir-mappe til en mappe som bare er på denne Macen."
+            "value" : "Kopierer e-post fra en MBOX-fil, en EML-fil eller en Maildir-mappe til en mappe som bare er på denne Mac-en."
           }
         }
       }
@@ -5281,23 +5281,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Avsluttet %@"
-          }
-        }
-      }
-    },
-    "Enter a fresh API key or sign in again after changing the provider or endpoint." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enter a fresh API key or sign in again after changing the provider or endpoint."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Skriv inn en ny API-nøkkel eller logg inn igjen etter at du har endret leverandør eller endepunkt."
           }
         }
       }
@@ -6964,7 +6947,13 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Behold e-post på denne enheten"
+            "value" : "Behold e-post på enheten"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep mail on this device"
           }
         }
       }
@@ -6981,7 +6970,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Behold meldingen som den er"
+            "value" : "La meldingen være"
           }
         }
       }
@@ -7043,7 +7032,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lagres på denne Macen, uten teksten i e-posten din."
+            "value" : "Lagres på denne Mac-en, uten teksten i e-posten din."
           }
         }
       }
@@ -9001,7 +8990,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "På macOS er localhost denne Macen. På iOS-enheter og Simulator kan localhost være en annen enn den Mac-hostede Ollama-serveren."
+            "value" : "På macOS er localhost denne Mac-en. På iOS-enheter og Simulator kan localhost være en annen enn den Mac-hostede Ollama-serveren."
           }
         }
       }
@@ -11218,23 +11207,6 @@
         }
       }
     },
-    "Saving provider failed (%@) and restoring previous credentials also failed (%@). Review provider credentials in Settings." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Saving provider failed (%@) and restoring previous credentials also failed (%@). Review provider credentials in Settings."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Lagring av leverandøren mislyktes (%1$@), og gjenoppretting av tidligere legitimasjon mislyktes også (%2$@). Kontroller leverandørens legitimasjon i Innstillinger."
-          }
-        }
-      }
-    },
     "Saving…" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -12115,13 +12087,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Logg på %lld konto på Kontoer-siden."
+                  "value" : "Logg inn på %lld konto på siden Kontoer."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Logg på %lld kontoer på Kontoer-siden."
+                  "value" : "Logg inn på %lld kontoer på siden Kontoer."
                 }
               }
             }
@@ -14751,23 +14723,6 @@
         }
       }
     },
-    "Window transparency" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Window transparency"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Vindusgjennomsiktighet"
-          }
-        }
-      }
-    },
     "With your own key or sign-in" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -14886,23 +14841,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Du har allerede dette sertifikatet."
-          }
-        }
-      }
-    },
-    "You choose VIPs under Senders & Reminders." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "You choose VIPs under Senders & Reminders."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Du velger VIP-er under Avsendere og påminnelser."
           }
         }
       }
@@ -17427,7 +17365,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "På denne Macen"
+            "value" : "På denne Mac-en"
           }
         }
       }
@@ -17904,6 +17842,125 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bilder kan røpe for avsenderen når du leser en melding, og omtrent hvor du er."
+          }
+        }
+      }
+    },
+    "You choose VIPs in Settings → Rules." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You choose VIPs in Settings → Rules."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du velger VIP-er i Innstillinger → Regler."
+          }
+        }
+      }
+    },
+    "The address is new. Enter the API key or sign in again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The address is new. Enter the API key or sign in again."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adressen er ny. Skriv inn API-nøkkelen eller logg inn på nytt."
+          }
+        }
+      }
+    },
+    "Couldn’t save the AI service (%@) or put the old key back (%@). Enter the key again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t save the AI service (%1$@) or put the old key back (%2$@). Enter the key again."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke lagre AI-tjenesten (%1$@) eller legge tilbake den gamle nøkkelen (%2$@). Skriv inn nøkkelen på nytt."
+          }
+        }
+      }
+    },
+    "Load images" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Load images"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Last inn bilder"
+          }
+        }
+      }
+    },
+    "Use This Command" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use This Command"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bruk kommandoen"
+          }
+        }
+      }
+    },
+    "anotherService.title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Another Service"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En annen tjeneste"
+          }
+        }
+      }
+    },
+    "Window" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Window"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vindu"
           }
         }
       }

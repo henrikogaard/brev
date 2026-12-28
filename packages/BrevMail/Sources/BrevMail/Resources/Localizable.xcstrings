@@ -426,13 +426,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld Filter"
+                  "value" : "%lld filter"
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld Filters"
+                  "value" : "%lld filters"
                 }
               }
             }
@@ -653,13 +653,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld thread shown"
+                  "value" : "%lld conversation shown"
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld threads shown"
+                  "value" : "%lld conversations shown"
                 }
               }
             }
@@ -3062,64 +3062,6 @@
         }
       }
     },
-    "Agent memory is currently paused in Settings." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Agent memory is currently paused in Settings."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Agentminnet er satt på pause i Innstillinger."
-          }
-        }
-      }
-    },
-    "Agent memory is full (%d pinned items). Unpin or delete an older item before saving another." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Agent memory is full (%d pinned item). Unpin or delete an older item before saving another."
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Agent memory is full (%d pinned items). Unpin or delete an older item before saving another."
-                }
-              }
-            }
-          }
-        },
-        "nb" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Agentminnet er fullt (%d festet element). Løsne eller slett et eldre element før du lagrer et nytt."
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Agentminnet er fullt (%d festede elementer). Løsne eller slett et eldre element før du lagrer et nytt."
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "Agents can never send or delete mail." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4075,17 +4017,6 @@
         }
       }
     },
-    "Auto" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Automatisk"
-          }
-        }
-      }
-    },
     "Available" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4259,23 +4190,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Fet"
-          }
-        }
-      }
-    },
-    "Brev blocked saving this memory because it looks like a code, password, key, or financial identifier." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Brev blocked saving this memory because it looks like a code, password, key, or financial identifier."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Brev lagret ikke dette i minnet fordi det ser ut som en kode, et passord, en nøkkel eller et konto- eller kortnummer."
           }
         }
       }
@@ -5540,7 +5454,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Velg en AI-tjeneste for denne kontoen først. Den kan kjøre på denne Macen eller på nettet."
+            "value" : "Velg en AI-tjeneste for denne kontoen først. Den kan kjøre på denne Mac-en eller på nettet."
           }
         }
       }
@@ -7698,17 +7612,6 @@
         }
       }
     },
-    "Couldn't update with AI Writer:" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kunne ikke oppdatere med AI-skriver:"
-          }
-        }
-      }
-    },
     "Couldn't upload the file. %@" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9263,23 +9166,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Skriv inn en fullstendig e-postadresse, for eksempel navn@example.com."
-          }
-        }
-      }
-    },
-    "Enter a memory fact before saving." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enter a memory fact before saving."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Skriv inn et faktum før du lagrer."
           }
         }
       }
@@ -12552,17 +12438,6 @@
         }
       }
     },
-    "Local" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "På enheten"
-          }
-        }
-      }
-    },
     "Local Folder" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -12675,7 +12550,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mac-nøkkelringen er låst. Lås opp Macen eller deaktiver automatisk innlogging, og start Brev på nytt."
+            "value" : "Mac-nøkkelringen er låst. Lås opp Mac-en eller deaktiver automatisk innlogging, og start Brev på nytt."
           }
         }
       }
@@ -13421,64 +13296,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Møtetittel"
-          }
-        }
-      }
-    },
-    "Memory facts must be %d characters or fewer." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Memory facts must be %d character or fewer."
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Memory facts must be %d characters or fewer."
-                }
-              }
-            }
-          }
-        },
-        "nb" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Fakta i minnet kan ha maks %d tegn."
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Fakta i minnet kan ha maks %d tegn."
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "Memory updates after reading email require your explicit approval." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Memory updates after reading email require your explicit approval."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Endringer i minnet etter at e-post er lest, krever din uttrykkelige godkjenning."
           }
         }
       }
@@ -15582,7 +15399,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "På denne Macen"
+            "value" : "På denne Mac-en"
           }
         }
       }
@@ -16391,17 +16208,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "PDF-en er lagret"
-          }
-        }
-      }
-    },
-    "PDF search uses downloaded mail. Choose an on-device search." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "PDF-søk bruker nedlastet e-post. Velg søk på enheten."
           }
         }
       }
@@ -17473,17 +17279,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Påminnelser"
-          }
-        }
-      }
-    },
-    "Remote content is blocked." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Eksternt innhold er blokkert."
           }
         }
       }
@@ -19496,17 +19291,6 @@
         }
       }
     },
-    "Server" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "På serveren"
-          }
-        }
-      }
-    },
     "Server address" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -20290,7 +20074,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Logg inn med Microsoft på nytt"
+            "value" : "Logg inn med Microsoft igjen"
           }
         }
       }
@@ -21644,23 +21428,6 @@
         }
       }
     },
-    "That memory item could not be found." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "That memory item could not be found."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fant ikke dette elementet i minnet."
-          }
-        }
-      }
-    },
     "The account has no folder for them." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -22093,17 +21860,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Personene i den føres også opp, men blir ikke invitert."
-          }
-        }
-      }
-    },
-    "The privacy filter was unavailable. Read the plain text or allow remote content if you trust the sender." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Personvernfilteret var utilgjengelig. Les ren tekst eller tillat eksternt innhold hvis du stoler på avsenderen."
           }
         }
       }
@@ -23085,23 +22841,6 @@
         }
       }
     },
-    "This memory item changed after it was saved, so Undo was skipped to avoid overwriting newer edits." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This memory item changed after it was saved, so Undo was skipped to avoid overwriting newer edits."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dette elementet i minnet ble endret etter at det ble lagret. Det ble ikke angret, for å unngå å overskrive nyere endringer."
-          }
-        }
-      }
-    },
     "This message has no text." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -23446,23 +23185,6 @@
         }
       }
     },
-    "To encrypt, add certificates in Settings → Encryption." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "To encrypt, add certificates in Settings → Encryption."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Legg til sertifikater i Innstillinger → Kryptering for å kryptere."
-          }
-        }
-      }
-    },
     "To folder" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -23476,23 +23198,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Til mappe"
-          }
-        }
-      }
-    },
-    "To sign, add your certificate in Settings → Encryption." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "To sign, add your certificate in Settings → Encryption."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Legg til sertifikatet ditt i Innstillinger → Kryptering for å signere."
           }
         }
       }
@@ -25123,40 +24828,6 @@
         }
       }
     },
-    "You have no certificate to sign with. Add yours in Settings → Encryption, or turn off signing." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "You have no certificate to sign with. Add yours in Settings → Encryption, or turn off signing."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Du har ikke noe sertifikat å signere med. Legg det til i Innstillinger → Kryptering, eller slå av signering."
-          }
-        }
-      }
-    },
-    "You have no certificates to encrypt with. Add them in Settings → Encryption, or turn off encryption." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "You have no certificates to encrypt with. Add them in Settings → Encryption, or turn off encryption."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Du har ingen sertifikater å kryptere med. Legg dem til i Innstillinger → Kryptering, eller slå av kryptering."
-          }
-        }
-      }
-    },
     "You told Brev" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -25746,13 +25417,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Couldn't update with AI Writer."
+            "value" : "AI Writer couldn’t change the text."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kunne ikke oppdatere med AI-skriver."
+            "value" : "AI-skriver kunne ikke endre teksten."
           }
         }
       }
@@ -26891,6 +26562,329 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "«%@» flyttes til Papirkurv."
+          }
+        }
+      }
+    },
+    "AI Writer couldn’t change the text:" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI Writer couldn’t change the text:"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI-skriver kunne ikke endre teksten:"
+          }
+        }
+      }
+    },
+    "To sign, add your certificate in Settings → Privacy." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To sign, add your certificate in Settings → Privacy."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Legg til sertifikatet ditt i Innstillinger → Personvern for å signere."
+          }
+        }
+      }
+    },
+    "To encrypt, add certificates in Settings → Privacy." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To encrypt, add certificates in Settings → Privacy."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Legg til sertifikater i Innstillinger → Personvern for å kryptere."
+          }
+        }
+      }
+    },
+    "You have no certificate to sign with. Add yours in Settings → Privacy, or turn off signing." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You have no certificate to sign with. Add yours in Settings → Privacy, or turn off signing."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du har ikke noe sertifikat å signere med. Legg det til i Innstillinger → Personvern, eller slå av signering."
+          }
+        }
+      }
+    },
+    "You have no certificates to encrypt with. Add them in Settings → Privacy, or turn off encryption." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You have no certificates to encrypt with. Add them in Settings → Privacy, or turn off encryption."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du har ingen sertifikater å kryptere med. Legg dem til i Innstillinger → Personvern, eller slå av kryptering."
+          }
+        }
+      }
+    },
+    "Images from the internet are blocked." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Images from the internet are blocked."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bilder fra internett er blokkert."
+          }
+        }
+      }
+    },
+    "Brev couldn’t start its privacy filter. Read the message as plain text, or load images if you trust the sender." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev couldn’t start its privacy filter. Read the message as plain text, or load images if you trust the sender."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev kunne ikke starte personvernfilteret. Les meldingen som ren tekst, eller last inn bilder hvis du stoler på avsenderen."
+          }
+        }
+      }
+    },
+    "Enter something to remember." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter something to remember."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skriv inn noe Brev skal huske."
+          }
+        }
+      }
+    },
+    "A memory can have at most %lld characters." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A memory can have at most %lld characters."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Et minne kan ha høyst %lld tegn."
+          }
+        }
+      }
+    },
+    "Brev doesn’t remember codes, passwords, keys or account numbers." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev doesn’t remember codes, passwords, keys or account numbers."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev husker ikke koder, passord, nøkler eller kontonumre."
+          }
+        }
+      }
+    },
+    "Brev asks you before it remembers something from a message." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev asks you before it remembers something from a message."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev spør deg før noe fra en melding blir husket."
+          }
+        }
+      }
+    },
+    "Memory is turned off in Settings → AI." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Memory is turned off in Settings → AI."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Minnet er slått av i Innstillinger → AI."
+          }
+        }
+      }
+    },
+    "This memory isn’t there any more." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This memory isn’t there any more."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dette minnet finnes ikke lenger."
+          }
+        }
+      }
+    },
+    "This memory has been changed since, so it was left as it is." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This memory has been changed since, so it was left as it is."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Minnet er endret siden, så det ble stående som det er."
+          }
+        }
+      }
+    },
+    "There’s no room for more. Unpin or delete one of the %lld pinned memories first." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "There’s no room for more. Unpin or delete one of the %lld pinned memories first."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det er ikke plass til flere. Løsne eller slett ett av de %lld festede minnene først."
+          }
+        }
+      }
+    },
+    "On this device" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On this device"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "På enheten"
+          }
+        }
+      }
+    },
+    "Automatic" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatic"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisk"
+          }
+        }
+      }
+    },
+    "On the server" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On the server"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "På serveren"
+          }
+        }
+      }
+    },
+    "Brev finds PDFs only in downloaded mail. Search on this device instead." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev finds PDFs only in downloaded mail. Search on this device instead."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev finner PDF-er bare i nedlastet e-post. Søk på enheten i stedet."
           }
         }
       }

@@ -31,7 +31,7 @@ public actor GeminiGenerateContentBackend: AIBackend {
         transparencyLabel: String? = nil,
         baseURL: URL = URL(string: "https://generativelanguage.googleapis.com/v1beta")!,
         apiKey: String,
-        modelID: String = "gemini-2.5-flash",
+        modelID: String = AIProviderKind.gemini.defaultModelID,
         profileID: String? = nil,
         urlSession: URLSession = AIProviderModelDiscovery.sharedInferenceSession
     ) {
@@ -126,6 +126,7 @@ public actor GeminiGenerateContentBackend: AIBackend {
 
         var systemTexts = [AISafetyPolicy.untrustedMailSystemInstruction]
         var contents: [[String: Any]] = []
+        var answers: [[String: Any]] = []
 
         for msg in request.messages {
             switch msg {
@@ -139,25 +140,26 @@ public actor GeminiGenerateContentBackend: AIBackend {
                     parts.append(["text": text])
                 }
                 for call in toolCalls {
-                    parts.append([
-                        "functionCall": [
-                            "name": call.name,
-                            "args": call.decodedArguments()
-                        ]
-                    ])
+                    var function: [String: Any] = ["name": call.name, "args": call.decodedArguments()]
+                    function["id"] = Self.googleID(call.id)
+                    var part: [String: Any] = ["functionCall": function]
+                    part["thoughtSignature"] = call.signature.map { $0.isEmpty ? Self.removedSignature : $0 }
+                    parts.append(part)
                 }
                 contents.append(["role": "model", "parts": parts])
             case .toolResult(let result):
-                contents.append([
-                    "role": "user",
-                    "parts": [[
-                        "functionResponse": [
-                            "name": result.name,
-                            "response": ["content": result.content, "is_error": result.isError]
-                        ]
-                    ]]
-                ])
+                var function: [String: Any] = [
+                    "name": result.name,
+                    "response": ["content": result.content, "is_error": result.isError]
+                ]
+                function["id"] = Self.googleID(result.toolCallID)
+                answers.append(["functionResponse": function])
+                // The answers to calls made together belong in one message.
+                if answers.count > 1 { contents.removeLast() }
+                contents.append(["role": "user", "parts": answers])
+                continue
             }
+            answers = []
         }
 
         var generationConfig: [String: Any] = ["maxOutputTokens": request.maxOutputTokens]
@@ -198,6 +200,9 @@ public actor GeminiGenerateContentBackend: AIBackend {
                         statusCode: status,
                         message: "Authorization failed. Check your Gemini API key."
                     )
+                }
+                if AIBackendError.isAboutModel(modelID, status: status, detail: preview) {
+                    throw AIBackendError.modelNotFound(modelID)
                 }
                 throw AIBackendError.serverError(statusCode: status, message: preview)
             }
@@ -277,9 +282,10 @@ public actor GeminiGenerateContentBackend: AIBackend {
                             argsJSON = "{}"
                         }
                         bufferedToolCalls.append(AIToolCall(
-                            id: "gemini_call_\(callPrefix)_\(callCounter)",
+                            id: fn["id"] as? String ?? "\(Self.ownIDPrefix)\(callPrefix)_\(callCounter)",
                             name: name,
-                            argumentsJSON: argsJSON
+                            argumentsJSON: argsJSON,
+                            signature: part["thoughtSignature"] as? String
                         ))
                     }
                 }
@@ -299,6 +305,16 @@ public actor GeminiGenerateContentBackend: AIBackend {
         } catch {
             throw AIBackendError.networkError(redacted(error.localizedDescription))
         }
+    }
+
+    /// Google's own value for a call whose signature is gone.
+    private static let removedSignature = "skip_thought_signature_validator"
+    /// How the IDs start that Brev gives to calls without one.
+    private static let ownIDPrefix = "gemini_call_"
+
+    /// The ID to send back. Google only knows those it made itself.
+    private static func googleID(_ id: String) -> String? {
+        id.hasPrefix(ownIDPrefix) ? nil : id
     }
 
     private func redacted(_ message: String) -> String {

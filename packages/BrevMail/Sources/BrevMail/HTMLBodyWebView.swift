@@ -2015,9 +2015,9 @@ enum HTMLBodyDocument {
     """#
 
     static func remoteContentBlockedFallback() -> String {
-        let title = String(localized: "Remote content is blocked.", bundle: .module)
+        let title = String(localized: "Images from the internet are blocked.", bundle: .module)
         let detail = String(
-            localized: "The privacy filter was unavailable. Read the plain text or allow remote content if you trust the sender.",
+            localized: "Brev couldn’t start its privacy filter. Read the message as plain text, or load images if you trust the sender.",
             bundle: .module
         )
         return "<section role=\"note\"><strong>\(escapeHTML(title))</strong> \(escapeHTML(detail))</section>"

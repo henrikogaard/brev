@@ -23,7 +23,10 @@ struct PrivacySection: View {
     @State private var usesEncryption: Bool
     @State private var isReviewingChoices = false
 
-    static let loadImagesTitle = String(localized: "Load images from the internet", bundle: .module)
+    static let loadImagesTitle = settingsText(
+        mac: String(localized: "Load images from the internet", bundle: .module),
+        phone: String(localized: "Load images", bundle: .module)
+    )
     static let trackingTitle = String(localized: "Remove tracking pixels", bundle: .module)
     static let spotlightTitle = String(localized: "Show mail in Spotlight", bundle: .module)
     static let reviewTitle = String(localized: "Review Privacy Choices…", bundle: .module)

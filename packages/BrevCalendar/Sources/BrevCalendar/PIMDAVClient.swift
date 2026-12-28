@@ -130,7 +130,7 @@ public enum PIMDAVConnectError: Error, Sendable, Hashable, LocalizedError {
         switch self {
         case .invalidEndpoint:
             return String(
-                localized: "Enter a valid email address or server URL.",
+                localized: "Enter an email address or a server address.",
                 bundle: .module
             )
         case .httpsRequired:

@@ -67,7 +67,7 @@ struct WindowAppearanceControls: View {
     private var selection: WindowTransparencySelection { WindowTransparencySelection(preferences) }
 
     var body: some View {
-        SettingsGroup(title: String(localized: "Window transparency", bundle: .module)) {
+        SettingsGroup(title: String(localized: "Window", bundle: .module)) {
             SettingsSegmentedRow(
                 title: String(localized: "Transparency", bundle: .module),
                 subtitle: selection.detail,

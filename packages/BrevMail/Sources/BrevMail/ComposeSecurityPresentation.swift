@@ -24,13 +24,13 @@ enum ComposeSecurityPresentation {
     ) -> String? {
         if isSigningEnabled, !hasTrustedSigningIdentity {
             return String(
-                localized: "You have no certificate to sign with. Add yours in Settings → Encryption, or turn off signing.",
+                localized: "You have no certificate to sign with. Add yours in Settings → Privacy, or turn off signing.",
                 bundle: .module
             )
         }
         if isEncryptionEnabled, !hasTrustedEncryptionIdentity {
             return String(
-                localized: "You have no certificates to encrypt with. Add them in Settings → Encryption, or turn off encryption.",
+                localized: "You have no certificates to encrypt with. Add them in Settings → Privacy, or turn off encryption.",
                 bundle: .module
             )
         }

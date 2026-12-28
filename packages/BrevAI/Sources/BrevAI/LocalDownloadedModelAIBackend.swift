@@ -43,7 +43,7 @@ public struct DefaultLocalModelInferenceRuntime: LocalModelInferenceRuntime {
     /// Plain-language localized message explaining why local model downloads are gated on unsupported platforms.
     public static var platformUnsupportedMessage: String {
         String(
-            localized: "Downloaded local models currently require a Mac. Use Apple Intelligence or a configured provider on this device.",
+            localized: "Downloaded models only run on a Mac. Choose Apple Intelligence or another AI service on this device.",
             bundle: .module
         )
     }
@@ -215,7 +215,7 @@ public struct LocalDownloadedModelAIBackend: AIBackend {
         else {
             throw AIBackendError.unavailable(
                 String(
-                    localized: "Download a local model in Settings before running on-device AI.",
+                    localized: "Download a model in Settings → AI → Advanced first.",
                     bundle: .module
                 )
             )

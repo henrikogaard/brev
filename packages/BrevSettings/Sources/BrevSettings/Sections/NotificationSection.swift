@@ -86,7 +86,7 @@ struct NotificationSection: View {
     // MARK: - New mail
 
     private var alertGroup: some View {
-        SettingsGroup(subtitle: settingsText(
+        SettingsListGroup(subtitle: settingsText(
             mac: settings.hasAlerts && !settings.backgroundMailEnabled
                 ? String(
                     localized: "Alerts stop when you close the Brev window. You can let Brev check mail without it in General.",
@@ -136,7 +136,13 @@ struct NotificationSection: View {
                 // The widget drops its stored previews at once (ADR-0083).
                 isOn: $settings.showPreviews.onSet { _ in postChange() }
             )
-            if settings.notificationsEnabled, canSendTest { test }
+            if canSendTest { testStatus }
+        } actions: {
+            if canSendTest {
+                SettingsButton(String(localized: "Send a Test", bundle: .module)) {
+                    Task { await sendTest() }
+                }
+            }
         }
     }
 
@@ -326,12 +332,7 @@ struct NotificationSection: View {
     }
 
     @ViewBuilder
-    private var test: some View {
-        SettingsButtonRow {
-            SettingsButton(String(localized: "Send a Test", bundle: .module)) {
-                Task { await sendTest() }
-            }
-        }
+    private var testStatus: some View {
         switch testResult {
         case .sent:
             BrevInlineStatus(
@@ -351,7 +352,8 @@ struct NotificationSection: View {
     }
 
     private var canSendTest: Bool {
-        authorizationStatus.map { $0 != .notDetermined && $0 != .denied } ?? false
+        settings.notificationsEnabled
+            && (authorizationStatus.map { $0 != .notDetermined && $0 != .denied } ?? false)
     }
 
     private func requestAuthorization() async {

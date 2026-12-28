@@ -24,7 +24,7 @@ enum CachedPDFSearch {
         case requiresLocalSearch
 
         var errorDescription: String? {
-            String(localized: "PDF search uses downloaded mail. Choose an on-device search.", bundle: .module)
+            String(localized: "Brev finds PDFs only in downloaded mail. Search on this device instead.", bundle: .module)
         }
     }
 

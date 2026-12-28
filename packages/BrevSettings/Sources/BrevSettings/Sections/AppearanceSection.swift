@@ -265,6 +265,8 @@ struct AppearanceSection: View {
             themeChoice(.dark)
         }
         .padding(.vertical, BrevSpacing.xs)
+        // The line below spans both, not only from the name of the first.
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
     }
 
     private func themeChoice(_ mode: BrevThemeMode) -> some View {

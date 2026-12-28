@@ -360,7 +360,10 @@ struct AIProviderEditor: View {
     // MARK: - Texts
 
     private var title: String {
-        model.isNew ? model.draft.kind.settingsDisplayName : model.draft.displayName
+        guard model.isNew else { return model.draft.displayName }
+        return model.draft.kind == .customOpenAICompatible
+            ? String(localized: "anotherService.title", defaultValue: "Another Service", bundle: .module)
+            : model.draft.kind.settingsDisplayName
     }
 
     /// Says where the text goes before anything is entered.

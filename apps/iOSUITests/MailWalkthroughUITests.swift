@@ -225,9 +225,7 @@ final class MailWalkthroughUITests: XCTestCase {
         XCTAssertEqual(rows(containing: subject).count, 1)
         try capture("sent")
 
-        XCUIDevice.shared.press(.home)
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
-        app.activate()
+        leaveAndReturn()
         XCTAssertTrue(row(containing: subject).waitForExistence(timeout: 20), "Returning to the app loses the list")
         XCTAssertEqual(rows(containing: subject).count, 1)
 
@@ -285,9 +283,7 @@ final class MailWalkthroughUITests: XCTestCase {
         XCTAssertTrue(sendAnyway.waitForExistence(timeout: 10), "Brev does not ask about an external recipient")
         sendAnyway.tap()
         // Leaving Brev stops Undo Send. The message stays a draft and compose says so.
-        XCUIDevice.shared.press(.home)
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
-        app.activate()
+        leaveAndReturn()
         let notice = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS 'Not sent. You left Brev'")).firstMatch
         XCTAssertTrue(notice.waitForExistence(timeout: 20), "Compose does not say that the message is now a draft")
@@ -472,6 +468,18 @@ final class MailWalkthroughUITests: XCTestCase {
         XCTAssertTrue(searchField.waitForExistence(timeout: 5))
         searchField.tap()
         searchField.typeText("\(text)\n")
+    }
+
+    /// Presses Home and opens Brev again once iOS has put it in the background. That takes a second,
+    /// but the simulator on GitHub has stood still for more than half a minute here.
+    private func leaveAndReturn() {
+        XCUIDevice.shared.press(.home)
+        let left = XCTNSPredicateExpectation(predicate: NSPredicate { [app] _, _ in
+            MainActor.assumeIsolated { [.runningBackground, .runningBackgroundSuspended].contains(app.state) }
+        }, object: nil)
+        let result = XCTWaiter.wait(for: [left], timeout: 90)
+        XCTAssertEqual(result, .completed, "Home does not leave Brev. Its state is \(app.state.rawValue)")
+        app.activate()
     }
 
     private func rotate(to orientation: UIDeviceOrientation) {

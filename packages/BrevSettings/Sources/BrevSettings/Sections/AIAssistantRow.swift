@@ -34,6 +34,7 @@ struct AIAssistantTile: View {
         .frame(width: Self.side, height: Self.side)
         .background(theme.bgTertiary.color, in: RoundedRectangle(cornerRadius: Self.side / 4, style: .continuous))
         .accessibilityHidden(true)
+        .settingsBadgeSeparator()
     }
 
     private static let side: CGFloat = {

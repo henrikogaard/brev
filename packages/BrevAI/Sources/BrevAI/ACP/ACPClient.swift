@@ -607,7 +607,7 @@ public actor ACPClient {
             let id = (update["toolCallId"] as? String) ?? UUID().uuidString
             let title = (update["title"] as? String)
                 ?? (update["kind"] as? String)
-                ?? String(localized: "Running tool…", bundle: .module)
+                ?? String(localized: "Working…", bundle: .module)
             continuation.yield(.toolCallProgress(id: id, summary: title))
         default:
             break

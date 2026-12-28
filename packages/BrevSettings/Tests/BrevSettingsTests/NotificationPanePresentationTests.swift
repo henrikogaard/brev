@@ -18,7 +18,7 @@ struct NotificationPanePresentationTests {
     @Test("the number on the icon is about the Dock only on a Mac")
     func badgeTitleIsPlatformSpecific() {
         #expect(NotificationPanePresentation.badgeTitle(platform: .macOS) == "Number on the Dock icon")
-        #expect(NotificationPanePresentation.badgeTitle(platform: .iOS) == "Number on the app icon")
+        #expect(NotificationPanePresentation.badgeTitle(platform: .iOS) == "Number on app icon")
     }
 
     @Test("denied permission offers Open Settings; undecided offers a request; granted offers nothing")

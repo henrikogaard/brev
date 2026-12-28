@@ -808,7 +808,8 @@ struct AttachmentQAAndHybridSearchTests {
                 toolCalls: [AIToolCall(
                     id: "raw-1",
                     name: "read_attachment_text",
-                    argumentsJSON: #"{"message_id":"msg-comp-1","query":"salary 950000"}"#
+                    argumentsJSON: #"{"message_id":"msg-comp-1","query":"salary 950000"}"#,
+                    signature: "thoughts about 950000"
                 )]
             ),
             .toolResult(AIToolResult(
@@ -833,7 +834,7 @@ struct AttachmentQAAndHybridSearchTests {
             switch message {
             case .system(let text), .user(let text): text
             case .assistant(let text, let calls):
-                ([text] + calls.map(\.argumentsJSON)).joined(separator: "\n")
+                ([text] + calls.map(\.argumentsJSON) + calls.compactMap(\.signature)).joined(separator: "\n")
             case .toolResult(let result): result.content
             }
         }.joined(separator: "\n")

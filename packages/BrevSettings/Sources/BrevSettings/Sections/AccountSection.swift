@@ -134,10 +134,9 @@ struct AccountSection: View {
         } else if mailboxes.count > 1 {
             SettingsGroup(
                 title: title,
-                subtitle: String(
-                    localized: "Choose which mailboxes appear in Mail. At least one stays on.",
-                    bundle: .module
-                )
+                subtitle: model.knowsEveryMailbox || model.isLoading
+                    ? String(localized: "Choose which mailboxes appear in Mail. At least one stays on.", bundle: .module)
+                    : AccountMailboxToggle.lockedNote
             ) {
                 ForEach(mailboxes) { AccountMailboxToggle(mailbox: $0, account: account, model: model) }
                 defaultMailboxPicker
@@ -301,6 +300,11 @@ private struct AccountMailboxToggle: View {
     /// Stands in for the mailbox's own name when the account has only one.
     var title: String?
 
+    /// Why the switches can't be used. With several mailboxes the group says it once.
+    static let lockedNote = String(
+        localized: "Can be changed when all your accounts are connected.", bundle: .module
+    )
+
     var body: some View {
         let row = model.mailboxRow(mailbox, of: account)
         if let title, row.isEnabled, !row.canToggle, model.knowsEveryMailbox {
@@ -325,10 +329,10 @@ private struct AccountMailboxToggle: View {
     }
 
     private var subtitle: String {
-        if !model.knowsEveryMailbox, !model.isLoading {
-            return String(localized: "Can be changed when all your accounts are connected.", bundle: .module)
+        guard title == nil else {
+            return model.knowsEveryMailbox || model.isLoading ? "" : Self.lockedNote
         }
-        return title == nil && !mailbox.displayName.isEmpty ? mailbox.email : ""
+        return mailbox.displayName.isEmpty ? "" : mailbox.email
     }
 }
 

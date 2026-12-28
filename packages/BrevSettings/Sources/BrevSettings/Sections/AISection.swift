@@ -55,7 +55,7 @@ struct AISection: View {
                 SettingsFootnote(String(
                     localized: "Brev sends text only when you ask it to, and only to the one you have chosen.",
                     bundle: .module
-                ))
+                ), endsPage: true)
             }
         }
         .settingsForm(item: $sheet) { sheet, isPushed in

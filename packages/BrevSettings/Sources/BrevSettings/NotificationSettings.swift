@@ -63,7 +63,7 @@ public enum NotificationAlertFilter: String, CaseIterable, Sendable, Codable, Id
         case .primaryAndVIPs:
             String(localized: "Leaves out newsletters and automatic mail.", bundle: .module)
         case .vipsOnly:
-            String(localized: "You choose VIPs under Senders & Reminders.", bundle: .module)
+            String(localized: "You choose VIPs in Settings → Rules.", bundle: .module)
         }
     }
 }

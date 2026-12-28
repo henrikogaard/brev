@@ -111,11 +111,11 @@ extension SearchExecution {
     var messageListTitle: String {
         switch self {
         case .cacheOnly:
-            return String(localized: "Local", bundle: .module)
+            return String(localized: "On this device", bundle: .module)
         case .cacheThenServer:
-            return String(localized: "Auto", bundle: .module)
+            return String(localized: "Automatic", bundle: .module)
         case .serverOnly:
-            return String(localized: "Server", bundle: .module)
+            return String(localized: "On the server", bundle: .module)
         }
     }
 

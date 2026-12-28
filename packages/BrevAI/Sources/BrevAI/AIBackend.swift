@@ -283,12 +283,26 @@ public struct AIToolCall: Identifiable, Equatable, Hashable, Sendable {
     public let id: String
     public let name: String
     public let argumentsJSON: String
+    /// What the service sent along with the call and wants back unchanged with the answer. Only the service can read
+    /// it, and Google's models refuse to go on without it. Empty when Brev has removed it.
+    public let signature: String?
 
     /// Creates a tool call request.
-    public init(id: String, name: String, argumentsJSON: String) {
+    public init(id: String, name: String, argumentsJSON: String, signature: String? = nil) {
         self.id = id
         self.name = name
         self.argumentsJSON = argumentsJSON
+        self.signature = signature
+    }
+
+    /// The same call under another ID.
+    public func renamed(to id: String) -> AIToolCall {
+        AIToolCall(id: id, name: name, argumentsJSON: argumentsJSON, signature: signature)
+    }
+
+    /// The same call without anything the model wrote, for when what it was based on may no longer be sent.
+    public func withoutContent() -> AIToolCall {
+        AIToolCall(id: id, name: name, argumentsJSON: "{}", signature: signature.map { _ in "" })
     }
 
     /// Parses `argumentsJSON` into a dictionary, returning an empty dictionary on blank/non-object input.
@@ -344,6 +358,8 @@ public enum AIAgentMessage: Equatable, Hashable, Sendable {
 public struct AIAgentTurnRequest: Equatable, Sendable {
     public let messages: [AIAgentMessage]
     public let tools: [AIToolDefinition]
+    /// Room for the answer and for what the model thinks first. Newer models count both, so a limit that only fits the
+    /// answer can end before the answer starts.
     public let maxOutputTokens: Int
     public let temperature: Double?
     /// Optional conversation partition key (account + scope + reset epoch) used by external ACP
@@ -359,7 +375,7 @@ public struct AIAgentTurnRequest: Equatable, Sendable {
     public init(
         messages: [AIAgentMessage],
         tools: [AIToolDefinition] = [],
-        maxOutputTokens: Int = 2048,
+        maxOutputTokens: Int = 16000,
         temperature: Double? = nil,
         sessionPartitionKey: String? = nil,
         sessionAccountID: String? = nil,
@@ -509,24 +525,39 @@ public enum AIBackendError: Error, LocalizedError, Sendable, Equatable {
     case contentFiltered
     case unavailable(String)
     case contextWindowExceeded
+    /// The service doesn't have the model, usually because it has been shut down.
+    case modelNotFound(String)
+
+    /// Whether a refusal means that the service doesn't have `model`. Each service says so in its own words, and a wrong
+    /// address also answers 404, so the number alone isn't enough.
+    static func isAboutModel(_ model: String, status: Int, detail: String) -> Bool {
+        let detail = detail.lowercased()
+        return ["model_not_found", "invalid_model", "invalid model", "not a valid model"].contains(where: detail.contains)
+            || status == 404 && (detail.contains("model") || detail.contains(model.lowercased()))
+    }
 
     public var errorDescription: String? {
         switch self {
         case .notEnabled:
             String(localized: "AI is off. Turn it on in Settings → AI.", bundle: .module)
         case .networkError(let msg):
-            String(localized: "Network error: \(msg)", bundle: .module)
+            String(localized: "Couldn't connect: \(msg)", bundle: .module)
         case .serverError(let code, let msg):
-            String(localized: "Server error (\(code)): \(msg)", bundle: .module)
+            String(localized: "The AI service answered with an error (\(code)): \(msg)", bundle: .module)
         case .rateLimited:
-            String(localized: "Too many requests. Please wait a moment and try again.", bundle: .module)
+            String(localized: "The AI service asked Brev to wait. Try again in a moment.", bundle: .module)
         case .contentFiltered:
-            String(localized: "The content was filtered by the AI provider.", bundle: .module)
+            String(localized: "The AI service declined to answer this.", bundle: .module)
         case .unavailable(let reason):
             reason
         case .contextWindowExceeded:
             String(
-                localized: "This message is too long for the on-device model. Try a shorter selection or thread.",
+                localized: "This is too long for the AI on this device. Try with less text.",
+                bundle: .module
+            )
+        case .modelNotFound(let model):
+            String(
+                localized: "The service doesn’t have the model “\(model)”. Choose another one in Settings → AI.",
                 bundle: .module
             )
         }

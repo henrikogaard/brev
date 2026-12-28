@@ -414,9 +414,9 @@ struct MessageListSearchDebouncePolicyTests {
 
     @Test("search execution chips label local auto and server distinctly")
     func searchExecutionChipsLabelLocalAutoAndServerDistinctly() {
-        #expect(SearchExecution.cacheOnly.messageListTitle == "Local")
-        #expect(SearchExecution.cacheThenServer.messageListTitle == "Auto")
-        #expect(SearchExecution.serverOnly.messageListTitle == "Server")
+        #expect(SearchExecution.cacheOnly.messageListTitle == "On this device")
+        #expect(SearchExecution.cacheThenServer.messageListTitle == "Automatic")
+        #expect(SearchExecution.serverOnly.messageListTitle == "On the server")
         #expect(SearchExecution.cacheOnly.messageListSymbolName == "internaldrive")
         #expect(SearchExecution.cacheThenServer.messageListSymbolName == "arrow.triangle.2.circlepath")
         #expect(SearchExecution.serverOnly.messageListSymbolName == "network")

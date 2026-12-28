@@ -1007,40 +1007,6 @@
         }
       }
     },
-    "You have no certificate for %@, so the message can’t be signed. Add it in Settings → Encryption, or turn off signing.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "You have no certificate for %@, so the message can’t be signed. Add it in Settings → Encryption, or turn off signing."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Du har ikke noe sertifikat for %@, så meldingen kan ikke signeres. Legg det til i Innstillinger → Kryptering, eller slå av signering."
-          }
-        }
-      }
-    },
-    "There’s no certificate for %@, so the message can’t be encrypted. Add it in Settings → Encryption, or turn off encryption.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "There’s no certificate for %@, so the message can’t be encrypted. Add it in Settings → Encryption, or turn off encryption."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Det finnes ikke noe sertifikat for %@, så meldingen kan ikke krypteres. Legg det til i Innstillinger → Kryptering, eller slå av kryptering."
-          }
-        }
-      }
-    },
     "This account isn't connected.": {
       "extractionState": "manual",
       "localizations": {
@@ -2626,6 +2592,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "E-postserveren kan ikke søke etter dette."
+          }
+        }
+      }
+    },
+    "You have no certificate for %@, so the message can’t be signed. Add it in Settings → Privacy, or turn off signing.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You have no certificate for %@, so the message can’t be signed. Add it in Settings → Privacy, or turn off signing."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du har ikke noe sertifikat for %@, så meldingen kan ikke signeres. Legg det til i Innstillinger → Personvern, eller slå av signering."
+          }
+        }
+      }
+    },
+    "There’s no certificate for %@, so the message can’t be encrypted. Add it in Settings → Privacy, or turn off encryption.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There’s no certificate for %@, so the message can’t be encrypted. Add it in Settings → Privacy, or turn off encryption."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Det finnes ikke noe sertifikat for %@, så meldingen kan ikke krypteres. Legg det til i Innstillinger → Personvern, eller slå av kryptering."
           }
         }
       }

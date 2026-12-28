@@ -37,6 +37,7 @@ public actor OpenAICompatibleBackend: AIBackend {
     private let baseURL: URL
     private let apiKey: String?
     private let modelID: String
+    private let maxOutputTokens: Int
     private let urlSession: URLSession
 
     // MARK: - Init
@@ -51,6 +52,7 @@ public actor OpenAICompatibleBackend: AIBackend {
     ///   - apiKey: Bearer token. `nil` for local endpoints that need
     ///     no auth (Ollama).
     ///   - modelID: Model to use, e.g. `"gpt-4o"` or `"llama3"`.
+    ///   - maxOutputTokens: The most the model may write in one answer, with what it thinks first.
     public init(
         providerName: String,
         transparencyLabel: String? = nil,
@@ -58,6 +60,7 @@ public actor OpenAICompatibleBackend: AIBackend {
         apiKey: String?,
         modelID: String,
         profileID: String? = nil,
+        maxOutputTokens: Int = 2048,
         urlSession: URLSession = AIProviderModelDiscovery.sharedInferenceSession
     ) {
         let profilePart = profileID.map { "#\($0)" } ?? ""
@@ -68,6 +71,7 @@ public actor OpenAICompatibleBackend: AIBackend {
         self.baseURL = baseURL
         self.apiKey = apiKey
         self.modelID = modelID
+        self.maxOutputTokens = maxOutputTokens
         self.urlSession = urlSession
     }
 
@@ -212,9 +216,12 @@ public actor OpenAICompatibleBackend: AIBackend {
         var payload: [String: Any] = [
             "model": modelID,
             "messages": serializedMessages,
-            "max_tokens": request.maxOutputTokens,
             "stream": true
         ]
+        payload[limitName] = min(request.maxOutputTokens, maxOutputTokens)
+        if isOpenAI {
+            payload["store"] = false
+        }
         if let temperature = request.temperature {
             payload["temperature"] = temperature
         }
@@ -246,6 +253,9 @@ public actor OpenAICompatibleBackend: AIBackend {
                         statusCode: status,
                         message: "Authorization failed. Check your API key."
                     )
+                }
+                if AIBackendError.isAboutModel(modelID, status: status, detail: preview) {
+                    throw AIBackendError.modelNotFound(modelID)
                 }
                 throw AIBackendError.serverError(statusCode: status, message: preview)
             }
@@ -369,9 +379,15 @@ public actor OpenAICompatibleBackend: AIBackend {
 
     // MARK: - Network
 
+    /// Whether this is OpenAI itself. Its newer models refuse the older name for the limit, which everyone else uses,
+    /// and it may keep the answers unless it's asked not to.
+    private var isOpenAI: Bool { baseURL.host() == "api.openai.com" }
+
+    private var limitName: String { isOpenAI ? "max_completion_tokens" : "max_tokens" }
+
     private func complete(messages: [OpenAIMessage]) async throws -> AIResponse {
         let url = baseURL.appendingPathComponent("chat/completions")
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 120)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let apiKey {
@@ -381,8 +397,9 @@ public actor OpenAICompatibleBackend: AIBackend {
         let body = OpenAIChatRequest(
             model: modelID,
             messages: messages,
-            maxTokens: 2048,
-            temperature: 0.7
+            maxTokens: isOpenAI ? nil : maxOutputTokens,
+            maxCompletionTokens: isOpenAI ? maxOutputTokens : nil,
+            store: isOpenAI ? false : nil
         )
         guard AIProviderConfiguration.isAllowedEndpointURL(baseURL) else {
             throw AIBackendError.unavailable("Remote AI endpoints require HTTPS; plaintext HTTP is only allowed for localhost.")
@@ -406,6 +423,9 @@ public actor OpenAICompatibleBackend: AIBackend {
                         statusCode: status,
                         message: "Authorization failed. Check your API key."
                     )
+                }
+                if AIBackendError.isAboutModel(modelID, status: status, detail: safePreview) {
+                    throw AIBackendError.modelNotFound(modelID)
                 }
                 throw AIBackendError.serverError(statusCode: status, message: safePreview)
             }
@@ -486,14 +506,16 @@ private struct OpenAIMessage: Codable, Sendable {
 private struct OpenAIChatRequest: Encodable, Sendable {
     let model: String
     let messages: [OpenAIMessage]
-    let maxTokens: Int
-    let temperature: Double
+    let maxTokens: Int?
+    let maxCompletionTokens: Int?
+    let store: Bool?
 
     enum CodingKeys: String, CodingKey {
         case model
         case messages
         case maxTokens = "max_tokens"
-        case temperature
+        case maxCompletionTokens = "max_completion_tokens"
+        case store
     }
 }
 

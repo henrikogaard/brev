@@ -86,7 +86,10 @@ public enum LocalModelDownloadError: Error, LocalizedError, Equatable, Sendable 
     public var errorDescription: String? {
         switch self {
         case .unknownModel:
-            return String(localized: "Brev doesn't know this model. Choose another one in Settings → AI Writer.", bundle: .module)
+            return String(
+                localized: "Brev doesn't know this model. Choose another one in Settings → AI → Advanced.",
+                bundle: .module
+            )
         case .insecureDownloadURL:
             return String(localized: "The model's address must start with https://.", bundle: .module)
         case .redirectBlocked:

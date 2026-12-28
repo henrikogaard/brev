@@ -89,7 +89,7 @@ public enum ACPError: Error, LocalizedError, Equatable, Sendable {
             String(localized: "The conversation was reset. Try again.", bundle: .module)
         case .signInRequired:
             String(
-                localized: "The assistant app is not signed in. Open it in Terminal, sign in there, and try again.",
+                localized: "The assistant app isn't signed in. Open it in Terminal, sign in there and try again.",
                 bundle: .module
             )
         }

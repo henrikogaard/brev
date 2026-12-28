@@ -58,7 +58,7 @@ struct AIDetailsSection: View {
     )
 
     private var ownCommand: some View {
-        SettingsGroup(
+        SettingsListGroup(
             title: Self.ownCommandTitle,
             subtitle: String(
                 localized: "For an AI app that isn't in the list and speaks ACP, the Agent Client Protocol. Brev starts it with the same limits as the others.",
@@ -67,14 +67,12 @@ struct AIDetailsSection: View {
         ) {
             field(String(localized: "Command", bundle: .module), text: $command, prompt: "my-agent")
             field(String(localized: "Arguments", bundle: .module), text: $arguments, prompt: "acp")
-            HStack(spacing: BrevSpacing.sm) {
-                ownCommandStatus
-                Spacer(minLength: 0)
-                SettingsButton(String(localized: "Use", bundle: .module)) {
-                    Task { await model.useOwnCommand(command, arguments: arguments) }
-                }
-                .disabled(model.busyID != nil || command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            ownCommandStatus
+        } actions: {
+            SettingsButton(String(localized: "Use This Command", bundle: .module)) {
+                Task { await model.useOwnCommand(command, arguments: arguments) }
             }
+            .disabled(model.busyID != nil || command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
     }
 

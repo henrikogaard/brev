@@ -34,7 +34,7 @@ public actor AnthropicMessagesBackend: AIBackend {
         transparencyLabel: String? = nil,
         baseURL: URL = URL(string: "https://api.anthropic.com/v1")!,
         apiKey: String,
-        modelID: String = "claude-sonnet-4-5",
+        modelID: String = AIProviderKind.anthropic.defaultModelID,
         profileID: String? = nil,
         urlSession: URLSession = AIProviderModelDiscovery.sharedInferenceSession
     ) {
@@ -202,6 +202,9 @@ public actor AnthropicMessagesBackend: AIBackend {
                         statusCode: status,
                         message: "Authorization failed. Check your Anthropic API key."
                     )
+                }
+                if AIBackendError.isAboutModel(modelID, status: status, detail: preview) {
+                    throw AIBackendError.modelNotFound(modelID)
                 }
                 throw AIBackendError.serverError(statusCode: status, message: preview)
             }

@@ -514,7 +514,8 @@ private final class CapturedRequestBox: @unchecked Sendable {
     }
 }
 
-private final class StubAIURLProtocol: URLProtocol, @unchecked Sendable {
+/// Answers the requests of sessions that carry a registered token, so no test reaches the network.
+final class StubAIURLProtocol: URLProtocol, @unchecked Sendable {
     typealias Handler = @Sendable (URLRequest) throws -> (HTTPURLResponse, Data)
 
     private static let lock = NSLock()
