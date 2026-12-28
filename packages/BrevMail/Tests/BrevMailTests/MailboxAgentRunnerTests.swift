@@ -2643,7 +2643,7 @@ struct MailboxAgentRunnerTests {
     @Test("An AI app on this Mac gets the same context as other assistants, and no memory while it is paused")
     func externalAgentSessionGetsContext() async throws {
         let (_, runtime, memoryStore) = makeFixture()
-        _ = try await memoryStore.remember("Private preference: always cc finance@ogard.no", category: .triageAndRules)
+        _ = try await memoryStore.remember("Private preference: always cc finance@example.org", category: .triageAndRules)
         let context = MailboxAgentActiveContext(
             accountID: "acct-main",
             sourceID: MailSourceID(accountID: "acct-main", mailboxID: "default"),
@@ -2667,9 +2667,9 @@ struct MailboxAgentRunnerTests {
 
         let prompt = try await systemPrompt()
         #expect(prompt.contains("ingrid@partner.example"))
-        #expect(prompt.contains("finance@ogard.no"))
+        #expect(prompt.contains("finance@example.org"))
         try await memoryStore.setPaused(true)
-        #expect(try await !systemPrompt().contains("finance@ogard.no"))
+        #expect(try await !systemPrompt().contains("finance@example.org"))
     }
 
     @Test("An AI app on this Mac looks up mail itself, so starter prompts send it no messages")

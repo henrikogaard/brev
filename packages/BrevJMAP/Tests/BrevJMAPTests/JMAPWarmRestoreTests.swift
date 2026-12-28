@@ -95,7 +95,7 @@ struct JMAPWarmRestoreTests {
           },
           "accounts": {
             "u123": {
-              "name": "henrik@fastmail.com",
+              "name": "alex@example.org",
               "isPersonal": true,
               "isReadOnly": false,
               "accountCapabilities": {
@@ -108,7 +108,7 @@ struct JMAPWarmRestoreTests {
             "urn:ietf:params:jmap:mail": "u123",
             "urn:ietf:params:jmap:submission": "u123"
           },
-          "username": "henrik@fastmail.com",
+          "username": "alex@example.org",
           "apiUrl": "https://api.fastmail.com/jmap/api/",
           "downloadUrl": "https://api.fastmail.com/jmap/download/{accountId}/{blobId}/{name}?accept={type}",
           "uploadUrl": "https://api.fastmail.com/jmap/upload/{accountId}/",
@@ -170,9 +170,9 @@ struct JMAPWarmRestoreTests {
     func warmRestoreServesCacheBeforeKeychainAndNetwork() async throws {
         let store = try SQLiteJMAPAccountStore.inMemory()
         let account = BrevAccount(
-            id: BrevAccount.jmapAccountID(forEmailAddress: "henrik@fastmail.com"),
+            id: BrevAccount.jmapAccountID(forEmailAddress: "alex@example.org"),
             displayName: "Henrik",
-            emailAddress: "henrik@fastmail.com",
+            emailAddress: "alex@example.org",
             backendIdentifier: BrevAccount.jmapBackendIdentifier,
             backendDisplayName: BrevAccount.jmapBackendDisplayName
         )
@@ -284,9 +284,9 @@ struct JMAPWarmRestoreTests {
     func warmRestoreMissingTokenSurfacesSyncHealthWhileColdThrows() async throws {
         let warmStore = try SQLiteJMAPAccountStore.inMemory()
         let account = BrevAccount(
-            id: BrevAccount.jmapAccountID(forEmailAddress: "henrik@fastmail.com"),
+            id: BrevAccount.jmapAccountID(forEmailAddress: "alex@example.org"),
             displayName: "Henrik",
-            emailAddress: "henrik@fastmail.com",
+            emailAddress: "alex@example.org",
             backendIdentifier: BrevAccount.jmapBackendIdentifier,
             backendDisplayName: BrevAccount.jmapBackendDisplayName
         )
@@ -341,9 +341,9 @@ struct JMAPWarmRestoreTests {
     func provisionValidatesSynchronouslyOverWarmCache() async throws {
         let store = try SQLiteJMAPAccountStore.inMemory()
         let account = BrevAccount(
-            id: BrevAccount.jmapAccountID(forEmailAddress: "henrik@fastmail.com"),
+            id: BrevAccount.jmapAccountID(forEmailAddress: "alex@example.org"),
             displayName: "Henrik",
-            emailAddress: "henrik@fastmail.com",
+            emailAddress: "alex@example.org",
             backendIdentifier: BrevAccount.jmapBackendIdentifier,
             backendDisplayName: BrevAccount.jmapBackendDisplayName
         )
@@ -379,9 +379,9 @@ struct JMAPWarmRestoreTests {
     @Test("alternating benchmark: blocking session discovery vs cache-first warm JMAP restore")
     func benchmarkBlockingVersusCacheFirstRestore() async throws {
         let account = BrevAccount(
-            id: BrevAccount.jmapAccountID(forEmailAddress: "henrik@fastmail.com"),
+            id: BrevAccount.jmapAccountID(forEmailAddress: "alex@example.org"),
             displayName: "Henrik",
-            emailAddress: "henrik@fastmail.com",
+            emailAddress: "alex@example.org",
             backendIdentifier: BrevAccount.jmapBackendIdentifier,
             backendDisplayName: BrevAccount.jmapBackendDisplayName
         )
