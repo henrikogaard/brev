@@ -702,31 +702,19 @@ private extension ContactEditorView {
                 textField(String(localized: "Last name", bundle: .module), text: $draft.familyName)
             }
             GridRow {
-                textField(
-                    String(localized: "Organization", bundle: .module),
-                    prompt: String(localized: "Company", bundle: .module),
-                    text: $draft.organization
-                )
-                textField(
-                    String(localized: "Job title", bundle: .module),
-                    prompt: String(localized: "Role", bundle: .module),
-                    text: $draft.jobTitle
-                )
+                textField(String(localized: "Company", bundle: .module), text: $draft.organization)
+                textField(String(localized: "Job title", bundle: .module), text: $draft.jobTitle)
             }
             GridRow {
-                textField(
-                    String(localized: "Nickname", bundle: .module),
-                    prompt: String(localized: "Optional", bundle: .module),
-                    text: $draft.nickname
-                )
+                textField(String(localized: "Nickname", bundle: .module), text: $draft.nickname)
                 Color.clear.frame(height: 1)
             }
         }
     }
 
-    func textField(_ title: String, prompt: String? = nil, text: Binding<String>) -> some View {
-        BrevFormField(title) {
-            BrevTextField(title, text: text, prompt: prompt ?? "")
+    func textField(_ title: String, note: String? = nil, text: Binding<String>) -> some View {
+        BrevFormField(title, note: note) {
+            BrevTextField(title, text: text, prompt: "")
                 .labelsHidden()
         }
     }
@@ -847,7 +835,7 @@ private extension ContactEditorView {
         } else if groupSource?.provider == .cardDAV {
             textField(
                 String(localized: "Groups", bundle: .module),
-                prompt: String(localized: "Comma-separated", bundle: .module),
+                note: String(localized: "Separate groups with commas.", bundle: .module),
                 text: categoriesBinding
             )
         }

@@ -5722,17 +5722,6 @@
         }
       }
     },
-    "Comma-separated" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kommaseparert"
-          }
-        }
-      }
-    },
     "Command Palette…" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -14793,17 +14782,6 @@
         }
       }
     },
-    "Optional" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Valgfritt"
-          }
-        }
-      }
-    },
     "Orange" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -14811,17 +14789,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Oransje"
-          }
-        }
-      }
-    },
-    "Organization" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Organisasjon"
           }
         }
       }
@@ -16424,17 +16391,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Omskriv utvalg"
-          }
-        }
-      }
-    },
-    "Role" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Rolle"
           }
         }
       }
