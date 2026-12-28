@@ -64,6 +64,7 @@ struct MessageTaskPayloadTests {
         // People see a date they can read.
         #expect(draft.savedNotes.contains(header.date.formatted(date: .abbreviated, time: .shortened)))
         #expect(!draft.savedNotes.contains("2026-05-28T"))
+        #expect(draft.savedNotes.contains("\n\nPlease review before Friday.\n\n"))
         #expect(draft.savedNotes.contains("brev://message?"))
         #expect(MessageTaskSharePayload.text(for: draft).contains("brev://message?"))
         #expect(draft.dueDate == dueDate)

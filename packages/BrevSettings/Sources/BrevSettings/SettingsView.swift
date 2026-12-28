@@ -496,7 +496,12 @@ public struct SettingsView: View {
         case .appearanceDetails: AppearanceDetailsSection(settingsStore: settingsStore)
         case .sidebarFolders: SidebarFoldersSection(settingsStore: settingsStore)
         case .smartViews: SmartViewsSection(mailboxes: mailboxContext.mailboxes, settingsStore: settingsStore)
-        case .profiles: MailProfilesSection(mailboxes: mailboxContext.mailboxes, settingsStore: settingsStore)
+        case .profiles:
+            MailProfilesSection(
+                mailboxes: mailboxContext.mailboxes,
+                hasAccounts: !accountsModel.accounts.isEmpty,
+                settingsStore: settingsStore
+            )
         case .signatures: SignatureSection(settingsStore: settingsStore, accounts: accountsModel.accounts)
         case .templates: TemplatesSection(settingsStore: settingsStore, accounts: accountsModel.accounts)
         case .writingDetails: WritingDetailsSection(settingsStore: settingsStore)
@@ -547,6 +552,7 @@ public struct SettingsView: View {
         case .exportMail:
             ExportMailSection(
                 mailboxes: mailboxContext.mailboxes,
+                hasAccounts: !accountsModel.accounts.isEmpty,
                 initialSourceID: selectedSourceID,
                 backendProvider: backendProvider,
                 controller: folderExportController,

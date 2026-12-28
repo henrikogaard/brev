@@ -25,6 +25,7 @@ struct PIMDetailTextTests {
         #expect(!text.contains("<"))
         // Text without tags is somebody's own, also when it has the signs in it.
         #expect(PIMDetailText.plain("a < b and b > c") == "a < b and b > c")
+        #expect(PIMDetailText.plain("Ask Anne <a.hansen@example.org>") == "Ask Anne <a.hansen@example.org>")
     }
 
     @Test("only web and mail addresses open when they are pressed")

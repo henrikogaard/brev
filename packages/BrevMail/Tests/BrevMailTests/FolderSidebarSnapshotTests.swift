@@ -511,7 +511,8 @@ struct FolderSidebarSnapshotTests {
                     folders: folders
                 ),
             ],
-            capabilitiesForSource: { _ in [.providerAPI, .labels, .serverSideThreading] }
+            capabilitiesForSource: { _ in [.providerAPI, .labels, .serverSideThreading] },
+            foldersAreLabels: { _ in true }
         )
         .frame(width: 260, height: 360)
         .background(theme.bgPrimary.color)

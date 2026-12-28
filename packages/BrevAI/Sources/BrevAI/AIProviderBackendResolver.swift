@@ -331,6 +331,8 @@ public actor ChatGPTOAuthTokenCoordinator {
             } catch let error as URLError {
                 // Without a connection the sign-in is as good as it was.
                 throw AIBackendError.networkError(error.localizedDescription)
+            } catch ChatGPTOAuthFlowError.tokenExchangeFailed(statusCode: 429) {
+                throw AIBackendError.rateLimited
             } catch ChatGPTOAuthFlowError.tokenExchangeFailed(let status) where status >= 500 {
                 throw AIBackendError.serverError(statusCode: status, message: "")
             } catch {

@@ -204,6 +204,7 @@ struct JMAPBackendTests {
         #expect(backend.extendedCapabilities.contains(.rawMessageBytes))
         #expect(backend.extendedCapabilities.contains(.serverAliases))
         #expect(backend.extendedCapabilities.contains(.sendAs))
+        #expect(backend.extendedCapabilities.contains(.deletesOnlyEmptyFolders))
 
         let folders = try await backend.folders()
         #expect(folders.count == 7)
@@ -1174,11 +1175,13 @@ struct JMAPBackendTests {
         let second = try await connector.provision(
             JMAPAccountSetupRequest(
                 emailAddress: "henrik@example.org",
-                displayName: "Henrik",
+                displayName: "",
                 sessionURLString: originBSession.absoluteString,
                 bearerToken: "token-origin-B"
             )
         )
+        // Signing in again without a name keeps the one the account has.
+        #expect(second.account.displayName == "Henrik")
         #expect(second.backend.capabilities.contains(.jmapMail))
 
         // Calling a request on the still-connected old backend must fail with authenticationRequired
@@ -1188,6 +1191,14 @@ struct JMAPBackendTests {
         }
         let seenOnOriginA = await originATokensSeen.values
         #expect(!seenOnOriginA.contains(where: { $0.contains("token-origin-B") }))
+    }
+
+    @Test("a server that keeps a folder says what has to go first")
+    func folderThatIsNotEmpty() {
+        let mail = JMAPError.methodError(type: "mailboxHasEmail", description: "Mailbox is not empty")
+        #expect(mail.errorDescription == "There is still mail in this folder. Move or delete it first.")
+        let folders = JMAPError.methodError(type: "mailboxHasChild", description: nil)
+        #expect(folders.errorDescription == "There are still folders in this folder. Move or delete them first.")
     }
 
     @Test("partial reads and mutations never advance reconciled delta-sync cursors")

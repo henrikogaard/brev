@@ -65,6 +65,25 @@ struct IMAPAccountReauthenticationTests {
         try await fixture.expectLocalDataKept()
     }
 
+    @Test("signing in again without a name keeps the account's name", arguments: ["", "  ", "Private"])
+    func nameIsKept(typed: String) async throws {
+        let fixture = try ReauthenticationFixture()
+        defer { fixture.cleanUp() }
+        try await fixture.provisioner.addAccount(
+            emailAddress: "Person@Example.org",
+            displayName: "Work",
+            discovery: ReauthenticationFixture.discovery,
+            password: "old-password"
+        )
+        let connected = try await fixture.connector().provisionAndConnect(IMAPAccountSetupRequest(
+            emailAddress: "person@example.org",
+            displayName: typed,
+            password: "new-password",
+            discovery: ReauthenticationFixture.discovery
+        ))
+        #expect(connected.account.displayName == (typed == "Private" ? "Private" : "Work"))
+    }
+
     @Test("pointing the account at another mailbox clears local data", arguments: MailboxChange.allCases)
     func mailboxChangeClearsLocalData(change: MailboxChange) async throws {
         let fixture = try ReauthenticationFixture()

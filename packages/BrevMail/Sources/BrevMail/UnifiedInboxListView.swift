@@ -439,7 +439,7 @@ struct UnifiedInboxListView: View {
 
     var body: some View {
         // Same stage boundaries as the folder list: short generic types at launch (#269).
-        MailRenderStage { workflowObservedContent }
+        MailRenderStage { contentWithQuestions }
             .onChange(of: localMessageWorkflowState) {
                 snoozeWakeScheduleRevision += 1
                 reconcileNavigationAfterItemsChanged(selectFirstIfNeeded: navigation.selectedMessageID != nil)
@@ -811,6 +811,12 @@ struct UnifiedInboxListView: View {
             .onChange(of: searchCapabilityKey) {
                 reconcileSearchExecutionWithVisibleSources()
             }
+    }
+
+    /// The list with what it can ask. Kept apart from the list, or the
+    /// expression gets too long for older compilers.
+    private var contentWithQuestions: some View {
+        workflowObservedContent
             .deleteMailAlert(
                 isPresented: isDeleteUnifiedItemAlertPresented,
                 item: pendingDeleteItem,

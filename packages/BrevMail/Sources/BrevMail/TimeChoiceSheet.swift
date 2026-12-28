@@ -57,14 +57,15 @@ struct TimeChoiceSheet: View {
     #endif
 
     private let wording: Wording
-    private let choices: [TimeChoice]
+    private let choices: (Date) -> [TimeChoice]
     private let extraAction: ExtraAction?
     private let now: () -> Date
     private let calendar: Calendar
     private let onConfirm: (Date) -> Void
     private let onCancel: () -> Void
-    /// Fixed at presentation, so every row and the date picker's lower bound agree.
-    @State private var openedAt: Date
+    /// The moment the rows are made for, so every row and the date picker's lower
+    /// bound agree. It moves on when one of the times has passed.
+    @State private var shownAt: Date
     @State private var customDate: Date
     @State private var phrase = SchedulePhrase()
     #if os(macOS)
@@ -77,7 +78,7 @@ struct TimeChoiceSheet: View {
     /// Creates the sheet.
     /// - Parameters:
     ///   - wording: Title, context line, main button and note.
-    ///   - choices: The ready-made times in the order they are shown.
+    ///   - choices: The ready-made times at a moment, in the order they are shown.
     ///   - customDate: Where the date of your own starts.
     ///   - showsCustomDate: Opens with the date of your own.
     ///   - extraAction: A last row without a time.
@@ -87,7 +88,7 @@ struct TimeChoiceSheet: View {
     ///   - onCancel: Called when the sheet is closed without a choice.
     init(
         wording: Wording,
-        choices: [TimeChoice],
+        choices: @escaping (Date) -> [TimeChoice],
         customDate: Date,
         showsCustomDate: Bool = false,
         extraAction: ExtraAction? = nil,
@@ -103,7 +104,7 @@ struct TimeChoiceSheet: View {
         self.calendar = calendar
         self.onConfirm = onConfirm
         self.onCancel = onCancel
-        _openedAt = State(initialValue: now())
+        _shownAt = State(initialValue: now())
         _customDate = State(initialValue: customDate)
         #if os(macOS)
         _isCustomExpanded = State(initialValue: showsCustomDate)
@@ -114,11 +115,38 @@ struct TimeChoiceSheet: View {
     }
 
     var body: some View {
+        platformBody
+            .task(id: shownAt) {
+                // A ready-made time leaves the list when it has passed.
+                guard let next = choices(shownAt).map(\.date).min() else { return }
+                try? await Task.sleep(for: .seconds(max(next.timeIntervalSince(now()), 0) + 1))
+                guard !Task.isCancelled else { return }
+                dropPassedTimes()
+            }
+    }
+
+    private var platformBody: some View {
         #if os(iOS)
         iOSBody
         #else
         macOSBody
         #endif
+    }
+
+    private func choose(_ choice: TimeChoice) {
+        // A time that has passed while the sheet was open must not count as now.
+        guard choice.date > now() else { return dropPassedTimes() }
+        onConfirm(choice.date)
+    }
+
+    private func dropPassedTimes() {
+        shownAt = Self.moment(after: shownAt, now: now(), choices: choices)
+    }
+
+    /// The moment the rows should be made for: the one they were made for, or
+    /// `now` when one of their times has passed.
+    static func moment(after shownAt: Date, now: Date, choices: (Date) -> [TimeChoice]) -> Date {
+        choices(shownAt).contains { $0.date <= now } ? now : shownAt
     }
 
     private var timeField: some View {
@@ -139,7 +167,7 @@ struct TimeChoiceSheet: View {
     }
 
     private func label(_ choice: TimeChoice, _ style: SnoozeSchedule.LabelStyle) -> String {
-        SnoozeSchedule.label(for: choice.date, now: openedAt, calendar: calendar, locale: locale, style: style)
+        SnoozeSchedule.label(for: choice.date, now: shownAt, calendar: calendar, locale: locale, style: style)
     }
 }
 
@@ -155,7 +183,7 @@ extension TimeChoiceSheet {
         NavigationStack(path: $path) {
             List {
                 Section {
-                    ForEach(choices) { choice in
+                    ForEach(choices(shownAt)) { choice in
                         choiceRow(choice)
                     }
                 } header: {
@@ -229,7 +257,7 @@ extension TimeChoiceSheet {
 
     private func choiceRow(_ choice: TimeChoice) -> some View {
         Button {
-            onConfirm(choice.date)
+            choose(choice)
         } label: {
             // The time drops under the title when the row runs out of room
             // (accessibility Dynamic Type sizes).
@@ -277,7 +305,7 @@ extension TimeChoiceSheet {
                 DatePicker(
                     String(localized: "Date", bundle: .module),
                     selection: $customDate,
-                    in: openedAt...,
+                    in: shownAt...,
                     displayedComponents: .date
                 )
                 .datePickerStyle(.graphical)
@@ -289,7 +317,7 @@ extension TimeChoiceSheet {
                 DatePicker(
                     String(localized: "Time", bundle: .module),
                     selection: $customDate,
-                    in: openedAt...,
+                    in: shownAt...,
                     displayedComponents: .hourAndMinute
                 )
                 .brevFont(.body)
@@ -331,12 +359,12 @@ extension TimeChoiceSheet {
             onClose: onCancel
         ) {
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(choices) { choice in
+                ForEach(choices(shownAt)) { choice in
                     BrevChoiceRow(
                         title: choice.title,
                         systemImage: choice.symbolName,
                         detail: label(choice, .compact),
-                        action: { onConfirm(choice.date) }
+                        action: { choose(choice) }
                     )
                     .accessibilityValue(label(choice, .spoken))
                 }
@@ -387,7 +415,7 @@ extension TimeChoiceSheet {
                     DatePicker(
                         String(localized: "Date & Time", bundle: .module),
                         selection: $customDate,
-                        in: openedAt...,
+                        in: shownAt...,
                         displayedComponents: [.date, .hourAndMinute]
                     )
                     .datePickerStyle(.compact)

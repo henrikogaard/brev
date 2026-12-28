@@ -92,6 +92,9 @@ public struct WidgetSnapshot: Codable, Sendable, Equatable {
     /// Newest inbox headers across accounts, newest first. Empty when
     /// the user has preview content hidden in Notification settings.
     public var previews: [WidgetMessagePreview]
+    /// Whether notifications may show senders and subjects, and so the widget too.
+    /// Nil in a file from an older version of Brev.
+    public var showsPreviews: Bool?
     /// Nil until Brev has written its theme; the widget then uses the system's colours.
     public var palette: WidgetPalette?
 
@@ -100,12 +103,14 @@ public struct WidgetSnapshot: Codable, Sendable, Equatable {
         generatedAt: Date = Date(),
         totalUnread: Int,
         previews: [WidgetMessagePreview],
+        showsPreviews: Bool? = nil,
         palette: WidgetPalette? = nil
     ) {
         self.version = version
         self.generatedAt = generatedAt
         self.totalUnread = totalUnread
         self.previews = previews
+        self.showsPreviews = showsPreviews
         self.palette = palette
     }
 
@@ -116,6 +121,7 @@ public struct WidgetSnapshot: Codable, Sendable, Equatable {
         version == other.version
             && totalUnread == other.totalUnread
             && previews == other.previews
+            && showsPreviews == other.showsPreviews
             && palette == other.palette
     }
 }

@@ -77,14 +77,15 @@ struct AgentActivitySheet: View {
     private static let pageSize = 50
 
     private enum Filter: String, CaseIterable, Identifiable {
-        case all, approved, rejected
+        case all, allowed, approved, rejected
 
         var id: String { rawValue }
 
         var title: String {
             switch self {
             case .all: String(localized: "activityFilter.all", defaultValue: "All", bundle: .module)
-            case .approved: String(localized: "Approved by you", bundle: .module)
+            case .allowed: AgentAccessAuditOutcome.allowed.displayTitle
+            case .approved: AgentAccessAuditOutcome.approved.displayTitle
             case .rejected: String(localized: "Refused", bundle: .module)
             }
         }
@@ -92,6 +93,7 @@ struct AgentActivitySheet: View {
         func matches(_ outcome: AgentAccessAuditOutcome) -> Bool {
             switch self {
             case .all: true
+            case .allowed: outcome == .allowed
             case .approved: outcome == .approved
             case .rejected: outcome.isRejected
             }

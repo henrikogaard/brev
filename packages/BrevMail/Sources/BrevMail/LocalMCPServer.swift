@@ -189,8 +189,8 @@ public final class MCPApprovalCoordinator {
 /// In-app approval sheet shown when a local MCP client requests `archive_messages`,
 /// `label_messages`, or `create_draft`.
 ///
-/// The title asks the question, the line under it says who is asking and for
-/// which account, and the buttons name what happens.
+/// The title asks the question, the line under it says who is asking, the first
+/// row names the account, and the buttons name what happens.
 public struct MCPApprovalSheetView: View {
     @Environment(\.brevTheme) private var theme
     let request: MCPApprovalRequest
@@ -209,7 +209,7 @@ public struct MCPApprovalSheetView: View {
 
     public var body: some View {
         #if os(macOS)
-        BrevDialog(MCPApprovalText.question(for: request), subtitle: requester, systemImage: symbolName) {
+        BrevDialog(MCPApprovalText.question(for: request), subtitle: request.clientName, systemImage: symbolName) {
             details
         } footer: {
             BrevDialogActions(
@@ -227,10 +227,6 @@ public struct MCPApprovalSheetView: View {
         #endif
     }
 
-    private var requester: String {
-        [request.clientName, request.accountLabel].joined(separator: " · ")
-    }
-
     private var symbolName: String {
         switch request.toolName {
         case "create_draft": "square.and.pencil"
@@ -241,8 +237,12 @@ public struct MCPApprovalSheetView: View {
 
     private var details: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.md) {
-            if let folder = request.targetFolderName {
-                fieldRow(label: String(localized: "To folder", bundle: .module), value: folder)
+            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                // A row of its own: the app chooses its name, and a long one must not hide the account.
+                fieldRow(label: String(localized: "Account", bundle: .module), value: request.accountLabel)
+                if let folder = request.targetFolderName {
+                    fieldRow(label: String(localized: "To folder", bundle: .module), value: folder)
+                }
             }
             if let draft = request.draftPreview {
                 draftPreview(draft)

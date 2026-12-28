@@ -174,6 +174,10 @@ public enum JMAPError: Error, LocalizedError, Sendable, Equatable {
     /// Requested scheduled send date is not a valid finite timestamp.
     case invalidScheduledSendDate
 
+    /// Why a server keeps a folder that Brev asked it to delete (RFC 8621).
+    private static let folderHasMail = "mailboxHasEmail"
+    private static let folderHasFolders = "mailboxHasChild"
+
     /// Localized user-facing error message with zero secret material.
     public var errorDescription: String? {
         switch self {
@@ -224,6 +228,10 @@ public enum JMAPError: Error, LocalizedError, Sendable, Equatable {
             String(localized: "The mail server sent an answer Brev couldn't read.", bundle: .module)
         case .missingPrimaryMailAccount:
             String(localized: "There is no mail account on this server.", bundle: .module)
+        case .methodError(type: Self.folderHasMail, description: _):
+            String(localized: "There is still mail in this folder. Move or delete it first.", bundle: .module)
+        case .methodError(type: Self.folderHasFolders, description: _):
+            String(localized: "There are still folders in this folder. Move or delete them first.", bundle: .module)
         case .methodError(let type, _):
             String(localized: "The mail server reported an error (\(type)).", bundle: .module)
         case .cannotCalculateChanges:

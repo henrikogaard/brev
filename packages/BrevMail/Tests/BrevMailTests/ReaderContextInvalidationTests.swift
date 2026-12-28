@@ -529,6 +529,7 @@ private struct InspectorModifierProbe: View {
                 actionFolders: [],
                 focusedFolder: nil,
                 actionSourceScope: .currentMailbox,
+                supportsAllMailArchive: false,
                 executeAction: nil,
                 folderNameByID: [:],
                 composeActions: MailComposePresentationActions(

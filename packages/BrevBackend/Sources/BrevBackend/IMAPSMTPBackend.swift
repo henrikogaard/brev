@@ -213,7 +213,17 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         return capabilities
     }
 
-    public let extendedCapabilities: BackendExtendedCapabilities
+    /// Extended capabilities fixed at construction, plus `.foldersAreLabels` once
+    /// the server has turned out to be Gmail's.
+    public var extendedCapabilities: BackendExtendedCapabilities {
+        var capabilities = staticExtendedCapabilities
+        if gmailLabelsLock.withLock({ gmailLabelsDetected }) {
+            capabilities.insert(.foldersAreLabels)
+        }
+        return capabilities
+    }
+
+    private let staticExtendedCapabilities: BackendExtendedCapabilities
     private let staticCapabilities: BackendCapabilities
     private let gmailLabelsLock = NSLock()
     private var gmailLabelsDetected = false
@@ -546,7 +556,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         if outboundMessagePreparer != nil {
             advertisedExtendedCapabilities.insert(.outboundSMIME)
         }
-        extendedCapabilities = advertisedExtendedCapabilities
+        staticExtendedCapabilities = advertisedExtendedCapabilities
 
         // Constructed last: its closures capture `self`, so every stored
         // property must be initialized first.

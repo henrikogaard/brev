@@ -432,7 +432,8 @@ public enum AIProviderSecretStoreError: Error, LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .keychain:
-            return String(localized: "Brev couldn't read the API key from the keychain.", bundle: .module)
+            // Also comes from saving and deleting a key.
+            return String(localized: "Brev can't use the keychain right now. Try again.", bundle: .module)
         case .invalidData:
             return String(localized: "Brev couldn't read the API key from the keychain.", bundle: .module)
         }

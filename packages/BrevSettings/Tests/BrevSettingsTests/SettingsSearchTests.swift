@@ -81,6 +81,15 @@ struct SettingsSearchTests {
         #expect(find(" - ").isEmpty)
     }
 
+    @Test("the licenses are only found where About Brev has them")
+    func macRows() {
+        #if os(macOS)
+        #expect(!find(AboutSection.licensesTitle).isEmpty)
+        #else
+        #expect(find(AboutSection.licensesTitle).isEmpty)
+        #endif
+    }
+
     @Test("an account is found by its name and its address")
     func accounts() {
         let work = BrevAccount(id: "work", displayName: "Work", emailAddress: "robin@example.com")

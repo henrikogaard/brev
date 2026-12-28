@@ -132,7 +132,7 @@ struct MessageTaskSheet: View {
                 .disabled(phase != .editing)
 
                 Section {
-                    MessageHandoffCard(source: draft.source)
+                    MessageHandoffCard(source: draft.source, savesPreview: true)
                 }
                 .brevSheetRow()
             }
@@ -191,7 +191,7 @@ struct MessageTaskSheet: View {
                     }
                 }
                 .disabled(phase != .editing)
-                MessageHandoffCard(source: draft.source)
+                MessageHandoffCard(source: draft.source, savesPreview: true)
                 outcome
             }
         } footer: {

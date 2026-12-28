@@ -2246,6 +2246,15 @@ public struct ComposeView: View {
         driveFeature?.isEligible(account: selectedComposeBackend.account) == true
     }
 
+    /// iPhone and iPad have AI Writer in the bar once AI is on. Until then the menu is where it is turned on.
+    private var offersAIWriterInMoreMenu: Bool {
+        #if os(macOS)
+        aiDraftingEnabled
+        #else
+        aiDraftingEnabled && !aiAvailability.isReady
+        #endif
+    }
+
     @ViewBuilder
     var moreMenuContent: some View {
         Group {
@@ -2263,15 +2272,15 @@ public struct ComposeView: View {
                     }
                 }
 
-                #if os(macOS)
-                // iPhone and iPad have these in the bar and in the paperclip menu.
-                if aiDraftingEnabled {
+                if offersAIWriterInMoreMenu {
                     Menu { aiWriterMenuContent } label: {
                         Label(ComposeToolbarAction.aiWriter.menuTitle, systemImage: "sparkles")
                     }
                     .disabled(aiWriterMenuDisabled)
                 }
 
+                #if os(macOS)
+                // iPhone and iPad have this in the paperclip menu.
                 if offersDrive {
                     Button {
                         isPresentingDriveAttach = true

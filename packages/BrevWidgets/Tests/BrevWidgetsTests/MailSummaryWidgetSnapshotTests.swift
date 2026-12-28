@@ -67,8 +67,12 @@ struct MailSummaryWidgetSnapshotTests {
         )
     }
 
-    private func snapshot(unread: Int, previews: [WidgetMessagePreview]) -> WidgetSnapshot {
-        WidgetSnapshot(generatedAt: now, totalUnread: unread, previews: previews, palette: palette)
+    private func snapshot(
+        unread: Int, previews: [WidgetMessagePreview], showsPreviews: Bool = true
+    ) -> WidgetSnapshot {
+        WidgetSnapshot(
+            generatedAt: now, totalUnread: unread, previews: previews, showsPreviews: showsPreviews, palette: palette
+        )
     }
 
     @Test("the newest messages have the theme's colours, clock times and unread marks", arguments: [
@@ -95,7 +99,7 @@ struct MailSummaryWidgetSnapshotTests {
     @Test("a widget without messages says why", arguments: [false, true])
     func withoutMessages(previewsOff: Bool) {
         assertWidget(
-            snapshot(unread: previewsOff ? 7 : 0, previews: []),
+            snapshot(unread: previewsOff ? 7 : 0, previews: [], showsPreviews: !previewsOff),
             family: .systemSmall,
             dark: false,
             named: previewsOff ? "previews-off" : "caught-up"

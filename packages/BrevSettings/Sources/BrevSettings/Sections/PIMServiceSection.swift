@@ -68,6 +68,8 @@ struct PIMServiceSection: View {
             }
         }
         .loadsPIMSources(model)
+        // What went wrong with another service has nothing to do with this one.
+        .onAppear { model.dismissError() }
         .onDisappear { model.credentialSheetSource = nil }
         .onChange(of: source, initial: true) { _, source in
             if let source {
@@ -192,7 +194,7 @@ private struct PIMServicePage: View {
             return (String(localized: "Try Again", bundle: .module), syncNow)
         }
         guard service.canSignInAgain else { return nil }
-        return (String(localized: "signInAgain.action", bundle: .module), { Task { await model.reconnect(source.id) } })
+        return (String(localized: "signInAgain.action", bundle: .module), signInAgain)
     }
 
     private var signInGroup: some View {
@@ -325,6 +327,9 @@ private struct PIMServicePage: View {
                     action: syncNow
                 )
             }
+            if source.status == .failed, service.canSignInAgain, !asksForPassword {
+                SettingsButton(String(localized: "signInAgain.action", bundle: .module), action: signInAgain)
+            }
             #if os(macOS)
             if isBusy { ProgressView().controlSize(.small) }
             #endif
@@ -341,6 +346,11 @@ private struct PIMServicePage: View {
 
     private func syncNow() {
         Task { await model.refreshAndSync(sourceID: source.id) }
+    }
+
+    /// Google signs in on its own page. Another server needs the password again.
+    private func signInAgain() {
+        Task { await model.reconnect(source.id) }
     }
 
     private func signIn() {

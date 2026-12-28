@@ -82,14 +82,14 @@ All notable changes to Brev are documented here.
 - When something fails, Brev says what didn't happen and why, in plain words. This also goes for AI and for calendars, contacts and tasks that didn't sync.
 - **Follow Up** offers the same times as Snooze and shows when a reminder is set. In the message list, a reminder is now a bell, so you can't mistake it for a flag. If Brev has never asked to send notifications, it asks when you set your first reminder. Before, the reminder could pass without a word.
 - Snooze no longer offers “Later today” when that would be after midnight.
-- The menu of a mailbox shows only what you can do with it. On accounts with labels, such as Gmail, it says label everywhere.
+- The menu of a mailbox shows only what you can do with it. On Gmail, it says label everywhere. Before you delete a folder, Brev says what happens to the mail in it.
 - Brev asks the same question wherever you delete a message, block a sender or unsubscribe, and says when mail is deleted for good.
 - In a conversation, you can choose to always load images from a sender. Before, only single messages offered it.
-- Copy or share the source of a message from **View Source**.
+- Copy the source of a message from **View Source**. On iPhone and iPad, you can share it too.
 - The Filters menu shows the search words that Gmail and Microsoft 365 understand. The inbox tabs are larger, and on iPhone the marks for priority follow the text size.
 - Choose one font for the mailboxes, the message list and the messages.
 - On IMAP accounts, a search for a phrase in quotation marks finds messages with exactly those words together. Before, it found almost nothing.
-- On Mac, lines in plain-text mail and conversations are as wide as in other messages, and all category tabs stay visible in a narrow list. All Attachments groups files by month and shows the type, size and date.
+- On Mac, lines in plain-text mail and conversations are as wide as in other messages, and all category tabs stay visible in a narrow list. All Attachments groups files by month and shows the type, size, date and folder.
 - On Mac, Brev no longer stops responding when you return to Mail after resizing the window in Calendar, Contacts or Tasks, or open Subscriptions in a narrow window with the AI Sidebar open. In a narrow window, the sender's name is shown before the address.
 - On Mac, one click confirms when the assistant archives messages, and Undo brings them back. For other bulk changes you still type a phrase.
 - On Mac, point at a message to archive, delete, flag or mark it. Arrow keys open and close conversations and step through replies.
@@ -195,6 +195,7 @@ All notable changes to Brev are documented here.
 - On iPhone and iPad, a button in Settings that you can't use yet is gray, and **Reading pane** shows only where there is room for one.
 - Mail that you import from Settings goes to On My Mac, and **Import** in the File menu offers only accounts that can take it. Local mail from a backup shows at once.
 - Settings says when the system has blocked Contacts and takes you to the right place. Before, the switch did nothing.
+- To pause a calendar, contacts or task service, turn off **Sync automatically**. You can also remove it and keep a copy on this device. The separate **Disconnect** is gone.
 - Norwegian now covers AI and agent settings, the mailbox assistant, automation, import, sign-in, notifications, undo messages and quiet hours. Counts read correctly, and when a mail server refuses an action, Brev explains it in your language first.
 - Setup recognizes work addresses hosted by Microsoft 365 and explains why sign-in is unavailable when it is.
 - Automatic is the new default mail fetch schedule.

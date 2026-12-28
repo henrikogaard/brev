@@ -37,11 +37,35 @@ struct WidgetSnapshotStoreTests {
                     receivedAt: Date(timeIntervalSince1970: 1_700_000_000),
                     accountName: "Privat"
                 )
-            ]
+            ],
+            showsPreviews: true
         )
         store.save(snapshot)
         #expect(store.load() == snapshot)
     }
+
+    @Test("turning previews off is a change, also when no message is shown")
+    func previewSettingIsContent() {
+        let snapshot = WidgetSnapshot(totalUnread: 3, previews: [], showsPreviews: true)
+        #expect(!snapshot.sameContent(as: WidgetSnapshot(totalUnread: 3, previews: [], showsPreviews: false)))
+        #expect(snapshot.sameContent(as: WidgetSnapshot(totalUnread: 3, previews: [], showsPreviews: true)))
+    }
+
+    #if canImport(WidgetKit)
+    @Test("a widget without messages gives the real reason", arguments: [
+        (nil, nil, "Open Brev to see your mail."),
+        (7, false, "Message previews are off in Brev's settings."),
+        // Not downloaded yet, or written by an older version of Brev.
+        (7, true, "Open Brev to see your mail."),
+        (7, nil, "Open Brev to see your mail."),
+        (0, true, "You're all caught up."),
+        (0, false, "You're all caught up.")
+    ] as [(Int?, Bool?, String)])
+    func emptyReason(unread: Int?, showsPreviews: Bool?, text: String) {
+        let snapshot = unread.map { WidgetSnapshot(totalUnread: $0, previews: [], showsPreviews: showsPreviews) }
+        #expect(MailSummaryEmptyNote(snapshot).text == text)
+    }
+    #endif
 
     @Test("missing file and missing container both read as nil")
     func missingReadsNil() throws {

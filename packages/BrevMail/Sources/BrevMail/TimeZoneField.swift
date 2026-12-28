@@ -29,12 +29,18 @@ enum TimeZonePresentation {
     /// “Oslo (GMT+2)”, or the identifier itself when the system doesn't know it.
     static func title(for identifier: String, at date: Date) -> String {
         guard let zone = TimeZone(identifier: identifier) else { return identifier }
-        return "\(city(in: identifier)) (\(offset(of: zone, at: date)))"
+        let distance = offset(of: zone, at: date)
+        // UTC and GMT are not cities, and their names already say the rest.
+        guard identifier.contains("/") || distance != "GMT" else { return identifier }
+        return "\(city(in: identifier)) (\(distance))"
     }
 
+    /// The time zone that no country's clocks change.
+    static let utc = "UTC"
+
     static func choices(at date: Date) -> [Choice] {
-        TimeZone.knownTimeZoneIdentifiers.compactMap { identifier in
-            guard identifier.contains("/"), let zone = TimeZone(identifier: identifier) else { return nil }
+        ([utc] + TimeZone.knownTimeZoneIdentifiers).compactMap { identifier in
+            guard identifier == utc || identifier.contains("/"), let zone = TimeZone(identifier: identifier) else { return nil }
             return Choice(
                 id: identifier,
                 city: city(in: identifier),
@@ -43,6 +49,11 @@ enum TimeZonePresentation {
             )
         }
         .sorted { $0.city.localizedStandardCompare($1.city) == .orderedAscending }
+    }
+
+    /// What stands beside the city: its region and how far it is from GMT.
+    static func detail(of choice: Choice) -> String {
+        [choice.region, choice.offset].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     /// Finds a zone by its city, its region or how far it is from GMT.
@@ -154,6 +165,11 @@ struct TimeZoneList: View {
                 detail: String(localized: "This device", bundle: .module),
                 id: TimeZone.current.identifier
             )
+            row(
+                title: TimeZonePresentation.title(for: TimeZonePresentation.utc, at: date),
+                detail: nil,
+                id: TimeZonePresentation.utc
+            )
         }
     }
 
@@ -165,7 +181,7 @@ struct TimeZoneList: View {
                     .brevSheetRow()
             }
             Section {
-                ForEach(matching) { row(title: $0.city, detail: "\($0.region) · \($0.offset)", id: $0.id) }
+                ForEach(matching) { row(title: $0.city, detail: TimeZonePresentation.detail(of: $0), id: $0.id) }
             }
             .brevSheetRow()
         }
@@ -196,14 +212,19 @@ struct TimeZoneList: View {
             .padding(BrevSpacing.sm)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    let matching = matching
+                    let found = matching
                     let picked = returnPick?.id
                     ownZones
                     if query.isEmpty { BrevDivider().padding(BrevSpacing.xs) }
-                    ForEach(matching) {
-                        row(title: $0.city, detail: "\($0.region) · \($0.offset)", id: $0.id, isHighlighted: $0.id == picked)
+                    ForEach(found) {
+                        row(
+                            title: $0.city,
+                            detail: TimeZonePresentation.detail(of: $0),
+                            id: $0.id,
+                            isHighlighted: $0.id == picked
+                        )
                     }
-                    if !choices.isEmpty, matching.isEmpty {
+                    if !choices.isEmpty, found.isEmpty {
                         BrevEmptyState(
                             title: String(localized: "No matching cities", bundle: .module), systemImage: "magnifyingglass"
                         )

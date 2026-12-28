@@ -83,6 +83,19 @@ struct SnoozeScheduleTests {
         #expect(suggestions.map(\.option) == [.tomorrowMorning, .thisWeekend, .nextWeek])
     }
 
+    @Test("the times are made again once one of them has passed")
+    @MainActor
+    func passedTimesLeave() {
+        let opened = Self.date(5, 16, 58)
+        let choices = { SnoozeSchedule.choices(now: $0, calendar: Self.calendar) }
+        #expect(TimeChoiceSheet.moment(after: opened, now: Self.date(5, 17, 30), choices: choices) == opened)
+
+        let evening = Self.date(5, 18)
+        #expect(TimeChoiceSheet.moment(after: opened, now: evening, choices: choices) == evening)
+        #expect(choices(opened).contains { $0.date == evening })
+        #expect(choices(evening).allSatisfy { $0.date > evening })
+    }
+
     @Test("A custom wake must lie in the future")
     func customWakeValidity() {
         let now = Self.date(5, 10)

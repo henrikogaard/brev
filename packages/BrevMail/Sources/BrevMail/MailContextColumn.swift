@@ -70,6 +70,7 @@ struct MailContextColumn: View {
     var actionFolders: [Folder] = []
     var focusedFolder: Folder?
     var actionSourceScope: MailboxActionAgentSourceScope = .currentMailbox
+    var supportsAllMailArchive = false
     var executeAction: MailboxChatActionExecute?
     var toolRuntime: MailboxToolRuntime?
     var memoryStore: AgentMemoryStore?
@@ -193,6 +194,7 @@ struct MailContextColumn: View {
                             focusedFolder: focusedFolder,
                             focusedFolderDisplayName: focusedFolder.flatMap { folderNameByID[$0.id] },
                             actionSourceScope: actionSourceScope,
+                            supportsAllMailArchive: supportsAllMailArchive,
                             executeAction: executeAction,
                             toolRuntime: toolRuntime,
                             memoryStore: memoryStore,
@@ -660,6 +662,7 @@ struct MailContextInspectorModifier: ViewModifier {
     let actionFolders: [Folder]
     let focusedFolder: Folder?
     let actionSourceScope: MailboxActionAgentSourceScope
+    let supportsAllMailArchive: Bool
     let executeAction: MailboxChatActionExecute?
     let folderNameByID: [String: String]
     let composeActions: MailComposePresentationActions
@@ -731,6 +734,7 @@ struct MailContextInspectorModifier: ViewModifier {
             actionFolders: actionFolders,
             focusedFolder: focusedFolder,
             actionSourceScope: actionSourceScope,
+            supportsAllMailArchive: supportsAllMailArchive,
             executeAction: columnExecuteAction,
             toolRuntime: toolRuntime,
             memoryStore: memoryStore,
@@ -847,6 +851,7 @@ private struct MailContextColumnHost: View {
     let actionFolders: [Folder]
     let focusedFolder: Folder?
     let actionSourceScope: MailboxActionAgentSourceScope
+    let supportsAllMailArchive: Bool
     let executeAction: MailboxChatActionExecute?
     let toolRuntime: MailboxToolRuntime?
     let memoryStore: AgentMemoryStore?
@@ -875,6 +880,7 @@ private struct MailContextColumnHost: View {
                 actionFolders: actionFolders,
                 focusedFolder: focusedFolder,
                 actionSourceScope: actionSourceScope,
+                supportsAllMailArchive: supportsAllMailArchive,
                 executeAction: executeAction,
                 toolRuntime: toolRuntime,
                 memoryStore: memoryStore,

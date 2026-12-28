@@ -57,7 +57,7 @@ struct SnoozePickerView: View {
                 context: header.subject,
                 confirm: String(localized: "snooze.action", bundle: .module)
             ),
-            choices: SnoozeSchedule.choices(now: now(), calendar: calendar),
+            choices: { SnoozeSchedule.choices(now: $0, calendar: calendar) },
             customDate: now().addingTimeInterval(3 * 3600),
             now: now,
             calendar: calendar,

@@ -488,7 +488,8 @@ enum AssistantAnswerFormatter {
         guard var result = try? AttributedString(markdown: prepared, options: options) else {
             return AttributedString(text)
         }
-        let links = result.runs.compactMap { run in run.link.map { (run.range, $0) } }
+        // By link, because one that is partly bold is several runs.
+        let links = result.runs[\.link].compactMap { link, range in link.map { (range, $0) } }
         for (range, link) in links.reversed() {
             let title = String(result[range].characters)
             result[range].link = nil

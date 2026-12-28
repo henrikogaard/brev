@@ -22,6 +22,7 @@ struct FolderCreationPresentationTests {
         let item = FolderSidebarPresentation.accountCreateFolderAction(
             accountID: LocalMailBackend.accountID,
             capabilities: [.folderCreate],
+            isLabel: false,
             isActionBlocked: false
         )
         #expect(item == nil)
@@ -32,6 +33,7 @@ struct FolderCreationPresentationTests {
         let item = FolderSidebarPresentation.accountCreateFolderAction(
             accountID: "imap-1",
             capabilities: [.labels],
+            isLabel: true,
             isActionBlocked: false
         )
         #expect(item == nil)
@@ -42,6 +44,7 @@ struct FolderCreationPresentationTests {
         let item = FolderSidebarPresentation.accountCreateFolderAction(
             accountID: "imap-1",
             capabilities: [.folderCreate],
+            isLabel: false,
             isActionBlocked: false
         )
         #expect(item?.title == "New Folder…")
@@ -55,6 +58,7 @@ struct FolderCreationPresentationTests {
         let item = FolderSidebarPresentation.accountCreateFolderAction(
             accountID: "gmail-1",
             capabilities: [.folderCreate, .labels],
+            isLabel: true,
             isActionBlocked: false
         )
         #expect(item?.title == "New Label…")
@@ -67,6 +71,7 @@ struct FolderCreationPresentationTests {
         let item = FolderSidebarPresentation.accountCreateFolderAction(
             accountID: "imap-1",
             capabilities: [.folderCreate],
+            isLabel: false,
             isActionBlocked: true
         )
         #expect(item?.isEnabled == false)
@@ -74,11 +79,8 @@ struct FolderCreationPresentationTests {
 
     @Test("label accounts say nested label for the per-folder item")
     func nestedLabelWording() {
-        #expect(FolderSidebarPresentation.subfolderActionTitle(capabilities: [.folderCreate]) == "New Subfolder…")
-        #expect(
-            FolderSidebarPresentation.subfolderActionTitle(capabilities: [.folderCreate, .labels])
-                == "New Nested Label…"
-        )
+        #expect(FolderSidebarPresentation.subfolderActionTitle(isLabel: false) == "New Subfolder…")
+        #expect(FolderSidebarPresentation.subfolderActionTitle(isLabel: true) == "New Nested Label…")
         #expect(
             FolderSidebarPresentation.subfolderPromptTitle(isLabel: true)
                 != FolderSidebarPresentation.subfolderPromptTitle(isLabel: false)
@@ -107,10 +109,24 @@ struct FolderCreationPresentationTests {
         let menu = FolderSidebarPresentation.desktopContextMenu(
             folder: folder,
             capabilities: [.folderCreate, .labels],
+            isLabel: true,
             isActionBlocked: false
         )
         let create = menu.sections.flatMap(\.actions).first { $0.action == .newSubfolder }
         #expect(create?.title == "New Nested Label…")
+    }
+
+    @Test("the question before a folder is deleted says what goes with it", arguments: [
+        ("gmail-1", [.foldersAreLabels], .label),
+        ("jmap-1", [.deletesOnlyEmptyFolders], .emptyFolder),
+        ("imap-1", [], .folderAndMail),
+        (LocalMailBackend.accountID, [], .localFolders)
+    ] as [(BrevAccount.ID, BackendExtendedCapabilities, FolderDeletion)])
+    func deletionQuestion(accountID: BrevAccount.ID, capabilities: BackendExtendedCapabilities, deletion: FolderDeletion) {
+        #expect(FolderDeletion(accountID: accountID, capabilities: capabilities) == deletion)
+        // Only a folder with mail in it is said to take the mail with it.
+        let losesMail = deletion == .folderAndMail || deletion == .localFolders
+        #expect(deletion.message.contains("cannot be undone") == losesMail)
     }
 }
 

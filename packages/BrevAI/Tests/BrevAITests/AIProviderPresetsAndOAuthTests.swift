@@ -516,6 +516,11 @@ struct AIProviderPresetsAndOAuthTests {
                 (HTTPURLResponse(url: request.url!, statusCode: 503, httpVersion: nil, headerFields: nil)!, Data())
             }
         }
+        await #expect(throws: AIBackendError.rateLimited) {
+            try await refresh { request in
+                (HTTPURLResponse(url: request.url!, statusCode: 429, httpVersion: nil, headerFields: nil)!, Data())
+            }
+        }
         await #expect(throws: AIBackendError.signInExpired) {
             try await refresh { request in
                 (HTTPURLResponse(url: request.url!, statusCode: 400, httpVersion: nil, headerFields: nil)!, Data())

@@ -50,6 +50,8 @@ public struct IMAPAccountSetupSheet: View {
     @State private var manageSieveTLSMode = MailServerTLSMode.implicit
     @State private var isDiscovering = false
     @State private var isTestingConnection = false
+    /// Set at once, so a second Return before the sign-in shows can't send the form again.
+    @State private var isAddingAccount = false
     @State private var localStatus: SetupStatus?
     @State private var hasRunReauthDiscovery = false
     @State private var serverProtocol: MailAccountSetupSheet.ProtocolChoice
@@ -647,7 +649,7 @@ public struct IMAPAccountSetupSheet: View {
             addAccount()
         }
         .keyboardShortcut(.defaultAction)
-        .disabled(!canAddAccount || session.isSigningIn || isTestingConnection)
+        .disabled(!canAddAccount)
     }
 
     private var addAccountTitle: String {
@@ -803,8 +805,13 @@ public struct IMAPAccountSetupSheet: View {
         )
     }
 
+    /// Return in the password field also sends the form, so the rule is not only the button's.
     private var canAddAccount: Bool {
-        session.canUseIMAPAccountSetup && hasValidSettings
+        session.canUseIMAPAccountSetup && hasValidSettings && !isBusy
+    }
+
+    private var isBusy: Bool {
+        isAddingAccount || session.isSigningIn || isTestingConnection
     }
 
     private var hasValidSettings: Bool {
@@ -815,8 +822,7 @@ public struct IMAPAccountSetupSheet: View {
     private var canTestConnection: Bool {
         hasValidSettings
             && session.canValidateIMAPAccountSetup
-            && !session.isSigningIn
-            && !isTestingConnection
+            && !isBusy
     }
 
     private var setupState: IMAPAccountSetupPresentation.State {
@@ -1031,6 +1037,7 @@ public struct IMAPAccountSetupSheet: View {
     }
 
     private func addAccount() {
+        guard !isBusy else { return }
         guard MailAccountAutodiscovery.isValidEmailAddress(emailAddress) else {
             localStatus = SetupStatus(message: IMAPAccountSetupPresentation.invalidEmailMessage, tone: .warning)
             focusedField = .serverEmail
@@ -1046,11 +1053,14 @@ public struct IMAPAccountSetupSheet: View {
         localStatus = nil
         let request = IMAPAccountSetupPresentation.setupRequest(
             emailAddress: emailAddress,
-            displayName: displayName,
+            // The name field isn't shown for an account that signs in again, which keeps its name.
+            displayName: isReauthentication ? "" : displayName,
             password: password,
             discovery: discovery
         )
+        isAddingAccount = true
         Task {
+            defer { isAddingAccount = false }
             await session.signIn(with: request)
             if session.signInError == nil,
                session.backend != nil {

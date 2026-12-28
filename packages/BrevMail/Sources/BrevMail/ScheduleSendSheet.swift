@@ -77,7 +77,7 @@ struct ScheduleSendSheet: View {
                 confirm: String(localized: "Schedule", bundle: .module),
                 note: ScheduleSendReliabilityPresentation.localDeliveryNotice
             ),
-            choices: ScheduleSendDateResolver.choices(now: now(), calendar: calendar),
+            choices: { ScheduleSendDateResolver.choices(now: $0, calendar: calendar) },
             customDate: ScheduleSendDateResolver.initialCustomDate(
                 scheduled: scheduledDate, now: now(), calendar: calendar
             ),

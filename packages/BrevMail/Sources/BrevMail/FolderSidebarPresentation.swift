@@ -384,9 +384,56 @@ public struct FolderLoadError: Equatable, Sendable {
 struct FolderSidebarAccountCreateAction: Equatable, Sendable {
     let title: String
     let symbolName: String
-    /// True when the account models folders as labels (`.labels`).
+    /// True when the account's folders are labels (`.foldersAreLabels`).
     let isLabel: Bool
     let isEnabled: Bool
+}
+
+/// What goes when a folder is deleted. The question before it says so.
+enum FolderDeletion: Equatable {
+    /// A label is only a mark. Its messages stay in the account.
+    case label
+    /// The mail server refuses to delete a folder that still has something in it.
+    case emptyFolder
+    /// The mail server deletes the folder with everything in it.
+    case folderAndMail
+    /// Folders on this device go with their subfolders (ADR-0077).
+    case localFolders
+
+    init(accountID: BrevAccount.ID, capabilities: BackendExtendedCapabilities) {
+        if accountID == LocalMailBackend.accountID {
+            self = .localFolders
+        } else if capabilities.contains(.foldersAreLabels) {
+            self = .label
+        } else if capabilities.contains(.deletesOnlyEmptyFolders) {
+            self = .emptyFolder
+        } else {
+            self = .folderAndMail
+        }
+    }
+
+    /// The consequence, under the question.
+    var message: String {
+        switch self {
+        case .label:
+            String(localized: "Only the label goes. Its messages stay in your account.", bundle: .module)
+        case .emptyFolder:
+            String(
+                localized: "The mail server only deletes empty folders. Move or delete what is in it first.",
+                bundle: .module
+            )
+        case .folderAndMail:
+            String(
+                localized: "The mail in it is deleted from the server for good. This cannot be undone.",
+                bundle: .module
+            )
+        case .localFolders:
+            String(
+                localized: "All mail and subfolders in it are deleted for good. This cannot be undone.",
+                bundle: .module
+            )
+        }
+    }
 }
 
 enum FolderSidebarPresentation {
@@ -397,10 +444,10 @@ enum FolderSidebarPresentation {
     static func accountCreateFolderAction(
         accountID: BrevAccount.ID?,
         capabilities: BackendCapabilities,
+        isLabel: Bool,
         isActionBlocked: Bool
     ) -> FolderSidebarAccountCreateAction? {
         guard accountID != LocalMailBackend.accountID, capabilities.contains(.folderCreate) else { return nil }
-        let isLabel = capabilities.contains(.labels)
         return FolderSidebarAccountCreateAction(
             title: isLabel
                 ? String(localized: "New Label…", bundle: .module)
@@ -412,8 +459,8 @@ enum FolderSidebarPresentation {
     }
 
     /// Title of the per-folder create item; label accounts say "Nested Label".
-    static func subfolderActionTitle(capabilities: BackendCapabilities) -> String {
-        capabilities.contains(.labels)
+    static func subfolderActionTitle(isLabel: Bool) -> String {
+        isLabel
             ? String(localized: "New Nested Label…", bundle: .module)
             : String(localized: "New Subfolder…", bundle: .module)
     }
@@ -673,6 +720,7 @@ enum FolderSidebarPresentation {
     static func desktopContextMenu(
         folder: Folder,
         capabilities: BackendCapabilities,
+        isLabel: Bool = false,
         isActionBlocked: Bool,
         hasSourceIdentity: Bool = false,
         hasLocalAlias: Bool = false,
@@ -700,7 +748,6 @@ enum FolderSidebarPresentation {
             hasSourceIdentity: hasSourceIdentity,
             hasLocalAlias: hasLocalAlias
         )
-        let isLabel = capabilities.contains(.labels)
         var sections: [FolderSidebarContextMenuSection] = []
         func item(
             _ action: FolderSidebarContextMenuAction,
@@ -719,7 +766,7 @@ enum FolderSidebarPresentation {
         }
         append(
             item(
-                .newSubfolder, subfolderActionTitle(capabilities: capabilities),
+                .newSubfolder, subfolderActionTitle(isLabel: isLabel),
                 symbolName: "folder.badge.plus", if: possible.canCreateSubfolder
             )
         )

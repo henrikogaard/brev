@@ -208,6 +208,9 @@ struct MailboxAgentMemoryReviewCard: View {
 struct MailboxAgentDraftReviewCard: View {
     @Environment(\.brevTheme) private var theme
     @State private var showsWholeText = false
+    /// The heights of the preview and of the whole text, once they are laid out.
+    @State private var previewHeight: CGFloat = 0
+    @State private var wholeHeight: CGFloat = 0
 
     let proposal: MailboxAgentDraftProposal
     let isSaving: Bool
@@ -216,9 +219,23 @@ struct MailboxAgentDraftReviewCard: View {
 
     static let previewLines = 8
 
-    /// A text that may not fit the preview gets the button that shows all of it.
+    /// A text that surely doesn't fit the preview. Whether a shorter one does, depends on the
+    /// width and the text size, so it is measured.
     static func needsShowAll(_ text: String) -> Bool {
         text.split(separator: "\n", omittingEmptySubsequences: false).count > previewLines || text.count > 360
+    }
+
+    private var isCut: Bool {
+        Self.needsShowAll(proposal.bodyText) || wholeHeight > previewHeight + 1
+    }
+
+    /// The whole text, laid out only to see whether the preview leaves some of it out.
+    private var measuredText: some View {
+        Text(verbatim: proposal.bodyText)
+            .brevFont(.callout)
+            .fixedSize(horizontal: false, vertical: true)
+            .hidden()
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { wholeHeight = $0 }
     }
 
     var body: some View {
@@ -246,10 +263,12 @@ struct MailboxAgentDraftReviewCard: View {
                         .brevFont(.callout)
                         .lineLimit(showsWholeText ? nil : Self.previewLines)
                         .textSelection(.enabled)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { previewHeight = $0 }
+                        .background(alignment: .topLeading) { measuredText }
                 }
                 .foregroundStyle(theme.textPrimary.color)
                 .fixedSize(horizontal: false, vertical: true)
-                if Self.needsShowAll(proposal.bodyText) {
+                if showsWholeText || isCut {
                     BrevButton(
                         verbatim: showsWholeText
                             ? String(localized: "Show Less", bundle: .module)

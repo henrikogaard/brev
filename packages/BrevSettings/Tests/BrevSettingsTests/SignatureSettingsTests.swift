@@ -130,6 +130,28 @@ struct SignatureSettingsTests {
         #expect(settings.signatures.first?.isEnabled == false)
     }
 
+    @Test("the editor turns on an empty signature that gets a text, and leaves a hidden one hidden")
+    func savingFromTheEditor() {
+        var settings = SignatureSettings.defaults
+        let empty = settings.addSignature(name: "Old", body: "", isEnabled: true)
+        let hidden = settings.addSignature(name: "Hidden", body: "Best regards", isEnabled: false)
+        for signature in [empty, hidden] {
+            var draft = SignatureDraft(signature)
+            draft.body = "Kind regards"
+            settings.save(draft)
+        }
+        #expect(settings.signatures.map(\.body) == ["Kind regards", "Kind regards"])
+        #expect(settings.signatures.map(\.isEnabled) == [true, false])
+
+        // One that was deleted while the editor was open is kept as a new one.
+        var draft = SignatureDraft(hidden)
+        settings.removeSignature(id: hidden.id)
+        draft.name = "Again"
+        settings.save(draft)
+        #expect(settings.signatures.map(\.name) == ["Old", "Again"])
+        #expect(settings.signatures.last?.isEnabled == true)
+    }
+
     @Test("legacy persisted signature data migrates")
     func legacyPersistedSignatureDataMigrates() throws {
         let defaults = try Self.makeDefaults()

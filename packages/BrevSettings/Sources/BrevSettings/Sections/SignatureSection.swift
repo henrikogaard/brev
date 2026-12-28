@@ -116,20 +116,26 @@ struct SignatureSection: View {
     }
 
     private func save(_ draft: SignatureDraft) {
-        change { settings in
-            if let id = draft.signatureID {
-                let wasEnabled = settings.signatures.first { $0.id == id }?.isEnabled ?? true
-                settings.updateSignature(id: id, name: draft.name, body: draft.body, isEnabled: wasEnabled)
-            } else {
-                _ = settings.addSignature(name: draft.name, body: draft.body, isEnabled: true)
-            }
-        }
+        change { $0.save(draft) }
         editing = nil
     }
 
     private func change(_ update: (inout SignatureSettings) -> Void) {
         update(&settings)
         settingsStore.save(settings)
+    }
+}
+
+extension SignatureSettings {
+    /// Stores what the editor holds. A signature without text is always off, so
+    /// its first text turns it on.
+    mutating func save(_ draft: SignatureDraft) {
+        guard let old = signatures.first(where: { $0.id == draft.signatureID }) else {
+            _ = addSignature(name: draft.name, body: draft.body, isEnabled: true)
+            return
+        }
+        let wasEmpty = old.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        updateSignature(id: old.id, name: draft.name, body: draft.body, isEnabled: old.isEnabled || wasEmpty)
     }
 }
 

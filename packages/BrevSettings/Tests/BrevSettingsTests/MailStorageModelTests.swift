@@ -48,6 +48,20 @@ struct MailStorageModelTests {
         }
     }
 
+    @Test("a mailbox that can't be reached says why, until it answers")
+    func unreachable() async throws {
+        let service = SampleMailBackend(Self.account, mailboxes: nil)
+        try await withModel(MockBackend(account: Self.account, automaticDeliveryEnabled: false)) { model, _ in
+            await model.open(Self.account, backend: service)
+            #expect(model.note?.isProblem == true && !model.canRunActions)
+            #expect(model.note?.message.contains("The server did not answer.") == true)
+
+            service.mailboxList = [Mailbox(id: "me", email: Self.account.emailAddress, displayName: "Me")]
+            await model.open(Self.account, backend: service)
+            #expect(model.note == nil)
+        }
+    }
+
     @Test("searching inside attachments is stored for this account only")
     func attachments() async throws {
         let backend = MockBackend(

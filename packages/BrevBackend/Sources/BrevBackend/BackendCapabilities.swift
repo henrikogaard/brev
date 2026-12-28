@@ -217,6 +217,16 @@ public struct BackendExtendedCapabilities: OptionSet, Sendable, Hashable {
     /// Backends without an injected engine reject protected sends and omit
     /// this capability so compose defaults never preselect unsupported security.
     public static let outboundSMIME = BackendExtendedCapabilities(rawValue: 1 << 18)
+
+    /// The account's folders are labels: a message can be in several, and
+    /// deleting one leaves its messages in the account (Gmail). An account with
+    /// real folders omits it, also when it has labels of its own besides them
+    /// (`BackendCapabilities.labels`), such as Exchange categories.
+    public static let foldersAreLabels = BackendExtendedCapabilities(rawValue: 1 << 19)
+
+    /// The mail server refuses to delete a folder that still has mail or other
+    /// folders in it (JMAP `Mailbox/set` without `onDestroyRemoveEmails`).
+    public static let deletesOnlyEmptyFolders = BackendExtendedCapabilities(rawValue: 1 << 20)
 }
 
 /// Admin policy restrictions discovered for an account or tenant.

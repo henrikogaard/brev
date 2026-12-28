@@ -76,7 +76,7 @@ struct AIMemorySection: View {
     }
 
     /// A few facts are quicker to read than to search.
-    private var isSearchable: Bool { (memory?.entries.count ?? 0) > 8 }
+    private var isSearchable: Bool { (memory?.entries.count ?? 0) > 8 || !query.isEmpty }
 
     private var facts: some View {
         SettingsListGroup(

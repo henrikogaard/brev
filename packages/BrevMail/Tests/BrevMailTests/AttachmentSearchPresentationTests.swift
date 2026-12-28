@@ -65,6 +65,15 @@ struct AttachmentSearchPresentationTests {
         ))
     }
 
+    @Test("a row names its folder, but not the inbox, and cuts a long name")
+    @MainActor
+    func folderNames() {
+        #expect(AttachmentSearchRowView.folder("Archive") == "Archive")
+        #expect(AttachmentSearchRowView.folder("Inbox") == nil)
+        #expect(AttachmentSearchRowView.folder("") == nil)
+        #expect(AttachmentSearchRowView.folder("Receipts and invoices 2026") == "Receipts and invoic…")
+    }
+
     @Test("attachment filters apply filename mime sender folder and query")
     func attachmentFiltersApplyFilenameMimeSenderFolderAndQuery() {
         let source = MailSourceID(accountID: "account-a", mailboxID: "mailbox-a")

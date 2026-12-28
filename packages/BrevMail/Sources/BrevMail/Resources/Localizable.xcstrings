@@ -20418,23 +20418,6 @@
         }
       }
     },
-    "The people in it are listed too, but not invited." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The people in it are listed too, but not invited."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Personene i den føres også opp, men blir ikke invitert."
-          }
-        }
-      }
-    },
     "The recipient" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -26923,6 +26906,76 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Varsler er slått av for Brev, så påminnelsen vises bare som en bjelle i meldingslisten."
+          }
+        }
+      }
+    },
+    "The mail server only deletes empty folders. Move or delete what is in it first." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "E-postserveren sletter bare tomme mapper. Flytt eller slett det som er i den, først."
+          }
+        }
+      }
+    },
+    "Sender, date, the start of the text and a link to this message are saved in the notes." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avsender, dato, begynnelsen av teksten og en lenke til denne meldingen lagres i notatene."
+          }
+        }
+      }
+    },
+    "These addresses are saved too, but nobody is invited: %@." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disse adressene lagres også, men ingen blir invitert: %@."
+          }
+        }
+      }
+    },
+    "handoff.morePeople" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld more"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld more"
+                }
+              }
+            }
+          }
+        },
+        "nb" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld til"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld til"
+                }
+              }
+            }
           }
         }
       }

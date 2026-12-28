@@ -221,10 +221,13 @@ struct MailSummaryEmptyNote: Equatable {
             symbol = "envelope"
             return
         }
-        if snapshot.totalUnread > 0 {
-            // Unread mail without a list: previews are off in Notifications.
+        if snapshot.totalUnread > 0, snapshot.showsPreviews == false {
             text = String(localized: "Message previews are off in Brev's settings.", bundle: .module)
             symbol = "eye.slash"
+        } else if snapshot.totalUnread > 0 {
+            // The number is known, but no message is on this device yet.
+            text = String(localized: "Open Brev to see your mail.", bundle: .module)
+            symbol = "envelope"
         } else {
             text = String(localized: "You're all caught up.", bundle: .module)
             symbol = "checkmark.circle"

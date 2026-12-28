@@ -399,19 +399,21 @@ struct FolderSidebarPresentationTests {
 
     @Test("an account with labels calls them labels in the whole menu")
     func folderMenuNamesLabels() {
-        let titles = { (capabilities: BackendCapabilities) in
+        // Microsoft 365 has labels too, but its folders are folders.
+        let titles = { (isLabel: Bool) in
             FolderSidebarPresentation.desktopContextMenu(
                 folder: Folder(id: "work", name: "Work", role: .custom),
-                capabilities: capabilities.union([.folderCreate, .folderRename, .folderDelete]),
+                capabilities: [.labels, .folderCreate, .folderRename, .folderDelete],
+                isLabel: isLabel,
                 isActionBlocked: false,
                 hasSourceIdentity: true
             ).sections.flatMap(\.actions).map(\.title)
         }
 
-        #expect(titles(.labels) == [
+        #expect(titles(true) == [
             "New Nested Label…", "Customize Label…", "Set Local Name…", "Hide Label", "Rename Label…", "Delete Label…", "Refresh"
         ])
-        #expect(titles([]) == [
+        #expect(titles(false) == [
             "New Subfolder…", "Customize Folder…", "Set Local Name…", "Hide Folder", "Rename Folder…", "Delete Folder…", "Refresh"
         ])
     }

@@ -30,6 +30,8 @@ public struct JMAPAccountSetupView: View {
     @State private var displayName: String
     @State private var bearerToken: String
     @State private var localErrorMessage: String?
+    /// Set at once, so a second Return before the sign-in shows can't send the form again.
+    @State private var isAddingAccount = false
     @FocusState private var focusedField: Field?
 
     private enum Field: Hashable { case server, email, token, displayName }
@@ -155,7 +157,7 @@ public struct JMAPAccountSetupView: View {
                 connectAccount()
             }
             .keyboardShortcut(.defaultAction)
-            .disabled(!canSubmit || session.isSigningIn)
+            .disabled(!canSubmit)
         } notes: {
             AccountSetupNote(
                 String(
@@ -294,7 +296,8 @@ public struct JMAPAccountSetupView: View {
         let url = sessionURLString.trimmingCharacters(in: .whitespacesAndNewlines)
         // A malformed server address is explained when the button is pressed,
         // not while it is being typed.
-        return email.contains("@") && !token.isEmpty && !url.isEmpty
+        // Return in the token field also sends the form, so the rule is not only the button's.
+        return email.contains("@") && !token.isEmpty && !url.isEmpty && !isAddingAccount && !session.isSigningIn
     }
 
     private func selectPreset(_ preset: JMAPServerPreset) {
@@ -326,7 +329,9 @@ public struct JMAPAccountSetupView: View {
             sessionURLString: trimmedURL,
             bearerToken: bearerToken.trimmingCharacters(in: .whitespacesAndNewlines)
         )
+        isAddingAccount = true
         Task { @MainActor in
+            defer { isAddingAccount = false }
             await session.signIn(with: request)
             if session.signInError == nil, session.backend != nil {
                 onClose()

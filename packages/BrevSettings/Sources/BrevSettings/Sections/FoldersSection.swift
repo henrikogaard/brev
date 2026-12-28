@@ -255,7 +255,7 @@ struct FoldersSection: View {
         let rows = rows
         return SettingsGroup {
             problem
-            if model.list.folders.count > Self.filterThreshold {
+            if model.list.folders.count > Self.filterThreshold || !filter.isEmpty {
                 BrevSearchField(text: $filter, prompt: Self.filterTitle)
             }
             if rows.isEmpty {

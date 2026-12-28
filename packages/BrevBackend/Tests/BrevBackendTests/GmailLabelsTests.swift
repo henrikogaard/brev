@@ -241,12 +241,14 @@ struct GmailLabelsTests {
             folderCache: folderCache
         )
         #expect(!backend.capabilities.contains(.labels))
+        #expect(!backend.extendedCapabilities.contains(.foldersAreLabels))
 
         try await backend.connect()
         let folder = try #require(try await backend.folders().first)
         let page = try await backend.messages(in: folder, pageToken: nil)
 
         #expect(backend.capabilities.contains(.labels))
+        #expect(backend.extendedCapabilities.contains(.foldersAreLabels))
         #expect(page.headers.first?.labels == ["\\Inbox", "Work"])
         #expect(await folderCache.snapshot(accountID: Self.account.id)?.supportsGmailLabels == true)
     }

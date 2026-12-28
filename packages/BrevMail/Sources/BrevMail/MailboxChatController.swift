@@ -227,6 +227,12 @@ final class MailboxChatController: ObservableObject {
         self.search = search
     }
 
+    /// Whether the conversation an answer belongs to is still the one on screen:
+    /// neither another mailbox nor started over.
+    private func isSameConversation(_ partition: String, _ epoch: UInt64) -> Bool {
+        sessionPartitionKey == partition && conversationResetEpoch == epoch
+    }
+
     /// Clears the conversation and everything it remembers. What was already
     /// approved is done and stays done.
     func startOver() {
@@ -449,6 +455,7 @@ final class MailboxChatController: ObservableObject {
         }
 
         let startPartition = sessionPartitionKey
+        let startEpoch = conversationResetEpoch
         inFlightConfirmationCardIDs.insert(planID)
         confirmingPlanID = planID
 
@@ -463,14 +470,14 @@ final class MailboxChatController: ObservableObject {
             }
             do {
                 let message = try await executeAction(plan)
-                guard sessionPartitionKey == startPartition else { return }
+                guard isSameConversation(startPartition, startEpoch) else { return }
                 consumeActionReviewPlan(id: planID)
                 turns.append(.clarification(
                     text: message,
                     providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()
                 ))
             } catch {
-                guard sessionPartitionKey == startPartition else { return }
+                guard isSameConversation(startPartition, startEpoch) else { return }
                 let message = String(localized: "Brev couldn't finish that.", bundle: .module).explained(by: error)
                 turns.append(.error(
                     text: message,
@@ -921,6 +928,7 @@ final class MailboxChatController: ObservableObject {
         guard let toolRuntime else { return }
         guard hasPendingCleanupCard(id: plan.id), !inFlightConfirmationCardIDs.contains(plan.id) else { return }
         let startPartition = sessionPartitionKey
+        let startEpoch = conversationResetEpoch
         let toolScope = builtInToolScope
         let queue = undoQueue
         inFlightConfirmationCardIDs.insert(plan.id)
@@ -943,7 +951,7 @@ final class MailboxChatController: ObservableObject {
                     undoQueue: queue,
                     scope: toolScope
                 )
-                guard sessionPartitionKey == startPartition else { return }
+                guard isSameConversation(startPartition, startEpoch) else { return }
                 removeCleanupCard(id: plan.id)
                 var summary = String(localized: "Updated \(outcome.affectedCount) messages.", bundle: .module)
                 if let blocked = outcome.blockedSenderEmail {
@@ -961,7 +969,7 @@ final class MailboxChatController: ObservableObject {
                 )
                 turns.append(.clarification(text: summary, providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()))
             } catch {
-                guard sessionPartitionKey == startPartition else { return }
+                guard isSameConversation(startPartition, startEpoch) else { return }
                 var message = String(localized: "Brev couldn't clean up.", bundle: .module).explained(by: error)
                 if case MailboxToolError.confirmationRequired = error {
                     // Keep the card actionable so the user can re-enter the confirmation phrase.
@@ -1000,6 +1008,7 @@ final class MailboxChatController: ObservableObject {
         guard let toolRuntime else { return }
         guard hasPendingMemoryCard(id: proposal.id), !inFlightConfirmationCardIDs.contains(proposal.id) else { return }
         let startPartition = sessionPartitionKey
+        let startEpoch = conversationResetEpoch
         let toolScope = builtInToolScope
         inFlightConfirmationCardIDs.insert(proposal.id)
         confirmingPlanID = proposal.id
@@ -1021,7 +1030,7 @@ final class MailboxChatController: ObservableObject {
                     userExplicitlyApproved: true,
                     scope: toolScope
                 )
-                guard sessionPartitionKey == startPartition else { return }
+                guard isSameConversation(startPartition, startEpoch) else { return }
                 removeMemoryCard(id: proposal.id)
                 memoryUndoReceiptsByMutationID[receipt.id] = receipt
                 resolvePendingApprovalToolCall(
@@ -1035,7 +1044,7 @@ final class MailboxChatController: ObservableObject {
                     providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()
                 ))
             } catch {
-                guard sessionPartitionKey == startPartition else { return }
+                guard isSameConversation(startPartition, startEpoch) else { return }
                 removeMemoryCard(id: proposal.id)
                 resolvePendingApprovalToolCall(
                     forCardID: proposal.id,
@@ -1106,6 +1115,7 @@ final class MailboxChatController: ObservableObject {
         guard let toolRuntime else { return }
         guard hasPendingDraftCard(id: proposal.id), !inFlightConfirmationCardIDs.contains(proposal.id) else { return }
         let startPartition = sessionPartitionKey
+        let startEpoch = conversationResetEpoch
         let toolScope = builtInToolScope
         inFlightConfirmationCardIDs.insert(proposal.id)
         confirmingPlanID = proposal.id
@@ -1130,7 +1140,7 @@ final class MailboxChatController: ObservableObject {
                     inReplyToMessageID: proposal.inReplyToMessageID,
                     scope: toolScope
                 )
-                guard sessionPartitionKey == startPartition else { return }
+                guard isSameConversation(startPartition, startEpoch) else { return }
                 removeDraftCard(id: proposal.id)
                 resolvePendingApprovalToolCall(
                     forCardID: proposal.id,
@@ -1142,7 +1152,7 @@ final class MailboxChatController: ObservableObject {
                     providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()
                 ))
             } catch {
-                guard sessionPartitionKey == startPartition else { return }
+                guard isSameConversation(startPartition, startEpoch) else { return }
                 removeDraftCard(id: proposal.id)
                 resolvePendingApprovalToolCall(
                     forCardID: proposal.id,
@@ -1298,9 +1308,7 @@ final class MailboxChatController: ObservableObject {
                     scope: builtInToolScope
                 )
                 removeReceiptFilingCard(proposal: proposal, accountID: accountID)
-                guard sessionPartitionKey == startPartition,
-                      conversationResetEpoch == startEpoch
-                else { return }
+                guard isSameConversation(startPartition, startEpoch) else { return }
                 if result.failedCount > 0, result.movedCount > 0 {
                     turns.append(.clarification(
                         text: String(
@@ -1327,9 +1335,7 @@ final class MailboxChatController: ObservableObject {
                     ))
                 }
             } catch {
-                guard sessionPartitionKey == startPartition,
-                      conversationResetEpoch == startEpoch
-                else { return }
+                guard isSameConversation(startPartition, startEpoch) else { return }
                 turns.append(.error(
                     text: String(localized: "Brev couldn't move the receipts.", bundle: .module).explained(by: error),
                     providerLabel: MailboxChatProviderLabelPolicy.localError()

@@ -646,6 +646,26 @@
           }
         }
       }
+    },
+    "There is still mail in this folder. Move or delete it first.": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Det er fortsatt e-post i denne mappen. Flytt eller slett den først."
+          }
+        }
+      }
+    },
+    "There are still folders in this folder. Move or delete them first.": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Det er fortsatt mapper i denne mappen. Flytt eller slett dem først."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

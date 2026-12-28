@@ -22,9 +22,11 @@ struct MailProfilesSection: View {
     @State private var editing: MailProfile?
 
     private let mailboxes: [SettingsMailbox]
+    private let hasAccounts: Bool
 
-    init(mailboxes: [SettingsMailbox], settingsStore: SettingsPersistenceStore = .standard) {
+    init(mailboxes: [SettingsMailbox], hasAccounts: Bool, settingsStore: SettingsPersistenceStore = .standard) {
         self.mailboxes = mailboxes
+        self.hasAccounts = hasAccounts
         _storedProfiles = AppStorage(wrappedValue: "", MailProfileStorage.storageKey, store: settingsStore.defaults)
     }
 
@@ -56,12 +58,15 @@ struct MailProfilesSection: View {
 
     private var profiles: [MailProfile] { MailProfileStorage.decode(storedProfiles) }
 
+    @ViewBuilder
     private var emptyRow: some View {
-        SettingsEmptyRow(
-            mailboxes.isEmpty
-                ? String(localized: "Add an account to choose mailboxes for a profile.", bundle: .module)
-                : String(localized: "No profiles yet.", bundle: .module)
-        )
+        if !mailboxes.isEmpty {
+            SettingsEmptyRow(String(localized: "No profiles yet.", bundle: .module))
+        } else if hasAccounts {
+            SettingsEmptyRow(SettingsMailbox.notLoadedText)
+        } else {
+            SettingsEmptyRow(String(localized: "Add an account to choose mailboxes for a profile.", bundle: .module))
+        }
     }
 
     private var profileList: some View {

@@ -65,14 +65,27 @@ final class MailStorageModel {
             breakdown = nil
             health = nil
             attachmentIndexBytes = nil
-            note = nil
         }
+        if account?.id != self.account?.id || note?.isProblem == true { note = nil }
         self.account = account
         self.backend = backend
         sourceID = nil
         searchesAttachments = account.map { attachmentConsentStore.isEnabled(accountID: $0.id) } ?? false
-        if let backend, let mailbox = try? await backend.currentMailbox(), self.backend === backend {
-            sourceID = backend.sourceID(for: mailbox)
+        if let backend {
+            do {
+                let mailbox = try await backend.currentMailbox()
+                if self.backend === backend { sourceID = backend.sourceID(for: mailbox) }
+            } catch is CancellationError {
+                return
+            } catch {
+                // Without the mailbox nothing can be downloaded again. Say why the buttons are off.
+                if self.backend === backend {
+                    note = Note(
+                        message: String(localized: "Brev can't reach this mailbox.", bundle: .module).explained(by: error),
+                        isProblem: true
+                    )
+                }
+            }
         }
         await measure()
     }
@@ -181,7 +194,7 @@ final class MailStorageModel {
             await measure()
         } catch {
             note = Note(
-                message: String(localized: "The download stopped: \(error.localizedDescription)", bundle: .module),
+                message: String(localized: "The download stopped.", bundle: .module).explained(by: error),
                 isProblem: true
             )
             await loadHealth()

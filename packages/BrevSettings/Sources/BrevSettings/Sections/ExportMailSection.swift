@@ -32,6 +32,7 @@ struct ExportMailSection: View {
     #endif
 
     private let mailboxes: [SettingsMailbox]
+    private let hasAccounts: Bool
     private let backendProvider: @MainActor (BrevAccount.ID) -> (any MailBackend)?
     private let controller: MailFolderExportController
     /// Another job works with the same mail.
@@ -40,17 +41,20 @@ struct ExportMailSection: View {
     /// Creates the page.
     /// - Parameters:
     ///   - mailboxes: The mailboxes to choose between.
+    ///   - hasAccounts: Whether there are accounts, also before their mailboxes are loaded.
     ///   - initialSourceID: The one that is chosen first.
     ///   - controller: Runs an export also after the page is left.
     ///   - isBlocked: Whether mail is being imported at the moment.
     init(
         mailboxes: [SettingsMailbox],
+        hasAccounts: Bool,
         initialSourceID: MailSourceID? = nil,
         backendProvider: @escaping @MainActor (BrevAccount.ID) -> (any MailBackend)?,
         controller: MailFolderExportController,
         isBlocked: Bool = false
     ) {
         self.mailboxes = mailboxes
+        self.hasAccounts = hasAccounts
         self.backendProvider = backendProvider
         self.controller = controller
         self.isBlocked = isBlocked
@@ -150,7 +154,9 @@ struct ExportMailSection: View {
     /// Why there is no folder to choose.
     private var note: String? {
         guard let backend = list.scope.backend else {
-            return String(localized: "Add an account to export its mail.", bundle: .module)
+            return hasAccounts
+                ? SettingsMailbox.notLoadedText
+                : String(localized: "Add an account to export its mail.", bundle: .module)
         }
         guard backend.extendedCapabilities.contains(.rawMessageBytes) else {
             return String(localized: "This account can't export complete messages.", bundle: .module)

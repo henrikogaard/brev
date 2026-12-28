@@ -61,7 +61,8 @@ struct RecentRecipientsPage: View {
     private var rows: some View {
         let matches = matches
         #if os(macOS)
-        if recipients.count > Self.filterThreshold {
+        // The field stays while something is written in it, also when the list gets short.
+        if recipients.count > Self.filterThreshold || !filter.isEmpty {
             BrevSearchField(text: $filter, prompt: Self.filterTitle)
         }
         #endif

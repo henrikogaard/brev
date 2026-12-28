@@ -77,12 +77,26 @@ struct MessageEventDraftBuilderTests {
         #expect(draft.savedNotes.contains("Attendees: bob@example.org, team@example.org"))
         #expect(draft.savedNotes.contains("From: Bob <bob@example.org>"))
         #expect(draft.savedNotes.contains("brev://message?accountID=acct-1"))
+        // Other people can read the meeting, so it does not quote the message.
+        #expect(!draft.savedNotes.contains("let's sync"))
         // The title already says the subject, until it is changed.
         #expect(!draft.savedNotes.contains("Subject:"))
         draft.title = "Planning"
         draft.notes = "Bring the plan. "
         #expect(draft.savedNotes.hasPrefix("Bring the plan.\n\nFrom: Bob"))
         #expect(draft.savedNotes.contains("Subject: Project sync"))
+    }
+
+    @Test("the form says whose addresses are saved, and counts the rest")
+    func peopleNote() {
+        let us = Locale(identifier: "en_US")
+        #expect(MessageEventSheetPresentation.peopleNote([], locale: us) == nil)
+        #expect(MessageEventSheetPresentation.peopleNote(["bob@example.org", "team@example.org"], locale: us)
+            == "These addresses are saved too, but nobody is invited: bob@example.org and team@example.org.")
+        let many = (1 ... 6).map { "p\($0)@example.org" }
+        #expect(MessageEventSheetPresentation.peopleNote(many, locale: us)?.hasSuffix(
+            "p1@example.org, p2@example.org, p3@example.org, and 3 more."
+        ) == true)
     }
 
     @Test("calendar draft pre-fills the shared editor fields (#10)")

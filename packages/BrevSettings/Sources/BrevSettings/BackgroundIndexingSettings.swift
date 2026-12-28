@@ -10,6 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevDesign
 import Foundation
 import Observation
 
@@ -388,7 +389,7 @@ enum BackgroundIndexingStatusPresentation {
             let attachments = String(localized: "\(status.indexedAttachmentsCount) attachments", bundle: .module)
             return String(localized: "Up to date: \(messages), \(attachments).", bundle: .module)
         case .failed(let message):
-            return String(localized: "The download stopped: \(message)", bundle: .module)
+            return String(localized: "The download stopped.", bundle: .module).explained(by: message)
         }
     }
 

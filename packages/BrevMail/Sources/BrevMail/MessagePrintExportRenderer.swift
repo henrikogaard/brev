@@ -20,9 +20,7 @@ import AppKit
 enum MessagePrintExportRenderer {
     typealias PrintableMessage = (header: MessageHeader, body: MessageBody?)
 
-    private static let pageWidth: CGFloat = 612
     private static let contentInset: CGFloat = 44
-    private static let contentWidth = pageWidth - contentInset * 2
 
     static func presentPrintPanel(header: MessageHeader, body: MessageBody?) {
         presentPrintPanel(messages: [(header, body)])
@@ -43,16 +41,21 @@ enum MessagePrintExportRenderer {
         try exportPDF(messages: [(header, body)], to: url)
     }
 
-    static func exportPDF(messages: [PrintableMessage], to url: URL) throws {
-        let view = printableView(messages: messages, minimumHeight: 792)
+    static func exportPDF(messages: [PrintableMessage], to url: URL, locale: Locale = .current) throws {
+        let paper = MailPaper.size(for: locale)
+        let view = printableView(messages: messages, width: paper.width, minimumHeight: paper.height)
         let data = view.dataWithPDF(inside: view.bounds)
         try data.write(to: url)
     }
 
-    // PDF export keeps its Letter canvas. A print operation adds its own paper
-    // margins, so giving it a full sheet of empty space can create another page.
-    static func printableView(messages: [PrintableMessage], minimumHeight: CGFloat = 0) -> NSView {
-        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: pageWidth, height: 200))
+    // A PDF fills a whole sheet. A print operation adds its own paper margins,
+    // so giving it a full sheet of empty space can create another page.
+    static func printableView(
+        messages: [PrintableMessage],
+        width: CGFloat = 612,
+        minimumHeight: CGFloat = 0
+    ) -> NSView {
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: width, height: 200))
         // Paper is white, whatever the app looks like on screen.
         textView.appearance = NSAppearance(named: .aqua)
         textView.isEditable = false
@@ -62,7 +65,7 @@ enum MessagePrintExportRenderer {
         textView.textStorage?.setAttributedString(printableContent(messages: messages))
         textView.textContainerInset = NSSize(width: contentInset, height: contentInset)
         textView.textContainer?.containerSize = NSSize(
-            width: contentWidth,
+            width: width - contentInset * 2,
             height: CGFloat.greatestFiniteMagnitude
         )
         textView.textContainer?.widthTracksTextView = true
@@ -71,7 +74,7 @@ enum MessagePrintExportRenderer {
         textView.frame = NSRect(
             x: 0,
             y: 0,
-            width: pageWidth,
+            width: width,
             height: max(ceil(usedRect.maxY) + (contentInset * 2), minimumHeight)
         )
         return textView

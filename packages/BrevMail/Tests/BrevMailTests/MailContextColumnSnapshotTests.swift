@@ -133,6 +133,7 @@ struct MailContextColumnSnapshotTests {
                     actionFolders: [],
                     focusedFolder: nil,
                     actionSourceScope: .currentMailbox,
+                    supportsAllMailArchive: false,
                     executeAction: nil,
                     folderNameByID: [:],
                     composeActions: MailComposePresentationActions(
@@ -593,6 +594,7 @@ private struct SidebarWorkspaceHarness: View {
             actionFolders: [],
             focusedFolder: nil,
             actionSourceScope: .currentMailbox,
+            supportsAllMailArchive: false,
             executeAction: nil,
             folderNameByID: [:],
             composeActions: MailComposePresentationActions(

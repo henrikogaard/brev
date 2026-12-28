@@ -36,6 +36,8 @@ struct MailboxChatPanel: View {
     let focusedFolder: Folder?
     let focusedFolderDisplayName: String?
     let actionSourceScope: MailboxActionAgentSourceScope
+    /// Whether archiving means moving to All Mail, as in Gmail.
+    let supportsAllMailArchive: Bool
     let actionProviderLabel: String
     let executeAction: MailboxChatActionExecute?
     let toolRuntime: MailboxToolRuntime?
@@ -71,6 +73,7 @@ struct MailboxChatPanel: View {
         focusedFolder: Folder? = nil,
         focusedFolderDisplayName: String? = nil,
         actionSourceScope: MailboxActionAgentSourceScope = .currentMailbox,
+        supportsAllMailArchive: Bool = false,
         actionProviderLabel: String = MailboxChatController.localActionProviderLabel,
         executeAction: MailboxChatActionExecute? = nil,
         toolRuntime: MailboxToolRuntime? = nil,
@@ -104,6 +107,7 @@ struct MailboxChatPanel: View {
         self.focusedFolder = focusedFolder
         self.focusedFolderDisplayName = focusedFolderDisplayName
         self.actionSourceScope = actionSourceScope
+        self.supportsAllMailArchive = supportsAllMailArchive
         self.actionProviderLabel = actionProviderLabel
         self.executeAction = executeAction
         self.toolRuntime = toolRuntime
@@ -122,6 +126,7 @@ struct MailboxChatPanel: View {
             actionFolders: actionFolders,
             focusedFolder: focusedFolder,
             actionSourceScope: actionSourceScope,
+            supportsAllMailArchive: supportsAllMailArchive,
             actionProviderLabel: actionProviderLabel,
             executeAction: executeAction,
             toolRuntime: toolRuntime,
@@ -189,6 +194,7 @@ struct MailboxChatPanel: View {
                 actionFolders: actionFolders,
                 focusedFolder: focusedFolder,
                 actionSourceScope: actionSourceScope,
+                supportsAllMailArchive: supportsAllMailArchive,
                 actionProviderLabel: actionProviderLabel,
                 executeAction: controllerExecuteAction,
                 toolRuntime: toolRuntime,

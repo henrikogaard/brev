@@ -12942,23 +12942,6 @@
         }
       }
     },
-    "The download stopped: %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The download stopped: %@"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nedlastingen stoppet: %@"
-          }
-        }
-      }
-    },
     "The end has already passed." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -18112,6 +18095,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Navnet på modellen"
+          }
+        }
+      }
+    },
+    "Brev can't reach this mailbox." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev får ikke kontakt med denne postkassen."
+          }
+        }
+      }
+    },
+    "The download stopped." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nedlastingen stoppet."
+          }
+        }
+      }
+    },
+    "Brev hasn't loaded your mailboxes yet." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev har ikke hentet postkassene dine ennå."
           }
         }
       }

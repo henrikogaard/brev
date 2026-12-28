@@ -273,7 +273,8 @@ struct AttachmentSearchFilterBar: View {
 }
 
 /// One attachment: what kind of file it is, its name, who sent it in which
-/// message, and when. Its size stands under the date.
+/// message, and when. Under the date stand its size and, outside the inbox, the
+/// folder.
 struct AttachmentSearchRowView: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.locale) private var locale
@@ -291,7 +292,7 @@ struct AttachmentSearchRowView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     filename.lineLimit(3)
                     context.lineLimit(2)
-                    detail(Text(verbatim: [date, size].compactMap { $0 }.joined(separator: " · ")))
+                    detail(Text(verbatim: [date, folder, size].compactMap { $0 }.joined(separator: " · ")))
                 }
             } else {
                 VStack(alignment: .leading, spacing: 2) {
@@ -303,7 +304,9 @@ struct AttachmentSearchRowView: View {
                     HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
                         context.lineLimit(1)
                         Spacer(minLength: BrevSpacing.sm)
-                        if let size { detail(Text(verbatim: size)) }
+                        if folder != nil || size != nil {
+                            detail(Text(verbatim: [folder, size].compactMap { $0 }.joined(separator: " · ")))
+                        }
                     }
                 }
             }
@@ -358,5 +361,14 @@ struct AttachmentSearchRowView: View {
 
     private var size: String? {
         row.sizeBytes.map(MessageAttachmentsSection.formatSize)
+    }
+
+    private var folder: String? { Self.folder(row.folderName) }
+
+    /// Names the folder, except the inbox, where most attachments are. A long
+    /// name is cut, so it leaves room for the sender and the subject.
+    static func folder(_ name: String) -> String? {
+        guard !name.isEmpty, name != String(localized: "Inbox", bundle: .module) else { return nil }
+        return name.count > 20 ? name.prefix(19).trimmingCharacters(in: .whitespaces) + "…" : name
     }
 }

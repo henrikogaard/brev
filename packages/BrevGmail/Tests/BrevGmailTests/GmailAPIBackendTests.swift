@@ -194,7 +194,7 @@ struct GmailAPIBackendTests {
         let transport = StubGmailTransport()
         let backend = GmailAPIBackend(account: Self.account, transport: transport, store: store)
         let provider = try #require(backend.extensionService(CachedMessageHeaderProviding.self))
-        #expect(backend.extendedCapabilities.contains(.cachedMessageHeaders))
+        #expect(backend.extendedCapabilities.contains([.cachedMessageHeaders, .foldersAreLabels]))
         #expect(await provider.cachedMessageHeader(messageID: "selected", folderID: "INBOX")?.id == "selected")
         #expect(await provider.cachedMessageHeader(messageID: "selected", folderID: "ALL_MAIL")?.folderID == "ALL_MAIL")
         #expect(await provider.cachedMessageHeader(messageID: "selected", folderID: "SENT") == nil)

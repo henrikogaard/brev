@@ -411,9 +411,9 @@ public struct IMAPAccountProvisioner: Sendable {
         discovery: MailAccountDiscoveryResult,
         password: String
     ) async throws -> BrevAccount {
-        let prepared = try prepareAccount(
+        let prepared = try await prepareAccount(
             emailAddress: emailAddress,
-            displayName: displayName,
+            displayName: name(displayName, for: emailAddress),
             discovery: discovery,
             password: password
         )
@@ -438,6 +438,13 @@ public struct IMAPAccountProvisioner: Sendable {
         await accountStore.add(prepared.account)
         await accountStore.setCurrent(prepared.account.id)
         return prepared.account
+    }
+
+    /// The name that was typed, or the one the account already has when it signs in again without one.
+    private func name(_ typed: String?, for emailAddress: String) async throws -> String? {
+        guard typed?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false else { return typed }
+        let id = try BrevAccount.imapSMTPAccountID(forEmailAddress: Self.normalizedEmailAddress(emailAddress))
+        return await accountStore.accounts.first { $0.id == id }?.displayName
     }
 
     public func prepareAccount(

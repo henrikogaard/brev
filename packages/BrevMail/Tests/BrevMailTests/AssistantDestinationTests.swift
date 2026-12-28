@@ -327,6 +327,7 @@ struct AssistantDestinationTests {
         #expect(String(link.characters) == "Open your bank (https://bank.example.net/login) now")
         #expect(link.runs.allSatisfy { $0.link == nil })
         #expect(text("[https://example.org](https://example.org)") == "https://example.org")
+        #expect(text("[your **bank**](https://bank.example.net)") == "your bank (https://bank.example.net)")
     }
 
     @Test("Start Over clears the conversation")

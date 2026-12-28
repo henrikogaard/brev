@@ -66,6 +66,49 @@ struct ServerRulesModelTests {
         #expect(model.rules.isEmpty && !model.isSupported)
     }
 
+    private static func otherService() -> SampleMailBackend {
+        let other = SampleMailBackend(
+            BrevAccount(id: "acct-2", displayName: "Work", emailAddress: "me@example.com"), capabilities: .serverRules
+        )
+        other.rules = [rule("7", "Offers")]
+        return other
+    }
+
+    @Test("what comes back for an account that is no longer shown is dropped")
+    func lateAnswers() async {
+        let service = Self.service(), other = Self.otherService()
+        let model = ServerRulesModel()
+        service.onTheWay = { await model.load(from: other) }
+        await model.load(from: service)
+        #expect(model.rules == other.rules && !model.isLoading)
+
+        // A change that was accepted, and one that was refused.
+        for failures in [[], [Refused()]] as [[any Error]] {
+            await model.load(from: service)
+            service.ruleFailures = failures
+            service.onTheWay = { await model.load(from: other) }
+            await model.setEnabled(false, Self.receipts)
+            #expect(model.rules == other.rules && model.problem == nil)
+        }
+
+        // The editor can still be open for the first account.
+        model.replace("7", with: Self.receipts, in: service.account.id)
+        #expect(model.rules == other.rules)
+    }
+
+    @Test("a list that was on its way does not undo a change")
+    func listBehindChange() async {
+        let service = Self.service()
+        let model = await Self.loaded(service)
+        service.onTheWay = { await model.delete(Self.receipts) }
+        await model.load(from: service)
+        #expect(model.rules == [Self.travel] && !model.isLoading)
+
+        service.onTheWay = { model.replace("2", with: Self.rule("2", "Trips"), in: service.account.id) }
+        await model.load(from: service)
+        #expect(model.rules.map(\.name) == ["Trips"])
+    }
+
     @Test("a service without rules is never asked")
     func unsupported() async {
         let service = Self.service([])
@@ -91,7 +134,7 @@ struct ServerRulesModelTests {
         await model.setEnabled(true, model.rules[0])
         #expect(model.rules == [Self.rule("9", "Receipts"), Self.travel])
 
-        model.replace("new", with: Self.rule("3", "News"))
+        model.replace("new", with: Self.rule("3", "News"), in: service.account.id)
         #expect(model.rules.map(\.name) == ["Receipts", "Travel", "News"])
     }
 

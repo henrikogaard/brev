@@ -138,6 +138,8 @@ public struct FolderSidebar: View {
     private let isSwitchingMailbox: Bool
     private let isMailboxSwitchBlocked: Bool
     private let capabilitiesForSource: (MailSourceID?) -> BackendCapabilities
+    /// Whether the account calls its folders labels (`.foldersAreLabels`).
+    private let foldersAreLabels: (MailSourceID?) -> Bool
     private let isFolderActionBlocked: Bool
     private let folderVisibility: FolderSidebarVisibilityPreferences
     private let folderAliasPreferences: FolderAliasPreferences
@@ -203,6 +205,7 @@ public struct FolderSidebar: View {
         isSwitchingMailbox: Bool = false,
         isMailboxSwitchBlocked: Bool = false,
         capabilitiesForSource: @escaping (MailSourceID?) -> BackendCapabilities = { _ in [] },
+        foldersAreLabels: @escaping (MailSourceID?) -> Bool = { _ in false },
         isFolderActionBlocked: Bool = false,
         folderAliasPreferences: FolderAliasPreferences = .defaults,
         onSelectProfile: ((MailProfile.ID) -> Void)? = nil,
@@ -243,6 +246,7 @@ public struct FolderSidebar: View {
         self.isSwitchingMailbox = isSwitchingMailbox
         self.isMailboxSwitchBlocked = isMailboxSwitchBlocked
         self.capabilitiesForSource = capabilitiesForSource
+        self.foldersAreLabels = foldersAreLabels
         self.isFolderActionBlocked = isFolderActionBlocked
         self.folderAliasPreferences = folderAliasPreferences
         self.onSelectProfile = onSelectProfile
@@ -451,7 +455,7 @@ public struct FolderSidebar: View {
                 let styles = preferences.resolved(in: folders, sourceID: target.sourceID)
                 FolderAppearanceEditor(
                     title: displayName(for: folder, sourceID: target.sourceID),
-                    isLabel: capabilitiesForSource(target.sourceID).contains(.labels),
+                    isLabel: foldersAreLabels(target.sourceID),
                     role: folder.role,
                     symbol: systemImage(for: folder.role),
                     inherited: folder.parentID.flatMap { styles[$0] } ?? FolderAppearance(),
@@ -2858,6 +2862,7 @@ public struct FolderSidebar: View {
         let presentation = FolderSidebarPresentation.desktopContextMenu(
             folder: folder,
             capabilities: capabilitiesForSource(sourceID),
+            isLabel: foldersAreLabels(sourceID),
             isActionBlocked: isFolderActionBlocked,
             hasSourceIdentity: sourceID != nil,
             hasLocalAlias: hasLocalAlias(for: folder, sourceID: sourceID),
@@ -3004,6 +3009,7 @@ public struct FolderSidebar: View {
            let action = FolderSidebarPresentation.accountCreateFolderAction(
                accountID: accountID,
                capabilities: capabilitiesForSource(sourceID),
+               isLabel: foldersAreLabels(sourceID),
                isActionBlocked: isFolderActionBlocked
            ) {
             if dividerBefore { Divider() }

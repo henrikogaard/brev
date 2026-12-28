@@ -365,7 +365,7 @@ extension SettingsSearch {
             ]),
             page(.about, terms: String(localized: "search.terms.about", bundle: .module), rows: [
                 Row(AboutSection.reportTitle, isOnPage: false),
-                Row(AboutSection.licensesTitle, isOnPage: false)
+                Row(AboutSection.licensesTitle, isOnPage: false, isMacOnly: true)
             ]),
             page(.developer, rows: [
                 Row(DeveloperSection.demoTitle),

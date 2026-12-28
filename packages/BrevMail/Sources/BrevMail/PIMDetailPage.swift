@@ -544,11 +544,11 @@ struct PIMDetailOrigin: View {
 
 /// Text helpers for the pages.
 enum PIMDetailText {
-    /// Calendar services save descriptions as HTML. Text without tags stays as it is, and a named
-    /// link keeps its address after the name.
+    /// Calendar services save descriptions as HTML. Text without tags stays as it is, also with an
+    /// address in angle brackets, and a named link keeps its address after the name.
     static func plain(_ text: String) -> String {
         guard text.range(
-            of: #"</?(a|b|i|u|p|br|div|span|ul|ol|li|strong|em|html|body)\b[^>]*>"#, options: [
+            of: #"</?(a|b|i|u|p|br|div|span|ul|ol|li|strong|em|html|body)(\s[^>]*|/)?>"#, options: [
                 .regularExpression,
                 .caseInsensitive
             ]

@@ -335,7 +335,18 @@ public struct AccountServicesList: View {
 
     @ViewBuilder
     private func row(_ item: AccountServiceItem) -> some View {
-        if let source = item.source {
+        if let source = item.source, source.status == .failed {
+            Button {
+                Task { await model.refreshAndSync(sourceID: source.id) }
+            } label: {
+                AccountServiceSetupLabel(
+                    kind: item.kind,
+                    state: .failed(PIMServicePresentation(source: source), isBusy: model.pendingSourceID == source.id)
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(model.pendingSourceID != nil || model.isBusyConnecting)
+        } else if let source = item.source {
             AccountServiceSetupLabel(kind: item.kind, state: .connected(PIMServicePresentation(source: source)))
         } else if let connection = item.connection {
             Button {
@@ -365,6 +376,7 @@ public extension PIMSourceSettingsModel {
 private struct AccountServiceSetupLabel: View {
     enum State {
         case connected(PIMServicePresentation)
+        case failed(PIMServicePresentation, isBusy: Bool)
         case connect(isBusy: Bool)
     }
 
@@ -409,14 +421,25 @@ private struct AccountServiceSetupLabel: View {
                     .foregroundStyle((service.needsAttention ? theme.warning : theme.textSecondary).color)
             }
             .brevFont(.body, desktopSize: 13)
-        case .connect(let isBusy):
+        case .failed(let service, let isBusy):
             HStack(spacing: BrevSpacing.sm) {
-                if isBusy { ProgressView().controlSize(.small) }
-                Text("Connect", bundle: .module)
+                Text(verbatim: service.state)
                     .brevFont(.body, desktopSize: 13)
-                    .fontWeight(.medium)
-                    .foregroundStyle((isEnabled ? theme.semanticAccent : theme.textSecondary).color)
+                    .foregroundStyle(theme.warning.color)
+                action(String(localized: "Try Again", bundle: .module), isBusy: isBusy)
             }
+        case .connect(let isBusy):
+            action(String(localized: "Connect", bundle: .module), isBusy: isBusy)
+        }
+    }
+
+    private func action(_ title: String, isBusy: Bool) -> some View {
+        HStack(spacing: BrevSpacing.sm) {
+            if isBusy { ProgressView().controlSize(.small) }
+            Text(verbatim: title)
+                .brevFont(.body, desktopSize: 13)
+                .fontWeight(.medium)
+                .foregroundStyle((isEnabled ? theme.semanticAccent : theme.textSecondary).color)
         }
     }
 }

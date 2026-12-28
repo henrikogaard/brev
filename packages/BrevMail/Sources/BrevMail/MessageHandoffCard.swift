@@ -19,7 +19,9 @@ import SwiftUI
 struct MessageHandoffCard: View {
     @Environment(\.brevTheme) private var theme
     let source: MessageHandoffSource
-    /// More that is saved, for example that nobody is invited.
+    /// Whether the start of the message's text is saved too.
+    var savesPreview = false
+    /// More that is saved, for example who takes part.
     var detail: String?
 
     var body: some View {
@@ -62,7 +64,12 @@ struct MessageHandoffCard: View {
 
     private var footnote: String {
         [
-            String(localized: "Sender, date and a link to this message are saved in the notes.", bundle: .module),
+            savesPreview && !source.preview.isEmpty
+                ? String(
+                    localized: "Sender, date, the start of the text and a link to this message are saved in the notes.",
+                    bundle: .module
+                )
+                : String(localized: "Sender, date and a link to this message are saved in the notes.", bundle: .module),
             detail
         ]
         .compactMap { $0 }

@@ -78,9 +78,7 @@ struct MessageEventSheet: View {
     private var messageCard: some View {
         MessageHandoffCard(
             source: draft.source,
-            detail: draft.people.isEmpty
-                ? nil
-                : String(localized: "The people in it are listed too, but not invited.", bundle: .module)
+            detail: MessageEventSheetPresentation.peopleNote(draft.people)
         )
     }
 
@@ -211,6 +209,17 @@ struct MessageEventSheet: View {
 }
 
 enum MessageEventSheetPresentation {
+    /// Says whose addresses are saved with the meeting. A long list ends with how many more there are.
+    static func peopleNote(_ people: [String], locale: Locale = .current) -> String? {
+        guard !people.isEmpty else { return nil }
+        let shown = people.count > 4 ? Array(people.prefix(3)) : people
+        let rest = people.count - shown.count
+        let more = String(localized: "handoff.morePeople", defaultValue: "\(rest) more", bundle: .module)
+        let names = rest == 0 ? shown : shown + [more]
+        let list = names.formatted(.list(type: .and).locale(locale))
+        return String(localized: "These addresses are saved too, but nobody is invited: \(list).", bundle: .module)
+    }
+
     static func errorMessage(for error: any Error) -> String {
         String(localized: "Couldn't create this meeting.", bundle: .module).explained(by: error)
     }

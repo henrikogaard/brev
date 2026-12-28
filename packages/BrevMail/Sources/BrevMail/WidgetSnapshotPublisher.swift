@@ -141,7 +141,12 @@ public final class WidgetSnapshotPublisher {
             : []
         // An account may have been removed while its headers were loading.
         guard removed == removedAccountIDs else { return await commit(input) }
-        let snapshot = WidgetSnapshot(totalUnread: unread, previews: previews, palette: Self.palette())
+        let snapshot = WidgetSnapshot(
+            totalUnread: unread,
+            previews: previews,
+            showsPreviews: input.settings.showPreviews,
+            palette: Self.palette()
+        )
         if lastPublished.map({ snapshot.sameContent(as: $0) }) == true { return }
         lastPublished = snapshot
         store.save(snapshot)

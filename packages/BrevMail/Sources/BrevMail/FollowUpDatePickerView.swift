@@ -74,7 +74,7 @@ struct FollowUpDatePickerView: View {
                     locale: locale
                 )
             ),
-            choices: SnoozeSchedule.choices(now: now(), calendar: calendar),
+            choices: { SnoozeSchedule.choices(now: $0, calendar: calendar) },
             customDate: FollowUpReminderPresentation.initialCustomDate(
                 existing: existingReminder, now: now(), calendar: calendar
             ),

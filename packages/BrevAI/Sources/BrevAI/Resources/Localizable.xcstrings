@@ -1358,6 +1358,16 @@
           }
         }
       }
+    },
+    "Brev can't use the keychain right now. Try again." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev får ikke brukt Nøkkelringen akkurat nå. Prøv igjen."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

@@ -52,16 +52,7 @@ private struct MailFolderActionTarget: Equatable {
     let folder: Folder
     let sourceID: MailSourceID?
     /// What goes when the folder is deleted.
-    var deletion = Deletion.folderAndMail
-
-    enum Deletion: Equatable {
-        /// A label is only a mark. Its messages stay in the account.
-        case label
-        /// The mail server deletes the folder with everything in it.
-        case folderAndMail
-        /// Folders on this device go with their subfolders (ADR-0077).
-        case localFolders
-    }
+    var deletion = FolderDeletion.folderAndMail
 }
 
 private enum MailRootImportError: LocalizedError {
@@ -80,7 +71,7 @@ private enum MailRootImportError: LocalizedError {
 
 private enum MailFolderNamePrompt: Equatable {
     case createSubfolder(MailFolderActionTarget, isLabel: Bool)
-    /// Top-level folder (or label, for `.labels` accounts) in a server account.
+    /// Top-level folder (or label, for `.foldersAreLabels` accounts) in a server account.
     case createFolder(sourceID: MailSourceID?, accountName: String, isLabel: Bool)
     case renameFolder(MailFolderActionTarget, isLabel: Bool)
     case setLocalName(MailFolderActionTarget)
@@ -168,20 +159,7 @@ private enum MailFolderConfirmation: Equatable {
     var message: String {
         switch self {
         case .deleteFolder(let target):
-            switch target.deletion {
-            case .label:
-                return String(localized: "Only the label goes. Its messages stay in your account.", bundle: .module)
-            case .folderAndMail:
-                return String(
-                    localized: "The mail in it is deleted from the server for good. This cannot be undone.",
-                    bundle: .module
-                )
-            case .localFolders:
-                return String(
-                    localized: "All mail and subfolders in it are deleted for good. This cannot be undone.",
-                    bundle: .module
-                )
-            }
+            return target.deletion.message
         case .flushFolder:
             return String(localized: "The messages are deleted for good. This cannot be undone.", bundle: .module)
         }
@@ -1875,6 +1853,7 @@ public struct BrevMailRootView: View {
                     focusedFolder: selectedFolder,
                     focusedFolderDisplayName: selectedFolder.flatMap { mailContextFolderNameByID[$0.id] },
                     actionSourceScope: mailboxActionSourceScope(for: navigation.selectedSourceID),
+                    supportsAllMailArchive: backend(for: navigation.selectedSourceID).capabilities.contains(.labels),
                     executeAction: { plan in
                         try await executeMailboxAction(plan: plan)
                     },
@@ -2678,6 +2657,7 @@ public struct BrevMailRootView: View {
             actionFolders: mailboxActionFolders(for: navigation.selectedSourceID),
             focusedFolder: selectedFolder,
             actionSourceScope: mailboxActionSourceScope(for: navigation.selectedSourceID),
+            supportsAllMailArchive: backend(for: navigation.selectedSourceID).capabilities.contains(.labels),
             executeAction: { plan in
                 try await executeMailboxAction(plan: plan)
             },
@@ -2745,6 +2725,7 @@ public struct BrevMailRootView: View {
             capabilitiesForSource: { sourceID in
                 backend(for: sourceID).capabilities
             },
+            foldersAreLabels: { foldersAreLabels(in: $0) },
             isFolderActionBlocked: isCommandMutationBlocked,
             folderAliasPreferences: folderAliasPreferences,
             onSelectProfile: { profileID in
@@ -6662,7 +6643,7 @@ public struct BrevMailRootView: View {
         folderConfirmation = nil
         folderNamePrompt = .createSubfolder(
             MailFolderActionTarget(folder: folder, sourceID: sourceID),
-            isLabel: backend(for: sourceID).capabilities.contains(.labels)
+            isLabel: foldersAreLabels(in: sourceID)
         )
         folderNameDraft = ""
     }
@@ -6676,7 +6657,7 @@ public struct BrevMailRootView: View {
         folderNamePrompt = .createFolder(
             sourceID: sourceID,
             accountName: accountName,
-            isLabel: backend(for: sourceID).capabilities.contains(.labels)
+            isLabel: foldersAreLabels(in: sourceID)
         )
         folderNameDraft = ""
     }
@@ -6687,7 +6668,7 @@ public struct BrevMailRootView: View {
         folderConfirmation = nil
         folderNamePrompt = .renameFolder(
             MailFolderActionTarget(folder: folder, sourceID: sourceID),
-            isLabel: backend(for: sourceID).capabilities.contains(.labels)
+            isLabel: foldersAreLabels(in: sourceID)
         )
         folderNameDraft = folder.name
     }
@@ -6747,14 +6728,17 @@ public struct BrevMailRootView: View {
         clearRootStatus()
         folderNamePrompt = nil
         folderNameDraft = ""
-        var target = MailFolderActionTarget(folder: folder, sourceID: sourceID)
-        let owner = sourceID.map { backend(for: $0) } ?? selectedBackend
-        if owner.account.id == LocalMailBackend.accountID {
-            target.deletion = .localFolders
-        } else if owner.capabilities.contains(.labels) {
-            target.deletion = .label
-        }
-        folderConfirmation = .deleteFolder(target)
+        let owner = backend(for: sourceID)
+        folderConfirmation = .deleteFolder(MailFolderActionTarget(
+            folder: folder,
+            sourceID: sourceID,
+            deletion: FolderDeletion(accountID: owner.account.id, capabilities: owner.extendedCapabilities)
+        ))
+    }
+
+    /// Whether the account calls its folders labels.
+    private func foldersAreLabels(in sourceID: MailSourceID?) -> Bool {
+        backend(for: sourceID).extendedCapabilities.contains(.foldersAreLabels)
     }
 
     private func presentFlushFolderConfirmation(for folder: Folder, sourceID: MailSourceID?) {

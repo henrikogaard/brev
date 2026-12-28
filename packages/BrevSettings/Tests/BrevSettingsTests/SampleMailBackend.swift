@@ -37,6 +37,8 @@ final class SampleMailBackend: MailBackend, ServerRuleManaging, SyncConflictMana
     /// The ID a saved rule gets, when the service replaces a rule instead of changing it.
     var newRuleID: ServerRule.ID?
     private(set) var timesRulesWereLoaded = 0
+    /// Happens while the list of rules, a changed rule or a copy is on its way back.
+    var onTheWay: (() async -> Void)?
 
     init(
         _ account: BrevAccount = BrevAccount(id: "acct-1", displayName: "Me", emailAddress: "me@example.org"),
@@ -69,10 +71,19 @@ final class SampleMailBackend: MailBackend, ServerRuleManaging, SyncConflictMana
 
     func serverRules(for _: MailSourceID) async throws -> [ServerRule] {
         timesRulesWereLoaded += 1
-        return rules
+        let answer = rules
+        await passTime()
+        return answer
+    }
+
+    private func passTime() async {
+        let happens = onTheWay
+        onTheWay = nil
+        await happens?()
     }
 
     func saveServerRule(_ rule: ServerRule, sourceID _: MailSourceID) async throws -> ServerRule {
+        await passTime()
         if !ruleFailures.isEmpty { throw ruleFailures.removeFirst() }
         guard let newRuleID else { return rule }
         return ServerRule(
@@ -81,6 +92,7 @@ final class SampleMailBackend: MailBackend, ServerRuleManaging, SyncConflictMana
     }
 
     func deleteServerRule(id: String, sourceID _: MailSourceID) async throws {
+        await passTime()
         if !ruleFailures.isEmpty { throw ruleFailures.removeFirst() }
         rules.removeAll { $0.id == id }
     }

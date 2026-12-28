@@ -263,6 +263,8 @@ public struct ContactEditorView: View {
                 .buttonStyle(BrevCompactButtonStyle())
                 #else
                 .brevFont(.body)
+                // With the usual style the whole row would open the photos, also beside Remove Photo.
+                .buttonStyle(.borderless)
                 #endif
                 if hasPhoto {
                     Button(String(localized: "Remove Photo", bundle: .module), role: .destructive) {

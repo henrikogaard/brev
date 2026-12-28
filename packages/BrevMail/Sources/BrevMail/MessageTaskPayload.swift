@@ -78,9 +78,10 @@ struct MessageTaskDraft: Equatable, Sendable {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// The notes as they are saved: the person's own text, then the message.
+    /// The notes as they are saved: the person's own text, then the message with
+    /// the start of its text.
     var savedNotes: String {
-        source.savedNotes(after: notes, title: title)
+        source.savedNotes(after: notes, title: title, includesPreview: true)
     }
 }
 
@@ -90,6 +91,8 @@ struct MessageHandoffSource: Equatable, Sendable {
     /// Name and address, or the address alone.
     let sender: String
     let subject: String
+    /// The start of the message's text.
+    let preview: String
     let date: Date
     /// Opens the message in Brev.
     let link: URL
@@ -98,6 +101,7 @@ struct MessageHandoffSource: Equatable, Sendable {
         let name = header.from.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         sender = name.isEmpty ? header.from.email : "\(name) <\(header.from.email)>"
         subject = header.subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        preview = header.snippet.trimmingCharacters(in: .whitespacesAndNewlines)
         date = header.date
         self.link = link
     }
@@ -113,17 +117,26 @@ struct MessageHandoffSource: Equatable, Sendable {
     ///   - notes: What the person wrote.
     ///   - title: The title of the task or meeting.
     ///   - extraLines: More about the message, for example who takes part.
-    func savedNotes(after notes: String, title: String, extraLines: [String] = []) -> String {
+    ///   - includesPreview: Adds the start of the message's text.
+    func savedNotes(
+        after notes: String, title: String, extraLines: [String] = [], includesPreview: Bool = false
+    ) -> String {
         let own = notes.trimmingCharacters(in: .whitespacesAndNewlines)
         let repeatsTitle = subject == title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let message = (
-            [String(localized: "From: \(sender)", bundle: .module)]
-                + (subject.isEmpty || repeatsTitle ? [] : [String(localized: "Subject: \(subject)", bundle: .module)])
-                + [String(localized: "Received: \(Self.dateText(date))", bundle: .module)]
-                + extraLines
-                + [String(localized: "Open in Brev: \(link.absoluteString)", bundle: .module)]
-        ).joined(separator: "\n")
-        return own.isEmpty ? message : own + "\n\n" + message
+        var lines = [String(localized: "From: \(sender)", bundle: .module)]
+        if !subject.isEmpty, !repeatsTitle {
+            lines.append(String(localized: "Subject: \(subject)", bundle: .module))
+        }
+        lines.append(String(localized: "Received: \(Self.dateText(date))", bundle: .module))
+        lines += extraLines
+        let opens = String(localized: "Open in Brev: \(link.absoluteString)", bundle: .module)
+        var parts = own.isEmpty ? [] : [own]
+        if includesPreview, !preview.isEmpty {
+            parts += [lines.joined(separator: "\n"), preview, opens]
+        } else {
+            parts.append((lines + [opens]).joined(separator: "\n"))
+        }
+        return parts.joined(separator: "\n\n")
     }
 }
 

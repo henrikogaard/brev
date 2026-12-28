@@ -24,6 +24,7 @@ import SwiftUI
 /// Rules on the server go through the account's `ServerRuleManaging` extension
 /// service, which the caller's `backendProvider` finds.
 public struct RulesSection: View {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var localRules: LocalRulesModel
     @State private var serverRules = ServerRulesModel()
     @State private var serverAccountID: BrevAccount.ID?
@@ -81,6 +82,15 @@ public struct RulesSection: View {
             }
         }
         .task(id: serverBackend?.account.id) { await serverRules.load(from: serverBackend) }
+        // The rules may have been changed on the provider's website meanwhile.
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            Task { await serverRules.load(from: serverBackend) }
+        }
+        #if os(iOS)
+        .refreshable { await serverRules.load(from: serverBackend) }
+        #endif
+        .onChange(of: localRules.settings.rules) { serverRules.forgetCopy() }
         .onReceive(NotificationCenter.default.publisher(for: .brevLocalRulesDidChange)) { _ in localRules.reload() }
         .settingsForm(item: $editor) { editor, isPushed in form(for: editor, isPushed: isPushed) }
         .accountPermissionPrompt($serverRules.permission) { await serverRules.retry() }
@@ -253,7 +263,7 @@ public struct RulesSection: View {
                     draft: draft,
                     backend: backend,
                     isPushed: isPushed,
-                    onSave: { serverRules.replace(draft.id, with: $0) },
+                    onSave: { serverRules.replace(draft.id, with: $0, in: backend.account.id) },
                     onClose: { self.editor = nil }
                 )
             }
@@ -323,6 +333,8 @@ final class ServerRulesModel {
 
     private var backend: (any MailBackend)?
     @ObservationIgnored private var pendingChange: Change?
+    /// Counts the loads, so an answer that is out of date when it comes is dropped.
+    @ObservationIgnored private var loadCount = 0
 
     private enum Change {
         case save(ServerRule)
@@ -355,29 +367,50 @@ final class ServerRulesModel {
         return try await backend.folders(in: sourceID(of: backend))
     }
 
+    /// Shows an account's rules, or reads them again.
     func load(from backend: (any MailBackend)?) async {
-        if backend?.account.id != self.backend?.account.id {
+        if !isShowing(backend) {
             rules = []
             folderNames = [:]
-            copyNote = nil
-            copyProblem = nil
+            pendingChange = nil
+            isCopying = false
+            forgetCopy()
         }
         self.backend = backend
         problem = nil
+        dropLoads()
         guard let backend, isSupported, let service else { return }
+        let load = loadCount
         isLoading = true
-        defer { isLoading = false }
+        defer { if load == loadCount { isLoading = false } }
         do {
             let loaded = try await service.serverRules(for: Self.sourceID(of: backend))
-            guard backend.account.id == self.backend?.account.id else { return }
+            guard load == loadCount else { return }
             rules = loaded
         } catch {
-            guard backend.account.id == self.backend?.account.id else { return }
+            guard load == loadCount else { return }
             problem = String(localized: "Couldn't load the rules on the server.", bundle: .module).explained(by: error)
         }
         // A rule reads well enough without the folder's name.
-        let folders = await (try? Self.folders(of: backend)) ?? []
+        guard let folders = try? await Self.folders(of: backend), isShowing(backend) else { return }
         folderNames = Dictionary(folders.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// What a load already on its way brings back no longer counts.
+    private func dropLoads() {
+        loadCount += 1
+        isLoading = false
+    }
+
+    /// Whether the page still shows this account. What comes back for another one is dropped.
+    private func isShowing(_ backend: (any MailBackend)?) -> Bool {
+        backend?.account.id == self.backend?.account.id
+    }
+
+    /// Takes away what was said about the last copy, once the rules in Brev have changed.
+    func forgetCopy() {
+        copyNote = nil
+        copyProblem = nil
     }
 
     func setEnabled(_ isEnabled: Bool, _ rule: ServerRule) async {
@@ -396,8 +429,10 @@ final class ServerRulesModel {
         await perform(pendingChange, afterGrant: true)
     }
 
-    /// Shows a saved rule. Providers without in-place edits answer with a new ID.
-    func replace(_ id: ServerRule.ID, with saved: ServerRule) {
+    /// Shows a rule that was saved in an account. Providers without in-place edits answer with a new ID.
+    func replace(_ id: ServerRule.ID, with saved: ServerRule, in accountID: BrevAccount.ID) {
+        guard backend?.account.id == accountID else { return }
+        dropLoads()
         if let index = rules.firstIndex(where: { $0.id == id || $0.id == saved.id }) {
             rules[index] = saved
             rules = rules.enumerated().filter { $0.offset == index || $0.element.id != saved.id }.map(\.element)
@@ -412,13 +447,17 @@ final class ServerRulesModel {
         do {
             switch change {
             case .save(let rule):
-                try await replace(rule.id, with: service.saveServerRule(rule, sourceID: Self.sourceID(of: backend)))
+                let saved = try await service.saveServerRule(rule, sourceID: Self.sourceID(of: backend))
+                replace(rule.id, with: saved, in: backend.account.id)
             case .delete(let rule):
                 try await service.deleteServerRule(id: rule.id, sourceID: Self.sourceID(of: backend))
+                guard isShowing(backend) else { return }
+                dropLoads()
                 rules.removeAll { $0.id == rule.id }
             }
             pendingChange = nil
         } catch {
+            guard isShowing(backend) else { return }
             if !afterGrant, let requirement = AccountPermissionRetry.requirement(in: error) {
                 pendingChange = change
                 permission = requirement
@@ -435,16 +474,17 @@ final class ServerRulesModel {
     func copy(_ localRules: [ServerRule]) async {
         guard let backend, let copyService else { return }
         isCopying = true
-        copyNote = nil
-        copyProblem = nil
-        defer { isCopying = false }
+        forgetCopy()
+        defer { if isShowing(backend) { isCopying = false } }
         do {
             let plan = try await copyService.syncLocalRulesToServer(localRules, sourceID: Self.sourceID(of: backend))
+            guard isShowing(backend) else { return }
             let left = plan.unsupportedRules.count
             copyNote = left == 0
                 ? String(localized: "The rules are on the server.", bundle: .module)
                 : String(localized: "\(left) rules use something this server can't do. They still run in Brev.", bundle: .module)
         } catch {
+            guard isShowing(backend) else { return }
             copyProblem = String(localized: "Couldn't copy the rules.", bundle: .module).explained(by: error)
         }
     }
