@@ -17,7 +17,8 @@ This document explains the data that *does* leave your device and
 where it goes. A fresh App Store or iOS install does not contact
 external services until you add an account or explicitly enable an
 optional feature. Direct-download macOS builds may check Brev's update
-feed according to Settings -> About & Updates -> Updates, using Sparkle's signed appcast.
+feed as often as you choose in Settings → General → Look for updates, using
+Sparkle's signed appcast.
 After account sign-in, Brev contacts your mail provider to sync mail.
 Other app connections are opt-in unless noted below. Handoff, device
 backups and account sync in other apps follow your system settings.
@@ -37,10 +38,10 @@ account:
 | IMAP account credentials and mail requests | Your selected mail provider's IMAP server | To authenticate, list folders, sync, search, read, view or export original message source, copy, and manage mail after you add an account. If you opt an existing remote draft into a no-reply reminder and explicitly send it, Brev first updates that draft with the composed MIME using your account's existing authenticated IMAP draft-save request before SMTP submission so its canonical Message-ID matches the reminder; this adds no endpoint or background request |
 | SMTP submission credentials and message payloads | Your selected mail provider's SMTP submission server | To send mail after you add an account |
 | Google OAuth token and Gmail mail requests | `gmail.googleapis.com` | For a Gmail API account: to load Gmail labels, messages, threads, bodies, raw source and attachments; run Gmail search; synchronize mailbox history; find, check and save drafts; apply label/read/star/archive/trash actions; create, rename and delete labels; permanently delete everything in Trash or Spam when you choose Empty Trash or Empty Spam; and send mail after you add the account. Message details are fetched in groups of up to 25 through Gmail's batch endpoint (`/batch/gmail/v1`) on the same host. When you permanently delete selected messages, Brev first requests their Gmail metadata to confirm each message is still in Trash. If you opt an existing remote draft into a no-reply reminder and explicitly send it, Brev first updates that draft with the composed MIME using the existing authenticated draft-save request so its canonical Message-ID matches the reminder; this adds no endpoint or background request |
-| Gmail vacation responder and filter settings | `gmail.googleapis.com` | Only for a Gmail API account, when you open or save Settings → Auto-Reply or server rules, or choose Block Sender. Brev reads and changes your Gmail vacation responder (text, dates) and filters (criteria, actions, and the blocked sender's address). Block Sender also moves that sender's current Inbox mail to Spam. Reads use your existing mail permission; the first change asks you to grant Google's extra Gmail settings permission (`gmail.settings.basic`), and nothing is requested until you confirm that prompt |
+| Gmail vacation responder and filter settings | `gmail.googleapis.com` | Only for a Gmail API account, when you open or save an auto-reply or server rules in Settings, or choose Block Sender. Brev reads and changes your Gmail vacation responder (text, dates) and filters (criteria, actions, and the blocked sender's address). Block Sender also moves that sender's current Inbox mail to Spam. Reads use your existing mail permission; the first change asks you to grant Google's extra Gmail settings permission (`gmail.settings.basic`), and nothing is requested until you confirm that prompt |
 | JMAP Bearer / API token and RFC 8620/8621 mail requests | Your selected JMAP server over strict HTTPS (e.g., `api.fastmail.com` or your self-hosted Stalwart/Cyrus server) | For a JMAP account: to discover the JMAP session (`/.well-known/jmap` or explicit HTTPS session URL), sync mailboxes and messages via batched JSON and state deltas, stream live `EventSource` state updates, search, download/upload blobs, and send mail after you add the account. Tokens stay in Keychain and are stripped on cross-origin redirects |
 | Microsoft OAuth token and Microsoft Graph mail requests | `graph.microsoft.com` | For a Microsoft 365 (Graph) account: to load profile metadata, mail folders, messages, conversations, bodies, raw RFC 822 source (`$value`) and attachments; run Graph `$search`; synchronize folder and message deltas; manage Exchange categories and explicitly added shared mailboxes; find the standard folders (such as Deleted Items) by name; save drafts, including reply drafts that Microsoft 365 creates from the message you answer; and send mail after you add the account. Tokens stay in Keychain and are stripped on cross-origin redirects |
-| Update check | `henrikogaard.github.io` (appcast and release notes), `github.com` / `objects.githubusercontent.com` (DMG download) | Direct-download macOS builds of either release ring only; checks the signed Sparkle appcast using Settings -> About & Updates -> Updates cadence |
+| Update check | `henrikogaard.github.io` (appcast and release notes), `github.com` / `objects.githubusercontent.com` (DMG download) | Direct-download macOS builds of either release ring only; checks the signed Sparkle appcast as often as Settings → General → Look for updates says |
 
 For standards-first IMAP/SMTP setup, Brev first checks built-in
 provider profiles. If discovery is needed, DNS SRV probes use only the
@@ -78,7 +79,7 @@ may ask to download it from Apple. You can decline.
 **Also move future mail** stores the sender address, mailbox and destination
 folder identifiers, folder name and creation time in device preferences.
 The rule uses the same provider operations as a manual move. Stop a rule
-under Settings → Rules → Local rules. These rules stay out of iCloud
+under **Move by sender** in Settings → Rules. These rules stay out of iCloud
 preference sync and Brev settings backups.
 
 **Join** opens a meeting link in your browser or meeting app only when you
@@ -89,7 +90,7 @@ Typed times are interpreted on your device.
 
 ### Manual GitHub release check
 
-If you choose **Check now** in Settings -> About & Updates -> Updates, Brev
+If you choose **Check now** in Settings → General → About Brev, Brev
 requests Brev's latest public release metadata from `api.github.com`.
 The request can expose normal HTTPS metadata such as your IP address,
 user agent, and the requested Brev repository to GitHub. Brev does not
@@ -120,8 +121,8 @@ or failed) is stored only in local device preferences. It is not part of
 FollowUpSettings backup or iCloud synchronization and is not sent to a
 service.
 
-**How to disable:** Settings → Sync & Storage → Preferences → "Sync preferences with
-iCloud". Defaults to off. Turning it off stops reading and writing on
+**How to disable:** Settings → General → "Same settings on all devices".
+Defaults to off. Turning it off stops reading and writing on
 that device; values already in your iCloud account remain there until
 overwritten by another device that still syncs.
 
@@ -218,16 +219,16 @@ writes into the shared App Group container after each sync — unread
 count and, when notification previews are enabled, the newest senders
 and subjects. The extension performs no network requests and never
 opens Brev's databases; stale content is shown with its timestamp.
-Previews follow the Settings → Notifications "Show previews" toggle.
+Previews follow "Show message previews" in Settings → Notifications.
 When you sign out of or remove an account, Brev deletes the saved snapshot
 right away and creates a new one from your remaining accounts. If no accounts
 remain, no snapshot is kept.
 
-On macOS, "Keep checking mail in the background" (Settings → Notifications)
+On macOS, "Check mail when the window is closed" (Settings → General)
 keeps Brev running and checking the configured mail servers with no window
-open, shows its status in the menu bar, and can optionally register to open
-at login. It contacts only the mail servers the added accounts already use;
-no new destinations are contacted. Defaults to off.
+open, and shows its status in the menu bar. "Open Brev at login" is a separate
+choice on the same page. Both contact only the mail servers the added accounts
+already use. Both default to off.
 
 ### Background recent-mail and attachment indexing
 
@@ -256,8 +257,8 @@ Low Power Mode. Turning the setting off cancels in-flight indexing immediately.
 The setting is device-local, excluded from iCloud preference sync, and never
 enabled automatically when restoring a settings backup.
 
-**How to disable:** Settings → Sync & Storage → Mail Storage → "Index recent
-mail & attachments in background". Defaults to off.
+**How to disable:** Settings → Storage → Advanced → "Index recent mail &
+attachments in background". Defaults to off.
 
 ### Remote HTML assets
 
@@ -274,23 +275,22 @@ with the app) are removed before the message renders, even when remote content
 is allowed. The reader shows how many were removed. The tracker list is never
 fetched from the network.
 
-**Remove tracking pixels** is on by default in Settings → Privacy & Security
-→ Privacy. Turning it off leaves likely tracker images in the message; they
-may load only when remote content is separately allowed. The reader then
-shows how many likely trackers may load. Turning this setting off does not
-enable remote content.
+**Remove tracking** is on by default in Settings → Privacy. Turning it off
+leaves likely tracker images in the message; they may load only when remote
+content is separately allowed. The reader then shows how many likely trackers
+may load. Turning this setting off does not enable remote content.
 
-Brev blocks remote HTML assets by default. You can load remote content
-once for a single message, always allow a sender, always allow a
-domain, enable "Load remote images for trusted senders" (which matches
-exact sender addresses locally against your already-authorized Contacts
-and people you have previously emailed, without prompting for Contacts
-access or making extra network calls; tracking pixels remain stripped),
-or enable "Always load remote images" in Settings.
+Brev blocks remote HTML assets by default. You can load remote content once
+for a single message, always allow a sender, always allow a domain, choose
+"Only from trusted senders" under "Load images in mail" in Settings → Privacy
+(which matches exact sender addresses locally against your already-authorized
+Contacts and people you have previously emailed, without prompting for
+Contacts access or making extra network calls; tracking pixels remain
+stripped), or choose "Always" there.
 
-**How to disable:** Settings → Privacy & Security → Privacy → "Always load remote images"
-and "Load remote images for trusted senders", or remove sender/domain allowances
-from the remote-content policy. Defaults to blocked.
+**How to disable:** Settings → Privacy → "Load images in mail" → "Never".
+Senders and domains you have allowed are listed under Settings → Rules →
+Trusted senders, where you can remove them. Defaults to blocked.
 
 ### List-Unsubscribe actions and Subscriptions view
 
@@ -317,9 +317,9 @@ and the Subscriptions list are passive and local.
 
 If enabled: during IMAP account setup you can enter a ManageSieve
 server endpoint for your mail provider. Brev does not probe it in the
-background. Later, if you choose "Sync to server" in Settings -> Rules & Organisation -> Rules,
-Brev sends your account credentials and a generated Brev-owned Sieve
-script derived from your compatible local rules to that configured
+background. Later, if you choose "Sync to server" in Settings → Rules →
+Rules, Brev sends your account credentials and a generated Brev-owned
+Sieve script derived from your compatible local rules to that configured
 provider endpoint.
 
 Brev writes only its own script name (`brev-rules`) through this path.
@@ -327,7 +327,8 @@ Local rules remain the fallback when no ManageSieve endpoint is
 configured or when a local rule cannot be translated safely.
 
 **How to disable:** Leave Server-side filters off during account setup,
-or do not choose the sync action in Settings -> Rules & Organisation -> Rules. Defaults to off.
+or do not choose "Sync to server" in Settings → Rules → Rules. Defaults
+to off.
 
 ### Related-mail header discovery
 
@@ -343,13 +344,13 @@ stored thread ID.
 
 Only message headers are transferred. Bodies and attachments are never
 downloaded by this feature, messages are never marked read, and nothing
-is searched across other accounts. A per-account preference in
-Settings -> Mailbox View can additionally allow the same lookup
+is searched across other accounts. A per-account setting in Settings →
+Accounts → the account → Folders can additionally allow the same lookup
 automatically when you open a conversation; it defaults off.
 
 **How to disable:** Do not choose Load related mail, and keep
-"Automatically load related mail" off in Settings -> Mailbox View.
-Removing the account revokes the consent.
+"Automatically load related mail" off in Settings → Accounts → the
+account → Folders. Removing the account revokes the consent.
 
 ### Apple Reminders task creation
 
@@ -421,8 +422,7 @@ rules below and requires explicit invocation. (Accepting a calendar
 invite is a separate action that *can* write to CalDAV — see "Calendar
 invite responses (CalDAV)" below.)
 
-**How to disable:** Settings → Scheduling → "Suggest meeting times".
-Defaults to off.
+Brev has no setting that turns this on yet, so it is off.
 
 ### OAuth account sign-in (Microsoft / Google)
 
@@ -513,12 +513,12 @@ including the Limited Use requirements. In particular:
 | `https://www.googleapis.com/auth/drive.file` | Incremental opt-in (only when attaching from or saving to Google Drive) | Access only the specific Google Drive files you choose in Google Picker or save from Brev |
 
 When you choose Calendar, Contacts, or Tasks for a Gmail API account during
-setup or in Settings → Accounts & Connections → Calendar & Contacts, Brev
-offers **Connect with editing** and **Connect read-only**. Google asks for
-the access you choose for that service. Brev replaces your token only if
-the new grant belongs to the same account and covers mail, previously
-granted services and the new service. Cancelling or declining leaves your
-existing connections unchanged.
+setup or on the account's page in Settings → Accounts, Brev offers **Connect
+with editing** and **Connect read-only**. Google asks for the access you
+choose for that service. Brev replaces your token only if the new grant
+belongs to the same account and covers mail, previously granted services and
+the new service. Cancelling or declining leaves your existing connections
+unchanged.
 
 Allowing editing on a calendar source lets Brev write events to that
 source using `PUT`/`DELETE` to the collection URL for CalDAV or
@@ -699,11 +699,11 @@ accepting an invite stays local. Defaults to off.
 
 ### Calendar, contacts, and tasks sources (Google and DAV)
 
-You can keep mail only, or connect individual services during account setup
-or in Settings → Accounts & Connections → Calendar & Contacts. Each new
-connection offers editing by default. You can choose read-only access
-before connecting, or turn off **Allow editing** on the DAV form.
-Connecting reads your data and stores a copy on this device. It does not
+You can keep mail only, or connect individual services during account setup or
+in Settings → Accounts, on the account's page or under **Calendars, contacts
+and tasks**. Each new connection offers editing by default. You can choose
+read-only access before connecting, or turn off **Allow editing** on the DAV
+form. Connecting reads your data and stores a copy on this device. It does not
 change any items on the server. Background sync follows your mail fetch
 schedule. A manual schedule has no periodic refresh.
 
@@ -793,11 +793,11 @@ Every mutation carries a version precondition so a stale edit
 never silently overwrites a newer server change; a task that changed
 remotely surfaces as a conflict instead.
 
-To pause automatic reads, turn off Background sync for that source in
-Settings → Accounts & Connections → Calendar & Contacts. You can still
-use Sync Now. Removing a source deletes its DAV credential, sync cursors
-and unsent drafts. You decide whether to keep its local cache. Removal
-leaves the provider's data and any shared Google mail credential intact.
+To pause automatic reads, turn off Background sync for that source in Settings
+→ Accounts. You can still use Sync Now. Removing a source deletes its DAV
+credential, sync cursors and unsent drafts. You decide whether to keep its
+local cache. Removal leaves the provider's data and any shared Google mail
+credential intact.
 
 ### Google Drive attachments
 
@@ -849,7 +849,7 @@ email address. Anyone with a list of email addresses can compute
 their hashes, so a hashed lookup table is not anonymous. Automattic
 sees which senders you receive email from, by IP, over time.
 
-**How to disable:** Settings → Privacy & Security → Privacy → "Use Gravatar".
+**How to disable:** Settings → Privacy → Sender images → "Use Gravatar".
 Defaults to off.
 
 ### BIMI (sender brand logos)
@@ -860,7 +860,7 @@ exists, Brev fetches the linked SVG logo. This means your DNS
 resolver and the logo host can see that you received mail from that
 domain.
 
-**How to disable:** Settings → Privacy & Security → Privacy → "Use BIMI logos".
+**How to disable:** Settings → Privacy → Sender images → "Use BIMI logos".
 Defaults to off.
 
 ### Domain favicons
@@ -873,28 +873,25 @@ Brev fetches favicons during background sync, not when you open a
 message — the sender's server cannot infer the moment you opened
 their email.
 
-**How to disable:** Settings → Privacy & Security → Privacy → "Use domain favicons".
+**How to disable:** Settings → Privacy → Sender images → "Use domain favicons".
 Defaults to off.
 
 ### AI Writer and mailbox chat
 
-If enabled: when you invoke AI Writer (compose helper), the text of
-your draft or selected message is sent to the configured AI
-provider. If you also explicitly turn on **Match my writing voice in
-Compose** in Settings → Writing → AI Writer → Privacy and consent (off
-by default, device-local), Brev additionally includes up to 5 local
-`identityAndStyle` Agent Memory preferences and up to 3 redacted Sent
-message snippets matched strictly to the draft's recipients or recipient
-domains (never unrelated Sent correspondence, and with sign-in codes
-stripped).
+If enabled: when you invoke AI Writer (compose helper), the text of your draft
+or selected message is sent to the configured AI provider. If you also
+explicitly turn on **My writing style** in Settings → AI (off by default,
+device-local), Brev additionally includes up to 5 local `identityAndStyle`
+Agent Memory preferences and up to 3 redacted Sent message snippets matched
+strictly to the draft's recipients or recipient domains (never unrelated Sent
+correspondence, and with sign-in codes stripped).
 
 Manual thread summaries use the same AI consent and destination label.
 When you explicitly choose **Summarize Thread** in a loaded conversation,
 Brev sends only that bounded thread context (plus any open commitments
 extracted from that thread itself) and the summary prompt to the
-configured AI provider. If you also explicitly turn on **Include
-thread-relevant calendar context in summaries** in Settings → Writing →
-AI Writer → Privacy and consent (off by default, device-local), Brev
+configured AI provider. If you also explicitly turn on **Calendar in
+summaries** in Settings → AI (off by default, device-local), Brev
 additionally includes up to 3 thread-relevant cached upcoming meetings
 and up to 2 overlap warnings where any unrelated conflicting appointment
 is anonymized as `"another calendar commitment"` (never disclosing
@@ -905,8 +902,8 @@ training.
 
 **Proactive on-device summaries & priority triage (opt-in)**
 
-If you explicitly turn on **Automatic on-device summaries & priority** in
-Settings → Writing → AI Writer (off by default, device-local only, excluded
+If you explicitly turn on **Summaries and priority** in
+Settings → AI (off by default, device-local only, excluded
 from `.brevbackup` and iCloud sync), Brev can automatically generate short
 thread preview summaries and `Urgent` / `Needs reply` badges strictly when
 the account's active AI backend is zero-network on-device (such as Apple
@@ -938,88 +935,124 @@ draft creation, or memory update with an inline confirmation card.
 Locally indexed attachment text excerpts (capped at 16 KiB UTF-8 per excerpt and
 up to 10 excerpts per tool call, excluding Trash and Spam, with sign-in codes
 and verification links stripped; unindexed attachments are never downloaded
-automatically) are exposed via `read_attachment_text` in built-in tool-calling
-Mailbox Chat only when **both** per-account local attachment indexing is
-explicitly opted in **and** you explicitly enable **Include indexed
-attachments** for that chat message (hidden for non-tool-calling and external
-ACP backends, off by default, automatically reset after each send or scope,
-account, context, or backend change, invalidated immediately if indexing consent
-is revoked mid-turn, and never inferred from free text). External ACP and
-standalone MCP sessions access `read_attachment_text` separately under
-**Settings → Privacy & Security → Agent access** plus per-account local
-attachment indexing consent.
+automatically) can be read in a conversation only when **both** search inside
+attachments is turned on for the account **and** you explicitly choose **Include
+indexed attachments** for that message (hidden for assistants without tools, off
+by default, automatically reset after each send or scope, account, context, or
+assistant change, invalidated immediately if indexing consent is revoked
+mid-turn, and never inferred from free text). The same applies when an AI app on
+your Mac answers. Programs outside Brev follow **Use Brev from other AI apps**
+instead, see "Local agent access via MCP" below.
 Brev does not run cloud mailbox chat in the background, widen searches to the
 mail server implicitly, persist chat answers as mailbox metadata, send mail
 automatically, or send transcripts to a Brev service.
 
 **AI provider choice**
 
-AI features are off by default. When AI is enabled, every invocation in
-Brev shows a label indicating where the content is being sent. Provider
-options are entirely controlled by you: a compatible hosted API, self-hosted
-endpoint, or same-device local model. On macOS 26+ and iOS 26+ devices that
-support Apple Intelligence, you can also select **On this Mac (Apple
-Intelligence)** / **On this iPhone / iPad (Apple Intelligence)** to run AI
-Writer, thread summaries, and Assistant strictly on-device through Apple's
-`FoundationModels` framework with zero network calls and no API key; every AI
-surface displays `"On this Mac"` (or `"On this iPhone"` / `"On this iPad"`).
-Brev connects directly to the endpoint
-you configure; it does not proxy AI requests, sell credits, meter token usage,
-or silently select another provider. You'll never be in doubt about the
-destination, whether you use compose help, thread summaries, or mailbox chat.
+AI features are off by default. Choosing an assistant in **Settings → AI**
+turns them on and is your consent to send that assistant what you ask about.
+You can give an account another provider, or no AI at all, under **Accounts**
+on the same page. Every invocation in Brev shows a label indicating where the
+content is being sent. The choice is entirely yours: an AI app on your Mac, a
+compatible hosted API, self-hosted endpoint, or same-device local model. On
+macOS 26+ and iOS 26+ devices that support Apple Intelligence, you can also
+choose **Apple Intelligence** to run AI Writer, thread summaries, and
+Assistant strictly on-device through Apple's `FoundationModels` framework with
+zero network calls and no API key; every AI surface displays `"On this Mac"`
+(or `"On this iPhone"` / `"On this iPad"`). Brev connects directly to the
+endpoint you configure; it does not proxy AI requests, sell credits, meter
+token usage, or silently select another provider. You'll never be in doubt
+about the destination, whether you use compose help, thread summaries, or
+mailbox chat.
 
 **Downloaded local models (user-initiated, offline inference)**
 
 Brev ships with zero bundled model weights and never downloads model files in
-the background. In **Settings → Writing → AI Writer**, you may optionally choose
-**On this Mac (download a model)** / **On this iPhone / iPad (download a model)**
-and click **Download** on a curated open-weights model after reviewing its name,
+the background. On a Mac, you can click **Download** in **Settings → AI →
+Advanced** on a curated open-weights model after reviewing its name,
 parameter count, download size, SPDX license, and source host. Only that explicit
 Download action contacts the model host over HTTPS (non-HTTPS redirects are
 blocked; no cookies or account credentials are sent). Downloaded bytes stream to
 a temporary file, are verified against the catalog's SHA-256 digest before
 activation (any mismatch or cancellation immediately deletes the temporary file),
 and are stored in a backup-excluded folder
-(`~/Library/Application Support/Brev/LocalModels/<model-id>/`). Once installed,
-local model inference runs strictly offline on your device with zero external
-network calls, requires no API key, and displays `"On this Mac"` (or `"On this
-iPhone"` / `"On this iPad"`). You can cancel an in-flight download or delete
-downloaded weights at any time in **Settings → Writing → AI Writer**.
+(`~/Library/Application Support/Brev/LocalModels/<model-id>/`). The model runs in
+llama.cpp, which you install yourself. macOS denies it all network access while
+it works for Brev. It requires no API key and displays `"On this Mac"`. You can
+cancel an in-flight download or delete downloaded weights at any time on the same
+page.
 
-**How to disable:** Settings → Writing → AI Writer → "Use AI Writer". Defaults to
-off. You can also decline the first-use consent prompt in compose or
-mailbox chat.
+**AI apps on your Mac (opt-in, macOS only)**
 
-**BYOK, subscriptions & local servers (OpenAI, Anthropic, Gemini, Mistral, OpenCode, OpenRouter, Ollama, LM Studio, OpenCode Server)**
+Brev can use an AI app that is already installed on your Mac, such as Claude
+Code, Codex, OpenCode or Mistral Vibe. Brev finds these apps by looking for their
+files in the usual program folders. Nothing is started and nothing is sent while
+it looks.
+
+- **What the app gets:** Your question or draft, the earlier turns of the same
+  conversation, and what the app looks up through Brev's mail tools to answer
+  you. In a conversation those tools cover cached mail in the account you ask
+  about, your calendar and tasks, and your memory in Brev unless it is off.
+  Attachments are included only in a message you send with **Include indexed
+  attachments**. Trash, Spam and sign-in codes are left out.
+- **Where it goes:** The app sends this to its own provider, with the sign-in you
+  already have there. That provider's privacy policy applies. Brev never sees
+  your password or key for it. When you choose an app, Brev starts it once
+  without asking it anything, and the app may contact its provider then.
+- **What the app keeps:** AI apps normally store their conversations on your Mac,
+  in their own folders. Mail text the app was shown can be part of that. Brev
+  can't remove it. Use the app itself or its folder to do that.
+- **Limits:** The app runs only while Brev uses it, in an empty folder, with
+  limits that macOS enforces. It can't open your other files, start other
+  programs, use the clipboard or reach other programs on your Mac. The apps Brev
+  is tested with can't change their own settings either. Brev refuses every tool
+  it asks to use except Brev's own. A change to your mail needs your approval in
+  Brev each time, and Brev gives the app no way to send or delete mail. It does
+  have network access, because it must reach its provider. Some apps may also
+  contact services you have connected to your account with them.
+- **Connectors:** Claude Code and Codex need a small program between them and
+  Brev, a connector. Brev downloads it only when you click **Download and use**,
+  after showing where it comes from and how big it is. The connector for Claude
+  Code comes from `github.com` (which passes the download on to
+  `release-assets.githubusercontent.com`) and the one for Codex from
+  `registry.npmjs.org`. These servers can see your IP address and that you
+  downloaded the file. No mail content, account details or cookies are sent. Brev
+  checks that the file is the right one, keeps it in
+  `~/Library/Application Support/Brev/Connectors` and never updates it in the
+  background. You can remove it from the app's menu in Settings → AI.
+
+**How to disable:** Settings → AI → "No AI". Defaults to off. You can also
+decline when Brev asks to turn on AI in compose or in the assistant, or turn off
+only "Write and improve drafts" or "Summaries and priority".
+
+**BYOK, subscriptions & local servers (OpenAI, Anthropic, Gemini, Mistral, OpenCode, OpenRouter, Ollama, LM Studio)**
 
 When enabled and configured, AI requests go directly to your configured
 endpoint (including native OpenAI Responses `/v1/responses`, Anthropic Messages
 `/v1/messages`, Google Gemini `:streamGenerateContent`, OpenAI-compatible
 presets for OpenCode Go/Zen, OpenRouter, and Mistral, or local servers such as
-Ollama, LM Studio, and `opencode serve` on `127.0.0.1`) only when you
+Ollama and LM Studio) only when you
 explicitly invoke an AI action. Saving, enabling, or assigning a provider only
 updates local settings and Keychain state; it does not test or contact the
 endpoint in the background.
 
-- **On-demand model discovery & local server scan:** Clicking **Load models** in Settings → Writing → AI Writer sends a single `GET /models` request directly to your configured provider (HTTPS enforced for remote hosts, cross-origin and HTTP-downgrade redirects blocked, header-only authentication, zero mail content). Clicking **Scan for local servers** explicitly probes only loopback `http://127.0.0.1:4096/v1/models` (OpenCode Server) and `http://127.0.0.1:8787/v1/models` (Codex App Server) with zero credentials and zero mail content. Neither action runs automatically in the background or when opening Settings.
+- **On-demand model discovery:** Clicking **Show models** while you set up a provider sends a single `GET /models` request directly to it (HTTPS enforced for remote hosts, cross-origin and HTTP-downgrade redirects blocked, header-only authentication, zero mail content). Clicking **Use** on Ollama or LM Studio, which Brev recognizes by the installed app, asks the same of `http://localhost` with no credentials. Neither runs in the background or when opening Settings.
 - **OpenRouter 1-click sign-in (OAuth PKCE):** Clicking **Sign in with OpenRouter** opens `https://openrouter.ai/auth` in `ASWebAuthenticationSession` with a PKCE S256 challenge (`brev://oauth/openrouter`) and exchanges the returned code at `https://openrouter.ai/api/v1/auth/keys` directly from your device to save a user-scoped key into your device-only Keychain.
-- **Official ChatGPT OAuth 2.0 + PKCE:** When a build includes an official `BREV_OPENAI_OAUTH_CLIENT_ID`, clicking **Sign in with ChatGPT** authenticates directly with `https://auth.openai.com` via `ASWebAuthenticationSession` + PKCE S256 + CSRF `state` and stores the token bundle in device-only Keychain; builds without an official client ID fail closed. When an access token later expires during an explicit AI action or **Load models** request, Brev performs a single-flight `grant_type=refresh_token` exchange directly with `https://auth.openai.com/oauth/token` (zero mail content) and saves the rotated tokens back to device-only Keychain. Browser cookies and local CLI credentials are never scraped or reused.
-- Network location can be a hosted provider such as OpenAI, Anthropic, Google Gemini, Mistral, OpenCode, or OpenRouter, or a local endpoint (for example `http://localhost:11434/v1` for Ollama, `http://localhost:1234/v1` for LM Studio, or `http://127.0.0.1:4096/v1` for OpenCode Server).
+- **Official ChatGPT OAuth 2.0 + PKCE:** When a build includes an official `BREV_OPENAI_OAUTH_CLIENT_ID`, clicking **Sign in with ChatGPT** authenticates directly with `https://auth.openai.com` via `ASWebAuthenticationSession` + PKCE S256 + CSRF `state` and stores the token bundle in device-only Keychain; builds without an official client ID fail closed. When an access token later expires during an explicit AI action or **Show models** request, Brev performs a single-flight `grant_type=refresh_token` exchange directly with `https://auth.openai.com/oauth/token` (zero mail content) and saves the rotated tokens back to device-only Keychain. Browser cookies and local CLI credentials are never scraped or reused.
+- Network location can be a hosted provider such as OpenAI, Anthropic, Google Gemini, Mistral, OpenCode, or OpenRouter, or a local endpoint (for example `http://localhost:11434/v1` for Ollama, or `http://localhost:1234/v1` for LM Studio).
 - API keys and OAuth tokens are never sent to Brev and never placed in URL query strings; they are stored locally in the device-only system Keychain and sent only to the endpoint you configure in an HTTP header (`Authorization: Bearer`, `x-api-key`, or `x-goog-api-key`), with HTTPS enforced for all remote hosts and cross-origin or HTTP-downgrade redirects blocked for both inference and discovery.
 - A ChatGPT subscription, browser session, and local developer-CLI credentials
-  are never imported or reused as an AI-provider credential. Future provider
-  OAuth or local CLI bridges require their own explicit, provider-supported
-  flows.
+  are never imported or reused as an AI-provider credential. An AI app on your
+  Mac uses its own sign-in, and Brev never reads it.
 - Local endpoints are still network calls from Brev to the configured
   host, but can avoid public-internet transit when they stay local.
 - Brev cannot enforce the retention, training, or logging policy of a
   provider you configure. Review that provider's privacy policy before
   sending message content.
-- Use HTTPS for hosted or remote endpoints. Same-device local endpoints such as
-  Ollama may use `http://localhost`; another plaintext HTTP endpoint can expose
-  message content and API keys on its network.
-- BYOK/local providers can be turned off or removed per-account in
-  **Settings → Writing → AI Writer**.
+- Brev requires HTTPS for hosted or remote endpoints. Only an endpoint on the
+  same device, such as Ollama on `http://localhost`, may use plain HTTP.
+- BYOK/local providers can be removed, or left out for single accounts, in
+  **Settings → AI**.
 
 ### API keys and redaction
 
@@ -1121,7 +1154,7 @@ while disconnected.
 
 ## Brev backups
 
-Settings › Sync & Storage › Import / Export can write a `.brevbackup` package — a folder
+Settings → Storage → Brev backup can write a `.brevbackup` package — a folder
 containing a manifest, your settings, and your account setup (names, email
 addresses, and server hostnames/ports) — to a location you choose. Backups
 never include passwords, OAuth tokens, Keychain references, or other
@@ -1157,7 +1190,7 @@ provider's own synchronization settings apply.
   each from Inbox and Sent for that mailbox. This uses no message bodies and
   makes no mail requests. Suggestions from history stay within the sending
   account. You can remove an address across accounts or clear history in
-  Settings → Compose. New correspondence can add an address again. Brev
+  Settings → Writing → Advanced. New correspondence can add an address again. Brev
   never uploads this list or adds it to Apple Contacts. Successful immediate
   sends, including quick replies and notification replies, mark the recipient
   as written to. For sender warnings, Brev compares addresses with these
@@ -1177,8 +1210,9 @@ provider's own synchronization settings apply.
   distinguishes cached results from completed server coverage; interrupted
   searches retain partial results with an incomplete-search notice. Both searches
   with and without attachments disclose possible source downloads.
-- **Attachment content indexing.** Off by default and opt-in per account under
-  Settings → Folder Sync. When enabled, Brev extracts text locally — on this
+- **Attachment content indexing.** Off by default. Turn it on for all accounts
+  with "Search inside attachments" in Settings → Storage, or for one account on
+  the Folders page of that account. When enabled, Brev extracts text locally — on this
   device, with no network call — from attachments already present in the local
   cache, and stores the text in the local SQLite index so message search can
   match it. Indexing never downloads a message or attachment for that purpose;
@@ -1187,8 +1221,8 @@ provider's own synchronization settings apply.
   RTF, HTML, and PDF. Office documents are not indexed, and HTML text is
   extracted without loading any remote content the page references. Inline
   attachments are skipped.
-  Turning the toggle off — or choosing Remove under Mail Storage — deletes
-  every indexed attachment row for that account. Diagnostics record counts,
+  Turning the toggle off — or choosing Remove under Settings → Storage →
+  Advanced — deletes every indexed attachment row for that account. Diagnostics record counts,
   byte totals, and durations only: never filenames, subjects, addresses, or
   content. The setting is per-device and is not included in `.brevbackup`
   exports.
@@ -1274,7 +1308,7 @@ provider's own synchronization settings apply.
   its readable cached content or retain it disconnected.
 - **Avatar cache:** in-memory cache for the current app session plus
   local SQLite cache in the app's Caches directory. You can clear it
-  from Settings → Privacy & Security → Privacy → "Clear cached avatars."
+  from Settings → Privacy → Sender images → "Clear cached avatars."
 - **Logs:** Brev writes diagnostic messages to Apple's system log (`OSLog`,
   subsystem `eu.brevmail.brev`) on your device. It keeps no log file of its own,
   marks free-form error text private so the system redacts it, never logs
@@ -1317,7 +1351,7 @@ and safeguards.
   deliberately sent us, such as a privacy email or bug report.
 - **Right to erasure:** Remove accounts and connected sources in Brev,
   and delete local folders or saved exports/backups you no longer want.
-  The Mail Storage reset action deletes and then re-downloads a connected
+  Resetting local mail in Settings → Storage → Advanced deletes and then re-downloads a connected
   account's cache; it is not an erasure control. A removed PIM
   source may retain a disconnected readable cache if you choose that
   option. On macOS, uninstalling the app alone may leave Application
@@ -1390,23 +1424,24 @@ Brev on macOS includes an optional local Model Context Protocol (MCP) server
 (`brev-mcp` + a user-private `0600` Unix domain socket, ADR-0095). It opens no
 TCP or UDP ports and makes no network requests of its own.
 
-- **Off by default:** The master switch, every per-account switch, and separate
-  read-only toggles for cached Calendar & Tasks and shared Agent Memory under
-  **Settings → Privacy & Security → Agent access** default to off, stay on this
+- **Off by default:** The switch for other apps, every per-account switch, and
+  separate read-only switches for cached calendar and tasks and for memory under
+  **Settings → AI → Use Brev from other AI apps** default to off, stay on this
   Mac only, and are excluded from `.brevbackup` exports and iCloud preference
   sync.
+- **An AI app you have chosen as your assistant** uses the same tools while Brev
+  runs it, but follows Settings → AI instead of these switches, see "AI apps on
+  your Mac" above. It gets a key that opens one account and stops working when
+  the app stops.
 - **Bounded scope:** Mail read tools (`list_accounts`, `list_folders`,
   `get_cache_coverage`, `search_messages`, `read_message`, `read_thread`,
   `read_attachment_text`) return only already-cached mail and already-indexed
   attachment text for enabled accounts (capped at 50 search results and 16 KiB
   per attachment excerpt with filename attribution, excluding Trash and Spam,
   with detected sign-in codes and sign-in links redacted; unindexed attachments
-  are never downloaded automatically). When you explicitly enable **Include
-  indexed attachments** for a message in built-in tool-calling Mailbox Chat (off
-  by default and reset on send or scope/account/backend change) or invoke
-  `read_attachment_text` through an opted-in local MCP/ACP agent for an account
-  with local attachment indexing enabled, bounded redacted attachment excerpts
-  are sent only to the AI provider or local agent you selected. Optional read-only Calendar & Tasks tools (`list_calendar_events`,
+  are never downloaded automatically). `read_attachment_text` answers only for an
+  account with local attachment indexing enabled, and the bounded, redacted
+  excerpts are sent only to the program or assistant you selected. Optional read-only Calendar & Tasks tools (`list_calendar_events`,
   `find_scheduling_conflicts`, `find_free_slots`, `list_tasks`) and shared Agent
   Memory (`read_user_memory`) stay hidden and fail closed unless you separately
   opt them in. `archive_messages`,
@@ -1427,36 +1462,24 @@ TCP or UDP ports and makes no network requests of its own.
   Keychain-backed local store key, excluded from iCloud sync and `.brevbackup`
   exports, filtered to reject secrets/OTPs/card numbers, and guarded against
   silent writes triggered by untrusted email content.
-- **Local ACP CLI bridge (`brev-agent-bridge`):** On macOS, Brev keeps the macOS
-  App Sandbox enabled and bundles an optional companion CLI
-  (`Contents/Helpers/brev-agent-bridge`) that you can install as a user
-  LaunchAgent (`brev-agent-bridge install` / `uninstall`) to connect local ACP
-  CLIs (such as OpenCode, Mistral Vibe, Antigravity, Claude Code, Codex, Gemini
-  CLI, or Goose) to Mailbox Chat. Communication runs exclusively over a
-  user-private `0600` Unix domain socket (`acp-bridge.sock`) with same-UID
-  `getpeereid` verification on both ends and zero TCP or UDP ports. Spawned ACP
-  processes receive `fs: null` and `terminal: false` capabilities, run inside an
-  empty `0700` scratch directory, receive only `brev-mcp` as their MCP server,
-  and any inbound permission, filesystem, or terminal request is automatically
-  denied fail-closed.
-- **External client boundary:** When you enable Agent access and connect a local
+- **External client boundary:** When you let other AI apps read mail and connect a local
   tool such as Claude Code or Codex CLI, mail returned by Brev leaves Brev to
   that local tool and may then be sent to that tool's configured model provider
   under its privacy policy.
 - **Local audit log:** Every request (allowed, approved, denied, or blocked) is
   recorded in a local, backup-excluded 1,000-entry log you can review or clear
-  at any time in **Settings → Privacy & Security → Agent access**. Audit entries
+  at any time in **Settings → AI → Use Brev from other AI apps**. Audit entries
   never store raw message or draft bodies, sign-in codes, or unresolved
   caller-supplied IDs.
 
-**How to disable:** Settings → Privacy & Security → Agent access → turn off
-**Allow local agents to access Brev** (or turn off individual accounts).
+**How to disable:** Settings → AI → Use Brev from other AI apps → turn off
+**Let other AI apps read mail** (or turn off individual accounts).
 Defaults to off.
 
 ## On-device Spotlight search (opt-in, local-only)
 
-Brev's optional Spotlight search indexing (`Settings → Privacy & Security →
-Privacy → Index cached mail in Spotlight`) is **off by default**, device-local,
+Brev's optional Spotlight search indexing ("Find mail in Spotlight" in
+Settings → Privacy) is **off by default**, device-local,
 and excluded from iCloud preference sync and `.brevbackup` exports/restores.
 When enabled outside mock/demo mode, Brev indexes only already-cached mail
 headers (subject, sender, recipients, date, and preview snippet) in the local

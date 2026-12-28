@@ -521,11 +521,11 @@ manual checklist. Follow each step, then record results in
 ## Sparkle Appcast
 
 Sparkle is the direct-download update path described in ADR-0009.
-The macOS app links Sparkle only in the direct-download target and
-uses Settings -> Updates for cadence, beta channel opt-in, and manual
-checks. Development builds keep `BREV_SPARKLE_PUBLIC_ED_KEY` set to a
-placeholder, which disables runtime update checks until the release
-machine injects the real public key.
+The macOS app links Sparkle only in the direct-download target. How often
+it checks is in Settings → General → Look for updates, and About Brev on the
+same page has a manual check. Development builds keep
+`BREV_SPARKLE_PUBLIC_ED_KEY` set to a placeholder, which disables runtime
+update checks until the release machine injects the real public key.
 
 1. Confirm the release build has the real public key:
    ```bash
@@ -544,7 +544,7 @@ machine injects the real public key.
    ```
 4. Commit and push `gh-pages` after the DMG is attached to the GitHub Release.
 5. Validate the feed from a clean installed copy with
-   Settings → Updates → Check for Updates.
+   Settings → General → About Brev → Check for Updates.
 
 Never commit the Sparkle private key. Only the public key belongs in the app
 bundle. GitHub Pages serves both feeds:
@@ -616,8 +616,8 @@ cannot redirect production users to an arbitrary external feed.
    ```bash
    open -F -n /tmp/brev-sparkle-qa/current/Brev.app
    ```
-5. Open Brev -> Check for Updates... or Settings -> Updates -> Check
-   for Updates. The manual check should contact the local appcast and
+5. Open Brev → Check for Updates... or Settings → General → About Brev →
+   Check for Updates. The manual check should contact the local appcast and
    offer the synthetic update. If you need to launch the app executable
    directly instead of using `open`, `BREV_LOCAL_APPCAST_URL` may be
    supplied as an environment variable instead of injecting

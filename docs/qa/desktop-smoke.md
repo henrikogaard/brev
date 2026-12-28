@@ -181,16 +181,15 @@ test account once local OAuth and mailbox setup are ready.
 
 ## Fetch Schedule
 
-- [ ] Settings → Accounts shows a "Fetch schedule" group with an
-      interval picker (Manually / Every 5 min / Every 15 min / Every 30
-      min / Every hour) and a background fetch toggle.
+- [ ] Settings → Accounts shows a "Fetching" group with "Check for new
+      mail" (Automatic / Manually / Every 5 minutes / Every 15 minutes /
+      Every 30 minutes / Every hour).
 - [ ] Selecting "Manually" stops any automatic polling; Get Mail still
       works from the toolbar.
 - [ ] Selecting a polling interval fires a background refresh at
       approximately that interval while the app is in the foreground.
 - [ ] Changing the interval restarts the scheduler with the new interval
       without requiring an app relaunch.
-- [ ] Background fetch disabled disables the toggle text as expected.
 
 ## Junk and Block Sender
 

@@ -14,7 +14,7 @@ Brev uses **living design documents** instead of append-only ADRs. Each subsyste
 | [providers.md](providers.md) | Gmail API, Microsoft Graph, IMAP/SMTP, OAuth, JMAP, and ManageSieve |
 | [search-and-inbox.md](search-and-inbox.md) | Conversation view, People/Updates classification & sender bundling, plain-language/chip/folder/PDF search, background & attachment indexing |
 | [compose-and-drafts.md](compose-and-drafts.md) | Rich HTML compose, lossless draft reopening & quote preservation, crash recovery, iOS share extension handoff |
-| [ai-and-agents.md](ai-and-agents.md) | On-device AI (Apple Intelligence & local models), BYOK/cloud AI providers, Writer/Summaries/Assistant, supervised actions, local MCP server (`brev-mcp`) |
+| [ai-and-agents.md](ai-and-agents.md) | On-device AI (Apple Intelligence & local models), BYOK/cloud AI providers, AI apps on this Mac over ACP (`BrevAgentKit`), Writer/Summaries/Assistant, supervised actions, local MCP server (`brev-mcp`) |
 | [calendar-contacts-tasks.md](calendar-contacts-tasks.md) | Provider-neutral CalDAV/CardDAV and Google Calendar/Contacts/Tasks browsing & authoring, iMIP invites, bounded recurrence, offline PIM write queue |
 | [design-system-and-ui.md](design-system-and-ui.md) | Theme token architecture, sender avatars, window materials, multi-source workspace, flags & folder actions, Dynamic Type, iPad multi-window, widgets, localization |
 | [platform-release-and-qa.md](platform-release-and-qa.md) | Mechanical lint & privacy enforcement, Stable/Nightly Sparkle release rings, TestFlight, macOS background presence, iCloud preference sync, isolated mock QA |

@@ -10,6 +10,13 @@
   - `docs/design/platform-release-and-qa.md`
 - **Related specs:** `docs/specs/2026-07-25-mail-context-column-design.md`
 
+> **Update 2026-12-28:** The bridge described here (`brev-agent-bridge`, its
+> LaunchAgent and `acp-bridge.sock` in sections 1, 3, 7 and 9–11) is gone. A
+> helper inside the app, `BrevAgentHelper.xpc`, finds and starts AI apps
+> instead, and macOS enforces what they can reach. The provider picker in
+> section 8.1 became the AI page in Settings. See
+> [AI and agents](../design/ai-and-agents.md) for how it works today.
+
 ---
 
 ## 1. Goal
