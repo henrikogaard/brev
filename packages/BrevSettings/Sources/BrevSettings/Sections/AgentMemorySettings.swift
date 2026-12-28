@@ -13,6 +13,7 @@
 import BrevDesign
 import BrevThemes
 import Foundation
+import Observation
 import SwiftUI
 
 /// Category tags displayed in Settings → Writing → AI Writer → Agent Memory.
@@ -108,347 +109,389 @@ public struct AgentMemorySettingsController: Sendable {
     }
 }
 
-/// **Settings → Writing → AI Writer → Agent Memory** management UI.
-///
-/// Allows inspecting, searching, adding, pinning, editing, pausing, deleting, or clearing
-/// Brev's encrypted sandbox-local Agent Memory (`agent-memory.brv1`).
-struct AgentMemorySettingsGroup: View {
-    @Environment(\.brevTheme) private var theme
+/// The facts Brev remembers, and the changes the user makes to them.
+@MainActor
+@Observable
+final class AgentMemoryModel {
+    private(set) var snapshot = AgentMemorySettingsSnapshot(isPaused: false, entries: [])
+    private(set) var isWorking = false
+    /// Why the last change could not be made.
+    private(set) var problem: String?
+    private let controller: AgentMemorySettingsController
 
-    let controller: AgentMemorySettingsController
+    init(controller: AgentMemorySettingsController) {
+        self.controller = controller
+    }
 
-    @State private var snapshot = AgentMemorySettingsSnapshot(isPaused: false, entries: [])
-    @State private var searchQuery = ""
-    @State private var selectedCategory: AgentMemorySettingsCategory?
-    @State private var newFactText = ""
-    @State private var newFactCategory: AgentMemorySettingsCategory = .identityAndStyle
-    @State private var editingEntryID: UUID?
-    @State private var editingFactText = ""
-    @State private var statusMessage: String?
-    @State private var statusTone: SettingsCalloutTone = .info
-    @State private var isWorking = false
-
-    private var filteredEntries: [AgentMemorySettingsEntry] {
-        let needle = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return snapshot.entries.filter { entry in
-            if let selectedCategory, entry.category != selectedCategory {
-                return false
-            }
-            if !needle.isEmpty, !entry.fact.lowercased().contains(needle) {
-                return false
-            }
-            return true
+    /// Pinned facts first, then the newest.
+    var entries: [AgentMemorySettingsEntry] {
+        snapshot.entries.sorted { left, right in
+            left.pinned == right.pinned ? left.updatedAt > right.updatedAt : left.pinned
         }
     }
+
+    func load() async { snapshot = await controller.load() }
+
+    func dismissProblem() { problem = nil }
+
+    func setPaused(_ isPaused: Bool) async {
+        await change { try await $0.setPaused(isPaused) }
+    }
+
+    @discardableResult
+    func add(_ fact: String, category: AgentMemorySettingsCategory) async -> Bool {
+        await change { try await $0.addFact(fact, category) }
+    }
+
+    @discardableResult
+    func update(
+        _ entry: AgentMemorySettingsEntry,
+        fact: String,
+        category: AgentMemorySettingsCategory,
+        pinned: Bool
+    ) async -> Bool {
+        await change { try await $0.updateFact(entry.id, fact, category, pinned) }
+    }
+
+    func delete(_ entry: AgentMemorySettingsEntry) async {
+        await change { try await $0.deleteFact(entry.id) }
+    }
+
+    func forgetEverything() async {
+        await change { try await $0.clearAll() }
+    }
+
+    @discardableResult
+    private func change(
+        _ work: (AgentMemorySettingsController) async throws -> AgentMemorySettingsSnapshot
+    ) async -> Bool {
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            snapshot = try await work(controller)
+            problem = nil
+            return true
+        } catch {
+            problem = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            return false
+        }
+    }
+}
+
+/// Whether Brev remembers, and the way to what it remembers.
+struct AgentMemoryRows: View {
+    static let title = String(localized: "Memory", bundle: .module)
+
+    let model: AgentMemoryModel
+    let open: () -> Void
 
     var body: some View {
-        SettingsGroup(
-            title: String(localized: "Agent memory", bundle: .module),
+        SettingsToggleRow(
+            symbolName: "brain",
+            title: Self.title,
             subtitle: String(
-                localized: "Facts Brev remembers to personalize your Today briefing, drafts, and Assistant answers. Stored encrypted on this device only — never synced via iCloud or included in backups.",
+                localized: "Facts for your Today briefing, drafts and answers. Kept encrypted on this device.",
                 bundle: .module
             ),
-            symbolName: "brain"
-        ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
-                SettingsToggleRow(
-                    symbolName: "pause.circle",
-                    title: String(localized: "Pause agent memory", bundle: .module),
-                    subtitle: String(
-                        localized: "Temporarily stop injecting or saving memory facts without deleting existing items.",
-                        bundle: .module
-                    ),
-                    isOn: pausedBinding
-                )
-
-                addFactForm
-
-                if !snapshot.entries.isEmpty {
-                    filterControls
-                }
-
-                if let statusMessage {
-                    SettingsInfoCallout(
-                        symbolName: statusTone == .warning ? "exclamationmark.triangle" : "checkmark.circle",
-                        message: statusMessage,
-                        tone: statusTone
-                    )
-                }
-
-                if filteredEntries.isEmpty {
-                    Text(
-                        snapshot.entries.isEmpty
-                            ? String(
-                                localized: "No saved memory facts yet. Add preferences like your writing tone, working hours, or VIP contacts.",
-                                bundle: .module
-                            )
-                            : String(localized: "No memory facts match the current filter.", bundle: .module)
-                    )
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textSecondary.color)
-                } else {
-                    VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                        ForEach(filteredEntries) { entry in
-                            entryRow(entry)
-                        }
-                    }
-                }
-
-                if !snapshot.entries.isEmpty {
-                    HStack {
-                        Spacer(minLength: 0)
-                        SettingsButton(
-                            String(localized: "Clear all memory", bundle: .module),
-                            style: .destructive,
-                            confirmationTitle: String(localized: "Delete all saved agent memory facts?", bundle: .module)
-                        ) {
-                            Task { await performClearAll() }
-                        }
-                        .disabled(isWorking)
-                    }
-                }
-            }
-            .task {
-                snapshot = await controller.load()
-            }
-        }
-    }
-
-    private var pausedBinding: Binding<Bool> {
-        Binding(
-            get: { snapshot.isPaused },
-            set: { newValue in
-                Task { await performSetPaused(newValue) }
-            }
+            isOn: Binding(
+                get: { !model.snapshot.isPaused },
+                set: { remembers in Task { await model.setPaused(!remembers) } }
+            ),
+            alwaysExplains: true
+        )
+        SettingsPageRow(
+            symbolName: "list.bullet.rectangle.portrait",
+            title: AgentMemoryPage.title,
+            value: model.entries.isEmpty
+                ? String(localized: "Nothing yet", bundle: .module)
+                : String(localized: "\(model.entries.count) facts", bundle: .module),
+            action: open
         )
     }
+}
 
-    private var addFactForm: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            Text("Add a fact", bundle: .module)
-                .brevFont(.subheadline)
-                .foregroundStyle(theme.textPrimary.color)
+/// The facts themselves: add, change, pin and forget them.
+struct AgentMemoryPage: View {
+    static let title = String(localized: "What Brev remembers", bundle: .module)
+    /// A short list is read faster than it is searched.
+    static let searchThreshold = 8
 
-            TextField(
-                String(localized: "e.g., Prefer concise Norwegian replies for local clients", bundle: .module),
-                text: $newFactText
-            )
-            .textFieldStyle(.roundedBorder)
+    @Environment(\.brevTheme) private var theme
 
-            HStack(spacing: BrevSpacing.sm) {
-                Picker(String(localized: "Category", bundle: .module), selection: $newFactCategory) {
-                    ForEach(AgentMemorySettingsCategory.allCases) { category in
-                        Text(category.title).tag(category)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.menu)
+    let model: AgentMemoryModel
+    #if os(macOS)
+    let onClose: () -> Void
+    #endif
 
-                Spacer(minLength: BrevSpacing.xs)
+    @State private var fact = ""
+    @State private var category = AgentMemorySettingsCategory.identityAndStyle
+    /// The fact being changed. A new one is written otherwise.
+    @State private var edited: AgentMemorySettingsEntry?
+    @State private var query = ""
+    @State private var isConfirmingForget = false
+    @FocusState private var isFactFocused: Bool
 
-                SettingsButton(String(localized: "Add fact", bundle: .module), style: .secondary) {
-                    Task { await performAddFact() }
-                }
-                .disabled(isWorking || newFactText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
+    private var factTitle: String {
+        edited == nil ? String(localized: "Add a fact", bundle: .module) : String(localized: "Edit fact", bundle: .module)
+    }
+
+    private var factPrompt: String {
+        String(localized: "For example: I like short replies", bundle: .module)
+    }
+
+    private var saveTitle: String {
+        edited == nil ? String(localized: "Add", bundle: .module) : String(localized: "Save", bundle: .module)
+    }
+
+    private var categoryTitle: String { String(localized: "Category", bundle: .module) }
+    private var trimmedFact: String { fact.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canSave: Bool { !model.isWorking && !trimmedFact.isEmpty }
+
+    private var entries: [AgentMemorySettingsEntry] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return model.entries }
+        return model.entries.filter {
+            $0.fact.localizedStandardContains(needle) || $0.category.title.localizedStandardContains(needle)
         }
     }
 
-    private var filterControls: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            TextField(
-                String(localized: "Search saved facts…", bundle: .module),
-                text: $searchQuery
-            )
-            .textFieldStyle(.roundedBorder)
+    private var forgetTitle: String { String(localized: "forgetEverything.action", bundle: .module) }
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: BrevSpacing.xs) {
-                    categoryFilterPill(
-                        title: String(localized: "memoryFilter.all", defaultValue: "All", bundle: .module),
-                        category: nil
-                    )
-                    ForEach(AgentMemorySettingsCategory.allCases) { category in
-                        categoryFilterPill(title: category.title, category: category)
-                    }
-                }
-            }
-        }
-    }
+    // MARK: - Actions
 
-    private func categoryFilterPill(title: String, category: AgentMemorySettingsCategory?) -> some View {
-        let isSelected = selectedCategory == category
-        return Button {
-            selectedCategory = category
-        } label: {
-            Text(title)
-                .brevFont(.caption)
-                .foregroundStyle(isSelected ? theme.accent.color : theme.textSecondary.color)
-                .padding(.horizontal, BrevSpacing.sm)
-                .padding(.vertical, BrevSpacing.xxs)
-                .background(isSelected ? theme.accent.color.opacity(0.14) : theme.bgSecondary.color)
-                .clipShape(Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-
-    @ViewBuilder
-    private func entryRow(_ entry: AgentMemorySettingsEntry) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            if editingEntryID == entry.id {
-                TextField(String(localized: "Memory fact", bundle: .module), text: $editingFactText)
-                    .textFieldStyle(.roundedBorder)
-                HStack(spacing: BrevSpacing.sm) {
-                    SettingsButton(String(localized: "Save", bundle: .module), style: .primary) {
-                        Task { await performSaveEdit(entry) }
-                    }
-                    .disabled(isWorking || editingFactText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    SettingsButton(String(localized: "Cancel", bundle: .module), style: .secondary) {
-                        editingEntryID = nil
-                        editingFactText = ""
-                    }
-                }
+    private func save() {
+        guard canSave else { return }
+        Task {
+            let isSaved = if let edited {
+                await model.update(edited, fact: trimmedFact, category: category, pinned: edited.pinned)
             } else {
-                HStack(alignment: .top, spacing: BrevSpacing.sm) {
-                    VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                        Text(entry.fact)
-                            .brevFont(.body)
-                            .foregroundStyle(theme.textPrimary.color)
-                        Text(entry.category.title)
-                            .brevFont(.caption)
-                            .foregroundStyle(theme.textSecondary.color)
-                    }
-                    Spacer(minLength: BrevSpacing.sm)
-                    HStack(spacing: BrevSpacing.xs) {
-                        Button {
-                            Task { await performTogglePin(entry) }
-                        } label: {
-                            Image(systemName: entry.pinned ? "pin.fill" : "pin")
-                                .foregroundStyle(entry.pinned ? theme.accent.color : theme.textSecondary.color)
-                        }
-                        .buttonStyle(.plain)
-                        .help(entry.pinned
-                            ? String(localized: "Unpin fact", bundle: .module)
-                            : String(localized: "Pin fact", bundle: .module))
-                        .disabled(isWorking)
+                await model.add(trimmedFact, category: category)
+            }
+            if isSaved { startOver() }
+        }
+    }
 
-                        Button {
-                            editingEntryID = entry.id
-                            editingFactText = entry.fact
-                        } label: {
-                            Image(systemName: "pencil")
-                                .foregroundStyle(theme.textSecondary.color)
-                        }
-                        .buttonStyle(.plain)
-                        .help(String(localized: "Edit fact", bundle: .module))
-                        .disabled(isWorking)
+    private func startOver() {
+        edited = nil
+        fact = ""
+    }
 
-                        Button {
-                            Task { await performDelete(entry.id) }
-                        } label: {
-                            Image(systemName: "trash")
-                                .foregroundStyle(theme.textSecondary.color)
+    private func edit(_ entry: AgentMemorySettingsEntry) {
+        edited = entry
+        fact = entry.fact
+        category = entry.category
+        isFactFocused = true
+    }
+
+    private func delete(_ entry: AgentMemorySettingsEntry) {
+        if edited?.id == entry.id { startOver() }
+        Task { await model.delete(entry) }
+    }
+
+    private func togglePin(_ entry: AgentMemorySettingsEntry) {
+        Task {
+            await model.update(entry, fact: entry.fact, category: entry.category, pinned: !entry.pinned)
+        }
+    }
+
+    // MARK: - Body
+
+    #if os(macOS)
+    var body: some View {
+        BrevDialog(
+            Self.title,
+            subtitle: String(localized: "Encrypted on this Mac. Never synced or backed up.", bundle: .module),
+            systemImage: "brain"
+        ) {
+            VStack(alignment: .leading, spacing: BrevSpacing.lg) {
+                if let problem = model.problem {
+                    BrevInlineStatus(
+                        message: problem, tone: .danger, onDismiss: model.dismissProblem, lineLimit: nil
+                    )
+                }
+                BrevFormField(factTitle) {
+                    VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                        BrevTextField(factTitle, text: $fact, prompt: factPrompt)
+                            .focused($isFactFocused)
+                            .onSubmit(save)
+                        HStack(spacing: BrevSpacing.sm) {
+                            categoryPicker
+                                .labelsHidden()
+                                .fixedSize()
+                            Spacer(minLength: BrevSpacing.sm)
+                            if edited != nil {
+                                BrevButton(
+                                    verbatim: String(localized: "Cancel", bundle: .module),
+                                    style: .secondary, size: .compact, action: startOver
+                                )
+                            }
+                            BrevButton(verbatim: saveTitle, style: .secondary, size: .compact, action: save)
+                                .disabled(!canSave)
                         }
-                        .buttonStyle(.plain)
-                        .help(String(localized: "Delete fact", bundle: .module))
-                        .disabled(isWorking)
                     }
+                }
+                if model.entries.count > Self.searchThreshold {
+                    BrevTextField(
+                        String(localized: "Search", bundle: .module), text: $query,
+                        prompt: String(localized: "Search", bundle: .module)
+                    )
+                }
+                VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                    ForEach(entries) { entry in
+                        if entry.id != entries.first?.id { BrevDivider() }
+                        row(entry)
+                    }
+                    if entries.isEmpty { emptyNote }
+                }
+            }
+        } footer: {
+            BrevDialogActions(
+                cancelTitle: nil,
+                confirmTitle: String(localized: "Done", bundle: .module),
+                onCancel: onClose,
+                onConfirm: onClose
+            ) {
+                if !model.entries.isEmpty {
+                    BrevButton(verbatim: forgetTitle, style: .destructive, size: .compact) { isConfirmingForget = true }
+                        .settingsConfirmation(
+                            String(localized: "Forget everything Brev remembers about you?", bundle: .module),
+                            confirm: String(localized: "Forget Everything", bundle: .module),
+                            isPresented: $isConfirmingForget
+                        ) { Task { await model.forgetEverything() } }
                 }
             }
         }
-        .padding(BrevSpacing.sm)
-        .background(theme.bgSecondary.color)
-        .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
+        .brevDialogSize(width: 460)
+        .onExitCommand(perform: onClose)
     }
-
-    @MainActor
-    private func performAddFact() async {
-        let trimmed = newFactText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        isWorking = true
-        defer { isWorking = false }
-        do {
-            snapshot = try await controller.addFact(trimmed, newFactCategory)
-            newFactText = ""
-            statusTone = .success
-            statusMessage = String(localized: "Saved to encrypted agent memory.", bundle: .module)
-        } catch {
-            statusTone = .warning
-            statusMessage = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
-        }
-    }
-
-    @MainActor
-    private func performSaveEdit(_ entry: AgentMemorySettingsEntry) async {
-        let trimmed = editingFactText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        isWorking = true
-        defer { isWorking = false }
-        do {
-            snapshot = try await controller.updateFact(entry.id, trimmed, entry.category, entry.pinned)
-            editingEntryID = nil
-            editingFactText = ""
-            statusTone = .success
-            statusMessage = String(localized: "Updated agent memory fact.", bundle: .module)
-        } catch {
-            statusTone = .warning
-            statusMessage = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
-        }
-    }
-
-    @MainActor
-    private func performTogglePin(_ entry: AgentMemorySettingsEntry) async {
-        isWorking = true
-        defer { isWorking = false }
-        do {
-            snapshot = try await controller.updateFact(entry.id, entry.fact, entry.category, !entry.pinned)
-        } catch {
-            statusTone = .warning
-            statusMessage = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
-        }
-    }
-
-    @MainActor
-    private func performDelete(_ id: UUID) async {
-        isWorking = true
-        defer { isWorking = false }
-        do {
-            snapshot = try await controller.deleteFact(id)
-            if editingEntryID == id {
-                editingEntryID = nil
-                editingFactText = ""
+    #else
+    var body: some View {
+        Form {
+            Group {
+                if let problem = model.problem {
+                    Section {
+                        BrevInlineStatus(
+                            message: problem, tone: .danger, onDismiss: model.dismissProblem, lineLimit: nil
+                        )
+                        .brevInlineStatusPlacement(.row)
+                    }
+                }
+                Section {
+                    TextField(
+                        factTitle, text: $fact,
+                        prompt: Text(verbatim: factPrompt).foregroundStyle(theme.placeholderText.color),
+                        axis: .vertical
+                    )
+                    .focused($isFactFocused)
+                    categoryPicker
+                    Button(saveTitle, action: save)
+                        .foregroundStyle((canSave ? theme.semanticAccent : theme.textSecondary).color)
+                        .disabled(!canSave)
+                    if edited != nil {
+                        Button(String(localized: "Cancel", bundle: .module), action: startOver)
+                            .foregroundStyle(theme.semanticAccent.color)
+                    }
+                } header: {
+                    Text(verbatim: factTitle)
+                        .textCase(nil)
+                        .brevFont(.footnote)
+                        .foregroundStyle(theme.textSecondary.color)
+                }
+                Section {
+                    ForEach(entries) { entry in
+                        row(entry)
+                            .swipeActions(edge: .trailing) {
+                                Button(String(localized: "Delete", bundle: .module), role: .destructive) { delete(entry) }
+                            }
+                    }
+                    if entries.isEmpty { emptyNote }
+                } footer: {
+                    Text("Encrypted on this device. Never synced or backed up.", bundle: .module)
+                        .brevFont(.footnote)
+                        .foregroundStyle(theme.textSecondary.color)
+                }
+                if !model.entries.isEmpty {
+                    Section {
+                        Button(forgetTitle, role: .destructive) { isConfirmingForget = true }
+                            .foregroundStyle(theme.danger.color)
+                            .settingsConfirmation(
+                                String(localized: "Forget everything Brev remembers about you?", bundle: .module),
+                                confirm: String(localized: "Forget Everything", bundle: .module),
+                                isPresented: $isConfirmingForget
+                            ) { Task { await model.forgetEverything() } }
+                    }
+                }
             }
-        } catch {
-            statusTone = .warning
-            statusMessage = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+            .brevFont(.body)
+            .foregroundStyle(theme.textPrimary.color)
+            .listRowBackground(theme.bgPrimary.color)
+            .listRowSeparatorTint(theme.separator.color)
         }
+        .settingsFormChrome()
+        .navigationTitle(Self.title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+    #endif
+
+    private var categoryPicker: some View {
+        Picker(categoryTitle, selection: $category) {
+            ForEach(AgentMemorySettingsCategory.allCases) { category in
+                Text(verbatim: category.title).tag(category)
+            }
+        }
+        .pickerStyle(.menu)
     }
 
-    @MainActor
-    private func performSetPaused(_ paused: Bool) async {
-        isWorking = true
-        defer { isWorking = false }
-        do {
-            snapshot = try await controller.setPaused(paused)
-        } catch {
-            statusTone = .warning
-            statusMessage = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
-        }
+    private var emptyNote: some View {
+        Text(
+            model.entries.isEmpty
+                ? String(localized: "Nothing yet. Add how you like to write, when you work or who matters.", bundle: .module)
+                : String(localized: "No facts match your search.", bundle: .module)
+        )
+        .settingsListDetail()
+        .foregroundStyle(theme.textSecondary.color)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
-    @MainActor
-    private func performClearAll() async {
-        isWorking = true
-        defer { isWorking = false }
-        do {
-            snapshot = try await controller.clearAll()
-            editingEntryID = nil
-            editingFactText = ""
-            statusTone = .success
-            statusMessage = String(localized: "Cleared all agent memory facts.", bundle: .module)
-        } catch {
-            statusTone = .warning
-            statusMessage = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+    private func row(_ entry: AgentMemorySettingsEntry) -> some View {
+        HStack(alignment: .top, spacing: BrevSpacing.sm) {
+            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                Text(verbatim: entry.fact)
+                    .brevFont(.body, desktopSize: 14)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: BrevSpacing.xs) {
+                    if entry.pinned {
+                        Image(systemName: "pin.fill")
+                            .imageScale(.small)
+                            .accessibilityLabel(String(localized: "Pinned", bundle: .module))
+                    }
+                    Text(verbatim: entry.category.title)
+                }
+                .settingsListDetail()
+                .foregroundStyle(theme.textSecondary.color)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Menu {
+                Button(
+                    entry.pinned ? String(localized: "Unpin", bundle: .module) : String(localized: "Pin", bundle: .module),
+                    systemImage: entry.pinned ? "pin.slash" : "pin"
+                ) { togglePin(entry) }
+                Button(String(localized: "Edit", bundle: .module), systemImage: "pencil") { edit(entry) }
+                Button(String(localized: "Delete", bundle: .module), systemImage: "trash", role: .destructive) {
+                    delete(entry)
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .foregroundStyle(theme.textSecondary.color)
+                    .frame(minWidth: 24, minHeight: 24)
+                    .contentShape(Rectangle())
+            }
+            .menuIndicator(.hidden)
+            .buttonStyle(.borderless)
+            .fixedSize()
+            .disabled(model.isWorking)
+            .accessibilityLabel(String(localized: "Actions for \(entry.fact)", bundle: .module))
         }
     }
 }

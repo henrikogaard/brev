@@ -53,6 +53,15 @@ public struct PIMDAVConnectForm: Sendable, Equatable {
             case .tasks: return .tasks
             }
         }
+
+        /// The form's choice for a PIM source kind.
+        public init(_ kind: PIMSourceKind) {
+            self = switch kind {
+            case .calendar: .calendar
+            case .contacts: .contacts
+            case .tasks: .tasks
+            }
+        }
     }
 
     /// How the endpoint is reached.
@@ -80,29 +89,38 @@ public struct PIMDAVConnectForm: Sendable, Equatable {
         case passwordRequired
         case tokenRequired
 
+        /// Whether the address is what needs a change. The other issues are
+        /// fields that are still empty, which the disabled button already says.
+        public var isAboutAddress: Bool {
+            switch self {
+            case .invalidEmailAddress, .invalidServerURL, .httpsRequired: true
+            case .usernameRequired, .passwordRequired, .tokenRequired: false
+            }
+        }
+
         /// Localized explanation shown under the offending field group.
         public var message: String {
             switch self {
             case .invalidEmailAddress:
                 return String(
-                    localized: "Enter an email address so Brev can discover the server.",
+                    localized: "Enter a full email address or the server’s address.",
                     bundle: .module
                 )
             case .invalidServerURL:
                 return String(
-                    localized: "Enter a valid server URL.",
+                    localized: "Enter the server’s address, for example cloud.example.com.",
                     bundle: .module
                 )
             case .httpsRequired:
                 return String(
-                    localized: "DAV sources require HTTPS. Only local development servers may use HTTP.",
+                    localized: "Use an address that starts with https://. Brev never sends a password unprotected.",
                     bundle: .module
                 )
             case .usernameRequired:
-                return String(localized: "Enter the account username.", bundle: .module)
+                return String(localized: "Enter the username.", bundle: .module)
             case .passwordRequired:
                 return String(
-                    localized: "Enter an app-specific password for this source.",
+                    localized: "Enter the password.",
                     bundle: .module
                 )
             case .tokenRequired:
@@ -124,7 +142,42 @@ public struct PIMDAVConnectForm: Sendable, Equatable {
     /// Optional display name; derived from the endpoint when left empty.
     public var displayName = ""
 
+    /// The mail account the service belongs to, whose address is the usual username.
+    private var accountAddress: String?
+
     public init() {}
+
+    /// Starts with what a mail account already says: its address and username.
+    public init(kind: SourceKind?, accountAddress: String?) {
+        if let kind { self.kind = kind }
+        self.accountAddress = accountAddress
+        username = accountAddress ?? ""
+        if let accountAddress { enterAddress(accountAddress) }
+    }
+
+    // MARK: - Address
+
+    /// Takes what is typed in the one address field. An email address finds its
+    /// server by itself; anything else is the server’s own address. The
+    /// username follows along until the user writes another one.
+    public mutating func enterAddress(_ text: String) {
+        let isUntouched = username == suggestedUsername
+        address = text
+        endpointMode = Self.endpointMode(for: trimmedAddress)
+        if isUntouched { username = suggestedUsername }
+    }
+
+    private var suggestedUsername: String {
+        endpointMode == .discover && trimmedAddress.contains("@") ? trimmedAddress : accountAddress ?? ""
+    }
+
+    /// Half an email address is still an email address, so the hint under the
+    /// field does not jump while typing.
+    private static func endpointMode(for address: String) -> EndpointMode {
+        if address.contains("://") || address.contains("/") { return .manual }
+        if address.contains("@") || address.isEmpty { return .discover }
+        return address.contains(".") || address.contains(":") ? .manual : .discover
+    }
 
     // MARK: - Validation
 

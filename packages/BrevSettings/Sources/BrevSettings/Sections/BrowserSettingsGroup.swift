@@ -23,46 +23,20 @@ struct BrowserSettingsGroup: View {
         _browserSettings = State(initialValue: settingsStore.browserSettings())
     }
 
-    var body: some View { browserGroup }
-
-    private var browserGroup: some View {
+    var body: some View {
         SettingsGroup(
-            title: String(localized: "Browser", bundle: .module),
-            subtitle: String(localized: "Choose where Brev opens links from messages and settings.", bundle: .module),
-            symbolName: "safari"
+            title: String(localized: "Links", bundle: .module), subtitle: "", symbolName: "safari"
         ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
-                SettingsPickerRow(
-                    symbolName: "link",
-                    title: String(localized: "Open links in", bundle: .module),
-                    subtitle: browserSettings.preferredBrowser.subtitle,
-                    selection: browserBinding(for: \.preferredBrowser)
-                ) {
-                    ForEach(BrowserChoice.availableChoices) { browser in
-                        Text(browser.title).tag(browser)
-                    }
+            SettingsPickerRow(
+                symbolName: "link",
+                title: String(localized: "Open links in", bundle: .module),
+                subtitle: "",
+                selection: browserBinding(for: \.preferredBrowser)
+            ) {
+                ForEach(BrowserChoice.availableChoices) { browser in
+                    Text(browser.title).tag(browser)
                 }
-
-                SettingsInfoCallout(
-                    symbolName: "arrow.up.right.square",
-                    message: browserOpeningMessage,
-                    tone: .info
-                )
             }
-        }
-    }
-
-    private var browserOpeningMessage: String {
-        switch browserSettings.preferredBrowser {
-        case .systemDefault:
-            return String(localized: "Brev asks the operating system to open links in your default browser.", bundle: .module)
-        case .safari:
-            return String(localized: "Brev targets Safari directly on macOS.", bundle: .module)
-        default:
-            return String(
-                localized: "Brev will try to open links in the selected browser and fall back if it is unavailable.",
-                bundle: .module
-            )
         }
     }
 

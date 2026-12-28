@@ -14,12 +14,16 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
-/// Appearance group with one font family picker per window section (ADR-0086).
-struct FontSectionSettings: View {
-    @Environment(\.brevTheme) private var theme
+/// The font of the mail window: one choice for everything, or one per part
+/// (ADR-0086).
+struct FontSettingsRows: View {
+    static let title = String(localized: "Font", bundle: .module)
+
     @SectionFontFamily private var sidebarFamily: MailboxFontFamily
     @SectionFontFamily private var listFamily: MailboxFontFamily
     @SectionFontFamily private var readerFamily: MailboxFontFamily
+    /// Keeps the rows for each part open while they still have the same font.
+    @State private var choosesPerPart = false
     private let defaults: UserDefaults
 
     init(settingsStore: SettingsPersistenceStore = .standard) {
@@ -36,62 +40,58 @@ struct FontSectionSettings: View {
         }
     }
 
+    /// The font every part shares, or `nil` when they differ.
+    static func sharedFamily(of families: [MailboxFontFamily]) -> MailboxFontFamily? {
+        guard let first = families.first, families.allSatisfy({ $0 == first }) else { return nil }
+        return first
+    }
+
+    private var sharedFamily: MailboxFontFamily? {
+        choosesPerPart ? nil : Self.sharedFamily(of: BrevFontSection.allCases.map(family(for:)))
+    }
+
     var body: some View {
-        SettingsGroup(
-            title: String(localized: "Fonts", bundle: .module),
-            subtitle: String(
-                localized: "Pick a font for each part of the mail window. Compose uses the reading font.",
-                bundle: .module
-            ),
-            symbolName: "textformat"
-        ) {
-            SettingsRowStack {
+        SettingsRowStack {
+            SettingsPickerRow(
+                symbolName: "textformat",
+                title: Self.title,
+                subtitle: "",
+                selection: sharedBinding
+            ) {
+                families(tag: { Optional($0) })
+                Divider()
+                Text("Different for each part", bundle: .module).tag(MailboxFontFamily?.none)
+            }
+
+            if sharedFamily == nil {
                 ForEach(BrevFontSection.allCases) { section in
                     SettingsPickerRow(
                         symbolName: section.symbolName,
                         title: section.title,
-                        subtitle: family(for: section).subtitle,
+                        subtitle: "",
                         selection: binding(for: section)
                     ) {
-                        ForEach(MailboxFontFamily.allCases) { family in
-                            Text(family.title).tag(family)
-                        }
+                        families(tag: { $0 })
                     }
                 }
-
-                // No fixedSize: at accessibility sizes the label must wrap
-                // rather than widen the whole pane.
-                Menu(String(localized: "Use One Font Everywhere", bundle: .module)) {
-                    ForEach(MailboxFontFamily.allCases) { family in
-                        Button(family.title) {
-                            Self.applyToAll(family, in: defaults)
-                        }
-                    }
-                }
-
-                preview
             }
         }
     }
 
-    private var preview: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            ForEach(BrevFontSection.allCases) { section in
-                VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                    Text(verbatim: section.title)
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.textTertiary.color)
-                    Text("Brev keeps message text calm, readable, and easy to scan.", bundle: .module)
-                        .brevFont(.body)
-                        .environment(\.brevFontFamily, family(for: section))
-                        .foregroundStyle(theme.textPrimary.color)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+    private func families(tag: @escaping (MailboxFontFamily) -> some Hashable) -> some View {
+        ForEach(MailboxFontFamily.allCases) { family in
+            Text(family.title).tag(tag(family))
         }
-        .padding(BrevSpacing.sm)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .settingsInlineSurface(cornerRadius: BrevRadius.sm)
+    }
+
+    private var sharedBinding: Binding<MailboxFontFamily?> {
+        Binding(
+            get: { sharedFamily },
+            set: { family in
+                choosesPerPart = family == nil
+                if let family { Self.applyToAll(family, in: defaults) }
+            }
+        )
     }
 
     private func family(for section: BrevFontSection) -> MailboxFontFamily {

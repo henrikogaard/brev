@@ -14,6 +14,9 @@ import BrevBackend
 import BrevDesign
 import BrevThemes
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 struct MailboxViewSection: View {
     @Environment(\.brevTheme) private var theme
@@ -37,40 +40,28 @@ struct MailboxViewSection: View {
     }
 
     var body: some View {
-        SectionScaffold(
-            title: String(localized: "Mailbox View", bundle: .module),
-            subtitle: Self.subtitle
-        ) {
+        SectionScaffold(title: String(localized: "Mailbox View", bundle: .module)) {
             // One scroll instead of a segmented control nested inside a tabbed
-            // pane: the four groups are short enough to read together, and
-            // settings search scrolls straight to the group it names.
+            // pane: the groups are short enough to read together, and settings
+            // search scrolls straight to the group it names.
             SettingsGroupStack {
-                readingGroup
                 listGroup
-                #if os(macOS)
                 sortingGroup
-                keyboardGroup
-                #endif
+                readingGroup
                 folderVisibilityGroup
                 BrowserSettingsGroup(settingsStore: settingsStore)
+                #if os(macOS)
+                keyboardGroup
+                #endif
             }
         }
     }
 
-    /// The Mac's group headings already say this.
-    private static let subtitle: String? = {
-        #if os(macOS)
-        nil
-        #else
-        String(localized: "Reading, list layout, sidebar folders, and links.", bundle: .module)
-        #endif
-    }()
-
     private var folderVisibilityGroup: some View {
         SettingsGroup(
-            title: String(localized: "Folders", bundle: .module),
-            subtitle: folderVisibilitySubtitle,
-            symbolName: "folder"
+            title: String(localized: "Sidebar", bundle: .module),
+            subtitle: String(localized: "The standard folders to show for every mailbox.", bundle: .module),
+            symbolName: "sidebar.left"
         ) {
             SettingsRowStack(spacing: BrevSpacing.md) {
                 folderRow(
@@ -119,25 +110,11 @@ struct MailboxViewSection: View {
                 SettingsToggleRow(
                     symbolName: "sidebar.left",
                     title: String(localized: "Sidebar icons", bundle: .module),
-                    subtitle: String(
-                        localized: "Show icons next to sidebar rows. Turn off for a denser, text-only rail.",
-                        bundle: .module
-                    ),
+                    subtitle: "",
                     isOn: folderBinding(for: \.showIcons)
                 )
             }
         }
-    }
-
-    private var folderVisibilitySubtitle: String {
-        #if os(macOS)
-        String(
-            localized: "Applies to every mailbox. Choose single folders in Sync & Storage, under Folder Sync.",
-            bundle: .module
-        )
-        #else
-        String(localized: "Show or hide standard folders in the mailbox sidebar.", bundle: .module)
-        #endif
     }
 
     /// One mailbox type, with the symbol and colour it has in the sidebar.
@@ -160,115 +137,26 @@ struct MailboxViewSection: View {
         #endif
     }
 
-    private var readingGroup: some View {
-        SettingsGroup(
-            title: String(localized: "Reading", bundle: .module),
-            subtitle: settingsText(
-                mac: "",
-                phone: String(localized: "Rendering, conversation order, and type.", bundle: .module)
-            ),
-            symbolName: "text.alignleft"
-        ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
-                SettingsToggleRow(
-                    symbolName: "doc.richtext",
-                    title: settingsText(
-                        mac: String(localized: "Show message formatting", bundle: .module),
-                        phone: String(localized: "Use rich HTML renderer", bundle: .module)
-                    ),
-                    subtitle: settingsText(
-                        mac: String(
-                            localized: "Colors, tables and layout as the sender made them. Turn off to read plain text.",
-                            bundle: .module
-                        ),
-                        phone: String(
-                            localized: "Show full message formatting inside Brev's sandboxed web view.",
-                            bundle: .module
-                        )
-                    ),
-                    isOn: mailboxBinding(for: \.useRichRenderer)
-                )
-
-                SettingsPickerRow(
-                    symbolName: "arrow.up.arrow.down.square",
-                    title: String(localized: "Conversation order", bundle: .module),
-                    subtitle: mailboxSettings.threadMessageOrder.subtitle,
-                    selection: mailboxBinding(for: \.threadMessageOrder)
-                ) {
-                    ForEach(MailboxThreadOrder.allCases) { order in
-                        Text(order.title).tag(order)
-                    }
-                }
-
-                #if os(macOS)
-                readingPaneRow
-                #else
-                SettingsSegmentedRow(
-                    symbolName: "textformat.size",
-                    title: String(localized: "Text size", bundle: .module),
-                    subtitle: String(localized: "Applies to reading and composing message text.", bundle: .module),
-                    selection: mailboxBinding(for: \.textSize)
-                ) {
-                    ForEach(MailboxTextSize.allCases) { textSize in
-                        Text(textSize.title).tag(textSize)
-                    }
-                }
-
-                fontPreview
-                #endif
-
-                SettingsInfoCallout(
-                    symbolName: "shield",
-                    message: String(
-                        localized: "Remote images, web fonts, and tracking pixels stay blocked unless you opt in.",
-                        bundle: .module
-                    ),
-                    tone: .info
-                )
-            }
-        }
-    }
-
     private var listGroup: some View {
         SettingsGroup(
-            title: String(localized: "Mailbox list", bundle: .module),
-            subtitle: listGroupSubtitle,
+            title: String(localized: "Message list", bundle: .module),
+            subtitle: "",
             symbolName: "list.bullet.rectangle"
         ) {
             SettingsRowStack(spacing: BrevSpacing.md) {
                 SettingsMailPreview(settings: mailboxSettings)
-                #if os(macOS)
-                arrivalTimeRow
-                senderImagesRow
                 previewLinesRow
-                folderStatsRow
-                statsDetailRow
-                #else
-                groupConversationsRow
-                groupByDateRow
-                arrivalTimeRow
-                senderImagesRow
-                sortOrderRow
-                previewLinesRow
+                #if os(iOS)
                 listDensityRow
-                readingPaneRow
-                folderStatsRow
-                inboxClassificationRow
-                statsDetailRow
                 #endif
+                senderImagesRow
+                arrivalTimeRow
+                folderStatsRow
+                if mailboxSettings.showFolderStats { statsDetailRow }
             }
         }
     }
 
-    private var listGroupSubtitle: String {
-        #if os(macOS)
-        String(localized: "Choose what each row in the message list shows.", bundle: .module)
-        #else
-        String(localized: "Tune the overview columns for scanning and triage.", bundle: .module)
-        #endif
-    }
-
-    #if os(macOS)
     private var sortingGroup: some View {
         SettingsGroup(
             title: String(localized: "Sorting and grouping", bundle: .module),
@@ -284,40 +172,87 @@ struct MailboxViewSection: View {
         }
     }
 
+    private var readingGroup: some View {
+        SettingsGroup(
+            title: String(localized: "Reading", bundle: .module),
+            subtitle: "",
+            symbolName: "text.alignleft"
+        ) {
+            SettingsRowStack(spacing: BrevSpacing.md) {
+                SettingsToggleRow(
+                    symbolName: "doc.richtext",
+                    title: String(localized: "Show message formatting", bundle: .module),
+                    subtitle: String(
+                        localized: "Colors, tables and layout as the sender made them. Turn off to read plain text.",
+                        bundle: .module
+                    ),
+                    isOn: mailboxBinding(for: \.useRichRenderer)
+                )
+
+                SettingsPickerRow(
+                    symbolName: "arrow.up.arrow.down.square",
+                    title: String(localized: "Conversation order", bundle: .module),
+                    subtitle: "",
+                    selection: mailboxBinding(for: \.threadMessageOrder)
+                ) {
+                    ForEach(MailboxThreadOrder.allCases) { order in
+                        Text(order.title).tag(order)
+                    }
+                }
+
+                if Self.hasReadingPane { readingPaneRow }
+
+                #if os(iOS)
+                SettingsSegmentedRow(
+                    symbolName: "textformat.size",
+                    title: String(localized: "Text size", bundle: .module),
+                    subtitle: String(localized: "Applies to reading and composing message text.", bundle: .module),
+                    selection: mailboxBinding(for: \.textSize),
+                    segments: MailboxTextSize.allCases.map { BrevSegment($0.title, value: $0) }
+                )
+
+                fontPreview
+                #endif
+            }
+        }
+    }
+
+    /// The phone always opens a message over the list, so it has no pane to place.
+    private static let hasReadingPane: Bool = {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom != .phone
+        #else
+        true
+        #endif
+    }()
+
+    #if os(macOS)
     private var keyboardGroup: some View {
         SettingsGroup(
             title: String(localized: "Keyboard", bundle: .module),
             subtitle: "",
             symbolName: "keyboard"
         ) {
-            singleKeyRow
+            SettingsToggleRow(
+                symbolName: "keyboard",
+                title: String(localized: "Single-key shortcuts", bundle: .module),
+                subtitle: String(
+                    localized: "Such as E to archive. They pause while you type.",
+                    bundle: .module
+                ),
+                isOn: $singleKeyShortcuts
+            )
         }
     }
-
-    private var singleKeyRow: some View {
-        SettingsToggleRow(
-            symbolName: "keyboard",
-            title: String(localized: "Single-key shortcuts", bundle: .module),
-            subtitle: String(
-                localized: "Use single-key shortcuts in the message list and reader. Shortcuts pause while you type.",
-                bundle: .module
-            ),
-            isOn: $singleKeyShortcuts
-        )
-    }
-
     #else
     private var listDensityRow: some View {
         SettingsSegmentedRow(
             symbolName: "rectangle.compress.vertical",
             title: String(localized: "List density", bundle: .module),
-            subtitle: String(localized: "Adjust row spacing in the mailbox overview.", bundle: .module),
-            selection: mailboxBinding(for: \.listDensity)
-        ) {
-            ForEach(MailboxListDensity.allCases) { density in
-                Text(density.title).tag(density)
-            }
-        }
+            subtitle: "",
+            selection: mailboxBinding(for: \.listDensity),
+            segments: MailboxListDensity.allCases.map { BrevSegment($0.title, value: $0) }
+        )
     }
     #endif
 
@@ -325,7 +260,7 @@ struct MailboxViewSection: View {
         SettingsToggleRow(
             symbolName: "rectangle.stack",
             title: String(localized: "Group conversations", bundle: .module),
-            subtitle: String(localized: "Collect related messages into conversation threads.", bundle: .module),
+            subtitle: "",
             isOn: mailboxBinding(for: \.groupByThread)
         )
     }
@@ -334,7 +269,7 @@ struct MailboxViewSection: View {
         SettingsToggleRow(
             symbolName: "calendar",
             title: String(localized: "Group by received date", bundle: .module),
-            subtitle: String(localized: "Show Today, Yesterday, Last week, and older sections.", bundle: .module),
+            subtitle: "",
             isOn: mailboxBinding(for: \.groupByDate)
         )
     }
@@ -343,7 +278,7 @@ struct MailboxViewSection: View {
         SettingsToggleRow(
             symbolName: "clock",
             title: String(localized: "Show arrival time", bundle: .module),
-            subtitle: String(localized: "Use time for today's mail and date plus time for older mail.", bundle: .module),
+            subtitle: String(localized: "Older mail shows the time as well as the date.", bundle: .module),
             isOn: mailboxBinding(for: \.showAbsoluteArrivalTime)
         )
     }
@@ -352,10 +287,7 @@ struct MailboxViewSection: View {
         SettingsToggleRow(
             symbolName: "person.crop.circle",
             title: String(localized: "Show sender images", bundle: .module),
-            subtitle: String(
-                localized: "Display avatar, photo, or initials circles beside messages and headers.",
-                bundle: .module
-            ),
+            subtitle: "",
             isOn: mailboxBinding(for: \.showSenderAvatars)
         )
     }
@@ -364,7 +296,7 @@ struct MailboxViewSection: View {
         SettingsPickerRow(
             symbolName: "arrow.up.arrow.down",
             title: String(localized: "Sort order", bundle: .module),
-            subtitle: mailboxSettings.sortOrder.subtitle,
+            subtitle: "",
             selection: mailboxBinding(for: \.sortOrder)
         ) {
             ForEach(MailboxSortOrder.allCases) { order in
@@ -377,20 +309,17 @@ struct MailboxViewSection: View {
         SettingsSegmentedRow(
             symbolName: "text.justify.left",
             title: String(localized: "Preview lines", bundle: .module),
-            subtitle: mailboxSettings.previewLineCount.subtitle,
-            selection: mailboxBinding(for: \.previewLineCount)
-        ) {
-            ForEach(MailboxPreviewLineCount.allCases) { count in
-                Text(count.shortTitle).tag(count)
-            }
-        }
+            subtitle: "",
+            selection: mailboxBinding(for: \.previewLineCount),
+            segments: MailboxPreviewLineCount.allCases.map { BrevSegment($0.shortTitle, value: $0) }
+        )
     }
 
     private var readingPaneRow: some View {
         SettingsPickerRow(
             symbolName: "rectangle.split.2x1",
             title: String(localized: "Reading pane", bundle: .module),
-            subtitle: mailboxSettings.readingPanePlacement.subtitle,
+            subtitle: "",
             selection: mailboxBinding(for: \.readingPanePlacement)
         ) {
             ForEach(MailboxReadingPanePlacement.allCases) { placement in
@@ -403,30 +332,29 @@ struct MailboxViewSection: View {
         SettingsToggleRow(
             symbolName: "chart.bar.doc.horizontal",
             title: String(localized: "Show folder stats", bundle: .module),
-            subtitle: String(
-                localized: "Display current-folder counts at the bottom of the message list.",
-                bundle: .module
-            ),
+            subtitle: String(localized: "Message counts at the bottom of the list.", bundle: .module),
             isOn: mailboxBinding(for: \.showFolderStats)
         )
     }
 
     private var inboxClassificationRow: some View {
-        let title = String(localized: "Inbox classification", bundle: .module)
+        let title = String(localized: "Inbox tabs", bundle: .module)
         let subtitle = inboxClassificationSettings.mode.subtitle
-        let modes = ForEach(InboxClassificationMode.allCases) { mode in
-            Text(mode.title).tag(mode)
-        }
         // The three names are too long for a segmented control in the
         // trailing column, so macOS lists them in a popup.
         #if os(macOS)
         return SettingsPickerRow(
             symbolName: "tray.2", title: title, subtitle: subtitle, selection: inboxClassificationModeBinding
-        ) { modes }
+        ) {
+            ForEach(InboxClassificationMode.allCases) { mode in
+                Text(mode.title).tag(mode)
+            }
+        }
         #else
         return SettingsSegmentedRow(
-            symbolName: "tray.2", title: title, subtitle: subtitle, selection: inboxClassificationModeBinding
-        ) { modes }
+            symbolName: "tray.2", title: title, subtitle: subtitle, selection: inboxClassificationModeBinding,
+            segments: InboxClassificationMode.allCases.map { BrevSegment($0.title, value: $0) }
+        )
         #endif
     }
 
@@ -434,14 +362,10 @@ struct MailboxViewSection: View {
         SettingsSegmentedRow(
             symbolName: "text.line.first.and.arrowtriangle.forward",
             title: String(localized: "Stats detail", bundle: .module),
-            subtitle: mailboxSettings.folderStatsDetail.subtitle,
+            subtitle: "",
             selection: mailboxBinding(for: \.folderStatsDetail),
-            isEnabled: mailboxSettings.showFolderStats
-        ) {
-            ForEach(MailboxFolderStatsDetail.allCases) { detail in
-                Text(detail.title).tag(detail)
-            }
-        }
+            segments: MailboxFolderStatsDetail.allCases.map { BrevSegment($0.title, value: $0) }
+        )
     }
 
     private var inboxClassificationModeBinding: Binding<InboxClassificationMode> {

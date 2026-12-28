@@ -276,13 +276,10 @@ struct AgentAccessSection: View {
                     selection: $selectedClientFormat
                 )
                 #else
-                Picker(String(localized: "Client format", bundle: .module), selection: $selectedClientFormat) {
-                    ForEach(AgentAccessClientFormat.allCases) { format in
-                        Text(format.title).tag(format)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
+                BrevSegmentedControl(
+                    String(localized: "Client format", bundle: .module), selection: $selectedClientFormat,
+                    segments: AgentAccessClientFormat.allCases.map { BrevSegment($0.title, value: $0) }
+                )
                 #endif
 
                 Text(snippet)
@@ -328,13 +325,10 @@ struct AgentAccessSection: View {
                         selection: $selectedFilter
                     )
                     #else
-                    Picker(String(localized: "Filter", bundle: .module), selection: $selectedFilter) {
-                        ForEach(AuditFilter.allCases) { filter in
-                            Text(filter.title).tag(filter)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
+                    BrevSegmentedControl(
+                        String(localized: "Filter", bundle: .module), selection: $selectedFilter,
+                        segments: AuditFilter.allCases.map { BrevSegment($0.title, value: $0) }
+                    )
                     #endif
 
                     Spacer(minLength: BrevSpacing.sm)

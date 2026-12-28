@@ -1361,14 +1361,14 @@ public final class AppSession {
     }
 
     /// Builds the macOS Settings controller bridging `ACPBridgeHost`, detected local CLI harnesses,
-    /// ACP authentication (`authenticate`), and direct loopback server attach (`127.0.0.1`).
+    /// and ACP authentication (`authenticate`).
     public func localCLIAgentsController() -> LocalCLIAgentsSettingsController {
         LocalCLIAgentsSettingsController(
             load: { [weak self] in
                 guard let self else {
                     return LocalCLIAgentsSettingsSnapshot(isBridgeConnected: false)
                 }
-                return await buildLocalCLIAgentsSnapshot(probeServers: false)
+                return await buildLocalCLIAgentsSnapshot()
             },
             setBridgeListenerEnabled: { [weak self] enabled in
                 guard let self else {
@@ -1388,25 +1388,33 @@ public final class AppSession {
                     await acpBridgeHost.stop()
                     await reloadConfiguredAIBackends()
                 }
-                return await buildLocalCLIAgentsSnapshot(probeServers: false)
+                return await buildLocalCLIAgentsSnapshot()
             },
             refreshAgents: { [weak self] in
                 guard let self else {
                     return LocalCLIAgentsSettingsSnapshot(isBridgeConnected: false)
                 }
-                return await buildLocalCLIAgentsSnapshot(probeServers: false)
+                return await buildLocalCLIAgentsSnapshot()
             },
-            probeLocalServers: { [weak self] in
+            activateHarness: { [weak self] harnessID, accountsWithOwnChoice in
                 guard let self else {
                     return LocalCLIAgentsSettingsSnapshot(isBridgeConnected: false)
                 }
-                return await buildLocalCLIAgentsSnapshot(probeServers: true)
+                return try await activateLocalACPHarness(harnessID, exceptAccountIDs: accountsWithOwnChoice)
             },
-            activateHarness: { [weak self] harnessID in
+            deactivateHarness: { [weak self] in
                 guard let self else {
                     return LocalCLIAgentsSettingsSnapshot(isBridgeConnected: false)
                 }
-                return try await activateLocalACPHarness(harnessID)
+                await teardownActiveACPSession(clearPersistedSelection: true)
+                await reloadConfiguredAIBackends()
+                return await buildLocalCLIAgentsSnapshot()
+            },
+            setAccountUsesHarness: { [weak self] accountID, usesHarness in
+                guard let self else {
+                    return LocalCLIAgentsSettingsSnapshot(isBridgeConnected: false)
+                }
+                return await setLocalACPHarness(isUsed: usesHarness, byAccountID: accountID)
             },
             authenticateHarness: { [weak self] harnessID in
                 guard let self else { throw ACPError.bridgeNotConnected }
@@ -1424,16 +1432,12 @@ public final class AppSession {
                 current.customArguments = updated.customArguments
                 current.mistralVibePreferSubscriptionAuth = updated.mistralVibePreferSubscriptionAuth
                 current.save(to: aiSettingsDefaults)
-                return await buildLocalCLIAgentsSnapshot(probeServers: false)
-            },
-            attachLocalServer: { [weak self] server in
-                guard let self else { throw ACPError.bridgeNotConnected }
-                return try await attachDirectLoopbackServer(server)
+                return await buildLocalCLIAgentsSnapshot()
             }
         )
     }
 
-    private func buildLocalCLIAgentsSnapshot(probeServers: Bool) async -> LocalCLIAgentsSettingsSnapshot {
+    private func buildLocalCLIAgentsSnapshot() async -> LocalCLIAgentsSettingsSnapshot {
         let settings = LocalACPAgentSettings.load(from: aiSettingsDefaults)
         if settings.isBridgeListenerEnabled {
             try? await acpBridgeHost.start()
@@ -1441,7 +1445,6 @@ public final class AppSession {
         let connected = await acpBridgeHost.isBridgeConnected
         let hello = await acpBridgeHost.connectedBridgeHello
         let detected = await connected ? ((try? acpBridgeHost.detectAgents()) ?? []) : []
-        let localServers = probeServers ? await ACPLocalServerProbe.probeKnownLocalServers() : []
         let socketPath = await acpBridgeHost.socketURL.path
         return LocalCLIAgentsSettingsSnapshot(
             isBridgeConnected: connected,
@@ -1451,7 +1454,6 @@ public final class AppSession {
             ),
             uninstallCommand: ACPBridgeSocketConfiguration.uninstallCommand(),
             detectedAgents: detected,
-            localServers: localServers,
             settings: settings
         )
     }
@@ -1562,20 +1564,45 @@ public final class AppSession {
         return acpBackend
     }
 
-    private func activateLocalACPHarness(_ harnessID: String) async throws -> LocalCLIAgentsSettingsSnapshot {
+    /// Lets a harness write for every account, except those the user has given a choice of their own.
+    private func activateLocalACPHarness(
+        _ harnessID: String,
+        exceptAccountIDs: Set<String>
+    ) async throws -> LocalCLIAgentsSettingsSnapshot {
         var settings = LocalACPAgentSettings.load(from: aiSettingsDefaults)
         let acpBackend = try await spawnAndStoreACPHarness(harnessID, settings: settings)
+        let accountIDs = Set(backends.keys).subtracting(exceptAccountIDs)
         settings.activeHarnessID = harnessID
-        settings.participatingAccountIDs = backends.isEmpty ? nil : Set(backends.keys)
+        settings.participatingAccountIDs = backends.isEmpty ? nil : accountIDs
         settings.save(to: aiSettingsDefaults)
 
         var updated = aiBackends
-        for accountID in backends.keys {
+        for accountID in accountIDs {
             updated[accountID] = acpBackend
         }
         aiBackends = updated
         aiBackend = backend.flatMap { aiBackends[$0.account.id] }
-        return await buildLocalCLIAgentsSnapshot(probeServers: false)
+        return await buildLocalCLIAgentsSnapshot()
+    }
+
+    /// Moves one account to the active harness, or back to its own provider.
+    private func setLocalACPHarness(
+        isUsed: Bool,
+        byAccountID accountID: String
+    ) async -> LocalCLIAgentsSettingsSnapshot {
+        var settings = LocalACPAgentSettings.load(from: aiSettingsDefaults)
+        if settings.activeHarnessID != nil, settings.includes(accountID: accountID) != isUsed {
+            if isUsed {
+                settings.include(accountID: accountID)
+            } else {
+                settings.exclude(accountID: accountID, knownAccountIDs: backends.keys)
+                await activeACPBackend?.invalidateSessions(forAccountID: accountID)
+                await localMCPBroker?.revokeSessionScopes(forAccountID: accountID)
+            }
+            settings.save(to: aiSettingsDefaults)
+            await reloadConfiguredAIBackends()
+        }
+        return await buildLocalCLIAgentsSnapshot()
     }
 
     private func authenticateLocalACPHarness(_ harnessID: String) async throws -> String {
@@ -1605,75 +1632,6 @@ public final class AppSession {
         try await client.authenticate(methodID: firstMethod.id)
         return String(
             localized: "Authenticated via \(firstMethod.name).",
-            bundle: .module
-        )
-    }
-
-    private func attachDirectLoopbackServer(_ server: ACPLocalServerDetection) async throws -> String {
-        let providerKind: AIProviderKind = switch server.id {
-        case "ollama": .ollamaLocal
-        case "lm-studio": .lmStudio
-        default: .customOpenAICompatible
-        }
-        let discoveredModelID: String?
-        let preloaded = server.modelIDs
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .first { !$0.isEmpty }
-        if let preloaded {
-            discoveredModelID = preloaded
-        } else {
-            discoveredModelID = await (try? AIProviderModelDiscovery.fetchModels(
-                kind: providerKind,
-                baseURL: server.baseURL,
-                apiKey: nil
-            ).map { $0.id.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty })
-        }
-        guard let modelID = discoveredModelID, !modelID.isEmpty else {
-            throw ACPError.invalidJSONRPC(
-                String(
-                    localized: "No compatible models were advertised by \(server.displayName) at \(server.baseURL.absoluteString).",
-                    bundle: .module
-                )
-            )
-        }
-        let id = AIProviderID("local-server-\(server.id)")
-        guard let config = AIProviderConfiguration(
-            id: id,
-            kind: providerKind,
-            displayName: server.displayName,
-            endpointURL: server.baseURL,
-            modelID: modelID,
-            isEnabled: true,
-            isDefault: true,
-            assignedAccountID: nil
-        ) else {
-            throw ACPError.invalidJSONRPC("Invalid loopback server URL.")
-        }
-
-        let store = AIProviderConfigurationStore(defaults: aiSettingsDefaults)
-        var configs = (try? store.load()) ?? []
-        configs.removeAll { $0.id == id }
-        configs = configs.map { item in
-            var copy = item
-            copy.isDefault = false
-            return copy
-        }
-        configs.append(config)
-        try store.save(configs)
-
-        // Update explicit account assignments so accounts with prior overrides or
-        // built-in AI backends switch immediately to the attached local server.
-        let assignmentStore = AIProviderAccountAssignmentStore(defaults: aiSettingsDefaults)
-        var assignments = (try? assignmentStore.load()) ?? AIProviderAccountAssignments()
-        for accountID in backends.keys {
-            assignments.assign(providerID: id, toAccountID: accountID)
-        }
-        try assignmentStore.save(assignments)
-
-        await teardownActiveACPSession(clearPersistedSelection: true)
-        await reloadConfiguredAIBackends()
-        return String(
-            localized: "Attached \(server.displayName) directly on \(server.baseURL.absoluteString).",
             bundle: .module
         )
     }

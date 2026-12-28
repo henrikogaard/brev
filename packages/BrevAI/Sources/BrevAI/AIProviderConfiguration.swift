@@ -25,15 +25,6 @@ public struct AIProviderID: RawRepresentable, Codable, Hashable, Sendable {
     }
 }
 
-/// Goal-oriented setup categories presented in the Settings provider picker.
-public enum AIProviderSetupCategory: String, CaseIterable, Sendable, Identifiable {
-    case onDevice
-    case subscriptionsAndSignIn
-    case apiKeysAndLocalServers
-
-    public var id: String { rawValue }
-}
-
 public enum AIProviderKind: String, Codable, CaseIterable, Sendable {
     case appleIntelligence
     case onDeviceDownloadedModel
@@ -67,19 +58,6 @@ public enum AIProviderKind: String, Codable, CaseIterable, Sendable {
     /// Whether Brev can query a provider's `/models` endpoint on explicit user button press.
     public var supportsModelDiscovery: Bool {
         !isOnDevice
-    }
-
-    /// Setup category used to group providers cleanly in the goal-first Settings picker.
-    public var setupCategory: AIProviderSetupCategory {
-        switch self {
-        case .appleIntelligence, .onDeviceDownloadedModel:
-            return .onDevice
-        case .openRouter, .openCode, .chatGPTOAuth:
-            return .subscriptionsAndSignIn
-        case .anthropic, .openAIResponses, .openAICompatible, .mistral, .gemini,
-             .ollamaLocal, .lmStudio, .customOpenAICompatible:
-            return .apiKeysAndLocalServers
-        }
     }
 
     /// Default HTTPS/HTTP base URL string for this preset (empty for custom endpoints).
@@ -324,6 +302,11 @@ public struct AIProviderConfiguration: Codable, Equatable, Identifiable, Sendabl
         displayName.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Whether a host name means this device itself.
+    public static func isLoopbackHost(_ host: String) -> Bool {
+        ["localhost", "127.0.0.1", "::1"].contains(host.lowercased())
+    }
+
     /// Returns `true` when `url` uses HTTPS (for any remote host) or HTTP strictly on loopback
     /// (`localhost`, `127.0.0.1`, `::1`), enforcing the documented transport policy consistently.
     public static func isAllowedEndpointURL(_ url: URL) -> Bool {
@@ -335,7 +318,7 @@ public struct AIProviderConfiguration: Codable, Equatable, Identifiable, Sendabl
             return true
         }
         if scheme == "http" {
-            return host == "localhost" || host == "127.0.0.1" || host == "::1"
+            return isLoopbackHost(host)
         }
         return false
     }

@@ -68,22 +68,18 @@ struct WindowAppearanceControls: View {
 
     var body: some View {
         SettingsGroup(title: String(localized: "Window transparency", bundle: .module),
-                      subtitle: String(localized: "Choose where the background shows through.", bundle: .module),
+                      subtitle: "",
                       symbolName: "macwindow") {
             VStack(alignment: .leading, spacing: BrevSpacing.md) {
-                Picker(String(localized: "Transparency", bundle: .module), selection: Binding(
-                    get: { selection }, set: { $0.apply(to: &preferences); onChange() }
-                )) {
-                    ForEach(WindowTransparencySelection.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
+                BrevSegmentedControl(
+                    String(localized: "Transparency", bundle: .module),
+                    selection: Binding(get: { selection }, set: { $0.apply(to: &preferences); onChange() }),
+                    segments: WindowTransparencySelection.allCases.map { BrevSegment($0.title, value: $0) },
+                    expands: true
+                )
                 .id(String(localized: "Transparency", bundle: .module))
-                .labelsHidden()
-                Text(selection.detail).brevFont(.caption).foregroundStyle(theme.textSecondary.color)
-                    .fixedSize(horizontal: false, vertical: true)
-                WindowTransparencyPreview(preferences: preferences)
-
                 if selection != .off {
+                    WindowTransparencyPreview(preferences: preferences)
                     VStack(alignment: .leading, spacing: BrevSpacing.md) {
                         opacityControl(String(localized: "Sidebar background opacity", bundle: .module),
                                        value: binding(\.sidebarOpacity), range: WindowAppearancePreferences.sidebarOpacityRange)
@@ -92,8 +88,6 @@ struct WindowAppearanceControls: View {
                                            value: binding(\.surfaceOpacity),
                                            range: WindowAppearancePreferences.surfaceOpacityRange)
                         }
-                        Text("Lower opacity shows more of the blurred background. Text and icons stay opaque.", bundle: .module)
-                            .brevFont(.caption).foregroundStyle(theme.textSecondary.color)
                     }
                     .disabled(reduceTransparency)
                 }
@@ -131,10 +125,7 @@ struct WindowAppearanceControls: View {
             if selection != .off {
                 SettingsPickerRow(symbolName: "circle.lefthalf.filled",
                                   title: String(localized: "Background effect", bundle: .module),
-                                  subtitle: String(
-                                      localized: "Choose the blur style for transparent areas.",
-                                      bundle: .module
-                                  ),
+                                  subtitle: "",
                                   selection: binding(\.mode)) {
                     ForEach(WindowTranslucencyMode.allCases.filter { $0 != .solid }) { Text($0.title).tag($0) }
                 }
@@ -142,10 +133,8 @@ struct WindowAppearanceControls: View {
             }
             SettingsToggleRow(symbolName: "macwindow.on.rectangle",
                               title: String(localized: "Unified title bar", bundle: .module),
-                              subtitle: String(
-                                  localized: "Extend content behind the title bar. This does not change transparency.",
-                                  bundle: .module
-                              ), isOn: $unifiedTitlebar, isEnabled: true)
+                              subtitle: String(localized: "Content reaches behind the title bar.", bundle: .module),
+                              isOn: $unifiedTitlebar, isEnabled: true)
         }
     }
 

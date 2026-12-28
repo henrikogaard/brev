@@ -86,7 +86,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
 
     func sections(in availability: SettingsSectionAvailability) -> [SettingsSection] {
         let order: [SettingsSection] = switch self {
-        case .accountsConnections: [.accounts, .calendarContacts]
+        case .accountsConnections: [.accounts]
         case .appearance: [.appearance]
         case .mailboxesReading: [.mailboxView, .profiles, .smartViews]
         case .writing: [.compose, .signature, .templates, .aiWriter]

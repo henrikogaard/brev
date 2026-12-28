@@ -237,7 +237,7 @@ struct MailProfileEditorSheet: View {
                 }
             )
         }
-        .frame(width: 440, height: 440)
+        .brevDialogSize(width: 440, maxHeight: 560)
     }
 
     private var missingIDs: [MailSourceID] {

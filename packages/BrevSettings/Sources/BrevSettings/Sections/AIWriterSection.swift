@@ -16,28 +16,14 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
+/// AI Writer: one switch, who does the writing, and what it may use.
 struct AIWriterSection: View {
-    @Environment(\.brevTheme) private var theme
     @State private var settings: AIWriterSettings
-    @State private var providerSummary: AIWriterSectionProviderSummary
-    @State private var providerRefreshRevision = 0
-    @State private var installedModelsRevision = 0
-    #if os(macOS)
-    @State private var isPrivacyExpanded = false
-    #endif
+    @State private var providers: AIProviderPanelModel
+    @State private var memory: AgentMemoryModel?
+    @State private var page: AIWriterPage?
 
     private let settingsStore: SettingsPersistenceStore
-    private let providerSecretStore: any AIProviderSecretStore
-    private let accounts: [BrevAccount]
-    private let appleIntelligenceAvailability: AppleIntelligenceAvailability
-    private let localModelDownloadManager: LocalModelDownloadManager
-    private let isLocalModelPlatformSupported: Bool
-    private let isLocalInferenceRuntimeInstalled: Bool
-    private let agentMemoryController: AgentMemorySettingsController?
-    #if os(macOS)
-    private let localCLIAgentsController: LocalCLIAgentsSettingsController?
-    #endif
-    private let onProviderConfigurationChanged: () async -> Void
 
     init(
         settingsStore: SettingsPersistenceStore = .standard,
@@ -47,363 +33,185 @@ struct AIWriterSection: View {
         localModelDownloadManager: LocalModelDownloadManager = .shared,
         isLocalModelPlatformSupported: Bool = DefaultLocalModelInferenceRuntime.isPlatformSupported,
         isLocalInferenceRuntimeInstalled: Bool = LocalDownloadedModelAIBackend.isInferenceRuntimeInstalled,
+        installedModelIDs: Set<String> = [],
         agentMemoryController: AgentMemorySettingsController? = nil,
         localCLIAgentsController: Any? = nil,
         onProviderConfigurationChanged: @escaping () async -> Void = {}
     ) {
         self.settingsStore = settingsStore
-        self.providerSecretStore = providerSecretStore
-        self.accounts = accounts
-        self.appleIntelligenceAvailability = appleIntelligenceAvailability
-        self.localModelDownloadManager = localModelDownloadManager
-        self.isLocalModelPlatformSupported = isLocalModelPlatformSupported
-        self.isLocalInferenceRuntimeInstalled = isLocalInferenceRuntimeInstalled
-        self.agentMemoryController = agentMemoryController
-        #if os(macOS)
-        self.localCLIAgentsController = localCLIAgentsController as? LocalCLIAgentsSettingsController
-        #else
-        _ = localCLIAgentsController
-        #endif
-        self.onProviderConfigurationChanged = onProviderConfigurationChanged
         _settings = State(initialValue: settingsStore.aiWriterSettings())
-        _providerSummary = State(
-            initialValue: AIWriterSectionProviderSummary.load(
-                from: settingsStore,
-                accounts: accounts,
-                appleIntelligenceAvailability: appleIntelligenceAvailability,
-                isLocalInferenceRuntimeInstalled: isLocalInferenceRuntimeInstalled
-            )
-        )
-    }
-
-    private var configuredProvider: AIProviderConfiguration? {
-        providerSummary.configuredProvider
-    }
-
-    private var hasNonOnDeviceAccountOverride: Bool {
-        providerSummary.hasNonOnDeviceAccountOverride
-    }
-
-    private var canInteractWithProactiveOnDeviceTriage: Bool {
-        providerSummary.isProactiveTriageSwitchInteractive(for: settings)
-    }
-
-    /// The Mac shows this after the provider, which has to be chosen first.
-    private var availabilityGroup: some View {
-        SettingsGroup(
-            title: String(localized: "Availability", bundle: .module),
-            subtitle: settingsText(
-                mac: "",
-                phone: String(localized: "Turn the compose shortcuts on or off.", bundle: .module)
-            ),
-            symbolName: "wand.and.stars"
-        ) {
-            SettingsToggleRow(
-                symbolName: "sparkles",
-                title: String(localized: "Enable AI Writer", bundle: .module),
-                subtitle: settingsText(
-                    mac: String(localized: "Rewrites, translates and polishes drafts from the composer.", bundle: .module),
-                    phone: String(
-                        localized: "Compose shortcuts for rewriting, translating, and polishing drafts.",
-                        bundle: .module
-                    )
-                ),
-                isOn: enabledBinding
-            )
-
-            providerStatus
-
-            SettingsToggleRow(
-                symbolName: "text.badge.star",
-                title: String(localized: "Automatic on-device summaries & priority", bundle: .module),
-                subtitle: settingsText(
-                    mac: String(
-                        localized: "Short summaries, and Urgent or Needs reply badges. Works only with a provider on this Mac, so no mail leaves it.",
-                        bundle: .module
-                    ),
-                    phone: String(
-                        localized: "Generates short thread summaries and Urgent or Needs reply badges automatically only when an on-device AI provider is active. Never sends mail to cloud providers.",
-                        bundle: .module
-                    )
-                ),
-                isOn: proactiveOnDeviceBinding,
-                isEnabled: canInteractWithProactiveOnDeviceTriage
-            )
-
-            if let proactiveStatusNote {
-                statusNote(Text(proactiveStatusNote))
-            }
-        }
+        _memory = State(initialValue: agentMemoryController.map(AgentMemoryModel.init(controller:)))
+        _providers = State(initialValue: AIProviderPanelModel(
+            settingsStore: settingsStore,
+            secretStore: providerSecretStore,
+            accounts: accounts,
+            appleIntelligence: appleIntelligenceAvailability,
+            downloadManager: localModelDownloadManager,
+            isLocalModelPlatformSupported: isLocalModelPlatformSupported,
+            isModelHelperInstalled: isLocalInferenceRuntimeInstalled,
+            installedModelIDs: installedModelIDs,
+            agentsController: localCLIAgentsController,
+            onChange: onProviderConfigurationChanged
+        ))
     }
 
     var body: some View {
-        SectionScaffold(
-            title: String(localized: "AI Writer", bundle: .module),
-            subtitle: settingsText(
-                mac: String(
-                    localized: "Choose who does the writing first. Brev sends text only when you ask it to, straight to that provider.",
-                    bundle: .module
-                ),
-                phone: String(
-                    localized: "Brev sends text only when you invoke it, directly to the provider you choose. Brev does not proxy requests, sell credits, or meter usage.",
-                    bundle: .module
-                )
-            )
-        ) {
+        SectionScaffold(title: String(localized: "AI Writer", bundle: .module)) {
             SettingsGroupStack {
-                #if os(iOS)
-                availabilityGroup
-                #endif
-
-                AIProviderSettingsPanel(
-                    settingsStore: settingsStore,
-                    secretStore: providerSecretStore,
-                    accounts: accounts,
-                    appleIntelligenceAvailability: appleIntelligenceAvailability,
-                    localModelDownloadManager: localModelDownloadManager,
-                    isLocalModelPlatformSupported: isLocalModelPlatformSupported,
-                    refreshRevision: providerRefreshRevision,
-                    installedModelsRevision: installedModelsRevision,
-                    onProviderConfigurationChanged: {
-                        await refreshConfiguredProvider()
-                        await onProviderConfigurationChanged()
-                    }
-                )
-
+                writerGroup
+                AIProviderChoiceGroup(model: providers) { page = $0 }
+                summariesGroup
+                aboutYouGroup
                 #if os(macOS)
-                availabilityGroup
-                #endif
-
-                LocalModelsSettingsGroup(
-                    downloadManager: localModelDownloadManager,
-                    activeModelID: activeDownloadedModelID,
-                    isPlatformSupported: isLocalModelPlatformSupported,
-                    onSelectModel: { descriptor in
-                        await selectDownloadedLocalModel(descriptor)
-                    },
-                    onModelDeleted: { descriptor in
-                        await handleDeletedLocalModel(descriptor)
-                    },
-                    onInstalledModelsChanged: {
-                        installedModelsRevision += 1
-                    }
-                )
-
-                if let agentMemoryController {
-                    AgentMemorySettingsGroup(controller: agentMemoryController)
-                }
-
-                #if os(macOS)
-                if let localCLIAgentsController {
-                    LocalCLIAgentsSettingsGroup(controller: localCLIAgentsController)
-                }
-                #endif
-
-                #if os(macOS)
-                VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                    SettingsDisclosureRow(
-                        symbolName: "hand.raised",
-                        title: String(localized: "Privacy and consent", bundle: .module),
-                        isExpanded: $isPrivacyExpanded
-                    )
-                    if isPrivacyExpanded {
-                        privacyConsentContent
-                            .settingsStackedControl()
-                    }
-                }
-                .settingsGroupedSurface()
-                #else
-                DisclosureGroup(String(localized: "Privacy and consent", bundle: .module)) {
-                    privacyConsentContent
-                        .padding(.top, BrevSpacing.xs)
-                }
+                if let agents = providers.agents { LocalCLIAgentsSettingsGroup(model: agents) }
                 #endif
             }
-            .task { await refreshConfiguredProvider() }
         }
-    }
-
-    private var privacyConsentContent: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            Text(privacySummary)
-                .brevFont(.footnote)
-                .foregroundStyle(theme.textSecondary.color)
-
-            SettingsToggleRow(
-                symbolName: "text.quote",
-                title: String(localized: "Match my writing voice in Compose", bundle: .module),
-                subtitle: String(
-                    localized: "Includes local style preferences and up to 3 redacted Sent snippets matched strictly to the draft's recipients or domains when invoking Compose AI. Off by default.",
-                    bundle: .module
-                ),
-                isOn: composeVoiceMatchingBinding,
-                isEnabled: settings.isAvailable
-            )
-
-            SettingsToggleRow(
-                symbolName: "calendar.badge.clock",
-                title: String(localized: "Include thread-relevant calendar context in summaries", bundle: .module),
-                subtitle: String(
-                    localized: "Includes thread-relevant cached upcoming meetings and anonymized overlap warnings (never unrelated event titles) when summarizing a thread. Off by default.",
-                    bundle: .module
-                ),
-                isOn: threadSummaryCalendarBinding,
-                isEnabled: settings.isAvailable
-            )
-
-            SettingsButton(String(localized: "Reset AI consent", bundle: .module), style: .secondary) {
-                settings.resetConsent()
-                settingsStore.save(settings)
-            }
-            .disabled(!settings.consentGiven)
+        .task {
+            await providers.load()
+            await memory?.load()
         }
-    }
-
-    private var composeVoiceMatchingBinding: Binding<Bool> {
-        Binding(
-            get: { settings.composeVoiceMatchingEnabled },
-            set: { newValue in
-                settings.composeVoiceMatchingEnabled = newValue
-                settingsStore.save(settings)
-            }
-        )
-    }
-
-    private var threadSummaryCalendarBinding: Binding<Bool> {
-        Binding(
-            get: { settings.threadSummaryCalendarContextEnabled },
-            set: { newValue in
-                settings.threadSummaryCalendarContextEnabled = newValue
-                settingsStore.save(settings)
-            }
-        )
-    }
-
-    /// A loose status sentence inside a group; on macOS it starts on the row text edge.
-    @ViewBuilder
-    private func statusNote(_ text: Text) -> some View {
-        let note = text
-            .brevFont(.caption)
-            .foregroundStyle(theme.textSecondary.color)
         #if os(macOS)
-        note.settingsStackedControl()
+        .sheet(item: $page) { pageView($0) }
         #else
-        note
+        .navigationDestination(item: $page) { pageView($0) }
         #endif
     }
 
+    @ViewBuilder
+    private func pageView(_ page: AIWriterPage) -> some View {
+        switch page {
+        case .addProvider:
+            AIProviderSetupPage(model: providers, onDone: closePage)
+        case .provider(let id):
+            AIProviderEditPage(providerID: id, model: providers, onDone: closePage)
+        case .downloadedModels:
+            #if os(macOS)
+            LocalModelsPage(model: providers, onClose: closePage)
+            #else
+            LocalModelsPage(model: providers)
+            #endif
+        case .memory:
+            if let memory {
+                #if os(macOS)
+                AgentMemoryPage(model: memory, onClose: closePage)
+                #else
+                AgentMemoryPage(model: memory)
+                #endif
+            }
+        }
+    }
+
+    private func closePage() { page = nil }
+
+    // MARK: - Groups
+
+    private var writerGroup: some View {
+        SettingsGroup(title: "", subtitle: "", symbolName: "wand.and.stars") {
+            SettingsToggleRow(
+                symbolName: "wand.and.stars",
+                title: Self.switchTitle,
+                subtitle: Self.explanation,
+                isOn: enabledBinding,
+                // It says what turning the switch on agrees to.
+                alwaysExplains: true
+            )
+        }
+    }
+
+    static let switchTitle = String(localized: "Use AI Writer", bundle: .module)
+    static let summariesTitle = String(localized: "Automatic summaries", bundle: .module)
+    static let voiceTitle = String(localized: "Match my writing voice", bundle: .module)
+    static let calendarTitle = String(localized: "Calendar in summaries", bundle: .module)
+    static let summariesGroupTitle = String(localized: "Summaries", bundle: .module)
+    static let aboutYouTitle = String(localized: "About you", bundle: .module)
+
+    private static let explanation = String(
+        localized: "Rewrites, translates and summarizes when you ask. Your text goes to the AI you choose below.",
+        bundle: .module
+    )
+
+    private var summariesGroup: some View {
+        let note = providers.summary.proactiveStatusNote(for: settings) ?? String(
+            localized: "Short summaries, and Urgent or Needs reply badges. Runs only on this device.", bundle: .module
+        )
+        return SettingsGroup(title: Self.summariesGroupTitle, subtitle: "", symbolName: "text.badge.star") {
+            SettingsRowStack {
+                SettingsToggleRow(
+                    symbolName: "text.badge.star",
+                    title: Self.summariesTitle,
+                    subtitle: note,
+                    isOn: summariesBinding,
+                    isEnabled: providers.summary.isProactiveTriageSwitchInteractive(for: settings),
+                    alwaysExplains: true
+                )
+                SettingsToggleRow(
+                    symbolName: "calendar",
+                    title: Self.calendarTitle,
+                    subtitle: String(
+                        localized: "Meetings that belong to the conversation. Other events are never named.",
+                        bundle: .module
+                    ),
+                    isOn: binding(for: \.threadSummaryCalendarContextEnabled),
+                    isEnabled: settings.isAvailable,
+                    alwaysExplains: true
+                )
+            }
+        }
+    }
+
+    private var aboutYouGroup: some View {
+        SettingsGroup(title: Self.aboutYouTitle, subtitle: "", symbolName: "person.text.rectangle") {
+            SettingsRowStack {
+                SettingsToggleRow(
+                    symbolName: "text.quote",
+                    title: Self.voiceTitle,
+                    subtitle: String(
+                        localized: "Up to 3 messages you sent to the same people, with private details removed.",
+                        bundle: .module
+                    ),
+                    isOn: binding(for: \.composeVoiceMatchingEnabled),
+                    isEnabled: settings.isAvailable,
+                    alwaysExplains: true
+                )
+                if let memory {
+                    AgentMemoryRows(model: memory) { page = .memory }
+                }
+            }
+        }
+    }
+
+    // MARK: - Bindings
+
+    /// Turning AI Writer on is the consent. Turning it off withdraws it, with
+    /// everything it allowed, so that nothing is quietly on the next time.
     private var enabledBinding: Binding<Bool> {
         Binding(
             get: { settings.isAvailable },
-            set: { newValue in
-                settings.setAvailable(newValue)
+            set: { isOn in
+                if isOn { settings.setAvailable(true) } else { settings.resetConsent() }
                 settingsStore.save(settings)
             }
         )
     }
 
-    private var proactiveOnDeviceBinding: Binding<Bool> {
+    private var summariesBinding: Binding<Bool> {
         Binding(
-            get: {
-                providerSummary.proactiveTriageSwitchValue(for: settings)
-            },
-            set: { newValue in
-                guard providerSummary.applyProactiveTriageToggle(newValue, to: &settings) else { return }
+            get: { providers.summary.proactiveTriageSwitchValue(for: settings) },
+            set: { isOn in
+                guard providers.summary.applyProactiveTriageToggle(isOn, to: &settings) else { return }
                 settingsStore.save(settings)
             }
         )
     }
 
-    private var proactiveStatusNote: String? {
-        providerSummary.proactiveStatusNote(for: settings)
-    }
-
-    @ViewBuilder
-    private var providerStatus: some View {
-        if let configuredProvider {
-            statusNote(Text("Using \(configuredProvider.displayName) · \(configuredProvider.transparencyLabel)", bundle: .module))
-        } else {
-            statusNote(Text("Choose a provider below before AI Writer can send a request.", bundle: .module))
-        }
-    }
-
-    private var privacySummary: String {
-        let consentState = settings.consentGiven
-            ? String(localized: "granted", bundle: .module)
-            : String(localized: "not granted", bundle: .module)
-        if let configuredProvider {
-            if configuredProvider.kind.isOnDevice {
-                if hasNonOnDeviceAccountOverride {
-                    return String(
-                        localized: "Consent is \(consentState). Default AI Writer requests stay on this device (\(configuredProvider.transparencyLabel)); accounts with a custom provider override follow that provider’s policy.",
-                        bundle: .module
-                    )
-                }
-                return String(
-                    localized: "Consent is \(consentState). When you use AI Writer, text is processed locally (\(configuredProvider.transparencyLabel)) and never leaves this device.",
-                    bundle: .module
-                )
+    private func binding(for keyPath: WritableKeyPath<AIWriterSettings, Bool>) -> Binding<Bool> {
+        Binding(
+            get: { settings[keyPath: keyPath] },
+            set: { isOn in
+                settings[keyPath: keyPath] = isOn
+                settingsStore.save(settings)
             }
-            return String(
-                localized: "Consent is \(consentState). When you use AI Writer, \(configuredProvider.transparencyLabel). Review that provider’s privacy policy before enabling it.",
-                bundle: .module
-            )
-        }
-        return String(
-            localized: "Consent is \(consentState). AI Writer cannot send anything until you configure a provider.",
-            bundle: .module
-        )
-    }
-
-    private var activeDownloadedModelID: String? {
-        guard let configuredProvider,
-              configuredProvider.kind == .onDeviceDownloadedModel,
-              configuredProvider.isEnabled
-        else { return nil }
-        return configuredProvider.modelID
-    }
-
-    @MainActor
-    private func selectDownloadedLocalModel(_ descriptor: LocalModelDescriptor) async {
-        guard isLocalModelPlatformSupported else { return }
-        let existing = ((try? settingsStore.aiProviderConfigurations()) ?? [])
-            .first { $0.id == LocalDownloadedModelAIBackend.providerID }
-        let configuration = AIProviderConfiguration.onDeviceDownloadedModel(
-            modelID: descriptor.id,
-            isEnabled: true,
-            isDefault: true,
-            assignedAccountID: existing?.assignedAccountID
-        )
-        let draft = AIProviderSettingsDraft(configuration: configuration, hasSavedAPIKey: false)
-        _ = try? await AIProviderSettingsPersistence.save(
-            draft,
-            settingsStore: settingsStore,
-            secretStore: providerSecretStore
-        )
-        providerRefreshRevision += 1
-        await refreshConfiguredProvider()
-        await onProviderConfigurationChanged()
-    }
-
-    @MainActor
-    private func handleDeletedLocalModel(_ descriptor: LocalModelDescriptor) async {
-        guard activeDownloadedModelID == descriptor.id else { return }
-        try? AIProviderSettingsPersistence.disable(
-            providerID: LocalDownloadedModelAIBackend.providerID,
-            settingsStore: settingsStore
-        )
-        providerRefreshRevision += 1
-        await refreshConfiguredProvider()
-        await onProviderConfigurationChanged()
-    }
-
-    @MainActor
-    private func refreshConfiguredProvider() async {
-        providerSummary = AIWriterSectionProviderSummary.load(
-            from: settingsStore,
-            accounts: accounts,
-            appleIntelligenceAvailability: appleIntelligenceAvailability,
-            isLocalInferenceRuntimeInstalled: isLocalInferenceRuntimeInstalled
         )
     }
 }
@@ -451,25 +259,25 @@ struct AIWriterSectionProviderSummary: Equatable {
     func proactiveStatusNote(for settings: AIWriterSettings) -> String? {
         if !settings.isAvailable {
             return String(
-                localized: "Turn on AI Writer above and choose an on-device provider to enable automatic summaries.",
+                localized: "Summaries and badges without asking. Turn on AI Writer first.",
                 bundle: .module
             )
         }
         if hasDownloadedModelMissingRuntime {
             return String(
-                localized: "Install a compatible local inference helper (such as llama-cli) to run automatic summaries with a downloaded model.",
+                localized: "Needs llama-cli, which isn’t installed on this Mac.",
                 bundle: .module
             )
         }
         if !hasActiveOnDeviceProvider {
             return String(
-                localized: "Only available when an on-device AI provider is active. Cloud and BYOK providers require an explicit click.",
+                localized: "Needs an AI that runs on this device, so that no mail is sent without you asking.",
                 bundle: .module
             )
         }
         if hasNonOnDeviceAccountOverride, settings.proactiveOnDeviceTriageEnabled {
             return String(
-                localized: "Runs automatically only for accounts using on-device AI. Accounts with a cloud or BYOK override stay manual.",
+                localized: "Only for accounts that use AI on this device.",
                 bundle: .module
             )
         }
@@ -498,7 +306,8 @@ struct AIWriterSectionProviderSummary: Equatable {
         assignments: AIProviderAccountAssignments,
         accounts: [BrevAccount],
         appleIntelligenceAvailability: AppleIntelligenceAvailability,
-        isLocalInferenceRuntimeInstalled: Bool = LocalDownloadedModelAIBackend.isInferenceRuntimeInstalled
+        isLocalInferenceRuntimeInstalled: Bool = LocalDownloadedModelAIBackend.isInferenceRuntimeInstalled,
+        agentAccountIDs: Set<String> = []
     ) -> AIWriterSectionProviderSummary {
         let configuredProvider = configurations.first(where: \.isDefault)
             ?? configurations.first
@@ -536,6 +345,8 @@ struct AIWriterSectionProviderSummary: Equatable {
         }
 
         func activeProvider(forAccountID accountID: String) -> AIProviderConfiguration? {
+            // An agent writes for this account, and agents don't run on the device.
+            if agentAccountIDs.contains(accountID) { return nil }
             if let assignedProviderID = assignments.providerID(forAccountID: accountID) {
                 return providersByID[assignedProviderID]
             }
@@ -546,6 +357,7 @@ struct AIWriterSectionProviderSummary: Equatable {
         }
 
         let hasNonOnDeviceAccountOverride = allAccountIDs.contains { accountID in
+            if agentAccountIDs.contains(accountID) { return true }
             if let assignedProviderID = assignments.providerID(forAccountID: accountID) {
                 guard let provider = providersByID[assignedProviderID] else { return false }
                 return provider.isEnabled && !provider.kind.isOnDevice

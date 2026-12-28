@@ -15,16 +15,15 @@ import SwiftUI
 /// Keeps settings search honest on iPhone: rows that only exist on Mac are
 /// not offered, and the badge rows are found under their iPhone names.
 enum SettingsSearchPlatformAdjustment {
-    /// Titles with no iPhone counterpart: the sandbox cache path, the
-    /// list of source features, the Mac-only import tools and Mac-only groups.
+    /// Titles with no iPhone counterpart: the sandbox cache path, the Mac-only
+    /// import tools and Mac-only groups.
     private static var macOnlyTitles: Set<String> {
         [
+            String(localized: "Command-line agents", bundle: .module),
+            String(localized: "Reading pane", bundle: .module),
             String(localized: "Cache location", bundle: .module),
-            String(localized: "What works with your sources", bundle: .module),
-            String(localized: "Available now", bundle: .module),
             String(localized: "Import mail", bundle: .module),
             String(localized: "Single-key shortcuts", bundle: .module),
-            String(localized: "Sorting and grouping", bundle: .module),
             String(localized: "Keyboard", bundle: .module),
             String(localized: "New mail", bundle: .module),
             String(localized: "Dock badge", bundle: .module),
@@ -66,19 +65,11 @@ extension SettingsSection {
     var searchableControlTitles: [String] {
         #if os(macOS)
         switch self {
-        case .calendarContacts:
-            let summary = CalendarContactsScopePresentation.summary
-            return baseSearchableControlTitles.filter { $0 != CalendarClockFormat.settingTitle } + [
-                String(localized: "What works with your sources", bundle: .module),
-                String(localized: "Available now", bundle: .module),
-                String(localized: "Not available yet", bundle: .module)
-            ] + (summary.currentCapabilities + summary.unavailableCapabilities).map(\.title)
         case .appearance:
             return baseSearchableControlTitles + [
                 String(localized: "Text and spacing", bundle: .module),
                 String(localized: "Text size", bundle: .module),
-                String(localized: "Interface density", bundle: .module),
-                CalendarClockFormat.settingTitle
+                String(localized: "Interface density", bundle: .module)
             ]
         case .mailboxView:
             return baseSearchableControlTitles.filter {
@@ -97,18 +88,19 @@ extension SettingsSection {
         default: return baseSearchableControlTitles
         }
         #else
-        let titles = SettingsSearchPlatformAdjustment.iOSTitles(from: baseSearchableControlTitles)
-        return self == .calendarContacts ? titles + [compactTitle] : titles
+        return SettingsSearchPlatformAdjustment.iOSTitles(from: baseSearchableControlTitles)
         #endif
     }
 
     private var baseSearchableControlTitles: [String] {
         switch self {
-        case .accounts: return [
-                String(localized: "Remove", bundle: .module),
-                String(localized: "Accounts", bundle: .module),
-                String(localized: "Signed-in accounts", bundle: .module),
-                String(localized: "Fetch schedule", bundle: .module),
+        case .accounts, .calendarContacts: return [
+                SettingsSection.accounts.title,
+                String(localized: "Calendar", bundle: .module),
+                String(localized: "Contacts", bundle: .module),
+                String(localized: "Tasks", bundle: .module),
+                String(localized: "Other calendars and contacts", bundle: .module),
+                ConnectServerButton.title,
                 String(localized: "Check for mail", bundle: .module),
             ]
         case .appearance: return [
@@ -124,16 +116,14 @@ extension SettingsSection {
                 String(localized: "Themes", bundle: .module),
                 String(localized: "Window background opacity", bundle: .module),
                 String(localized: "Sidebar background opacity", bundle: .module),
-                String(localized: "Fonts", bundle: .module),
-                // Former Mailbox View row name, kept so old searches still land on fonts.
-                String(localized: "Message font", bundle: .module),
-                String(localized: "Use One Font Everywhere", bundle: .module),
+                FontSettingsRows.title,
+                CalendarClockFormat.settingTitle,
             ]
         case .mailboxView: return [
-                String(localized: "Browser", bundle: .module),
+                String(localized: "Links", bundle: .module),
                 String(localized: "Open links in", bundle: .module),
                 String(localized: "Mailbox View", bundle: .module),
-                String(localized: "Folders", bundle: .module),
+                String(localized: "Sidebar", bundle: .module),
                 String(localized: "Starred", bundle: .module),
                 String(localized: "Snoozed", bundle: .module),
                 String(localized: "Scheduled", bundle: .module),
@@ -143,13 +133,10 @@ extension SettingsSection {
                 String(localized: "Archive", bundle: .module),
                 String(localized: "Sidebar icons", bundle: .module),
                 String(localized: "Reading", bundle: .module),
-                settingsText(
-                    mac: String(localized: "Show message formatting", bundle: .module),
-                    phone: String(localized: "Use rich HTML renderer", bundle: .module)
-                ),
+                String(localized: "Show message formatting", bundle: .module),
                 String(localized: "Conversation order", bundle: .module),
                 String(localized: "Text size", bundle: .module),
-                String(localized: "Mailbox list", bundle: .module),
+                String(localized: "Message list", bundle: .module),
                 String(localized: "Sorting and grouping", bundle: .module),
                 String(localized: "Group conversations", bundle: .module),
                 String(localized: "Group by received date", bundle: .module),
@@ -160,7 +147,7 @@ extension SettingsSection {
                 String(localized: "List density", bundle: .module),
                 String(localized: "Reading pane", bundle: .module),
                 String(localized: "Show folder stats", bundle: .module),
-                String(localized: "Inbox classification", bundle: .module),
+                String(localized: "Inbox tabs", bundle: .module),
                 String(localized: "Stats detail", bundle: .module),
                 String(localized: "Keyboard", bundle: .module),
                 String(localized: "Single-key shortcuts", bundle: .module),
@@ -255,15 +242,6 @@ extension SettingsSection {
                 String(localized: "Download", bundle: .module),
                 String(localized: "Reset", bundle: .module),
             ]
-        case .calendarContacts: return [
-                CalendarClockFormat.settingTitle,
-                String(localized: "Calendar, Contacts & Tasks", bundle: .module),
-                String(localized: "Sources", bundle: .module),
-                String(localized: "Add DAV Source…", bundle: .module),
-                String(localized: "Enable Calendar", bundle: .module),
-                String(localized: "Enable Contacts", bundle: .module),
-                String(localized: "Enable Tasks", bundle: .module),
-            ]
         case .importExport: return [
                 String(localized: "Import / Export", bundle: .module),
                 String(localized: "Import mail", bundle: .module),
@@ -351,10 +329,13 @@ extension SettingsSection {
             ]
         case .aiWriter: return [
                 String(localized: "AI Writer", bundle: .module),
-                String(localized: "Availability", bundle: .module),
-                String(localized: "Enable AI Writer", bundle: .module),
-                String(localized: "Automatic on-device summaries & priority", bundle: .module),
-                String(localized: "AI provider", bundle: .module),
+                AIWriterSection.switchTitle,
+                AIProviderChoiceGroup.title,
+                AIWriterSection.summariesTitle,
+                AIWriterSection.calendarTitle,
+                AIWriterSection.voiceTitle,
+                AgentMemoryRows.title,
+                String(localized: "Command-line agents", bundle: .module),
             ]
         case .developer: return [
                 String(localized: "Developer", bundle: .module),

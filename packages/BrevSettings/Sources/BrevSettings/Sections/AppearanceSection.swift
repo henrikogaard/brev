@@ -49,17 +49,17 @@ struct AppearanceSection: View {
     }
 
     var body: some View {
-        SectionScaffold(
-            title: String(localized: "Appearance", bundle: .module),
-            subtitle: appearanceSubtitle
-        ) {
+        SectionScaffold(title: String(localized: "Appearance", bundle: .module)) {
             SettingsGroupStack {
                 themeGroup
                 #if os(macOS)
                 DesktopInterfaceSettings(settingsStore: settingsStore)
-                #endif
-                FontSectionSettings(settingsStore: settingsStore)
-                #if os(iOS)
+                #else
+                SettingsGroup(
+                    title: String(localized: "Fonts", bundle: .module), subtitle: "", symbolName: "textformat"
+                ) {
+                    FontSettingsRows(settingsStore: settingsStore)
+                }
                 Section {
                     SettingsMailPreview(settings: mailboxSettings)
                 } header: {
@@ -69,6 +69,11 @@ struct AppearanceSection: View {
                         .foregroundStyle(theme.textSecondary.color)
                 }
                 #endif
+                SettingsGroup(
+                    title: String(localized: "Calendar", bundle: .module), subtitle: "", symbolName: "calendar"
+                ) {
+                    ClockFormatSettingsRow(settingsStore: settingsStore)
+                }
                 if appearanceControls.showsWindowTranslucencyControls {
                     WindowAppearanceControls(
                         preferences: $windowAppearance,
@@ -177,31 +182,20 @@ struct AppearanceSection: View {
         NotificationCenter.default.post(name: .brevAppearanceThemeSettingsDidChange, object: nil)
     }
 
-    private var appearanceSubtitle: String {
-        #if os(macOS)
-        String(localized: "Choose Brev's colors and window style.", bundle: .module)
-        #else
-        String(localized: "Choose Brev's colors.", bundle: .module)
-        #endif
-    }
-
     private var themeGroup: some View {
         SettingsGroup(
             title: String(localized: "Color and themes", bundle: .module),
-            subtitle: String(localized: "Choose how Brev follows your system and colors its controls.", bundle: .module),
+            subtitle: "",
             symbolName: "paintpalette"
         ) {
             SettingsRowStack {
                 SettingsSegmentedRow(
                     symbolName: "circle.lefthalf.filled",
                     title: String(localized: "Mode", bundle: .module),
-                    subtitle: themeSettings.mode.subtitle,
-                    selection: themeSettingsBinding(for: \.mode)
-                ) {
-                    ForEach(AppearanceThemeMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
-                    }
-                }
+                    subtitle: "",
+                    selection: themeSettingsBinding(for: \.mode),
+                    segments: AppearanceThemeMode.allCases.map { BrevSegment($0.title, value: $0) }
+                )
 
                 themePairRow
                     .id(String(localized: "Themes", bundle: .module))
@@ -239,8 +233,7 @@ struct AppearanceSection: View {
     }
 
     #if os(iOS)
-    /// Accent source as a native menu row; the custom color and the way back
-    /// to the theme accent follow as plain rows.
+    /// Accent source as a native menu row; a custom color follows as its own row.
     @ViewBuilder
     private var iOSAccentRows: some View {
         Picker(selection: accentSourceBinding) {
@@ -256,19 +249,12 @@ struct AppearanceSection: View {
         .tint(theme.textSecondary.color)
         .id(String(localized: "Accent source", bundle: .module))
         .accessibilityLabel(String(localized: "Accent source", bundle: .module))
-        .accessibilityHint(accentColorSubtitle)
         if AppearanceAccentChoice(themeSettings) == .source(.custom) {
             ColorPicker(
                 String(localized: "Accent color", bundle: .module),
                 selection: accentColorBinding,
                 supportsOpacity: false
             )
-        }
-        if themeSettings.accentSource != .theme {
-            Button(String(localized: "Follow theme", bundle: .module)) {
-                updateThemeSettings { $0.accentSource = .theme }
-            }
-            .foregroundStyle(theme.accent.color)
         }
     }
     #endif
@@ -310,7 +296,7 @@ struct AppearanceSection: View {
         SettingsRowLabel(
             symbolName: "paintbrush.pointed",
             title: String(localized: "Accent", bundle: .module),
-            subtitle: accentColorSubtitle
+            subtitle: ""
         )
         .id(String(localized: "Accent color", bundle: .module))
     }
@@ -330,6 +316,7 @@ struct AppearanceSection: View {
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
+                .fixedSize()
                 .id(String(localized: "Accent source", bundle: .module))
             }
 
@@ -342,36 +329,6 @@ struct AppearanceSection: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
 
-            if themeSettings.accentSource != .theme {
-                #if os(macOS)
-                SettingsButton(String(localized: "Follow theme", bundle: .module), style: .tertiary) {
-                    updateThemeSettings { $0.accentSource = .theme }
-                }
-                #else
-                Button(String(localized: "Follow theme", bundle: .module)) {
-                    updateThemeSettings { $0.accentSource = .theme }
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(theme.textPrimary.color)
-                #endif
-            }
-        }
-    }
-
-    private var accentColorSubtitle: String {
-        switch themeSettings.accentSource {
-        case .theme:
-            String(localized: "Follows \(effectiveBaseTheme.name) and changes with your theme.", bundle: .module)
-        case .system:
-            #if os(macOS)
-            String(localized: "Uses the macOS accent, adjusted for readable controls.", bundle: .module)
-            #else
-            String(localized: "Follows \(effectiveBaseTheme.name) and changes with your theme.", bundle: .module)
-            #endif
-        case .custom where themeSettings.accentPreset != nil:
-            String(localized: "Adapts to both light and dark themes.", bundle: .module)
-        case .custom:
-            String(localized: "Your color is saved unchanged. Controls adjust for contrast when needed.", bundle: .module)
         }
     }
 
@@ -384,25 +341,16 @@ struct AppearanceSection: View {
         )
     }
 
-    private var effectiveBaseTheme: BrevTheme {
-        themeSettings.selectedTheme(
-            for: themeSettings.resolvedThemeMode(prefersDark: prefersDarkTheme)
-        )
-    }
-
+    /// The two themes Brev switches between, as they look.
     private var themePairRow: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: BrevSpacing.md) {
-                themeChoice(.light)
-                themeChoice(.dark)
-            }
-
-            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                themeChoice(.light)
-                themeChoice(.dark)
-            }
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: BrevSpacing.lg))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: BrevSpacing.md))
+        return layout {
+            themeChoice(.light)
+            themeChoice(.dark)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, BrevSpacing.xs)
     }
 
     private func themeChoice(_ mode: BrevThemeMode) -> some View {
@@ -411,16 +359,28 @@ struct AppearanceSection: View {
             increasedContrast: colorSchemeContrast == .increased
         )
         return Button { pickerSlot = candidate } label: {
-            HStack(spacing: BrevSpacing.sm) {
-                SelectedThemeSummary(candidate: candidate)
-                Spacer(minLength: BrevSpacing.xs)
-                Image(systemName: "chevron.right")
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-                    .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                ThemeSwatch(candidate: candidate)
+                    .frame(height: 88)
+                HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.xs) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(candidate.mode.pickerLabel)
+                            .brevFont(.footnote)
+                            .foregroundStyle(theme.textSecondary.color)
+                        Text(candidate.name)
+                            .brevFont(.body)
+                            .foregroundStyle(theme.textPrimary.color)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: BrevSpacing.xs)
+                    Image(systemName: "chevron.right")
+                        .brevFont(.caption)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .accessibilityHidden(true)
+                }
             }
-            .frame(minHeight: 44)
             .contentShape(Rectangle())
+            .accessibilityElement(children: .combine)
         }
         .buttonStyle(.plain)
     }
@@ -503,29 +463,6 @@ enum AppearanceAccentChoice: Hashable {
 private extension BrevThemeMode {
     var pickerLabel: String {
         self == .light ? String(localized: "Light", bundle: .module) : String(localized: "Dark", bundle: .module)
-    }
-}
-
-private struct SelectedThemeSummary: View {
-    @Environment(\.brevTheme) private var theme
-    let candidate: BrevTheme
-
-    var body: some View {
-        HStack(spacing: BrevSpacing.xs) {
-            ThemeSwatch(candidate: candidate)
-                .frame(width: 58, height: 40)
-
-            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                Text(candidate.mode.pickerLabel)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-                Text(candidate.name)
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textPrimary.color)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -642,13 +579,15 @@ struct ThemePickerSheet: View {
                 .frame(minHeight: 44)
                 .background(theme.bgSecondary.color, in: RoundedRectangle(cornerRadius: BrevRadius.md))
                 #endif
-                Picker(String(localized: "Theme appearance", bundle: .module), selection: $draft.filter) {
-                    Text("Theme filter: All", bundle: .module).tag(BrevThemeMode?.none)
-                    Text("Light", bundle: .module).tag(BrevThemeMode?.some(.light))
-                    Text("Dark", bundle: .module).tag(BrevThemeMode?.some(.dark))
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                BrevSegmentedControl(
+                    String(localized: "Theme appearance", bundle: .module), selection: $draft.filter,
+                    segments: [
+                        .init(String(localized: "Theme filter: All", bundle: .module), value: BrevThemeMode?.none),
+                        .init(String(localized: "Light", bundle: .module), value: .light),
+                        .init(String(localized: "Dark", bundle: .module), value: .dark)
+                    ],
+                    expands: true
+                )
 
                 GeometryReader { proxy in
                     // Let both previews scroll away when the keyboard or large text needs the space.
@@ -905,7 +844,7 @@ private struct ThemeSwatch: View {
 }
 
 #if os(macOS)
-/// One control pair for desktop content and interface sizing, backed by existing preferences.
+/// Text size, spacing and font for the whole Mac app, with a sample of the result.
 struct DesktopInterfaceSettings: View {
     @AppStorage private var textSizeRaw: String
     @AppStorage private var densityRaw: String
@@ -922,29 +861,26 @@ struct DesktopInterfaceSettings: View {
     var body: some View {
         SettingsGroup(
             title: String(localized: "Text and spacing", bundle: .module),
-            subtitle: String(localized: "Customize the whole desktop app without changing message formatting.", bundle: .module),
+            subtitle: "",
             symbolName: "textformat.size"
         ) {
-            SettingsEqualWidthSegmentedRow(
+            SettingsSegmentedRow(
                 symbolName: "textformat.size",
                 title: String(localized: "Text size", bundle: .module),
-                subtitle: String(localized: "Applies to sidebars, lists, reading, composing, and settings.", bundle: .module),
+                subtitle: "",
                 selection: $textSizeRaw,
-                segments: MailboxTextSize.allCases.map { SettingsSegment(title: $0.title, value: $0.rawValue) },
+                segments: MailboxTextSize.allCases.map { BrevSegment($0.title, value: $0.rawValue) },
                 controlWidth: SettingsLayout.segmentedControlWidth
             )
-            SettingsEqualWidthSegmentedRow(
+            SettingsSegmentedRow(
                 symbolName: "rectangle.compress.vertical",
                 title: String(localized: "Interface density", bundle: .module),
-                subtitle: String(
-                    localized: "Adjust spacing in sidebars, mail views, and settings independently of text size.",
-                    bundle: .module
-                ),
+                subtitle: "",
                 selection: $densityRaw,
-                segments: MailboxListDensity.allCases.map { SettingsSegment(title: $0.title, value: $0.rawValue) },
+                segments: MailboxListDensity.allCases.map { BrevSegment($0.title, value: $0.rawValue) },
                 controlWidth: SettingsLayout.segmentedControlWidth
             )
-            ClockFormatSettingsRow(settingsStore: settingsStore)
+            FontSettingsRows(settingsStore: settingsStore)
             SettingsMailPreview(settings: previewSettings)
         }
     }

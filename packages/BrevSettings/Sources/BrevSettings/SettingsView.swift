@@ -448,10 +448,10 @@ public struct SettingsView: View {
 
     private func compactPane(for section: SettingsSection) -> some View {
         scopedDetail(for: section)
-            .navigationTitle(section.compactTitle)
+            .navigationTitle(section.title)
             .onAppear { navigation.select(section) }
         #if os(iOS)
-            .navigationBarTitleDisplayMode(section == .calendarContacts ? .inline : .large)
+            .navigationBarTitleDisplayMode(.large)
             .onAppear { searchFocused = false }
             .toolbar { settingsDismissToolbar }
         #endif
@@ -760,7 +760,7 @@ public struct SettingsView: View {
     @ViewBuilder
     private func detail(for section: SettingsSection) -> some View {
         switch section {
-        case .accounts:
+        case .accounts, .calendarContacts:
             AccountsSection(
                 accounts: accounts,
                 currentAccountID: currentAccountID,
@@ -775,6 +775,7 @@ public struct SettingsView: View {
                 unsyncedChangeCountProvider: { [pimSourceModel] sourceIDs in
                     await pimSourceModel?.unsyncedChangeCount(for: sourceIDs) ?? 0
                 },
+                pimSourceModel: pimSourceModel,
                 onSignInRestoredAccount: onSignInRestoredAccount
             )
         case .appearance:
@@ -831,13 +832,6 @@ public struct SettingsView: View {
                 backgroundIndexingModel: backgroundIndexingModel
             )
             .id(selectedSourceID?.accountID)
-        case .calendarContacts:
-            CalendarContactsSection(
-                model: pimSourceModel,
-                googleAccounts: accounts.filter {
-                    $0.backendIdentifier == BrevAccount.gmailAPIBackendIdentifier
-                }
-            )
         case .importExport:
             ImportExportSection(
                 backendProvider: backendProvider,

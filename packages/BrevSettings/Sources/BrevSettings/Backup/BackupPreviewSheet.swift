@@ -57,11 +57,13 @@ struct BackupPreviewSheet: View {
                 .foregroundStyle(theme.textSecondary.color)
             }
 
-            Picker(String(localized: "Restore mode", bundle: .module), selection: $mode) {
-                Text("Merge", bundle: .module).tag(BackupRestoreMode.merge)
-                Text("Replace", bundle: .module).tag(BackupRestoreMode.replace)
-            }
-            .pickerStyle(.segmented)
+            BrevSegmentedControl(
+                String(localized: "Restore mode", bundle: .module), selection: $mode,
+                segments: [
+                    .init(String(localized: "Merge", bundle: .module), value: BackupRestoreMode.merge),
+                    .init(String(localized: "Replace", bundle: .module), value: .replace)
+                ]
+            )
 
             Text(modeExplanation)
                 .brevFont(.caption)

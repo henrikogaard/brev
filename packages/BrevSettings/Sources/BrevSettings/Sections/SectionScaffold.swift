@@ -27,15 +27,19 @@ struct SectionScaffold<Content: View>: View {
     @Environment(\.settingsTabNamesPane) private var tabNamesPane
     let title: String
     let subtitle: String?
+    /// The page's main action, at the trailing end of the Mac's page title.
+    let titleAccessory: AnyView?
     let content: Content
 
     init(
         title: String,
         subtitle: String? = nil,
+        titleAccessory: AnyView? = nil,
         @ViewBuilder content: () -> Content
     ) {
         self.title = title
         self.subtitle = subtitle
+        self.titleAccessory = titleAccessory
         self.content = content()
     }
 
@@ -100,7 +104,13 @@ struct SectionScaffold<Content: View>: View {
                     if !tabNamesPane || subtitle != nil || scopeCaption != nil {
                         VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                             if !tabNamesPane {
-                                SettingsPaneTitle(title: title)
+                                HStack(alignment: .center, spacing: BrevSpacing.md) {
+                                    SettingsPaneTitle(title: title)
+                                    if let titleAccessory {
+                                        Spacer(minLength: BrevSpacing.md)
+                                        titleAccessory
+                                    }
+                                }
                             }
                             if let introduction {
                                 Text(verbatim: introduction)

@@ -18,6 +18,8 @@ public enum SettingsSectionAvailabilityKind: String, Sendable, Equatable {
     case capabilityGated
     case featureFlagged
     case hiddenRoadmap
+    /// Its settings are on another page now, see ``SettingsSection/page``.
+    case moved
 }
 
 /// Which settings section is currently visible. Drives the macOS
@@ -51,10 +53,8 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
     case rules
     /// Vacation auto-reply.
     case autoReply
-    /// Mail-first calendar/contact scope, including current invite and
-    /// autocomplete surfaces plus future read-only browsing. Lives with Mail
-    /// because invites arrive as mail; it never had enough controls to earn
-    /// its own sidebar group.
+    /// Calendars, contacts and tasks. They are part of each account now; the
+    /// case stays so that links to it keep opening the right page.
     case calendarContacts
     // Group: sync & storage
     /// Per-folder retention and auto-sync overrides.
@@ -112,9 +112,9 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
         }
     }
 
-    /// Long service names wrap in the list but would truncate in a phone toolbar.
-    var compactTitle: String {
-        self == .calendarContacts ? String(localized: "Services", bundle: .module) : title
+    /// The page this section's settings are on.
+    public var page: SettingsSection {
+        self == .calendarContacts ? .accounts : self
     }
 
     public var symbolName: String {
@@ -160,9 +160,11 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
             return .shipped
         case .accounts, .appearance, .mailboxView, .signature, .compose,
              .templates, .vipAndReminders, .smartViews, .rules, .autoReply,
-             .folderSync, .mailStorage, .calendarContacts, .importExport, .preferenceSync, .privacy,
+             .folderSync, .mailStorage, .importExport, .preferenceSync, .privacy,
              .notifications, .aiWriter, .about:
             return .shipped
+        case .calendarContacts:
+            return .moved
         }
     }
 
@@ -174,10 +176,10 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
     /// App; Advanced uses the same heading and flat row alignment as other groups.
     public var group: SettingsSectionGroup {
         switch self {
-        case .accounts, .appearance: return .app
+        case .accounts, .calendarContacts, .appearance: return .app
         case .notifications, .mailboxView, .compose, .signature, .templates, .aiWriter:
             return .readingComposing
-        case .vipAndReminders, .profiles, .smartViews, .rules, .autoReply, .calendarContacts:
+        case .vipAndReminders, .profiles, .smartViews, .rules, .autoReply:
             return .organization
         case .folderSync, .mailStorage, .importExport, .preferenceSync: return .syncStorage
         case .privacy, .security, .agentAccess: return .privacySecurity
@@ -189,13 +191,15 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
     /// users to remember Brev's exact section titles.
     public var searchKeywords: [String] {
         switch self {
-        case .accounts: return ["email", "mail account", "provider", "gmail", "google workspace", "imap"]
+        case .accounts, .calendarContacts:
+            return ["email", "mail account", "provider", "gmail", "google workspace", "imap"]
+                + ["caldav", "carddav", "address book", "nextcloud", "invites"]
         case .appearance:
             #if os(macOS)
             return ["theme", "dark mode", "light mode", "color", "icon", "text size", "density", "compact"]
                 + CalendarClockFormat.searchTerms
             #else
-            return ["theme", "dark mode", "light mode", "color", "icon"]
+            return ["theme", "dark mode", "light mode", "color", "icon"] + CalendarClockFormat.searchTerms
             #endif
         case .notifications: return ["alerts", "badges", "sounds"]
         case .mailboxView:
@@ -213,12 +217,6 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
         case .smartViews: return ["saved search", "conditions", "filter", "display order", "hide", "sidebar"]
         case .rules: return ["filters", "automation", "sieve"]
         case .autoReply: return ["vacation", "out of office"]
-        case .calendarContacts:
-            #if os(macOS)
-            return ["invites", "address book", "autocomplete"]
-            #else
-            return ["invites", "address book", "autocomplete"] + CalendarClockFormat.searchTerms
-            #endif
         case .folderSync: return ["folders", "download", "offline", "retention"]
         case .mailStorage: return ["cache", "disk", "index", "download", "reset"]
         case .importExport:
@@ -303,7 +301,9 @@ public struct SettingsSectionAvailability: Sendable, Equatable {
         visibleSections: SettingsSectionAvailability.macOSDirectDownload.visibleSections + [.developer]
     )
 
-    public static let allVisible = SettingsSectionAvailability(visibleSections: SettingsSection.allCases)
+    public static let allVisible = SettingsSectionAvailability(
+        visibleSections: SettingsSection.allCases.filter { $0.availability != .moved }
+    )
 
     public let visibleSections: [SettingsSection]
 
@@ -319,8 +319,10 @@ public struct SettingsSectionAvailability: Sendable, Equatable {
         visibleSections.contains(section)
     }
 
+    /// The page to open for a section: its own, or the first one when this app
+    /// does not have it.
     public func fallback(for section: SettingsSection) -> SettingsSection {
-        contains(section) ? section : visibleSections[0]
+        contains(section.page) ? section.page : visibleSections[0]
     }
 
     /// Visible sections grouped by `SettingsSectionGroup`, in group-then-case

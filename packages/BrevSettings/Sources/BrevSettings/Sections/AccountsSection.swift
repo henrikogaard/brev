@@ -50,30 +50,6 @@ struct AccountMailboxRowPresentation: Equatable {
     let isDefaultActionDisabled: Bool
 }
 
-enum AccountRowLayoutKind: Equatable, Sendable {
-    case horizontal
-    case compact
-}
-
-enum AccountRowLayoutPlatform: Equatable, Sendable {
-    case iOS
-    case macOS
-}
-
-enum AccountRowLayoutPolicy {
-    static func layout(
-        for horizontalSizeClass: SettingsHorizontalSizeClass?,
-        platform: AccountRowLayoutPlatform
-    ) -> AccountRowLayoutKind {
-        switch platform {
-        case .iOS:
-            .compact
-        case .macOS:
-            horizontalSizeClass == .compact ? .compact : .horizontal
-        }
-    }
-}
-
 enum AccountsSectionPresentation {
     /// Human name first; the address only when the account has no display name.
     static func title(for account: BrevAccount) -> String {
@@ -151,16 +127,16 @@ enum AccountsSectionPresentation {
         guard !linkedSources.isEmpty else {
             return dialogMessage(
                 String(
-                    localized: "Brev removes this account from the local app. Server mail is not deleted.",
+                    localized: "Brev removes this account and its mail from this device. Nothing is deleted from the server.",
                     bundle: .module
                 ),
                 affectsOtherDevices: affectsOtherDevices,
                 unsyncedChanges: unsyncedChanges
             )
         }
-        let names = linkedSources.map(\.displayName).joined(separator: ", ")
+        let names = linkedSources.map(\.kind.serviceTitle).formatted(.list(type: .and))
         let message = String(
-            localized: "Brev removes this account from the local app. Server mail is not deleted. Linked sources: \(names). They and their unsent drafts are removed too; provider data is never deleted.",
+            localized: "Brev removes this account and its mail from this device, together with these calendars, contacts and tasks: \(names). Nothing is deleted from the server.",
             bundle: .module
         )
         return dialogMessage(message, affectsOtherDevices: affectsOtherDevices, unsyncedChanges: unsyncedChanges)
@@ -342,6 +318,9 @@ struct AccountsSection: View {
     let affectsOtherDevicesProvider: @MainActor (BrevAccount) async -> Bool
     /// Counts the offline changes that removing these sources would delete.
     let unsyncedChangeCountProvider: @MainActor ([PIMSource.ID]) async -> Int
+    /// The calendars, contacts and tasks connected to these accounts. `nil` in
+    /// sessions without them.
+    let pimSourceModel: PIMSourceSettingsModel?
     /// Invoked when the user chooses Sign in on a restored account row; the
     /// app wires this to the add-account flow prefilled with the entry's
     /// email/server settings where a prefill seam exists.
@@ -388,6 +367,7 @@ struct AccountsSection: View {
         linkedSourcesProvider: @MainActor @escaping (BrevAccount.ID) async -> [PIMSource] = { _ in [] },
         affectsOtherDevicesProvider: @MainActor @escaping (BrevAccount) async -> Bool = { _ in false },
         unsyncedChangeCountProvider: @MainActor @escaping ([PIMSource.ID]) async -> Int = { _ in 0 },
+        pimSourceModel: PIMSourceSettingsModel? = nil,
         pendingRestoredStore: PendingRestoredAccountsStore = .init(),
         onSignInRestoredAccount: @escaping (AccountBackupEntry) -> Void = { _ in }
     ) {
@@ -403,6 +383,7 @@ struct AccountsSection: View {
         self.linkedSourcesProvider = linkedSourcesProvider
         self.affectsOtherDevicesProvider = affectsOtherDevicesProvider
         self.unsyncedChangeCountProvider = unsyncedChangeCountProvider
+        self.pimSourceModel = pimSourceModel
         self.pendingRestoredStore = pendingRestoredStore
         self.onSignInRestoredAccount = onSignInRestoredAccount
         _fetchSettings = State(initialValue: settingsStore.fetchScheduleSettings())
@@ -413,13 +394,7 @@ struct AccountsSection: View {
     }
 
     var body: some View {
-        SectionScaffold(title: String(localized: "Accounts", bundle: .module)) {
-            SettingsGroupStack {
-                accountListGroup
-                restoredAccountsGroup
-                fetchScheduleGroup
-            }
-        }
+        scaffold
         .confirmationDialog(
             String(localized: "Remove account?", bundle: .module),
             isPresented: removeConfirmationBinding,
@@ -485,6 +460,8 @@ struct AccountsSection: View {
             await loadMailboxesForAccounts()
         }
         .task { reloadPendingRestoredAccounts() }
+        .task { await pimSourceModel?.load() }
+        .task { await pimSourceModel?.observeSourceChanges() }
         // Dedicated store notification — a blanket UserDefaults observer
         // would re-decode the pending list on every unrelated defaults write.
         .onReceive(
@@ -496,28 +473,72 @@ struct AccountsSection: View {
 
     // MARK: - Sub-views
 
-    @ViewBuilder
-    private var accountListGroup: some View {
-        let title = String(localized: "Signed-in accounts", bundle: .module)
+    private var scaffold: some View {
+        let title = SettingsSection.accounts.title
         #if os(iOS)
-        SettingsGroup(title: title, subtitle: "", symbolName: "person.crop.circle") {
-            addAccountButton
-            accountRows
-        }
+        return SectionScaffold(title: title) { groups }
         #else
-        VStack(alignment: .leading, spacing: BrevSpacing.md) {
-            HStack(spacing: BrevSpacing.md) {
-                Text(verbatim: title)
-                    .id(title)
-                    .brevFont(.headline, desktopSize: SettingsLayout.groupTitleSize)
-                    .foregroundStyle(theme.textPrimary.color)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                addAccountButton
-            }
-            accountRows.settingsGroupedSurface()
-        }
+        return SectionScaffold(title: title, titleAccessory: AnyView(addAccountButton)) { groups }
         #endif
+    }
+
+    private var groups: some View {
+        SettingsGroupStack {
+            #if os(macOS)
+            serviceError
+            #endif
+            accountList
+            restoredAccountsGroup
+            otherSourcesGroup
+            fetchScheduleGroup
+        }
+    }
+
+    /// The accounts, one card each on the Mac, and then the way to add another.
+    @ViewBuilder
+    private var accountList: some View {
+        #if os(iOS)
+        Section {
+            accountRows
+            addAccountButton
+        }
+        .listRowBackground(theme.bgPrimary.color)
+        .listRowSeparatorTint(theme.separator.color)
+        #else
+        VStack(alignment: .leading, spacing: BrevSpacing.md) { accountRows }
+        #endif
+    }
+
+    #if os(macOS)
+    /// A service that could not be connected or synced from its row says why here.
+    @ViewBuilder
+    private var serviceError: some View {
+        if let pimSourceModel, let error = pimSourceModel.lastError {
+            BrevInlineStatus(
+                message: error, tone: .warning, onDismiss: { pimSourceModel.dismissError() }, lineLimit: nil
+            )
+            .brevInlineStatusPlacement(.form)
+        }
+    }
+    #endif
+
+    /// Calendar and contacts servers that belong to no mail account.
+    @ViewBuilder
+    private var otherSourcesGroup: some View {
+        if let pimSourceModel, !pimSourceModel.supportedSyncKinds.isEmpty {
+            let sources = AccountServiceItem.otherSources(pimSourceModel.sources, accounts: accounts)
+            SettingsGroup(
+                title: String(localized: "Other calendars and contacts", bundle: .module),
+                subtitle: String(
+                    localized: "For a server that isn’t tied to a mail account, such as Nextcloud.",
+                    bundle: .module
+                ),
+                symbolName: "server.rack"
+            ) {
+                SettingsList(sources) { OtherSourceRow(source: $0, model: pimSourceModel) }
+                ConnectServerButton(model: pimSourceModel)
+            }
+        }
     }
 
     @ViewBuilder
@@ -528,6 +549,7 @@ struct AccountsSection: View {
                 startAddAccount()
             } label: {
                 Label(addAccountPresentation.title, systemImage: "plus.circle.fill")
+                    .frame(minHeight: 40)
             }
             .foregroundStyle((addAccountPresentation.isDisabled ? theme.textSecondary : theme.semanticAccent).color)
             .disabled(addAccountPresentation.isDisabled)
@@ -540,54 +562,51 @@ struct AccountsSection: View {
         }
     }
 
+    @ViewBuilder
     private var accountRows: some View {
-        SettingsRowStack {
-            if accounts.isEmpty {
-                Text("No accounts signed in.", bundle: .module)
-                    .brevFont(.body)
-                    .foregroundStyle(theme.textSecondary.color)
-            } else {
-                #if os(iOS)
-                ForEach(accounts) { account in
-                    NavigationLink {
-                        accountDetail(account)
-                    } label: {
-                        accountSummaryRow(account)
-                    }
+        if accounts.isEmpty {
+            Text("No accounts signed in.", bundle: .module)
+                .brevFont(.body)
+                .foregroundStyle(theme.textSecondary.color)
+                .settingsGroupedSurface()
+        } else {
+            #if os(iOS)
+            ForEach(accounts) { account in
+                NavigationLink {
+                    accountDetail(account)
+                } label: {
+                    accountSummaryRow(account)
                 }
-                #else
-                SettingsRowStack(spacing: BrevSpacing.sm) {
-                    ForEach(accounts) { account in
-                        if account.id != accounts.first?.id {
-                            BrevDivider()
-                        }
-                        AccountRow(
-                            account: account,
-                            isCurrent: account.id == currentAccountID,
-                            mailboxes: mailboxesByAccountID[account.id] ?? [],
-                            availableSourceIDs: availableSourceIDs,
-                            mailboxPreferences: mailboxPreferences,
-                            isLoadingMailboxes: loadingMailboxAccountIDs.contains(account.id),
-                            mailboxLoadError: mailboxLoadErrorsByAccountID[account.id],
-                            replayConflictCount: conflictsByAccountID[account.id]?.count ?? 0,
-                            setDefaultPresentation: setDefaultPresentation(for: account),
-                            signOutPresentation: signOutPresentation(for: account),
-                            removePresentation: removePresentation,
-                            onSetDefault: { startSetDefault(account) },
-                            onSignOut: { prepareSignOut(account) },
-                            onRemove: { prepareRemoval(account) },
-                            onReviewConflicts: { conflictReviewAccountID = account.id },
-                            onToggleMailbox: { mailbox, isEnabled in
-                                setMailbox(mailbox, for: account, isEnabled: isEnabled)
-                            },
-                            onSetDefaultMailbox: { mailbox in
-                                setDefaultMailbox(mailbox, for: account)
-                            }
-                        )
-                    }
-                }
-                #endif
             }
+            #else
+            ForEach(accounts) { account in
+                AccountRow(
+                    account: account,
+                    isCurrent: account.id == currentAccountID,
+                    mailboxes: mailboxesByAccountID[account.id] ?? [],
+                    availableSourceIDs: availableSourceIDs,
+                    mailboxPreferences: mailboxPreferences,
+                    isLoadingMailboxes: loadingMailboxAccountIDs.contains(account.id),
+                    mailboxLoadError: mailboxLoadErrorsByAccountID[account.id],
+                    replayConflictCount: conflictsByAccountID[account.id]?.count ?? 0,
+                    setDefaultPresentation: setDefaultPresentation(for: account),
+                    signOutPresentation: signOutPresentation(for: account),
+                    removePresentation: removePresentation,
+                    pimSourceModel: pimSourceModel,
+                    onSetDefault: { startSetDefault(account) },
+                    onSignOut: { prepareSignOut(account) },
+                    onRemove: { prepareRemoval(account) },
+                    onReviewConflicts: { conflictReviewAccountID = account.id },
+                    onToggleMailbox: { mailbox, isEnabled in
+                        setMailbox(mailbox, for: account, isEnabled: isEnabled)
+                    },
+                    onSetDefaultMailbox: { mailbox in
+                        setDefaultMailbox(mailbox, for: account)
+                    }
+                )
+                .settingsGroupedSurface()
+            }
+            #endif
         }
     }
 
@@ -717,8 +736,8 @@ struct AccountsSection: View {
         }
     }
 
-    /// One account's page: identity, per-mailbox switches, a checkmark list for
-    /// the default mailbox, then sign out and remove (both confirmed).
+    /// One account's page: identity, its calendar, contacts and tasks, which
+    /// mailboxes show, then sign out and remove (both confirmed).
     private func accountDetail(_ account: BrevAccount) -> some View {
         let mailboxes = mailboxesByAccountID[account.id] ?? []
         let isCurrent = account.id == currentAccountID
@@ -757,6 +776,8 @@ struct AccountsSection: View {
                 .listRowBackground(theme.bgPrimary.color)
             }
 
+            servicesSection(for: account)
+
             mailboxSections(for: account, mailboxes: mailboxes)
 
             Section {
@@ -767,14 +788,44 @@ struct AccountsSection: View {
                 let remove = removePresentation
                 Button(remove.title, role: .destructive) { prepareRemoval(account) }
                     .disabled(remove.isDisabled)
+            } footer: {
+                Text("Both remove the account’s mail from this device. Nothing is deleted from the server.", bundle: .module)
+                    .brevFont(.footnote)
+                    .foregroundStyle(theme.textSecondary.color)
             }
             .listRowBackground(theme.bgPrimary.color)
         }
+        .onAppear { pimSourceModel?.dismissError() }
         .settingsFormChrome()
         .navigationTitle(AccountsSectionPresentation.title(for: account))
         .navigationBarTitleDisplayMode(.inline)
         .dismissesWhen(absent: accounts.contains { $0.id == account.id })
         .modifier(signOutConfirmation)
+    }
+
+    @ViewBuilder
+    private func servicesSection(for account: BrevAccount) -> some View {
+        if let pimSourceModel {
+            let services = pimSourceModel.services(for: account)
+            if !services.isEmpty {
+                Section {
+                    if let error = pimSourceModel.lastError {
+                        BrevInlineStatus(message: error, tone: .warning, lineLimit: nil)
+                            .brevInlineStatusPlacement(.row)
+                    }
+                    ForEach(services) { item in
+                        AccountServiceRow(account: account, item: item, model: pimSourceModel)
+                    }
+                } header: {
+                    Text("Calendar, contacts and tasks", bundle: .module)
+                        .textCase(nil)
+                        .brevFont(.footnote)
+                        .foregroundStyle(theme.textSecondary.color)
+                }
+                .listRowBackground(theme.bgPrimary.color)
+                .listRowSeparatorTint(theme.separator.color)
+            }
+        }
     }
 
     @ViewBuilder
@@ -903,8 +954,8 @@ struct AccountsSection: View {
 
     private var fetchScheduleGroup: some View {
         SettingsGroup(
-            title: String(localized: "Fetch schedule", bundle: .module),
-            subtitle: String(localized: "Applies to all accounts. Choose how often Brev checks for new mail.", bundle: .module),
+            title: String(localized: "New mail", bundle: .module),
+            subtitle: "",
             symbolName: "envelope.arrow.triangle.branch"
         ) {
             SettingsRowStack {
@@ -922,9 +973,9 @@ struct AccountsSection: View {
                 if hasNativeGmailAccount {
                     SettingsToggleRow(
                         symbolName: "bolt.horizontal.circle",
-                        title: String(localized: "Instant Gmail push (IMAP IDLE)", bundle: .module),
+                        title: String(localized: "Instant delivery for Gmail", bundle: .module),
                         subtitle: String(
-                            localized: "Opens a direct read-only IDLE connection to imap.gmail.com using your Google sign-in for ~1–2 second delivery instead of 20-second API checks.",
+                            localized: "Keeps a read-only connection to imap.gmail.com open with your Google sign-in, so new mail arrives in a second or two.",
                             bundle: .module
                         ),
                         isOn: gmailInstantPushBinding,
@@ -1255,12 +1306,12 @@ struct AccountsSection: View {
     }
 }
 
+#if os(macOS)
+/// One account on the Mac: who it is, its mailboxes when it has several, and
+/// its calendar, contacts and tasks.
 struct AccountRow: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.settingsAccountSources) private var orderedSourceIDs
-    #if os(iOS)
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    #endif
 
     let account: BrevAccount
     let isCurrent: Bool
@@ -1274,6 +1325,7 @@ struct AccountRow: View {
     let setDefaultPresentation: AccountsSectionActionPresentation
     let signOutPresentation: AccountsSectionActionPresentation
     let removePresentation: AccountsSectionActionPresentation
+    var pimSourceModel: PIMSourceSettingsModel?
     let onSetDefault: () -> Void
     let onSignOut: () -> Void
     let onRemove: () -> Void
@@ -1283,15 +1335,8 @@ struct AccountRow: View {
     let onSetDefaultMailbox: (Mailbox) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            Group {
-                switch layoutKind {
-                case .horizontal:
-                    horizontalLayout
-                case .compact:
-                    compactLayout
-                }
-            }
+        VStack(alignment: .leading, spacing: BrevSpacing.md) {
+            identity
 
             if let conflictButtonTitle = ConflictReviewPresentation.reviewButtonTitle(
                 conflictCount: replayConflictCount
@@ -1299,9 +1344,27 @@ struct AccountRow: View {
                 conflictBanner(title: conflictButtonTitle)
             }
 
-            if shouldShowMailboxControls {
-                mailboxControls
-                    .padding(.leading, Self.badgeDiameter + BrevSpacing.md)
+            // Everything about the account lines up with its name.
+            Group {
+                if shouldShowMailboxControls { mailboxControls }
+                serviceList
+            }
+            .padding(.leading, Self.badgeDiameter + BrevSpacing.md)
+        }
+    }
+
+    @ViewBuilder
+    private var serviceList: some View {
+        if let pimSourceModel {
+            let services = pimSourceModel.services(for: account)
+            if !services.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    BrevDivider()
+                    SettingsList(services) { item in
+                        AccountServiceRow(account: account, item: item, model: pimSourceModel)
+                    }
+                }
+                .padding(.bottom, -BrevSpacing.sm)
             }
         }
     }
@@ -1326,51 +1389,17 @@ struct AccountRow: View {
         .accessibilityLabel(String(localized: "\(title). Tap to review.", bundle: .module))
     }
 
-    private var layoutKind: AccountRowLayoutKind {
-        #if os(iOS)
-        AccountRowLayoutPolicy.layout(
-            for: horizontalSizeClass,
-            platform: .iOS
-        )
-        #else
-        AccountRowLayoutPolicy.layout(
-            for: nil,
-            platform: .macOS
-        )
-        #endif
-    }
-
-    private var horizontalLayout: some View {
+    private var identity: some View {
         HStack(spacing: BrevSpacing.md) {
             avatar
-            accountIdentity(emailLineLimit: 1)
+            accountIdentity
                 .layoutPriority(1)
 
             Spacer()
 
             backendBadge
 
-            compactActionsMenu
-        }
-        .padding(.vertical, BrevSpacing.xs)
-    }
-
-    private var compactLayout: some View {
-        HStack(alignment: .top, spacing: BrevSpacing.md) {
-            avatar
-            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                accountIdentity(emailLineLimit: 2)
-                HStack(spacing: BrevSpacing.xs) {
-                    backendBadge
-                    if isCurrent {
-                        defaultBadge
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .layoutPriority(1)
-
-            compactActionsMenu
+            actionsMenu
         }
     }
 
@@ -1378,7 +1407,7 @@ struct AccountRow: View {
         SettingsAccountBadge(account: account, diameter: Self.badgeDiameter)
     }
 
-    private func accountIdentity(emailLineLimit: Int) -> some View {
+    private var accountIdentity: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
             HStack(spacing: BrevSpacing.xs) {
                 Text(AccountsSectionPresentation.title(for: account))
@@ -1386,15 +1415,13 @@ struct AccountRow: View {
                     .foregroundStyle(theme.textPrimary.color)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
-                if isCurrent, layoutKind == .horizontal {
-                    defaultBadge
-                }
+                if isCurrent { defaultBadge }
             }
             if AccountsSectionPresentation.title(for: account) != account.emailAddress {
                 Text(account.emailAddress)
                     .brevFont(.body)
                     .foregroundStyle(theme.textSecondary.color)
-                    .lineLimit(emailLineLimit)
+                    .lineLimit(1)
                     .truncationMode(.middle)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -1410,7 +1437,7 @@ struct AccountRow: View {
     }
 
     private var defaultBadge: some View {
-        Text("Default account", bundle: .module)
+        Text("Default", bundle: .module)
             .brevFont(.caption)
             .foregroundStyle(theme.textSecondary.color)
             .lineLimit(1)
@@ -1419,7 +1446,7 @@ struct AccountRow: View {
             .background(Capsule().fill(theme.bgTertiary.color))
     }
 
-    private var compactActionsMenu: some View {
+    private var actionsMenu: some View {
         Menu {
             if !isCurrent {
                 Button(setDefaultPresentation.title) { onSetDefault() }
@@ -1438,20 +1465,13 @@ struct AccountRow: View {
         } label: {
             Image(systemName: "ellipsis.circle")
                 .symbolRenderingMode(.hierarchical)
-            #if os(iOS)
-                .foregroundStyle(theme.accent.color)
-                .frame(minWidth: 44, minHeight: 44)
-            #else
                 .foregroundStyle(theme.textSecondary.color)
                 .frame(width: 24, height: 24)
-            #endif
                 .contentShape(Rectangle())
         }
-        #if os(macOS)
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        #endif
         .accessibilityLabel(String(localized: "Account actions for \(account.emailAddress)", bundle: .module))
     }
 
@@ -1504,31 +1524,15 @@ struct AccountRow: View {
         // own label. A macOS switch hugs its label, so with the name inside
         // the `Toggle` it landed mid-row against the text instead of lining
         // up with the other trailing controls.
-        return Group {
-            if layoutKind == .compact {
-                // Compact: name/email get the full row width, and the
-                // toggle + default controls sit on their own line below.
-                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                    mailboxIdentity(mailbox)
-                    HStack(spacing: BrevSpacing.sm) {
-                        mailboxToggle(presentation: presentation, mailbox: mailbox)
-                        mailboxDefaultControl(presentation: presentation, mailbox: mailbox)
-                            .frame(height: 28, alignment: .leading)
-                        Spacer(minLength: 0)
-                    }
-                }
-            } else {
-                HStack(alignment: .center, spacing: BrevSpacing.sm) {
-                    mailboxIdentity(mailbox)
+        return HStack(alignment: .center, spacing: BrevSpacing.sm) {
+            mailboxIdentity(mailbox)
 
-                    Spacer(minLength: BrevSpacing.sm)
+            Spacer(minLength: BrevSpacing.sm)
 
-                    mailboxDefaultControl(presentation: presentation, mailbox: mailbox)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .frame(minWidth: 122, minHeight: 28, alignment: mailboxDefaultAlignment)
-                    mailboxToggle(presentation: presentation, mailbox: mailbox)
-                }
-            }
+            mailboxDefaultControl(presentation: presentation, mailbox: mailbox)
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minWidth: 122, minHeight: 28, alignment: .trailing)
+            mailboxToggle(presentation: presentation, mailbox: mailbox)
         }
     }
 
@@ -1575,26 +1579,16 @@ struct AccountRow: View {
         .disabled(!presentation.canToggle)
     }
 
-    private var mailboxDefaultAlignment: Alignment {
-        #if os(macOS)
-        .trailing
-        #else
-        .leading
-        #endif
-    }
-
     private func mailboxDefaultControl(
         presentation: AccountMailboxRowPresentation,
         mailbox: Mailbox
     ) -> some View {
         // Every row lays out both and shows one, so the column is as wide as
         // the wider of the two in any language and the switches line up.
-        ZStack(alignment: mailboxDefaultAlignment) {
+        ZStack(alignment: .trailing) {
             Label(String(localized: "Default mailbox", bundle: .module), systemImage: "checkmark.circle.fill")
-            #if os(macOS)
                 // Match the compact button’s text inset so both labels end the same distance from the switch.
                 .padding(.trailing, BrevSpacing.md)
-            #endif
                 .foregroundStyle(theme.textSecondary.color)
                 .shown(presentation.isDefault)
             SettingsButton(String(localized: "Make default", bundle: .module), style: .tertiary) {
@@ -1617,6 +1611,7 @@ private extension View {
             .accessibilityHidden(!isShown)
     }
 }
+#endif
 
 #if os(iOS)
 private extension View {

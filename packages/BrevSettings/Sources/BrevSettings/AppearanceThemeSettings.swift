@@ -69,14 +69,6 @@ public enum AppearanceThemeMode: String, CaseIterable, Identifiable, Sendable, C
         case .alwaysDark: return String(localized: "Dark", bundle: .module)
         }
     }
-
-    var subtitle: String {
-        switch self {
-        case .followSystem: return String(localized: "Use the saved light and dark pair.", bundle: .module)
-        case .alwaysLight: return String(localized: "Always use the selected light theme.", bundle: .module)
-        case .alwaysDark: return String(localized: "Always use the selected dark theme.", bundle: .module)
-        }
-    }
 }
 
 /// Each preset preserves its hue across the independently selected light and dark themes.

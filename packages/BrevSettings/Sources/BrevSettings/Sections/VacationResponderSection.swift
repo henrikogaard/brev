@@ -483,12 +483,11 @@ private struct VacationResponderPane: View {
                     isOn: recurrenceEnabledBinding
                 )
                 if draft.recurrenceEnabled {
-                    Picker(String(localized: "Days", bundle: .module), selection: weekdayBinding) {
-                        ForEach(MailWeekday.allCases, id: \.self) { day in
-                            Text(weekdayLabel(day)).tag(day)
-                        }
-                    }
-                    .pickerStyle(.segmented)
+                    BrevSegmentedControl(
+                        String(localized: "Days", bundle: .module), selection: weekdayBinding,
+                        segments: MailWeekday.allCases.map { BrevSegment(weekdayLabel($0), value: $0) },
+                        expands: true
+                    )
                 }
             }
         }

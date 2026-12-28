@@ -299,12 +299,9 @@ struct ImportExportSection: View {
                 symbolName: "folder.badge.plus",
                 title: String(localized: "Destination", bundle: .module),
                 subtitle: "",
-                selection: $importDestination
-            ) {
-                ForEach(ImportDestination.allCases) { dest in
-                    Text(dest.title).tag(dest)
-                }
-            }
+                selection: $importDestination,
+                segments: ImportDestination.allCases.map { BrevSegment($0.title, value: $0) }
+            )
 
             if importDestination == .mergeExisting {
                 SettingsPickerRow(

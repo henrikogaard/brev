@@ -48,13 +48,6 @@ public enum MailboxThreadOrder: String, Sendable, Hashable, CaseIterable, Identi
         }
     }
 
-    public var subtitle: String {
-        switch self {
-        case .oldestFirst: return String(localized: "Read a conversation top to bottom, oldest reply first.", bundle: .module)
-        case .newestFirst: return String(localized: "Show the most recent reply at the top of the conversation.", bundle: .module)
-        }
-    }
-
     public var symbolName: String {
         switch self {
         case .oldestFirst: return "arrow.down.to.line"
@@ -78,15 +71,16 @@ public enum InboxClassificationMode: String, Sendable, Hashable, CaseIterable, I
         }
     }
 
+    /// What the choice does to the inbox. Empty when it changes nothing.
     public var subtitle: String {
         switch self {
-        case .off: return String(localized: "Show one normal inbox without classification tabs.", bundle: .module)
+        case .off: return ""
         case .peopleAndUpdates: return String(
-                localized: "Split the inbox locally into People, bundled Updates, and All.",
+                localized: "Mail from people in one tab, newsletters and notices in another. Sorted on this device.",
                 bundle: .module
             )
         case .categories: return String(
-                localized: "Sort messages locally into Primary, Transactions, Updates, Promotions, and Other.",
+                localized: "Primary, Transactions, Updates, Promotions and Other. Sorted on this device.",
                 bundle: .module
             )
         }
@@ -180,13 +174,6 @@ public enum MailboxFolderStatsDetail: String, Sendable, Hashable, CaseIterable, 
         case .detailed: return String(localized: "Detailed", bundle: .module)
         }
     }
-
-    public var subtitle: String {
-        switch self {
-        case .compact: return String(localized: "Show a short total and unread summary.", bundle: .module)
-        case .detailed: return String(localized: "Show folder, shown, total, unread, pinned, and loaded counts.", bundle: .module)
-        }
-    }
 }
 
 public enum MailboxSortOrder: String, Sendable, Hashable, CaseIterable, Identifiable, Codable {
@@ -245,15 +232,8 @@ public enum MailboxReadingPanePlacement: String, Sendable, Hashable, CaseIterabl
 
     public var title: String {
         switch self {
-        case .side: return String(localized: "Side", bundle: .module)
-        case .bottom: return String(localized: "Bottom", bundle: .module)
-        }
-    }
-
-    public var subtitle: String {
-        switch self {
-        case .side: return String(localized: "Reading pane to the right of the message list.", bundle: .module)
-        case .bottom: return String(localized: "Reading pane below the message list.", bundle: .module)
+        case .side: return String(localized: "Beside the list", bundle: .module)
+        case .bottom: return String(localized: "Below the list", bundle: .module)
         }
     }
 }
@@ -272,15 +252,6 @@ public enum MailboxFontFamily: String, Sendable, Hashable, CaseIterable, Identif
         case .serif: return String(localized: "Serif", bundle: .module)
         case .rounded: return String(localized: "Rounded", bundle: .module)
         case .monospaced: return String(localized: "Monospaced", bundle: .module)
-        }
-    }
-
-    public var subtitle: String {
-        switch self {
-        case .system: return String(localized: "Apple San Francisco", bundle: .module)
-        case .serif: return String(localized: "Editorial message reading", bundle: .module)
-        case .rounded: return String(localized: "Softer interface text", bundle: .module)
-        case .monospaced: return String(localized: "Code-like alignment", bundle: .module)
         }
     }
 

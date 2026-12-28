@@ -245,7 +245,7 @@ public struct ServerRuleEditorView: View {
             )
         }
         .accountPermissionPrompt($permissionRequirement) { await save(afterGrant: true) }
-        .frame(minWidth: 520, idealWidth: 560, minHeight: 440, idealHeight: 500)
+        .brevDialogSize(width: 560)
     }
     #else
     public var body: some View {
@@ -507,7 +507,7 @@ public struct LocalRuleEditorSheet: View {
                 onConfirm: save
             )
         }
-        .frame(minWidth: 520, idealWidth: 560, minHeight: 420, idealHeight: 460)
+        .brevDialogSize(width: 560)
     }
     #else
     public var body: some View {

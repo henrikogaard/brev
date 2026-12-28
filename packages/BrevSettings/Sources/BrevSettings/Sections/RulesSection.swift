@@ -121,12 +121,10 @@ public struct RulesSection: View {
     }
 
     private var rulesSourcePicker: some View {
-        Picker(String(localized: "Rules source", bundle: .module), selection: $selectedTab) {
-            ForEach(RulesTab.allCases) { tab in
-                Text(tab.title).tag(tab)
-            }
-        }
-        .pickerStyle(.segmented)
+        BrevSegmentedControl(
+            String(localized: "Rules source", bundle: .module), selection: $selectedTab,
+            segments: RulesTab.allCases.map { BrevSegment($0.title, value: $0) }
+        )
     }
 
     @ViewBuilder

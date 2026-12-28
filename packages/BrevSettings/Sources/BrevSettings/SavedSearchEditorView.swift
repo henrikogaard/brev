@@ -109,11 +109,13 @@ public struct SavedSearchEditorView: View {
     @ViewBuilder
     private var iOSMessageConditions: some View {
         Section {
-            Picker(String(localized: "Match conditions", bundle: .module), selection: $presentation.matchMode) {
-                Text("all", bundle: .module).tag(SmartViewMatchMode.all)
-                Text("any", bundle: .module).tag(SmartViewMatchMode.any)
-            }
-            .pickerStyle(.segmented)
+            BrevSegmentedControl(
+                String(localized: "Match conditions", bundle: .module), selection: $presentation.matchMode,
+                segments: [
+                    .init(String(localized: "all", bundle: .module), value: SmartViewMatchMode.all),
+                    .init(String(localized: "any", bundle: .module), value: .any)
+                ]
+            )
             ForEach($presentation.conditions) { $condition in
                 SmartViewConditionRow(condition: $condition, mailboxes: mailboxes) {
                     presentation.conditions.removeAll { $0.id == condition.id }
@@ -199,8 +201,7 @@ public struct SavedSearchEditorView: View {
                 }
             }
         }
-        .frame(width: 640, height: presentation.kind == .messageSearch
-            ? min(680, 480 + CGFloat(max(1, presentation.conditions.count)) * 40) : 420)
+        .brevDialogSize(width: 640, maxHeight: 680)
         .confirmationDialog(
             String(localized: "Delete this Smart View?", bundle: .module),
             isPresented: $confirmsDelete,
