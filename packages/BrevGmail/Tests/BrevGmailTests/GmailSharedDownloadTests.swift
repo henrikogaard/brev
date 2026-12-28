@@ -141,7 +141,7 @@ struct GmailSharedDownloadTests {
         return backend
     }
 
-    @Test("two opens of a message share one download, also when the first one leaves")
+    @Test("two opens of a message share one download, also when the first one leaves", .timeLimit(.minutes(1)))
     func sharesOneDownload() async throws {
         let transport = ControlledBodyTransport(isGated: true)
         let backend = try await openAccount(transport)
@@ -149,8 +149,9 @@ struct GmailSharedDownloadTests {
         let first = Task { try await backend.body(for: "m-remote") }
         await transport.waitUntilFirstFetchStarts()
         let second = Task { try await backend.body(for: "m-remote") }
-        // Gives the second one time to join.
-        try await Task.sleep(nanoseconds: 15_000_000)
+        while backend.downloadCallerCount(messageID: "m-remote") < 2 {
+            try await Task.sleep(for: .milliseconds(1))
+        }
 
         first.cancel()
         await #expect(throws: CancellationError.self) {

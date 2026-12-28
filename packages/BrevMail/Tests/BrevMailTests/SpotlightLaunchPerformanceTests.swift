@@ -62,67 +62,87 @@ struct SpotlightLaunchPerformanceTests {
         )
     }
 
-    @Test("scheduleIndexCachedHeaders defers donations past launch window and coalesces rapid pages")
-    func launchDeferralAndPaginationCoalescing() async throws {
-        let spy = RecordingSpotlightClient()
-        let indexer = CoreSpotlightIndexer(
-            client: spy,
+    /// Time that passes only when a test says so.
+    private actor ManualTime {
+        private(set) var delays: [Duration] = []
+        private var sleepers: [AsyncStream<Void>.Continuation] = []
+
+        func sleep(_ delay: Duration) async throws {
+            delays.append(delay)
+            let (time, sleeper) = AsyncStream.makeStream(of: Void.self)
+            sleepers.append(sleeper)
+            for await _ in time {}
+            try Task.checkCancellation()
+        }
+
+        func pass() {
+            sleepers.forEach { $0.finish() }
+            sleepers = []
+        }
+    }
+
+    private static func makeIndexer(client: RecordingSpotlightClient, time: ManualTime) -> CoreSpotlightIndexer {
+        CoreSpotlightIndexer(
+            client: client,
             isEnabled: { true },
             isMockMode: { false },
             batchSize: 50,
-            launchDeferral: .milliseconds(250),
-            debounceDuration: .milliseconds(40)
+            launchDeferral: .seconds(3600),
+            debounceDuration: .seconds(1),
+            sleep: { try await time.sleep($0) }
         )
+    }
 
-        let page1 = (1 ... 20).map { Self.makeHeader(id: "msg-\($0)") }
-        let page2 = (11 ... 35).map { Self.makeHeader(id: "msg-\($0)") }
-        let page3 = (36 ... 50).map { Self.makeHeader(id: "msg-\($0)") }
+    /// Waits for something that runs in the background, for a long time on a busy machine.
+    private static func wait(until isDone: () async -> Bool) async throws {
+        for _ in 0 ..< 6000 {
+            if await isDone() { return }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        Issue.record("It never happened.")
+    }
 
-        await indexer.scheduleIndexCachedHeaders(page1, accountID: "imap:a@example.org", folders: [Self.inboxFolder])
-        await indexer.scheduleIndexCachedHeaders(page2, accountID: "imap:a@example.org", folders: [Self.inboxFolder])
-        await indexer.scheduleIndexCachedHeaders(page3, accountID: "imap:a@example.org", folders: [Self.inboxFolder])
-
-        // During the launch deferral window, zero CoreSpotlight XPC donations occur.
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(await spy.indexedBatches.isEmpty)
-
-        // After the deferral window elapses, all 3 overlapping pages flush as one coalesced batch of 50.
-        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
-        while await spy.indexedBatches.isEmpty, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(15))
+    @Test("pages that load during launch reach Spotlight as one batch, after the launch window")
+    func launchDeferralAndPaginationCoalescing() async throws {
+        let spy = RecordingSpotlightClient()
+        let time = ManualTime()
+        let indexer = Self.makeIndexer(client: spy, time: time)
+        for page in [1 ... 20, 11 ... 35, 36 ... 50] {
+            await indexer.scheduleIndexCachedHeaders(
+                page.map { Self.makeHeader(id: "msg-\($0)") }, accountID: "imap:a@example.org",
+                folders: [Self.inboxFolder]
+            )
         }
 
-        let batches = await spy.indexedBatches
-        #expect(batches.count == 1)
-        #expect(batches.first?.count == 50)
+        // A page that is replaced before it starts to wait never does.
+        try await Self.wait { await !time.delays.isEmpty }
+        #expect(await time.delays.allSatisfy { $0 > .seconds(3000) })
+        #expect(await spy.indexedBatches.isEmpty)
+
+        try await Self.wait {
+            await time.pass()
+            return await !spy.indexedBatches.isEmpty
+        }
+        #expect(await spy.indexedBatches.map(\.count) == [50])
     }
 
     @Test("message removal, account purge, and global purge cancel pending scheduled donations")
     func removalAndPurgeCancelPendingDonations() async throws {
         let spy = RecordingSpotlightClient()
-        let indexer = CoreSpotlightIndexer(
-            client: spy,
-            isEnabled: { true },
-            isMockMode: { false },
-            batchSize: 50,
-            launchDeferral: .milliseconds(120),
-            debounceDuration: .milliseconds(30)
-        )
-
-        let headers = [
-            Self.makeHeader(id: "keep-1"),
-            Self.makeHeader(id: "drop-1")
-        ]
+        let time = ManualTime()
+        let indexer = Self.makeIndexer(client: spy, time: time)
+        let headers = [Self.makeHeader(id: "keep-1"), Self.makeHeader(id: "drop-1")]
         await indexer.scheduleIndexCachedHeaders(headers, accountID: "acct-keep", folders: [Self.inboxFolder])
         await indexer.scheduleIndexCachedHeaders(headers, accountID: "acct-purge", folders: [Self.inboxFolder])
 
         await indexer.removeMessages(accountID: "acct-keep", folderID: "INBOX", messageIDs: ["drop-1"])
         await indexer.purgeAccount(accountID: "acct-purge")
 
-        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
-        while await spy.indexedBatches.isEmpty, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(15))
+        try await Self.wait {
+            await time.pass()
+            return await !spy.indexedBatches.isEmpty
         }
+        // Gives the purged account a chance to show up.
         try await Task.sleep(for: .milliseconds(60))
 
         let decoded = await spy.allItemIDs.compactMap(CoreSpotlightItemIdentifier.init(uniqueIdentifier:))
@@ -132,17 +152,14 @@ struct SpotlightLaunchPerformanceTests {
 
         // Global purge cancels newly scheduled donations before flush.
         let spyAll = RecordingSpotlightClient()
-        let indexerAll = CoreSpotlightIndexer(
-            client: spyAll,
-            isEnabled: { true },
-            isMockMode: { false },
-            batchSize: 50,
-            launchDeferral: .milliseconds(100),
-            debounceDuration: .milliseconds(20)
-        )
+        let timeAll = ManualTime()
+        let indexerAll = Self.makeIndexer(client: spyAll, time: timeAll)
         await indexerAll.scheduleIndexCachedHeaders(headers, accountID: "acct-1", folders: [Self.inboxFolder])
         await indexerAll.purgeAll()
-        try await Task.sleep(for: .milliseconds(160))
+        for _ in 0 ..< 10 {
+            await timeAll.pass()
+            try await Task.sleep(for: .milliseconds(10))
+        }
         #expect(await spyAll.indexedBatches.isEmpty)
         #expect(await spyAll.deleteAllCalls == 1)
     }

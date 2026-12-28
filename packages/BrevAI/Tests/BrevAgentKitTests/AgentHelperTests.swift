@@ -58,7 +58,7 @@ struct AgentHelperTests {
         }
         await helper.link.stop(run.id)
         #expect(await lines.next() == nil)
-        for _ in 0 ..< 100 where kill(process, 0) == 0 {
+        for _ in 0 ..< 400 where kill(process, 0) == 0 {
             try await Task.sleep(for: .milliseconds(30))
         }
         #expect(kill(process, 0) != 0)

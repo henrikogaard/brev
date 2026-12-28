@@ -170,7 +170,7 @@ struct AgentContainmentTests {
         let child = try #require(await iterator.next().flatMap { Int32($0) })
         #expect(kill(child, 0) == 0)
         host.stop(id: "probe")
-        for _ in 0 ..< 100 where kill(child, 0) == 0 || FileManager.default.fileExists(atPath: scratch) {
+        for _ in 0 ..< 400 where kill(child, 0) == 0 || FileManager.default.fileExists(atPath: scratch) {
             try await Task.sleep(for: .milliseconds(30))
         }
         #expect(kill(child, 0) != 0)

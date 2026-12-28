@@ -22,13 +22,17 @@ struct SettingsSearchTests {
     private static let build = SettingsSectionAvailability.v1Default
     #endif
 
+    /// The other words for a setting are only in the String Catalog. `swift test` with Xcode 16, as on
+    /// GitHub, copies the catalog without compiling it, and a lookup there returns the key.
+    private static let hasSearchTerms = String(localized: "search.terms.ai", bundle: .module) != "search.terms.ai"
+
     private func find(_ query: String, accounts: [BrevAccount] = []) -> [SettingsSearchEntry] {
         SettingsSearch.results(for: query, in: SettingsSearch.entries(availability: Self.build, accounts: accounts))
     }
 
     // MARK: - What people type
 
-    @Test("the words people use lead to the setting", arguments: [
+    @Test("the words people use lead to the setting", .enabled(if: Self.hasSearchTerms), arguments: [
         ("gmail", SettingsPlace(.accounts), "Accounts"),
         ("fetch schedule", SettingsPlace(.accounts), "Check for new mail"),
         ("vacation", SettingsPlace(.autoReply(nil)), "Auto-Reply"),
@@ -92,8 +96,12 @@ struct SettingsSearchTests {
         #expect(SettingsSection.appearance.matches(searchQuery: "font"))
         #expect(!SettingsSection.accounts.matches(searchQuery: "font"))
         #expect(SettingsSection.privacy.matches(searchQuery: "tracking"))
-        #expect(SettingsSection.aiWriter.matches(searchQuery: "claude"))
         #expect(!SettingsSection.aiWriter.matches(searchQuery: ""))
+    }
+
+    @Test("the command palette knows other words for a page", .enabled(if: Self.hasSearchTerms))
+    func paletteWords() {
+        #expect(SettingsSection.aiWriter.matches(searchQuery: "claude"))
     }
 
     // MARK: - How words are compared

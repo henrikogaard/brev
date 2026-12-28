@@ -141,6 +141,7 @@ public actor CoreSpotlightIndexer {
     private let batchSize: Int
     private let launchDeferral: Duration
     private let debounceDuration: Duration
+    private let sleep: @Sendable (Duration) async throws -> Void
     private let createdAt: ContinuousClock.Instant
     private var accountGenerations: [BrevAccount.ID: UInt64] = [:]
     private var globalPurgeGeneration: UInt64 = 0
@@ -177,13 +178,15 @@ public actor CoreSpotlightIndexer {
     ///   - batchSize: Maximum number of items written per Spotlight batch.
     ///   - launchDeferral: Minimum grace period after creation before scheduled donations flush.
     ///   - debounceDuration: Coalescing delay for rapid scheduled header updates.
+    ///   - sleep: Waits that long. Tests decide themselves when the time has passed.
     public init(
         client: any SpotlightIndexClient = SystemSpotlightIndexClient(),
         isEnabled: @escaping @Sendable () -> Bool = { SpotlightIndexingSettings.load().isEnabled },
         isMockMode: @escaping @Sendable () -> Bool = { CoreSpotlightIndexer.isRunningInMockMode() },
         batchSize: Int = 50,
         launchDeferral: Duration = .seconds(5),
-        debounceDuration: Duration = .milliseconds(750)
+        debounceDuration: Duration = .milliseconds(750),
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.client = client
         self.isEnabled = isEnabled
@@ -191,6 +194,7 @@ public actor CoreSpotlightIndexer {
         self.batchSize = max(1, batchSize)
         self.launchDeferral = launchDeferral
         self.debounceDuration = debounceDuration
+        self.sleep = sleep
         createdAt = ContinuousClock.now
     }
 
@@ -375,10 +379,10 @@ public actor CoreSpotlightIndexer {
         let capturedAccountGeneration = accountGenerations[accountID, default: 0]
 
         scheduledDonationTasks[accountID]?.task.cancel()
-        let task = Task(priority: .background) { [weak self] in
+        let task = Task(priority: .background) { [weak self, sleep] in
             if delay > .zero {
                 do {
-                    try await Task.sleep(for: delay)
+                    try await sleep(delay)
                 } catch {
                     return
                 }

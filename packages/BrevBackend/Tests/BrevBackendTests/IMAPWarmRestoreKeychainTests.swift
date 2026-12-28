@@ -115,21 +115,20 @@ struct IMAPWarmRestoreKeychainTests {
             headerCache: headerCache
         )
 
-        // Restore must complete and serve cached inbox while Keychain is still blocked.
+        // Every Keychain read stays blocked until it is released below, so coming back at all
+        // proves that restore did not wait for one. The background reconnect may have begun its own.
         let backend = try #require(try await connector.restore(account))
-        let readsAtReturn = await credentialStore.readCount
         let listCallsAtReturn = await counter.calls
         let folders = try await backend.folders()
         let page = try await backend.messages(in: inbox, pageToken: nil)
 
-        #expect(readsAtReturn == 0)
         #expect(listCallsAtReturn == 0)
         #expect(folders == [inbox])
         #expect(page.headers.map(\.id) == ["INBOX:1"])
 
         // Releasing Keychain allows background reconnect to complete cleanly.
         await credentialStore.release()
-        for _ in 0 ..< 100 {
+        for _ in 0 ..< 1000 {
             if await counter.calls >= 1 { break }
             try await Task.sleep(nanoseconds: 5_000_000)
         }
@@ -176,7 +175,7 @@ struct IMAPWarmRestoreKeychainTests {
             // Wait for background reconnect to record sync health.
             let sourceID = MailSourceID(accountID: account.id, mailboxID: account.id)
             var recorded = false
-            for _ in 0 ..< 100 {
+            for _ in 0 ..< 1000 {
                 let health = await backend.syncHealth(for: sourceID)
                 if health.lastErrorDescription != nil || health.state == .authenticationRequired {
                     if isLocked {

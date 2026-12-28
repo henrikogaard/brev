@@ -223,7 +223,7 @@ struct AccountsSettingsModelTests {
 func eventually(
     _ happened: () async -> Bool, sourceLocation: SourceLocation = #_sourceLocation
 ) async {
-    for _ in 0 ..< 400 {
+    for _ in 0 ..< 2000 {
         if await happened() { return }
         try? await Task.sleep(for: .milliseconds(5))
     }

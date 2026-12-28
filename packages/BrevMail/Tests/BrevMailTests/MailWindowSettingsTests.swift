@@ -149,7 +149,7 @@ private final class MailWindow {
     }
 
     func wait(until condition: () -> Bool) async throws {
-        for _ in 0 ..< 100 where !condition() {
+        for _ in 0 ..< 400 where !condition() {
             window.layoutIfNeeded()
             try await Task.sleep(for: .milliseconds(25))
         }

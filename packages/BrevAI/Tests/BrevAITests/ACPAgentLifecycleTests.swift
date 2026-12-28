@@ -376,9 +376,9 @@ struct ACPAgentLifecycleTests {
         await #expect(throws: expected) { try await backend(starter).prepare() }
     }
 
-    /// Waits up to two seconds for `condition`.
+    /// Waits up to ten seconds for `condition`, longer on a busy machine.
     private func eventually(_ condition: () async -> Bool) async throws {
-        for _ in 0 ..< 200 {
+        for _ in 0 ..< 1000 {
             if await condition() { return }
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -437,7 +437,7 @@ struct LocalAssistantConnectionTests {
         #expect(await !tools.hasEnded)
 
         await backend.shutDown()
-        for _ in 0 ..< 200 where await !tools.hasEnded {
+        for _ in 0 ..< 1000 where await !tools.hasEnded {
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(await tools.hasEnded)

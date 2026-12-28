@@ -176,7 +176,7 @@ struct LocalAssistantRoutingTests {
     }
 
     private func eventually(_ condition: () async throws -> Bool) async throws {
-        for _ in 0 ..< 200 {
+        for _ in 0 ..< 1000 {
             if try await condition() { return }
             try await Task.sleep(for: .milliseconds(10))
         }

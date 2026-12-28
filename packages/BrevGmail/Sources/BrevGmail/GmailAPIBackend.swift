@@ -456,6 +456,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         private var activeWaiterCount = 1
         private var waiters: [UUID: CheckedContinuation<MessageBody, Error>] = [:]
 
+        var callerCount: Int { lock.withLock { activeWaiterCount } }
+
         /// Adds a caller. False when the others have left and the download is stopping.
         func join() -> Bool {
             lock.withLock {
@@ -1446,6 +1448,11 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             }
         }
         return try await sharedRemoteBody(messageID: messageID)
+    }
+
+    /// How many callers share the download of a message. Internal for tests.
+    func downloadCallerCount(messageID: String) -> Int {
+        lock.withLock { inFlightBodyFetches[messageID]?.callerCount ?? 0 }
     }
 
     /// Downloads a message once, however many ask for it at the same time.
