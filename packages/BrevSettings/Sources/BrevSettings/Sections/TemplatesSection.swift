@@ -65,48 +65,45 @@ struct TemplatesSection: View {
     private var templateListGroup: some View {
         SettingsGroup(
             title: String(localized: "Saved templates", bundle: .module),
-            subtitle: String(localized: "Templates appear in the compose toolbar for quick insertion.", bundle: .module),
-            symbolName: "doc.text"
+            subtitle: String(localized: "Templates appear in the compose toolbar for quick insertion.", bundle: .module)
         ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
-                if templateSettings.templates.isEmpty {
-                    Text("No templates yet. Add one to speed up repetitive replies.", bundle: .module)
-                        .brevFont(.body)
-                        .foregroundStyle(theme.textSecondary.color)
-                } else {
-                    SettingsList(templateSettings.templates) { template in
-                        TemplateRow(
-                            template: template,
-                            scopeTitle: scopeTitle(for: template.accountID),
-                            onPin: { togglePin(template.id) },
-                            onMoveUp: { moveTemplate(template.id, direction: .up) },
-                            onMoveDown: { moveTemplate(template.id, direction: .down) },
-                            canMoveUp: templateSettings.canMoveTemplate(id: template.id, direction: .up),
-                            canMoveDown: templateSettings.canMoveTemplate(id: template.id, direction: .down),
-                            onEdit: { startEditing(template) },
-                            onDelete: { pendingDeleteID = template.id }
-                        )
-                    }
+            if templateSettings.templates.isEmpty {
+                Text("No templates yet. Add one to speed up repetitive replies.", bundle: .module)
+                    .brevFont(.body)
+                    .foregroundStyle(theme.textSecondary.color)
+            } else {
+                SettingsList(templateSettings.templates) { template in
+                    TemplateRow(
+                        template: template,
+                        scopeTitle: scopeTitle(for: template.accountID),
+                        onPin: { togglePin(template.id) },
+                        onMoveUp: { moveTemplate(template.id, direction: .up) },
+                        onMoveDown: { moveTemplate(template.id, direction: .down) },
+                        canMoveUp: templateSettings.canMoveTemplate(id: template.id, direction: .up),
+                        canMoveDown: templateSettings.canMoveTemplate(id: template.id, direction: .down),
+                        onEdit: { startEditing(template) },
+                        onDelete: { pendingDeleteID = template.id }
+                    )
                 }
-
-                SettingsButtonRow {
-                    SettingsButton(
-                        String(localized: "New template", bundle: .module),
-                        systemImage: SettingsButton.addSymbol,
-                        style: .secondary
-                    ) { startNewTemplate() }
-                        .disabled(isEditing)
-                }
-
-                SettingsInfoCallout(
-                    symbolName: "info.circle",
-                    message: String(
-                        localized: "Templates are saved on this device, and in iCloud if you sync preferences.",
-                        bundle: .module
-                    ),
-                    tone: .info
-                )
             }
+
+            SettingsButtonRow {
+                SettingsButton(
+                    String(localized: "New template", bundle: .module),
+                    systemImage: SettingsButton.addSymbol,
+                    style: .secondary
+                ) { startNewTemplate() }
+                    .disabled(isEditing)
+            }
+
+            SettingsInfoCallout(
+                symbolName: "info.circle",
+                message: String(
+                    localized: "Templates are saved on this device, and in iCloud if you sync preferences.",
+                    bundle: .module
+                ),
+                tone: .info
+            )
         }
     }
 
@@ -119,72 +116,69 @@ struct TemplatesSection: View {
             : String(localized: "New template", bundle: .module)
         SettingsGroup(
             title: editorTitle,
-            subtitle: String(localized: "Give the template a name, optional account scope, and body.", bundle: .module),
-            symbolName: "square.and.pencil"
+            subtitle: String(localized: "Give the template a name, optional account scope, and body.", bundle: .module)
         ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
-                editorFieldLabel(
-                    title: String(localized: "Name", bundle: .module),
-                    subtitle: String(localized: "Shown in the compose picker.", bundle: .module)
-                )
-                TextField(String(localized: "Template name", bundle: .module), text: Binding(
-                    get: { draftTemplate?.name ?? "" },
-                    set: { draftTemplate?.name = $0 }
-                ))
-                .textFieldStyle(.roundedBorder)
+            editorFieldLabel(
+                title: String(localized: "Name", bundle: .module),
+                subtitle: String(localized: "Shown in the compose picker.", bundle: .module)
+            )
+            TextField(String(localized: "Template name", bundle: .module), text: Binding(
+                get: { draftTemplate?.name ?? "" },
+                set: { draftTemplate?.name = $0 }
+            ))
+            .textFieldStyle(.roundedBorder)
 
-                editorFieldLabel(
-                    title: String(localized: "Scope", bundle: .module),
-                    subtitle: String(localized: "Global templates appear for every account.", bundle: .module)
-                )
-                Picker(String(localized: "Scope", bundle: .module), selection: templateScopeBinding) {
-                    Text("All accounts", bundle: .module).tag(Self.globalScopeID)
-                    ForEach(accounts) { account in
-                        Text(account.displayName.isEmpty ? account.emailAddress : account.displayName)
-                            .tag(account.id)
-                    }
-                    if let accountID = draftTemplate?.accountID,
-                       !accounts.contains(where: { $0.id == accountID }) {
-                        Text("Account scoped", bundle: .module).tag(accountID)
-                    }
+            editorFieldLabel(
+                title: String(localized: "Scope", bundle: .module),
+                subtitle: String(localized: "Global templates appear for every account.", bundle: .module)
+            )
+            Picker(String(localized: "Scope", bundle: .module), selection: templateScopeBinding) {
+                Text("All accounts", bundle: .module).tag(Self.globalScopeID)
+                ForEach(accounts) { account in
+                    Text(account.displayName.isEmpty ? account.emailAddress : account.displayName)
+                        .tag(account.id)
                 }
-                .labelsHidden()
-                .pickerStyle(.menu)
-
-                editorFieldLabel(
-                    title: String(localized: "Subject (optional)", bundle: .module),
-                    subtitle: String(localized: "Pre-fills the subject line when inserting.", bundle: .module)
-                )
-                TextField(String(localized: "Subject line (optional)", bundle: .module), text: Binding(
-                    get: { draftTemplate?.subject ?? "" },
-                    set: { draftTemplate?.subject = $0.isEmpty ? nil : $0 }
-                ))
-                .textFieldStyle(.roundedBorder)
-
-                editorFieldLabel(
-                    title: String(localized: "Body", bundle: .module),
-                    subtitle: String(localized: "Plain text. Leave blank for subject-only templates.", bundle: .module)
-                )
-                TextEditor(text: Binding(
-                    get: { draftTemplate?.body ?? "" },
-                    set: { draftTemplate?.body = $0 }
-                ))
-                .font(.system(.body, design: .monospaced))
-                .frame(minHeight: 100)
-                #if os(iOS)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: BrevRadius.sm)
-                            .stroke(theme.border.color, lineWidth: 1)
-                    )
-                #else
-                    .settingsEditorSurface()
-                #endif
-
-                SettingsButtonRow {
-                    SettingsButton(String(localized: "Save", bundle: .module), style: .primary) { saveTemplate() }
-                        .disabled(draftTemplate?.name.isEmpty == true)
-                    SettingsButton(String(localized: "Cancel", bundle: .module), style: .tertiary) { cancelEditing() }
+                if let accountID = draftTemplate?.accountID,
+                   !accounts.contains(where: { $0.id == accountID }) {
+                    Text("Account scoped", bundle: .module).tag(accountID)
                 }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+
+            editorFieldLabel(
+                title: String(localized: "Subject (optional)", bundle: .module),
+                subtitle: String(localized: "Pre-fills the subject line when inserting.", bundle: .module)
+            )
+            TextField(String(localized: "Subject line (optional)", bundle: .module), text: Binding(
+                get: { draftTemplate?.subject ?? "" },
+                set: { draftTemplate?.subject = $0.isEmpty ? nil : $0 }
+            ))
+            .textFieldStyle(.roundedBorder)
+
+            editorFieldLabel(
+                title: String(localized: "Body", bundle: .module),
+                subtitle: String(localized: "Plain text. Leave blank for subject-only templates.", bundle: .module)
+            )
+            TextEditor(text: Binding(
+                get: { draftTemplate?.body ?? "" },
+                set: { draftTemplate?.body = $0 }
+            ))
+            .font(.system(.body, design: .monospaced))
+            .frame(minHeight: 100)
+            #if os(iOS)
+                .overlay(
+                    RoundedRectangle(cornerRadius: BrevRadius.sm)
+                        .stroke(theme.border.color, lineWidth: 1)
+                )
+            #else
+                .settingsEditorSurface()
+            #endif
+
+            SettingsButtonRow {
+                SettingsButton(String(localized: "Save", bundle: .module), style: .primary) { saveTemplate() }
+                    .disabled(draftTemplate?.name.isEmpty == true)
+                SettingsButton(String(localized: "Cancel", bundle: .module), style: .tertiary) { cancelEditing() }
             }
         }
     }

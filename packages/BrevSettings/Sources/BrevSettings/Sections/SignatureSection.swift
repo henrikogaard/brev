@@ -55,25 +55,22 @@ struct SignatureSection: View {
     private var libraryGroup: some View {
         SettingsGroup(
             title: String(localized: "Signature library", bundle: .module),
-            subtitle: "",
-            symbolName: "signature"
+            subtitle: ""
         ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
-                #if os(macOS)
-                if settings.signatures.isEmpty {
-                    Text("No signatures yet. Add one with your name, title or phone number.", bundle: .module)
-                        .brevFont(.body)
-                        .foregroundStyle(theme.textSecondary.color)
-                } else {
-                    signatureList
-                }
-                #else
+            #if os(macOS)
+            if settings.signatures.isEmpty {
+                Text("No signatures yet. Add one with your name, title or phone number.", bundle: .module)
+                    .brevFont(.body)
+                    .foregroundStyle(theme.textSecondary.color)
+            } else {
                 signatureList
-                #endif
+            }
+            #else
+            signatureList
+            #endif
 
-                SettingsButton(String(localized: "Add Signature", bundle: .module), systemImage: "plus") {
-                    addSignature()
-                }
+            SettingsButton(String(localized: "Add Signature", bundle: .module), systemImage: "plus") {
+                addSignature()
             }
         }
     }
@@ -222,30 +219,26 @@ struct SignatureSection: View {
     private var accountDefaultsGroup: some View {
         SettingsGroup(
             title: String(localized: "Default per account", bundle: .module),
-            subtitle: "",
-            symbolName: "person.crop.circle.badge.checkmark"
+            subtitle: ""
         ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
-                if accounts.isEmpty {
-                    SettingsInfoCallout(
-                        symbolName: "person.crop.circle.badge.questionmark",
-                        message: String(localized: "Connect an account to pick per-account default signatures.", bundle: .module),
-                        tone: .info
-                    )
-                } else {
-                    ForEach(accounts) { account in
-                        SettingsPickerRow(
-                            symbolName: "envelope",
-                            title: account.displayName,
-                            subtitle: account.emailAddress,
-                            selection: defaultSignatureBinding(for: account.id),
-                            account: account
-                        ) {
-                            Text("No signature", bundle: .module).tag(String?.none)
-                            ForEach(enabledSignatures) { signature in
-                                Text(signature.name.isEmpty ? String(localized: "Signature", bundle: .module) : signature.name)
-                                    .tag(Optional(signature.id))
-                            }
+            if accounts.isEmpty {
+                SettingsInfoCallout(
+                    symbolName: "person.crop.circle.badge.questionmark",
+                    message: String(localized: "Connect an account to pick per-account default signatures.", bundle: .module),
+                    tone: .info
+                )
+            } else {
+                ForEach(accounts) { account in
+                    SettingsPickerRow(
+                        title: account.displayName,
+                        subtitle: account.emailAddress,
+                        selection: defaultSignatureBinding(for: account.id),
+                        account: account
+                    ) {
+                        Text("No signature", bundle: .module).tag(String?.none)
+                        ForEach(enabledSignatures) { signature in
+                            Text(signature.name.isEmpty ? String(localized: "Signature", bundle: .module) : signature.name)
+                                .tag(Optional(signature.id))
                         }
                     }
                 }

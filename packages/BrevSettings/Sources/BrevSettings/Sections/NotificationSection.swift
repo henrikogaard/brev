@@ -13,37 +13,23 @@
 import BrevBackend
 import BrevDesign
 import BrevThemes
-#if os(macOS)
-import ServiceManagement
-#endif
 import SwiftUI
 import UserNotifications
 #if os(iOS)
 import UIKit
 #endif
 
+/// Which new mail interrupts, how, and when Brev stays quiet.
 struct NotificationSection: View {
     @Environment(\.brevTheme) private var theme
-    @State private var settings: NotificationSettings
+    @StoredSettings private var settings: NotificationSettings
+    @State private var signInCodes: SignInCodeSettings
     @State private var authorizationStatus: BrevSettingsNotificationAuthStatus = .notDetermined
     @State private var isRequestingAuthorization = false
     @State private var lastTestResult: String?
-    #if os(macOS)
-    @State private var launchAtLoginController = LaunchAtLoginController()
-    @State private var launchAtLoginStatus: SMAppService.Status = .notRegistered
-    #endif
 
     private let settingsStore: SettingsPersistenceStore
     private let accounts: [BrevAccount]
-    /// Whether an account's backend can make a trusted sign-in assessment
-    /// (ADR-0088); false hides the consent switches.
-    private let signInAssessmentAvailable: (BrevAccount.ID) -> Bool
-    /// Whether an account has an Archive destination, which gates the Archive
-    /// post-use action for sign-in codes.
-    private let signInArchiveAvailable: (BrevAccount.ID) async -> Bool?
-    /// Called when per-account sign-in consent changes so the session cancels
-    /// pending work and dismisses any visible panel (ADR-0088 §5).
-    private let onSignInCodeConsentChanged: (BrevAccount.ID) -> Void
     private let authorizationStatusProvider: () async -> BrevSettingsNotificationAuthStatus
 
     /// - Parameter authorizationStatus: Reads the system permission; tests inject a fixed status
@@ -51,9 +37,6 @@ struct NotificationSection: View {
     init(
         settingsStore: SettingsPersistenceStore = .standard,
         accounts: [BrevAccount] = [],
-        signInAssessmentAvailable: @escaping (BrevAccount.ID) -> Bool = { _ in false },
-        signInArchiveAvailable: @escaping (BrevAccount.ID) async -> Bool? = { _ in false },
-        onSignInCodeConsentChanged: @escaping (BrevAccount.ID) -> Void = { _ in },
         authorizationStatus: @escaping () async -> BrevSettingsNotificationAuthStatus = {
             let systemSettings = await UNUserNotificationCenter.current().notificationSettings()
             return BrevSettingsNotificationAuthStatus.map(systemSettings.authorizationStatus)
@@ -61,444 +44,178 @@ struct NotificationSection: View {
     ) {
         self.settingsStore = settingsStore
         self.accounts = accounts
-        self.signInAssessmentAvailable = signInAssessmentAvailable
-        self.signInArchiveAvailable = signInArchiveAvailable
-        self.onSignInCodeConsentChanged = onSignInCodeConsentChanged
         authorizationStatusProvider = authorizationStatus
-        _settings = State(initialValue: settingsStore.notificationSettings())
+        _settings = StoredSettings(settingsStore)
+        _signInCodes = State(initialValue: SignInCodeSettings.load(from: settingsStore.defaults))
     }
 
     var body: some View {
-        SectionScaffold(
-            title: String(localized: "Notifications", bundle: .module),
-            subtitle: String(localized: "Choose what deserves an interruption.", bundle: .module)
-        ) {
+        SectionScaffold(title: SettingsPage.notifications.title) {
             SettingsGroupStack {
-                notificationGroup
-                #if os(macOS)
-                backgroundMailGroup
-                #endif
-                accountScopeGroup
-                quietHoursGroup
-                SignInCodeSettingsGroup(
-                    accounts: accounts,
-                    settingsStore: settingsStore,
-                    isAvailable: signInAssessmentAvailable,
-                    isArchiveAvailable: signInArchiveAvailable,
-                    showsVerificationGuidance: true,
-                    onChange: onSignInCodeConsentChanged
-                )
+                alertGroup
+                moreGroup
             }
         }
         .task { await refreshAuthorizationStatus() }
-        #if os(macOS)
-            .task { launchAtLoginStatus = launchAtLoginController.status }
-        #endif
+        // The pages below this one change what these rows say.
+        .onAppear {
+            $settings.reload()
+            signInCodes = SignInCodeSettings.load(from: settingsStore.defaults)
+        }
     }
 
-    /// ADR-0075: explicit opt-in for keeping the fetch loop and menu-bar
-    /// status alive with no window open, plus the launch-at-login sub-toggle.
-    #if os(macOS)
-    private var backgroundMailGroup: some View {
-        SettingsGroup(
-            title: String(localized: "Background mail", bundle: .module),
-            subtitle: String(localized: "Run checks while no window is open.", bundle: .module),
-            symbolName: "envelope.badge"
-        ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
-                SettingsToggleRow(
-                    symbolName: "envelope.badge",
-                    title: String(localized: "Keep checking mail in the background", bundle: .module),
-                    subtitle: String(
-                        localized: "Brev keeps running and checking mail with no window open, and shows its status in the menu bar.",
-                        bundle: .module
-                    ),
-                    isOn: backgroundMailBinding
-                )
+    // MARK: - New mail
 
-                if settings.backgroundMailEnabled,
-                   LaunchAtLoginAvailability.isAvailable(
-                       bundleIdentifier: Bundle.main.bundleIdentifier
-                   ) {
-                    SettingsToggleRow(
-                        symbolName: "power",
-                        title: String(localized: "Open Brev at login", bundle: .module),
-                        subtitle: launchAtLoginSubtitle,
-                        isOn: Binding(
-                            get: { launchAtLoginStatus == .enabled },
-                            set: { newValue in
-                                try? launchAtLoginController.setEnabled(newValue)
-                                settings.launchAtLoginRequested = newValue
-                                settingsStore.save(settings)
-                                launchAtLoginStatus = launchAtLoginController.status
-                            }
-                        ),
-                        isEnabled: launchAtLoginStatus != .requiresApproval
-                    )
-                    if launchAtLoginStatus == .requiresApproval {
-                        SettingsButton(String(localized: "Open Login Items Settings…", bundle: .module)) {
-                            launchAtLoginController.openSystemSettings()
-                        }
+    private var alertGroup: some View {
+        SettingsGroup(subtitle: NotificationPanePresentation.deliveryFooter(platform: .current)) {
+            SettingsToggleRow(
+                title: String(localized: "Enable notifications", bundle: .module),
+                isOn: $settings.notificationsEnabled.onSet { isOn in
+                    postChange()
+                    guard isOn else { return }
+                    Task {
+                        await requestAuthorization()
+                        postChange()
                     }
                 }
-
-                if settings.backgroundMailEnabled,
-                   FetchScheduleSettings.load().interval == .manual {
-                    SettingsInfoCallout(
-                        symbolName: "hand.raised",
-                        message: String(
-                            localized: "Your fetch schedule is set to Manually, so background checking only listens for server pushes.",
-                            bundle: .module
-                        ),
-                        tone: .info
-                    )
-                }
-            }
-        }
-    }
-
-    private var launchAtLoginSubtitle: String {
-        switch launchAtLoginStatus {
-        case .requiresApproval:
-            return String(
-                localized: "macOS needs your approval in System Settings first.",
-                bundle: .module
             )
-        default:
-            return String(
-                localized: "Start Brev automatically when you sign in to this Mac.",
-                bundle: .module
-            )
-        }
-    }
-    #endif
-
-    @ViewBuilder
-    private var notificationGroup: some View {
-        #if os(iOS)
-        SettingsGroup(
-            title: String(localized: "Notifications", bundle: .module),
-            subtitle: NotificationPanePresentation.deliveryFooter(platform: .iOS),
-            symbolName: "bell"
-        ) {
-            SettingsRowStack {
-                enableRow
+            // Permission only matters while it is missing.
+            if !canFireTestNotification {
                 authorizationRow
-                badgeRow
-                badgePolicyRow
-                alertContentRows
-                testNotificationButton
             }
-        }
-        #else
-        // The pane is already called Notifications, and the Dock badge is not
-        // an alert, so macOS splits the two.
-        SettingsGroup(
-            title: String(localized: "New mail", bundle: .module),
-            subtitle: "",
-            symbolName: "bell"
-        ) {
-            SettingsRowStack {
-                enableRow
-                // Permission only matters while it is missing.
-                if !canFireTestNotification {
-                    authorizationRow
+            alertRows
+            SettingsPickerRow(
+                title: NotificationPanePresentation.badgeTitle(platform: .current),
+                subtitle: badge.wrappedValue == .selectedSources ? NotificationBadgePolicy.selectedSources.subtitle : "",
+                selection: badge
+            ) {
+                ForEach(NotificationBadgePolicy.allCases, id: \.self) { policy in
+                    Text(policy.title).tag(policy)
                 }
-                alertContentRows
-                SettingsToggleRow(
-                    symbolName: "rectangle.topthird.inset.filled",
-                    title: String(localized: "Show new-mail drop-down panel", bundle: .module),
-                    subtitle: String(
-                        localized: "Drop a compact alert from the top of the screen with Archive, Mark as read, and Reply actions. Auto-dismisses.",
-                        bundle: .module
-                    ),
-                    isOn: newMailPanelEnabledBinding
-                )
-                testNotificationButton
-                SettingsInfoCallout(
-                    symbolName: "bell",
-                    message: NotificationDeliveryExpectation.settingsCalloutMessage,
-                    tone: .info
-                )
             }
-        }
-        SettingsGroup(
-            title: String(localized: "Dock badge", bundle: .module),
-            subtitle: "",
-            symbolName: "app.badge"
-        ) {
-            SettingsRowStack {
-                badgeRow
-                badgePolicyRow
-                    .disabled(!settings.badgeEnabled)
-            }
-        }
-        #endif
-    }
-
-    private var enableRow: some View {
-        SettingsToggleRow(
-            symbolName: "bell.badge",
-            title: String(localized: "Enable notifications", bundle: .module),
-            subtitle: String(localized: "Receive alerts when new messages arrive.", bundle: .module),
-            isOn: notificationsEnabledBinding
-        )
-    }
-
-    private var badgeRow: some View {
-        SettingsToggleRow(
-            symbolName: "app.badge",
-            title: NotificationPanePresentation.badgeToggleTitle(platform: .current),
-            subtitle: String(localized: "Show unread count on the app icon.", bundle: .module),
-            isOn: binding(for: \.badgeEnabled)
-        )
-    }
-
-    private var badgePolicyRow: some View {
-        SettingsPickerRow(
-            symbolName: "number.square",
-            title: NotificationPanePresentation.badgePolicyTitle(platform: .current),
-            subtitle: settings.badgePolicy.subtitle,
-            selection: binding(for: \.badgePolicy)
-        ) {
-            ForEach(NotificationBadgePolicy.allCases, id: \.self) { policy in
-                Text(policy.title).tag(policy)
+            #if os(macOS)
+            SettingsToggleRow(
+                title: String(localized: "Show new-mail drop-down panel", bundle: .module),
+                subtitle: String(
+                    localized: "A small panel at the top of the screen, with Archive, Mark as read and Reply.",
+                    bundle: .module
+                ),
+                isOn: $settings.newMailPanelEnabled.onSet { _ in postChange() }
+            )
+            #endif
+            if canFireTestNotification {
+                testRow
             }
         }
     }
 
     @ViewBuilder
-    private var alertContentRows: some View {
+    private var alertRows: some View {
+        let isEnabled = NotificationPanePresentation.dependentRowsEnabled(notificationsEnabled: settings.notificationsEnabled)
         SettingsPickerRow(
-            symbolName: "line.3.horizontal.decrease.circle",
             title: String(localized: "Alert for", bundle: .module),
-            subtitle: settings.alertFilter.subtitle,
-            selection: binding(for: \.alertFilter)
+            subtitle: settings.alertFilter == .allInbox ? "" : settings.alertFilter.subtitle,
+            selection: $settings.alertFilter
         ) {
             ForEach(NotificationAlertFilter.allCases) { filter in
                 Text(filter.title).tag(filter)
             }
         }
-        .disabled(!NotificationPanePresentation.dependentRowsEnabled(notificationsEnabled: settings.notificationsEnabled))
-
-        SettingsToggleRow(
-            symbolName: "speaker.wave.2",
-            title: String(localized: "Notification sound", bundle: .module),
-            subtitle: String(localized: "Play a sound for incoming messages.", bundle: .module),
-            isOn: binding(for: \.soundEnabled),
-            isEnabled: NotificationPanePresentation
-                .dependentRowsEnabled(notificationsEnabled: settings.notificationsEnabled)
-        )
-
-        SettingsPickerRow(
-            symbolName: "waveform",
-            title: String(localized: "Alert tone", bundle: .module),
-            subtitle: String(localized: "Use Test notification to hear the selected tone.", bundle: .module),
-            selection: binding(for: \.newMailSound)
-        ) {
+        .disabled(!isEnabled)
+        SettingsPickerRow(title: String(localized: "Sound", bundle: .module), selection: sound) {
+            Text("None", bundle: .module).tag(NewMailSound?.none)
             ForEach(NewMailSound.allCases, id: \.self) { tone in
-                Text(tone.title).tag(tone)
+                Text(tone.title).tag(NewMailSound?.some(tone))
             }
         }
-        .disabled(!settings.notificationsEnabled || !settings.soundEnabled)
-
+        .disabled(!isEnabled)
         SettingsToggleRow(
-            symbolName: "text.bubble",
             title: String(localized: "Show message previews", bundle: .module),
-            subtitle: String(localized: "Display sender and subject in notifications.", bundle: .module),
-            isOn: showPreviewsBinding,
-            isEnabled: NotificationPanePresentation
-                .dependentRowsEnabled(notificationsEnabled: settings.notificationsEnabled)
+            // The widget drops its stored previews at once (ADR-0083).
+            isOn: $settings.showPreviews.onSet { _ in postChange() },
+            isEnabled: isEnabled
         )
     }
 
-    private var accountScopeGroup: some View {
-        SettingsGroup(
-            title: String(localized: "Accounts", bundle: .module),
-            subtitle: String(localized: "Choose which accounts can produce notifications, badges, and sounds.", bundle: .module),
-            symbolName: "person.2.badge.gearshape"
-        ) {
-            SettingsRowStack {
-                if accounts.isEmpty {
-                    SettingsInfoCallout(
-                        symbolName: "person.crop.circle.badge.questionmark",
-                        message: String(
-                            localized: "Connect an account to customize notification scope per mailbox.",
-                            bundle: .module
-                        ),
-                        tone: .info
-                    )
-                } else {
-                    ForEach(accounts) { account in
-                        #if os(iOS)
-                        NavigationLink {
-                            accountOverrideForm(account)
-                        } label: {
-                            accountOverrideLabel(account)
-                        }
-                        #else
-                        if account.id != accounts.first?.id {
-                            BrevDivider()
-                        }
-                        accountOverrideRows(account)
-                        #endif
-                    }
+    /// Whether mail makes a sound, and which one, as one choice.
+    private var sound: Binding<NewMailSound?> {
+        Binding(
+            get: { settings.soundEnabled ? settings.newMailSound : nil },
+            set: { tone in
+                $settings.update {
+                    $0.soundEnabled = tone != nil
+                    if let tone { $0.newMailSound = tone }
                 }
             }
-        }
+        )
     }
 
-    #if os(iOS)
-    private func accountOverrideLabel(_ account: BrevAccount) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-            Text(account.displayName.isEmpty ? account.emailAddress : account.displayName)
-                .brevFont(.body)
-                .foregroundStyle(theme.textPrimary.color)
-            Text(account.emailAddress)
-                .brevFont(.footnote)
-                .foregroundStyle(theme.textSecondary.color)
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    /// Per-account switches live one level down, as in iOS Settings, instead
-    /// of three toggles nested in a card for every account.
-    private func accountOverrideForm(_ account: BrevAccount) -> some View {
-        Form {
-            Section {
-                accountOverrideToggles(account)
-            } footer: {
-                Text("Choose which alerts this account can produce.", bundle: .module)
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textSecondary.color)
-            }
-            .listRowBackground(theme.bgPrimary.color)
-        }
-        .settingsFormChrome()
-        .navigationTitle(account.displayName.isEmpty ? account.emailAddress : account.displayName)
-        .navigationBarTitleDisplayMode(.inline)
-    }
-    #endif
-
-    #if os(macOS)
-    private func accountOverrideRows(_ account: BrevAccount) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.md) {
-            SettingsRowLabel(
-                symbolName: "person.crop.circle",
-                title: account.displayName.isEmpty ? account.emailAddress : account.displayName,
-                subtitle: account.displayName.isEmpty ? "" : account.emailAddress,
-                account: account
-            )
-            .accessibilityElement(children: .combine)
-            accountOverrideToggles(account)
-                .padding(.leading, SettingsLayout.symbolColumn)
-        }
-    }
-    #endif
-
-    @ViewBuilder
-    private func accountOverrideToggles(_ account: BrevAccount) -> some View {
-        Group {
-            SettingsToggleRow(
-                symbolName: "bell",
-                title: String(localized: "Notifications", bundle: .module),
-                subtitle: String(localized: "Allow alerts from this account.", bundle: .module),
-                isOn: accountOverrideBinding(
-                    account.id,
-                    keyPath: \.notificationsEnabled
-                )
-            )
-
-            SettingsToggleRow(
-                symbolName: "app.badge",
-                title: String(localized: "Badge", bundle: .module),
-                subtitle: String(
-                    localized: "Include this account in badge counts when selected accounts are used.",
-                    bundle: .module
-                ),
-                isOn: accountOverrideBinding(
-                    account.id,
-                    keyPath: \.badgeEnabled
-                )
-            )
-
-            SettingsToggleRow(
-                symbolName: "speaker.wave.2",
-                title: String(localized: "Sound", bundle: .module),
-                subtitle: String(localized: "Allow notification sounds from this account.", bundle: .module),
-                isOn: accountOverrideBinding(
-                    account.id,
-                    keyPath: \.soundEnabled
-                )
-            )
-        }
-    }
-
-    private var quietHoursGroup: some View {
-        SettingsGroup(
-            title: String(localized: "Quiet hours", bundle: .module),
-            subtitle: quietHoursFooter,
-            symbolName: "moon.zzz"
-        ) {
-            SettingsRowStack {
-                SettingsToggleRow(
-                    symbolName: "moon.zzz.fill",
-                    title: String(localized: "Enable quiet hours", bundle: .module),
-                    subtitle: String(localized: "Suppress notifications during configured hours.", bundle: .module),
-                    isOn: binding(for: \.quietHoursEnabled)
-                )
-
-                if settings.quietHoursEnabled {
-                    // `NewMailNotificationPolicy` has always read these two
-                    // hours; until now the pane only narrated them, so the
-                    // 10 PM - 7 AM default was the only window anyone could
-                    // ever have.
-                    SettingsPickerRow(
-                        symbolName: "moon.stars",
-                        title: String(localized: "Starts at", bundle: .module),
-                        subtitle: String(localized: "Notifications go quiet from this hour.", bundle: .module),
-                        selection: binding(for: \.quietHoursStart),
-                        selectionTitle: settings.quietHoursStartLabel
-                    ) {
-                        hourOptions
-                    }
-
-                    SettingsPickerRow(
-                        symbolName: "sunrise",
-                        title: String(localized: "Ends at", bundle: .module),
-                        subtitle: String(localized: "Notifications resume from this hour.", bundle: .module),
-                        selection: binding(for: \.quietHoursEnd),
-                        selectionTitle: settings.quietHoursEndLabel
-                    ) {
-                        hourOptions
-                    }
-
-                    #if os(macOS)
-                    SettingsInfoCallout(
-                        symbolName: "clock",
-                        message: NotificationDeliveryExpectation.quietHoursCalloutMessage,
-                        tone: .info
-                    )
-                    #endif
+    /// Whether the app icon has a number, and what it counts, as one choice.
+    private var badge: Binding<NotificationBadgePolicy> {
+        Binding(
+            get: { settings.badgeEnabled ? settings.badgePolicy : .off },
+            set: { policy in
+                $settings.update {
+                    $0.badgeEnabled = policy != .off
+                    $0.badgePolicy = policy
                 }
             }
+        )
+    }
+
+    private func postChange() {
+        NotificationCenter.default.post(name: .brevNotificationSettingsDidChange, object: nil)
+    }
+
+    // MARK: - Quiet hours and the pages below
+
+    private var moreGroup: some View {
+        SettingsGroup {
+            SettingsToggleRow(
+                title: String(localized: "Quiet hours", bundle: .module),
+                subtitle: String(localized: "Mail still arrives, without alerts.", bundle: .module),
+                isOn: $settings.quietHoursEnabled
+            )
+            if settings.quietHoursEnabled {
+                hourRow(
+                    String(localized: "Starts at", bundle: .module),
+                    selection: $settings.quietHoursStart, label: settings.quietHoursStartLabel
+                )
+                hourRow(
+                    String(localized: "Ends at", bundle: .module),
+                    selection: $settings.quietHoursEnd, label: settings.quietHoursEndLabel
+                )
+            }
+            SettingsNavigationRow(
+                SettingsSubpage.notificationAccounts.title,
+                value: settingsCount(accounts.count(where: hasOwnChoices)),
+                to: .notificationAccounts
+            )
+            SettingsNavigationRow(
+                SettingsSubpage.signInCodes.title,
+                value: settingsOnOff(accounts.contains { account in
+                    let choice = signInCodes.accountOverride(for: account.id)
+                    return choice.codesEnabled || choice.linksEnabled
+                }),
+                to: .signInCodes
+            )
         }
     }
 
-    private var quietHoursFooter: String {
-        #if os(iOS)
-        NotificationDeliveryExpectation.quietHoursCalloutMessage
-        #else
-        String(localized: "Silence notifications during specific hours.", bundle: .module)
-        #endif
-    }
-
-    @ViewBuilder
-    private var hourOptions: some View {
-        ForEach(0 ..< 24, id: \.self) { hour in
-            Text(NotificationSettings.hourLabel(hour)).tag(hour)
+    private func hourRow(_ title: String, selection: Binding<Int>, label: String) -> some View {
+        SettingsPickerRow(title: title, selection: selection, selectionTitle: label) {
+            ForEach(0 ..< 24, id: \.self) { hour in
+                Text(NotificationSettings.hourLabel(hour)).tag(hour)
+            }
         }
     }
+
+    private func hasOwnChoices(_ account: BrevAccount) -> Bool {
+        let choice = settings.accountOverride(for: account.id)
+        return !(choice.notificationsEnabled && choice.badgeEnabled && choice.soundEnabled)
+    }
+
+    // MARK: - Permission
 
     @ViewBuilder
     private var authorizationRow: some View {
@@ -616,36 +333,20 @@ struct NotificationSection: View {
         }
     }
 
-    @ViewBuilder
-    private var testNotificationButton: some View {
-        #if os(iOS)
-        if canFireTestNotification {
-            Button {
+    // MARK: - Test
+
+    private var testRow: some View {
+        HStack(spacing: BrevSpacing.md) {
+            SettingsButton(String(localized: "Test notification", bundle: .module)) {
                 Task { await fireTestNotification() }
-            } label: {
-                Text("Test notification", bundle: .module)
             }
-            .foregroundStyle(theme.accent.color)
             if let lastTestResult {
                 Text(lastTestResult)
-                    .brevFont(.footnote)
+                    .brevFont(.callout)
                     .foregroundStyle(theme.textSecondary.color)
             }
         }
-        #else
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            SettingsButton(String(localized: "Test notification", bundle: .module), systemImage: "paperplane") {
-                Task { await fireTestNotification() }
-            }
-            .disabled(!canFireTestNotification)
-            if let lastTestResult {
-                Text(lastTestResult)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
-            }
-        }
-        .settingsStackedControl()
-        #endif
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var canFireTestNotification: Bool {
@@ -697,102 +398,54 @@ struct NotificationSection: View {
         formatter.timeStyle = .medium
         return formatter.string(from: Date())
     }
+}
 
-    private func accountOverrideBinding(
-        _ accountID: String,
-        keyPath: WritableKeyPath<NotificationSettings.AccountOverride, Bool>
-    ) -> Binding<Bool> {
-        Binding(
-            get: {
-                settings.accountOverride(for: accountID)[keyPath: keyPath]
-            },
-            set: { newValue in
-                var override = settings.accountOverride(for: accountID)
-                override[keyPath: keyPath] = newValue
-                settings.setAccountOverride(
-                    accountID: accountID,
-                    notificationsEnabled: override.notificationsEnabled,
-                    badgeEnabled: override.badgeEnabled,
-                    soundEnabled: override.soundEnabled
-                )
-                settingsStore.save(settings)
-            }
-        )
+/// Which accounts may alert, count and make a sound.
+struct NotificationAccountsSection: View {
+    @StoredSettings private var settings: NotificationSettings
+    private let accounts: [BrevAccount]
+
+    init(settingsStore: SettingsPersistenceStore = .standard, accounts: [BrevAccount]) {
+        self.accounts = accounts
+        _settings = StoredSettings(settingsStore)
     }
 
-    private func binding<Value>(
-        for keyPath: WritableKeyPath<NotificationSettings, Value>
-    ) -> Binding<Value> {
-        Binding(
-            get: { settings[keyPath: keyPath] },
-            set: { newValue in
-                settings[keyPath: keyPath] = newValue
-                settingsStore.save(settings)
-            }
-        )
-    }
-
-    #if os(macOS)
-    /// Persists the per-device flag and signals the app to start/stop the
-    /// `BackgroundMailCoordinator` and menu-bar item.
-    private var backgroundMailBinding: Binding<Bool> {
-        Binding(
-            get: { settings.backgroundMailEnabled },
-            set: { newValue in
-                settings.backgroundMailEnabled = newValue
-                settingsStore.save(settings)
-                NotificationCenter.default.post(
-                    name: .brevNotificationSettingsDidChange,
-                    object: nil
-                )
-            }
-        )
-    }
-
-    /// Persists the macOS drop-down panel toggle and notifies listeners so any
-    /// visible panel dismisses immediately when disabled (#307).
-    private var newMailPanelEnabledBinding: Binding<Bool> {
-        Binding(
-            get: { settings.newMailPanelEnabled },
-            set: { newValue in
-                settings.newMailPanelEnabled = newValue
-                settingsStore.save(settings)
-                NotificationCenter.default.post(
-                    name: .brevNotificationSettingsDidChange,
-                    object: nil
-                )
-            }
-        )
-    }
-    #endif
-
-    /// Persists the flag and signals observers — the widget snapshot
-    /// republishes immediately so stored previews clear without waiting
-    /// for the next badge refresh (ADR-0083).
-    private var showPreviewsBinding: Binding<Bool> {
-        Binding(
-            get: { settings.showPreviews },
-            set: { newValue in
-                settings.showPreviews = newValue
-                settingsStore.save(settings)
-                NotificationCenter.default.post(name: .brevNotificationSettingsDidChange, object: nil)
-            }
-        )
-    }
-
-    private var notificationsEnabledBinding: Binding<Bool> {
-        Binding(
-            get: { settings.notificationsEnabled },
-            set: { newValue in
-                settings.notificationsEnabled = newValue
-                settingsStore.save(settings)
-                NotificationCenter.default.post(name: .brevNotificationSettingsDidChange, object: nil)
-                guard newValue else { return }
-                Task {
-                    await requestAuthorization()
-                    NotificationCenter.default.post(name: .brevNotificationSettingsDidChange, object: nil)
+    var body: some View {
+        SectionScaffold(title: SettingsSubpage.notificationAccounts.title) {
+            SettingsGroupStack {
+                if accounts.isEmpty {
+                    SettingsFootnote(String(
+                        localized: "Connect an account to customize notification scope per mailbox.", bundle: .module
+                    ))
+                }
+                ForEach(accounts) { account in
+                    SettingsGroup(title: AccountsSectionPresentation.title(for: account)) {
+                        toggle(String(localized: "Notifications", bundle: .module), \.notificationsEnabled, of: account)
+                        toggle(String(localized: "Sound", bundle: .module), \.soundEnabled, of: account)
+                        toggle(NotificationPanePresentation.accountBadgeTitle, \.badgeEnabled, of: account)
+                    }
                 }
             }
+        }
+    }
+
+    private func toggle(
+        _ title: String,
+        _ choice: WritableKeyPath<NotificationSettings.AccountOverride, Bool>,
+        of account: BrevAccount
+    ) -> some View {
+        SettingsToggleRow(
+            title: title,
+            isOn: Binding(
+                get: { settings.accountOverride(for: account.id)[keyPath: choice] },
+                set: { isOn in
+                    $settings.update {
+                        var override = $0.accountOverride(for: account.id)
+                        override[keyPath: choice] = isOn
+                        $0.accountOverrides[account.id] = override
+                    }
+                }
+            )
         )
     }
 }

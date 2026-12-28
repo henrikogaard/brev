@@ -188,8 +188,8 @@ struct CompactSettingsHostedIOSTests {
         }
         var lines: [Int] = []
         let rows = VStack {
-            SettingsToggleRow(symbolName: "number", title: codes, subtitle: "", isOn: .constant(false))
-            SettingsToggleRow(symbolName: "link", title: links, subtitle: "", isOn: .constant(false))
+            SettingsToggleRow(title: codes, subtitle: "", isOn: .constant(false))
+            SettingsToggleRow(title: links, subtitle: "", isOn: .constant(false))
             SettingsInfoCallout(symbolName: "lock.shield", message: reason, tone: .info)
         }
         .environment(\.locale, Locale(identifier: language))

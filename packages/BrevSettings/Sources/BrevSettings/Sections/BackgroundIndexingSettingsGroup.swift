@@ -44,75 +44,68 @@ struct BackgroundIndexingSettingsGroup: View {
             subtitle: String(
                 localized: "Pre-fetch recent mail locally so offline and attachment search respond immediately.",
                 bundle: .module
-            ),
-            symbolName: "arrow.down.doc"
+            )
         ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
-                SettingsToggleRow(
-                    symbolName: "arrow.down.doc",
-                    title: String(localized: "Index recent mail & attachments in background", bundle: .module),
+            SettingsToggleRow(
+                title: String(localized: "Index recent mail & attachments in background", bundle: .module),
+                subtitle: String(
+                    localized: "Downloads recent message bodies and eligible attachment text locally for instant offline search. Off by default.",
+                    bundle: .module
+                ),
+                isOn: enabledBinding
+            )
+
+            if settings.isEnabled {
+                SettingsPickerRow(
+                    title: String(localized: "Indexing window", bundle: .module),
                     subtitle: String(
-                        localized: "Downloads recent message bodies and eligible attachment text locally for instant offline search. Off by default.",
+                        localized: "Only messages received inside this window are fetched automatically. Trash and Spam are skipped.",
                         bundle: .module
                     ),
-                    isOn: enabledBinding
+                    selection: windowBinding,
+                    selectionTitle: settings.windowDays.displayName
+                ) {
+                    ForEach(BackgroundIndexingWindow.allCases) { window in
+                        Text(window.displayName).tag(window)
+                    }
+                }
+
+                SettingsToggleRow(
+                    title: String(localized: "Index attachment text", bundle: .module),
+                    subtitle: String(
+                        localized: "Downloads eligible PDF, text, RTF, and HTML attachments up to 10 MB for local full-text search.",
+                        bundle: .module
+                    ),
+                    isOn: indexAttachmentsBinding
                 )
 
-                if settings.isEnabled {
-                    SettingsPickerRow(
-                        symbolName: "calendar",
-                        title: String(localized: "Indexing window", bundle: .module),
-                        subtitle: String(
-                            localized: "Only messages received inside this window are fetched automatically. Trash and Spam are skipped.",
-                            bundle: .module
-                        ),
-                        selection: windowBinding,
-                        selectionTitle: settings.windowDays.displayName
-                    ) {
-                        ForEach(BackgroundIndexingWindow.allCases) { window in
-                            Text(window.displayName).tag(window)
-                        }
-                    }
+                SettingsToggleRow(
+                    title: String(localized: "Wi-Fi & power friendly", bundle: .module),
+                    subtitle: String(
+                        localized: "Pause automatically on cellular, Low Data Mode, or Low Power Mode.",
+                        bundle: .module
+                    ),
+                    isOn: requireUnmeteredBinding
+                )
 
-                    SettingsToggleRow(
-                        symbolName: "paperclip",
-                        title: String(localized: "Index attachment text", bundle: .module),
-                        subtitle: String(
-                            localized: "Downloads eligible PDF, text, RTF, and HTML attachments up to 10 MB for local full-text search.",
-                            bundle: .module
-                        ),
-                        isOn: indexAttachmentsBinding
+                SettingsInfoCallout(
+                    symbolName: BackgroundIndexingStatusPresentation.symbolName(
+                        settings: settings,
+                        status: currentStatus
+                    ),
+                    message: BackgroundIndexingStatusPresentation.summary(
+                        settings: settings,
+                        status: currentStatus,
+                        now: referenceDate
+                    ),
+                    tone: BackgroundIndexingStatusPresentation.tone(
+                        settings: settings,
+                        status: currentStatus
                     )
+                )
 
-                    SettingsToggleRow(
-                        symbolName: "wifi",
-                        title: String(localized: "Wi-Fi & power friendly", bundle: .module),
-                        subtitle: String(
-                            localized: "Pause automatically on cellular, Low Data Mode, or Low Power Mode.",
-                            bundle: .module
-                        ),
-                        isOn: requireUnmeteredBinding
-                    )
-
-                    SettingsInfoCallout(
-                        symbolName: BackgroundIndexingStatusPresentation.symbolName(
-                            settings: settings,
-                            status: currentStatus
-                        ),
-                        message: BackgroundIndexingStatusPresentation.summary(
-                            settings: settings,
-                            status: currentStatus,
-                            now: referenceDate
-                        ),
-                        tone: BackgroundIndexingStatusPresentation.tone(
-                            settings: settings,
-                            status: currentStatus
-                        )
-                    )
-
-                    if let statusModel {
-                        actionButtons(for: statusModel)
-                    }
+                if let statusModel {
+                    actionButtons(for: statusModel)
                 }
             }
         }

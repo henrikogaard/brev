@@ -66,9 +66,6 @@ struct AIWriterSection: View {
     private let isLocalModelPlatformSupported: Bool
     private let isLocalInferenceRuntimeInstalled: Bool
     private let agentMemoryController: AgentMemorySettingsController?
-    #if os(macOS)
-    private let localCLIAgentsController: LocalCLIAgentsSettingsController?
-    #endif
     private let onProviderConfigurationChanged: () async -> Void
 
     init(
@@ -78,9 +75,8 @@ struct AIWriterSection: View {
         appleIntelligenceAvailability: AppleIntelligenceAvailability? = nil,
         localModelDownloadManager: LocalModelDownloadManager = .shared,
         isLocalModelPlatformSupported: Bool = DefaultLocalModelInferenceRuntime.isPlatformSupported,
-        isLocalInferenceRuntimeInstalled: Bool = LocalDownloadedModelAIBackend.isInferenceRuntimeInstalled,
+        isLocalInferenceRuntimeInstalled: Bool = DefaultLocalModelInferenceRuntime.isInferenceRuntimeInstalled,
         agentMemoryController: AgentMemorySettingsController? = nil,
-        localCLIAgentsController: Any? = nil,
         onProviderConfigurationChanged: @escaping () async -> Void = {}
     ) {
         self.settingsStore = settingsStore
@@ -91,11 +87,6 @@ struct AIWriterSection: View {
         self.isLocalModelPlatformSupported = isLocalModelPlatformSupported
         self.isLocalInferenceRuntimeInstalled = isLocalInferenceRuntimeInstalled
         self.agentMemoryController = agentMemoryController
-        #if os(macOS)
-        self.localCLIAgentsController = localCLIAgentsController as? LocalCLIAgentsSettingsController
-        #else
-        _ = localCLIAgentsController
-        #endif
         self.onProviderConfigurationChanged = onProviderConfigurationChanged
         _settings = State(initialValue: settingsStore.aiWriterSettings())
         _providerSummary = State(
@@ -127,11 +118,9 @@ struct AIWriterSection: View {
             subtitle: settingsText(
                 mac: "",
                 phone: String(localized: "Turn the compose shortcuts on or off.", bundle: .module)
-            ),
-            symbolName: "wand.and.stars"
+            )
         ) {
             SettingsToggleRow(
-                symbolName: "sparkles",
                 title: String(localized: "Enable AI Writer", bundle: .module),
                 subtitle: settingsText(
                     mac: String(localized: "Rewrites, translates and polishes drafts from the composer.", bundle: .module),
@@ -146,7 +135,6 @@ struct AIWriterSection: View {
             providerStatus
 
             SettingsToggleRow(
-                symbolName: "text.badge.star",
                 title: String(localized: "Automatic on-device summaries & priority", bundle: .module),
                 subtitle: settingsText(
                     mac: String(
@@ -226,12 +214,6 @@ struct AIWriterSection: View {
                 }
 
                 #if os(macOS)
-                if let localCLIAgentsController {
-                    LocalCLIAgentsSettingsGroup(controller: localCLIAgentsController)
-                }
-                #endif
-
-                #if os(macOS)
                 VStack(alignment: .leading, spacing: BrevSpacing.sm) {
                     SettingsDisclosureRow(
                         symbolName: "hand.raised",
@@ -266,7 +248,6 @@ struct AIWriterSection: View {
                 .foregroundStyle(theme.textSecondary.color)
 
             SettingsToggleRow(
-                symbolName: "text.quote",
                 title: String(localized: "Match my writing voice in Compose", bundle: .module),
                 subtitle: String(
                     localized: "Includes local style preferences and up to 3 redacted Sent snippets matched strictly to the draft's recipients or domains when invoking Compose AI. Off by default.",
@@ -277,7 +258,6 @@ struct AIWriterSection: View {
             )
 
             SettingsToggleRow(
-                symbolName: "calendar.badge.clock",
                 title: String(localized: "Include thread-relevant calendar context in summaries", bundle: .module),
                 subtitle: String(
                     localized: "Includes thread-relevant cached upcoming meetings and anonymized overlap warnings (never unrelated event titles) when summarizing a thread. Off by default.",
@@ -516,7 +496,7 @@ struct AIWriterSectionProviderSummary: Equatable {
         from settingsStore: SettingsPersistenceStore,
         accounts: [BrevAccount],
         appleIntelligenceAvailability: AppleIntelligenceAvailability,
-        isLocalInferenceRuntimeInstalled: Bool = LocalDownloadedModelAIBackend.isInferenceRuntimeInstalled
+        isLocalInferenceRuntimeInstalled: Bool = DefaultLocalModelInferenceRuntime.isInferenceRuntimeInstalled
     ) -> AIWriterSectionProviderSummary {
         let configurations = (try? settingsStore.aiProviderConfigurations()) ?? []
         let assignments = (try? settingsStore.aiProviderAssignments()) ?? AIProviderAccountAssignments()
@@ -534,7 +514,7 @@ struct AIWriterSectionProviderSummary: Equatable {
         assignments: AIProviderAccountAssignments,
         accounts: [BrevAccount],
         appleIntelligenceAvailability: AppleIntelligenceAvailability,
-        isLocalInferenceRuntimeInstalled: Bool = LocalDownloadedModelAIBackend.isInferenceRuntimeInstalled
+        isLocalInferenceRuntimeInstalled: Bool = DefaultLocalModelInferenceRuntime.isInferenceRuntimeInstalled
     ) -> AIWriterSectionProviderSummary {
         let configuredProvider = configurations.first(where: \.isDefault)
             ?? configurations.first

@@ -147,12 +147,10 @@ struct AgentMemorySettingsGroup: View {
             subtitle: String(
                 localized: "Facts Brev remembers to personalize your Today briefing, drafts, and Assistant answers. Stored encrypted on this device only — never synced via iCloud or included in backups.",
                 bundle: .module
-            ),
-            symbolName: "brain"
+            )
         ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
+            VStack(alignment: .leading, spacing: BrevSpacing.md) {
                 SettingsToggleRow(
-                    symbolName: "pause.circle",
                     title: String(localized: "Pause agent memory", bundle: .module),
                     subtitle: String(
                         localized: "Temporarily stop injecting or saving memory facts without deleting existing items.",

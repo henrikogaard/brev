@@ -115,11 +115,9 @@ struct AgentAccessSection: View {
             subtitle: String(
                 localized: "This choice stays on this Mac. It is not in iCloud or in backups.",
                 bundle: .module
-            ),
-            symbolName: "terminal"
+            )
         ) {
             SettingsToggleRow(
-                symbolName: "bolt.shield",
                 title: String(localized: "Allow local agents to access mail", bundle: .module),
                 subtitle: String(
                     localized: "Works only for your user on this Mac, while Brev is open. Nothing can connect over the network.",
@@ -145,25 +143,21 @@ struct AgentAccessSection: View {
             subtitle: String(
                 localized: "Agents cannot see accounts that are off.",
                 bundle: .module
-            ),
-            symbolName: "person.2"
+            )
         ) {
             if accounts.isEmpty {
                 Text("Add a mail account to grant per-account local agent access.", bundle: .module)
                     .brevFont(.footnote)
                     .foregroundStyle(theme.textSecondary.color)
             } else {
-                SettingsRowStack(spacing: BrevSpacing.sm) {
-                    ForEach(accounts) { account in
-                        SettingsToggleRow(
-                            symbolName: "envelope",
-                            title: account.displayName.isEmpty ? account.emailAddress : account.displayName,
-                            subtitle: account.emailAddress,
-                            isOn: accountBinding(for: account.id),
-                            isEnabled: settings.isEnabled,
-                            account: account
-                        )
-                    }
+                ForEach(accounts) { account in
+                    SettingsToggleRow(
+                        title: account.displayName.isEmpty ? account.emailAddress : account.displayName,
+                        subtitle: account.emailAddress,
+                        isOn: accountBinding(for: account.id),
+                        isEnabled: settings.isEnabled,
+                        account: account
+                    )
                 }
             }
         }
@@ -175,31 +169,26 @@ struct AgentAccessSection: View {
             subtitle: String(
                 localized: "Brev's own Assistant can always read these. Turn them on to let other agents read them too.",
                 bundle: .module
-            ),
-            symbolName: "slider.horizontal.3"
+            )
         ) {
-            SettingsRowStack(spacing: BrevSpacing.sm) {
-                SettingsToggleRow(
-                    symbolName: "calendar",
-                    title: String(localized: "Read calendar and tasks", bundle: .module),
-                    subtitle: String(
-                        localized: "Events, free times, conflicts and tasks.",
-                        bundle: .module
-                    ),
-                    isOn: calendarAndTasksBinding,
-                    isEnabled: settings.isEnabled
-                )
-                SettingsToggleRow(
-                    symbolName: "brain",
-                    title: String(localized: "Read Agent Memory", bundle: .module),
-                    subtitle: String(
-                        localized: "What the Assistant remembers about your preferences. Other agents cannot change it.",
-                        bundle: .module
-                    ),
-                    isOn: agentMemoryBinding,
-                    isEnabled: settings.isEnabled
-                )
-            }
+            SettingsToggleRow(
+                title: String(localized: "Read calendar and tasks", bundle: .module),
+                subtitle: String(
+                    localized: "Events, free times, conflicts and tasks.",
+                    bundle: .module
+                ),
+                isOn: calendarAndTasksBinding,
+                isEnabled: settings.isEnabled
+            )
+            SettingsToggleRow(
+                title: String(localized: "Read Agent Memory", bundle: .module),
+                subtitle: String(
+                    localized: "What the Assistant remembers about your preferences. Other agents cannot change it.",
+                    bundle: .module
+                ),
+                isOn: agentMemoryBinding,
+                isEnabled: settings.isEnabled
+            )
         }
     }
 
@@ -209,35 +198,32 @@ struct AgentAccessSection: View {
             subtitle: String(
                 localized: "Agents can never send or delete mail, or change accounts, passwords or settings.",
                 bundle: .module
-            ),
-            symbolName: "wrench.and.screwdriver"
+            )
         ) {
-            SettingsRowStack(spacing: BrevSpacing.sm) {
-                ForEach(AgentAccessToolSpec.exposedTools(for: settings)) { tool in
-                    HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
-                        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                            Text(tool.name)
-                                .font(.system(.callout, design: .monospaced))
-                                .foregroundStyle(theme.textPrimary.color)
-                            Text(tool.summary)
-                                .brevFont(.footnote)
-                                .foregroundStyle(theme.textSecondary.color)
-                        }
-                        Spacer(minLength: BrevSpacing.sm)
-                        Text(tool.permission.badgeTitle)
-                            .brevFont(.caption)
-                            .foregroundStyle(badgeColor(for: tool.permission))
-                        #if os(macOS)
-                            .padding(.horizontal, BrevSpacing.sm)
-                            .padding(.vertical, BrevSpacing.xxs)
-                            .background(Capsule().fill(theme.bgTertiary.color))
-                        #else
-                            .padding(.horizontal, BrevSpacing.xs)
-                            .padding(.vertical, 3)
-                            .background(theme.bgSecondary.color)
-                            .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
-                        #endif
+            ForEach(AgentAccessToolSpec.exposedTools(for: settings)) { tool in
+                HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
+                    VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                        Text(tool.name)
+                            .font(.system(.callout, design: .monospaced))
+                            .foregroundStyle(theme.textPrimary.color)
+                        Text(tool.summary)
+                            .brevFont(.footnote)
+                            .foregroundStyle(theme.textSecondary.color)
                     }
+                    Spacer(minLength: BrevSpacing.sm)
+                    Text(tool.permission.badgeTitle)
+                        .brevFont(.caption)
+                        .foregroundStyle(badgeColor(for: tool.permission))
+                    #if os(macOS)
+                        .padding(.horizontal, BrevSpacing.sm)
+                        .padding(.vertical, BrevSpacing.xxs)
+                        .background(Capsule().fill(theme.bgTertiary.color))
+                    #else
+                        .padding(.horizontal, BrevSpacing.xs)
+                        .padding(.vertical, 3)
+                        .background(theme.bgSecondary.color)
+                        .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
+                    #endif
                 }
             }
         }
@@ -259,8 +245,7 @@ struct AgentAccessSection: View {
             subtitle: String(
                 localized: "Copy this into the settings of Claude, Codex or Cursor. The method is called MCP.",
                 bundle: .module
-            ),
-            symbolName: "doc.on.clipboard"
+            )
         ) {
             let snippet = AgentAccessSocketConfiguration.clientConfigSnippet(
                 for: selectedClientFormat,
@@ -315,8 +300,7 @@ struct AgentAccessSection: View {
             subtitle: String(
                 localized: "The last 1,000 requests, kept on this Mac without message text or sign-in codes.",
                 bundle: .module
-            ),
-            symbolName: "list.bullet.clipboard"
+            )
         ) {
             VStack(alignment: .leading, spacing: BrevSpacing.md) {
                 HStack(spacing: BrevSpacing.sm) {
@@ -356,10 +340,8 @@ struct AgentAccessSection: View {
                         .brevFont(.footnote)
                         .foregroundStyle(theme.textSecondary.color)
                 } else {
-                    SettingsRowStack(spacing: BrevSpacing.xs) {
-                        ForEach(filtered.prefix(visibleAuditLimit)) { entry in
-                            auditEntryRow(entry)
-                        }
+                    ForEach(filtered.prefix(visibleAuditLimit)) { entry in
+                        auditEntryRow(entry)
                     }
                     if filtered.count > visibleAuditLimit {
                         SettingsButton(

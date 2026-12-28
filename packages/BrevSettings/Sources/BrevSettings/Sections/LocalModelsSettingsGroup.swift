@@ -71,10 +71,9 @@ struct LocalModelsSettingsGroup: View {
     var body: some View {
         SettingsGroup(
             title: OnDeviceAIPlatformLabel.downloadedModelDisplayName,
-            subtitle: Self.downloadPolicySubtitle,
-            symbolName: "arrow.down.circle"
+            subtitle: Self.downloadPolicySubtitle
         ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
+            VStack(alignment: .leading, spacing: BrevSpacing.md) {
                 if !isPlatformSupported {
                     SettingsInfoCallout(
                         symbolName: "desktopcomputer",

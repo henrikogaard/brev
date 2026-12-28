@@ -47,7 +47,7 @@ struct SecuritySection: View {
 
     var body: some View {
         SectionScaffold(
-            title: String(localized: "Security", bundle: .module),
+            title: SettingsSubpage.encryption.title,
             subtitle: settingsText(
                 mac: String(localized: "Sign and encrypt mail with S/MIME certificates stored on this Mac.", bundle: .module),
                 phone: String(
@@ -108,63 +108,57 @@ struct SecuritySection: View {
             subtitle: settingsText(
                 mac: "",
                 phone: String(localized: "Apply security defaults when trusted local material is available.", bundle: .module)
-            ),
-            symbolName: "lock.shield"
+            )
         ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
-                SettingsToggleRow(
-                    symbolName: "checkmark.shield",
-                    title: String(localized: "Enable S/MIME", bundle: .module),
-                    subtitle: settingsText(
-                        mac: String(localized: "Needs a certificate, which you can add below.", bundle: .module),
-                        phone: String(
-                            localized: "Allow S/MIME signing and encryption when local certificates exist.",
-                            bundle: .module
-                        )
-                    ),
-                    isOn: binding(for: \.smimeEnabled)
-                )
+            SettingsToggleRow(
+                title: String(localized: "Enable S/MIME", bundle: .module),
+                subtitle: settingsText(
+                    mac: String(localized: "Needs a certificate, which you can add below.", bundle: .module),
+                    phone: String(
+                        localized: "Allow S/MIME signing and encryption when local certificates exist.",
+                        bundle: .module
+                    )
+                ),
+                isOn: binding(for: \.smimeEnabled)
+            )
 
-                SettingsToggleRow(
-                    symbolName: "signature",
-                    title: String(localized: "Prefer signing", bundle: .module),
-                    subtitle: settingsText(
-                        mac: String(localized: "Sign new messages when you have a certificate for the address.", bundle: .module),
-                        phone: String(
-                            localized: "Preselect signed sends when trusted signing identities are available.",
-                            bundle: .module
-                        )
-                    ),
-                    isOn: binding(for: \.preferSign),
-                    isEnabled: encryptionSettings.smimeEnabled
-                )
+            SettingsToggleRow(
+                title: String(localized: "Prefer signing", bundle: .module),
+                subtitle: settingsText(
+                    mac: String(localized: "Sign new messages when you have a certificate for the address.", bundle: .module),
+                    phone: String(
+                        localized: "Preselect signed sends when trusted signing identities are available.",
+                        bundle: .module
+                    )
+                ),
+                isOn: binding(for: \.preferSign),
+                isEnabled: encryptionSettings.smimeEnabled
+            )
 
-                SettingsToggleRow(
-                    symbolName: "lock",
-                    title: String(localized: "Prefer encryption", bundle: .module),
-                    subtitle: settingsText(
-                        mac: String(
-                            localized: "Encrypt new messages when you have a certificate for every recipient.",
-                            bundle: .module
-                        ),
-                        phone: String(
-                            localized: "Preselect encrypted sends when trusted recipient identities are available.",
-                            bundle: .module
-                        )
-                    ),
-                    isOn: binding(for: \.preferEncrypt),
-                    isEnabled: encryptionSettings.smimeEnabled
-                )
-
-                SettingsInfoCallout(
-                    symbolName: "person.2.badge.key",
-                    message: String(
-                        localized: "Trusted identities: \(keyMaterialSettings.trustedSigningRecordCount) signing, \(keyMaterialSettings.trustedEncryptionRecordCount) encryption.",
+            SettingsToggleRow(
+                title: String(localized: "Prefer encryption", bundle: .module),
+                subtitle: settingsText(
+                    mac: String(
+                        localized: "Encrypt new messages when you have a certificate for every recipient.",
                         bundle: .module
                     ),
-                    tone: .info
-                )
-            }
+                    phone: String(
+                        localized: "Preselect encrypted sends when trusted recipient identities are available.",
+                        bundle: .module
+                    )
+                ),
+                isOn: binding(for: \.preferEncrypt),
+                isEnabled: encryptionSettings.smimeEnabled
+            )
+
+            SettingsInfoCallout(
+                symbolName: "person.2.badge.key",
+                message: String(
+                    localized: "Trusted identities: \(keyMaterialSettings.trustedSigningRecordCount) signing, \(keyMaterialSettings.trustedEncryptionRecordCount) encryption.",
+                    bundle: .module
+                ),
+                tone: .info
+            )
         }
     }
 
@@ -180,45 +174,42 @@ struct SecuritySection: View {
             subtitle: settingsText(
                 mac: "",
                 phone: String(localized: "Certificates Brev can use for signing and encryption.", bundle: .module)
-            ),
-            symbolName: "key.viewfinder"
+            )
         ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
-                if keyMaterialSettings.records.isEmpty {
-                    SettingsInfoCallout(
-                        symbolName: "key.slash",
-                        message: settingsText(
-                            mac: String(localized: "No certificates yet.", bundle: .module),
-                            phone: String(localized: "No local key material records yet.", bundle: .module)
-                        ),
-                        tone: .info
-                    )
-                } else {
-                    ForEach(sortedRecords) { record in
-                        recordSummaryRow(record)
-                    }
-                }
-
-                #if os(macOS)
-                SettingsDisclosureRow(
-                    symbolName: "key",
-                    title: String(localized: "Manage certificates", bundle: .module),
-                    isExpanded: $showsKeyMaterialDetails
+            if keyMaterialSettings.records.isEmpty {
+                SettingsInfoCallout(
+                    symbolName: "key.slash",
+                    message: settingsText(
+                        mac: String(localized: "No certificates yet.", bundle: .module),
+                        phone: String(localized: "No local key material records yet.", bundle: .module)
+                    ),
+                    tone: .info
                 )
-                if showsKeyMaterialDetails {
-                    keyMaterialManagement
+            } else {
+                ForEach(sortedRecords) { record in
+                    recordSummaryRow(record)
                 }
-                #else
-                DisclosureGroup(
-                    String(localized: "Manage key material", bundle: .module),
-                    isExpanded: $showsKeyMaterialDetails
-                ) {
-                    keyMaterialManagement
-                        .padding(.top, BrevSpacing.sm)
-                }
-                .brevFont(.caption)
-                #endif
             }
+
+            #if os(macOS)
+            SettingsDisclosureRow(
+                symbolName: "key",
+                title: String(localized: "Manage certificates", bundle: .module),
+                isExpanded: $showsKeyMaterialDetails
+            )
+            if showsKeyMaterialDetails {
+                keyMaterialManagement
+            }
+            #else
+            DisclosureGroup(
+                String(localized: "Manage key material", bundle: .module),
+                isExpanded: $showsKeyMaterialDetails
+            ) {
+                keyMaterialManagement
+                    .padding(.top, BrevSpacing.sm)
+            }
+            .brevFont(.caption)
+            #endif
         }
     }
 
@@ -262,51 +253,46 @@ struct SecuritySection: View {
             subtitle: settingsText(
                 mac: "",
                 phone: String(localized: "Control preferred export formats and replacement behavior.", bundle: .module)
-            ),
-            symbolName: "square.and.arrow.up.on.square"
+            )
         ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
-                SettingsPickerRow(
-                    symbolName: "doc.badge.gearshape",
-                    title: String(localized: "S/MIME export format", bundle: .module),
-                    subtitle: settingsText(
-                        mac: String(localized: "The file type used when you export a certificate.", bundle: .module),
-                        phone: String(localized: "Pick certificate archive format for export actions.", bundle: .module)
-                    ),
-                    selection: importExportBinding(for: \.smimeExportFormat)
-                ) {
-                    ForEach(SecuritySMIMEExportFormat.allCases, id: \.self) { format in
-                        Text(smimeLabel(for: format)).tag(format)
-                    }
+            SettingsPickerRow(
+                title: String(localized: "S/MIME export format", bundle: .module),
+                subtitle: settingsText(
+                    mac: String(localized: "The file type used when you export a certificate.", bundle: .module),
+                    phone: String(localized: "Pick certificate archive format for export actions.", bundle: .module)
+                ),
+                selection: importExportBinding(for: \.smimeExportFormat)
+            ) {
+                ForEach(SecuritySMIMEExportFormat.allCases, id: \.self) { format in
+                    Text(smimeLabel(for: format)).tag(format)
                 }
-
-                #if os(macOS)
-                SettingsDisclosureRow(
-                    symbolName: "slider.horizontal.3",
-                    title: String(localized: "Advanced", bundle: .module),
-                    isExpanded: $showsImportExportDetails
-                )
-                if showsImportExportDetails {
-                    importExportAdvancedRows
-                }
-                #else
-                DisclosureGroup(
-                    String(localized: "Advanced", bundle: .module),
-                    isExpanded: $showsImportExportDetails
-                ) {
-                    importExportAdvancedRows
-                        .padding(.top, BrevSpacing.sm)
-                }
-                .brevFont(.caption)
-                #endif
             }
+
+            #if os(macOS)
+            SettingsDisclosureRow(
+                symbolName: "slider.horizontal.3",
+                title: String(localized: "Advanced", bundle: .module),
+                isExpanded: $showsImportExportDetails
+            )
+            if showsImportExportDetails {
+                importExportAdvancedRows
+            }
+            #else
+            DisclosureGroup(
+                String(localized: "Advanced", bundle: .module),
+                isExpanded: $showsImportExportDetails
+            ) {
+                importExportAdvancedRows
+                    .padding(.top, BrevSpacing.sm)
+            }
+            .brevFont(.caption)
+            #endif
         }
     }
 
     private var importExportAdvancedRows: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.md) {
             SettingsToggleRow(
-                symbolName: "lock.open",
                 title: Self.privateKeysTitle,
                 subtitle: settingsText(
                     mac: String(
@@ -322,7 +308,6 @@ struct SecuritySection: View {
             )
 
             SettingsToggleRow(
-                symbolName: "arrow.triangle.2.circlepath",
                 title: Self.replaceTitle,
                 subtitle: settingsText(
                     mac: String(localized: "Otherwise a certificate you already have is skipped.", bundle: .module),

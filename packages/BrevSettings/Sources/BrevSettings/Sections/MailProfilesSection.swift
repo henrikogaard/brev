@@ -39,8 +39,7 @@ struct MailProfilesSection: View {
         ) {
             SettingsGroup(
                 title: String(localized: "Your profiles", bundle: .module),
-                subtitle: "",
-                symbolName: "person.crop.rectangle.stack"
+                subtitle: ""
             ) {
                 let profiles = MailProfileStorage.decode(storedProfiles)
                 if profiles.isEmpty {

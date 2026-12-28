@@ -73,10 +73,9 @@ struct AIProviderSettingsPanel: View {
     var body: some View {
         SettingsGroup(
             title: String(localized: "AI provider", bundle: .module),
-            subtitle: String(localized: "Choose where Brev processes requests when you invoke an AI feature.", bundle: .module),
-            symbolName: "server.rack"
+            subtitle: String(localized: "Choose where Brev processes requests when you invoke an AI feature.", bundle: .module)
         ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
+            VStack(alignment: .leading, spacing: BrevSpacing.md) {
                 onDeviceAppleIntelligenceCard
                 #if os(macOS)
                 BrevDivider()
@@ -338,7 +337,6 @@ struct AIProviderSettingsPanel: View {
     private var providerEditor: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.md) {
             SettingsPickerRow(
-                symbolName: "square.stack.3d.up",
                 title: String(localized: "Provider preset", bundle: .module),
                 subtitle: draft.kind.settingsSubtitle,
                 selection: presetBinding
@@ -405,7 +403,6 @@ struct AIProviderSettingsPanel: View {
                 }
             } else if draft.kind == .onDeviceDownloadedModel {
                 SettingsPickerRow(
-                    symbolName: "arrow.down.circle",
                     title: String(localized: "Downloaded model", bundle: .module),
                     subtitle: String(
                         localized: "Manage model downloads and SHA-256 verification in Local Models below.",
@@ -459,7 +456,6 @@ struct AIProviderSettingsPanel: View {
             )
 
             SettingsToggleRow(
-                symbolName: "power",
                 title: String(localized: "Enable provider", bundle: .module),
                 subtitle: String(localized: "Allow AI features to use this provider after consent.", bundle: .module),
                 isOn: $draft.isEnabled
@@ -510,7 +506,6 @@ struct AIProviderSettingsPanel: View {
     private var providerOptionsContent: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.md) {
             SettingsToggleRow(
-                symbolName: "star",
                 title: String(localized: "Default provider", bundle: .module),
                 subtitle: String(localized: "Use this when an account has no override.", bundle: .module),
                 isOn: $draft.isDefault

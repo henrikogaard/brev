@@ -14,17 +14,14 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
-/// Shared chrome for a settings detail pane: title at the top, scroll
-/// region beneath, padded by the standard rhythm.
+/// The frame of a Settings page: the way back, the title, then the groups.
 struct SectionScaffold<Content: View>: View {
     @AppStorage(MailboxViewPreferenceKey.listDensity) private var interfaceDensityRaw = MailboxListDensity.platformDefault
         .rawValue
     private var interfaceDensity: MailboxListDensity { MailboxListDensity(rawValue: interfaceDensityRaw) ?? .comfortable }
     @Environment(\.brevTheme) private var theme
     @Environment(\.settingsSearchTarget) private var searchTarget
-    @Environment(\.settingsScopeCaption) private var scopeCaption
-    @Environment(\.settingsScopeAccessory) private var scopeAccessory
-    @Environment(\.settingsTabNamesPane) private var tabNamesPane
+    @Environment(\.settingsBackLink) private var backLink
     let title: String
     let subtitle: String?
     let content: Content
@@ -48,35 +45,17 @@ struct SectionScaffold<Content: View>: View {
     }
 
     #if os(iOS)
-    /// iPhone and iPad panes render as an inset-grouped `Form` like the iOS
+    /// iPhone and iPad pages render as an inset-grouped `Form` like the iOS
     /// Settings app: explanatory copy sits in section footers, not in cards.
     private var formBody: some View {
         ScrollViewReader { proxy in
             Form {
-                if hasPaneHeader {
-                    Section {
-                        if let scopeAccessory {
-                            scopeAccessory
-                        }
-                    } footer: {
-                        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                            if let subtitle {
-                                Text(subtitle)
-                            }
-                            if let scopeCaption {
-                                Text(scopeCaption)
-                            }
-                        }
-                        .brevFont(.footnote)
-                        .foregroundStyle(theme.textSecondary.color)
-                    }
-                    .listRowBackground(theme.bgPrimary.color)
+                if let subtitle {
+                    SettingsFootnote(subtitle)
                 }
                 content
             }
-            .scrollContentBackground(.hidden)
-            .settingsScrollEdgeChrome()
-            .background(theme.bgSecondary.color.ignoresSafeArea())
+            .settingsFormChrome()
             .task(id: searchTarget) {
                 guard let searchTarget else { return }
                 await Task.yield()
@@ -84,48 +63,37 @@ struct SectionScaffold<Content: View>: View {
             }
         }
     }
-
-    private var hasPaneHeader: Bool {
-        subtitle != nil || scopeCaption != nil || scopeAccessory != nil
-    }
     #endif
 
     private var scrollBody: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                // Pane title, then groups. The gap below the title is wider
-                // than the gap between groups so the pane reads as titled
-                // content rather than as one more group in the stack.
-                VStack(alignment: .leading, spacing: interfaceDensity.desktopSpacing(BrevSpacing.xl)) {
-                    if !tabNamesPane || subtitle != nil || scopeCaption != nil {
-                        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                            if !tabNamesPane {
-                                SettingsPaneTitle(title: title)
-                            }
-                            if let introduction {
-                                Text(verbatim: introduction)
-                                    .brevFont(.callout)
-                                    .foregroundStyle(theme.textSecondary.color)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
+                VStack(alignment: .leading, spacing: interfaceDensity.desktopSpacing(BrevSpacing.lg)) {
+                    VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                        if let backLink {
+                            SettingsBackButton(link: backLink)
                         }
-                    }
-                    if let scopeAccessory {
-                        scopeAccessory
+                        SettingsPaneTitle(title: title)
+                        if let subtitle, !subtitle.isEmpty {
+                            Text(verbatim: subtitle)
+                                .brevFont(.body, desktopSize: SettingsLayout.rowTitleSize)
+                                .foregroundStyle(theme.textSecondary.color)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     content
                 }
                 .frame(maxWidth: SettingsLayout.contentMaxWidth, alignment: .leading)
-                .padding(.horizontal, horizontalPadding)
-                .padding(.top, topPadding)
-                .padding(.bottom, BrevSpacing.xl)
+                .padding(.horizontal, SettingsLayout.paneHorizontalInset(interfaceDensity))
+                .padding(.top, BrevSpacing.lg)
+                .padding(.bottom, BrevSpacing.xxl)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .id(Self.topID)
             }
             .task(id: searchTarget) {
                 guard let searchTarget else { return }
                 await Task.yield()
-                // A result named like the pane is the pane itself, from the top.
+                // A result named like the page is the page itself, from the top.
                 if searchTarget == title {
                     proxy.scrollTo(Self.topID, anchor: .top)
                 } else {
@@ -136,35 +104,38 @@ struct SectionScaffold<Content: View>: View {
         .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
     }
 
-    /// What the page is for and which mailboxes it applies to, as one text.
-    private var introduction: String? {
-        let sentences = [subtitle, scopeCaption].compactMap(\.self).filter { !$0.isEmpty }
-        guard !sentences.isEmpty else { return nil }
-        return sentences.map { $0.hasSuffix(".") ? $0 : $0 + "." }.joined(separator: " ")
-    }
-
-    private var horizontalPadding: CGFloat {
-        SettingsLayout.paneHorizontalInset(interfaceDensity)
-    }
-
-    /// Where a search result named like the pane lands.
+    /// Where a search result named like the page lands.
     private static var topID: String { "settings-pane-top" }
+}
 
-    /// A pane that draws its own title puts it where the tabbed panes' header
-    /// has theirs, so the title does not jump between categories.
-    private var topPadding: CGFloat {
-        tabNamesPane ? BrevSpacing.sm : BrevSpacing.lg
+/// Leads from a Mac subpage to the page before it, like the back button of a phone.
+private struct SettingsBackButton: View {
+    @Environment(\.brevTheme) private var theme
+    let link: SettingsBackLink
+
+    var body: some View {
+        Button { link.action() } label: {
+            HStack(spacing: BrevSpacing.xs) {
+                Image(systemName: "chevron.left").imageScale(.small)
+                Text(verbatim: link.title)
+            }
+            .brevFont(.body, desktopSize: SettingsLayout.rowTitleSize)
+            .foregroundStyle(theme.semanticAccent.color)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(String(localized: "Back to \(link.title)", bundle: .module))
     }
 }
 
-/// The page heading shared by standalone and tabbed Mac settings panes.
+/// The heading of a Mac Settings page.
 struct SettingsPaneTitle: View {
     @Environment(\.brevTheme) private var theme
     let title: String
 
     var body: some View {
         Text(title)
-            .brevFont(.title, desktopSize: 28)
+            .brevFont(.title, desktopSize: SettingsLayout.pageTitleSize)
             .fontWeight(.bold)
             .foregroundStyle(theme.textPrimary.color)
             .accessibilityAddTraits(.isHeader)

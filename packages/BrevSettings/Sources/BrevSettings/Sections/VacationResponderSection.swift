@@ -41,125 +41,53 @@ public struct VacationResponderSection: View {
     }
 
     public var body: some View {
-        SectionScaffold(
-            title: String(localized: "Auto-Reply", bundle: .module),
-            subtitle: Self.subtitle
-        ) {
+        SectionScaffold(title: SettingsSubpage.autoReply(nil).title, subtitle: Self.subtitle) {
             SettingsGroupStack {
                 if accounts.isEmpty {
-                    SettingsInfoCallout(
-                        symbolName: "person.crop.circle.badge.questionmark",
-                        message: String(
-                            localized: "Sign in to at least one account to manage automatic replies.",
-                            bundle: .module
-                        ),
-                        tone: .info
-                    )
+                    note(String(localized: "Sign in to at least one account to manage automatic replies.", bundle: .module))
                 } else {
                     ForEach(accounts) { account in
-                        #if os(macOS)
-                        if supportsAutoReply(account) {
-                            accountCard(for: account)
+                        if let backend = backendProvider(account.id),
+                           let service = backend.extensionService(AutoReplyManaging.self) {
+                            VacationResponderPane(
+                                // The page says which account it is about when there is only one.
+                                title: accounts.count > 1 ? account.emailAddress : "",
+                                backend: backend,
+                                service: service
+                            )
                         }
-                        #else
-                        accountCard(for: account)
-                        #endif
                     }
-                    #if os(macOS)
-                    unsupportedAccountsCallout
-                    #endif
+                    unsupportedAccountsNote
                 }
             }
         }
     }
 
-    private static let subtitle: String = {
-        #if os(macOS)
-        String(
-            localized: "Send an automatic reply while you are away. Your mail provider sends it, so it works even when Brev is closed.",
-            bundle: .module
-        )
-        #else
-        String(localized: "Send an automatic reply while you are away.", bundle: .module)
-        #endif
-    }()
-
-    @ViewBuilder
-    private func accountCard(for account: BrevAccount) -> some View {
-        let backend = backendProvider(account.id)
-        #if os(iOS)
-        Section {
-            accountHeader(account)
-        }
-        .listRowBackground(theme.bgPrimary.color)
-        vacationCard(account: account, backend: backend)
-        #else
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            accountHeader(account)
-            vacationCard(account: account, backend: backend)
-        }
-        #endif
-    }
-
-    #if os(macOS)
-    private func supportsAutoReply(_ account: BrevAccount) -> Bool {
-        backendProvider(account.id)?.extensionService(AutoReplyManaging.self) != nil
-    }
+    private static let subtitle = String(
+        localized: "Send an automatic reply while you are away. Your mail provider sends it, so it works even when Brev is closed.",
+        bundle: .module
+    )
 
     /// One neutral note for every account whose provider has no auto-reply,
-    /// instead of a warning card per account.
+    /// instead of a warning per account.
     @ViewBuilder
-    private var unsupportedAccountsCallout: some View {
-        let addresses = accounts.filter { !supportsAutoReply($0) }.map(\.emailAddress)
+    private var unsupportedAccountsNote: some View {
+        let addresses = accounts.filter {
+            backendProvider($0.id)?.extensionService(AutoReplyManaging.self) == nil
+        }
+        .map(\.emailAddress)
         if !addresses.isEmpty {
-            SettingsInfoCallout(
-                symbolName: "info.circle",
-                message: String(
-                    localized: "Not available for \(addresses.formatted(.list(type: .and))).",
-                    bundle: .module
-                ),
-                tone: .info
-            )
-        }
-    }
-    #endif
-
-    private func accountHeader(_ account: BrevAccount) -> some View {
-        HStack(alignment: .center, spacing: BrevSpacing.sm) {
-            #if os(macOS)
-            SettingsAccountBadge(account: account, diameter: SettingsLayout.symbolWidth)
-            #endif
-            VStack(alignment: .leading, spacing: 2) {
-                Text(account.displayName)
-                    .brevFont(.headline)
-                    .foregroundStyle(theme.textPrimary.color)
-                Text(account.emailAddress)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
-            }
-            Spacer(minLength: BrevSpacing.md)
+            note(String(localized: "Not available for \(addresses.formatted(.list(type: .and))).", bundle: .module))
         }
     }
 
-    @ViewBuilder
-    private func vacationCard(account: BrevAccount, backend: (any MailBackend)?) -> some View {
-        if let backend,
-           let service = backend.extensionService(AutoReplyManaging.self) {
-            VacationResponderPane(
-                backend: backend,
-                service: service
-            )
-        } else {
-            unsupportedVacationCallout
+    private func note(_ text: String) -> some View {
+        SettingsGroup {
+            Text(verbatim: text)
+                .settingsListTitle()
+                .foregroundStyle(theme.textSecondary.color)
+                .fixedSize(horizontal: false, vertical: true)
         }
-    }
-
-    private var unsupportedVacationCallout: some View {
-        SettingsInfoCallout(
-            symbolName: "exclamationmark.triangle",
-            message: String(localized: "Automatic replies are not supported by this account.", bundle: .module),
-            tone: .warning
-        )
     }
 }
 
@@ -167,6 +95,8 @@ public struct VacationResponderSection: View {
 
 private struct VacationResponderPane: View {
     @Environment(\.brevTheme) private var theme
+    /// The account's address, when the page lists several.
+    let title: String
     let backend: any MailBackend
     let service: any AutoReplyManaging
 
@@ -185,7 +115,8 @@ private struct VacationResponderPane: View {
 
     private enum PendingAction { case save, disable }
 
-    init(backend: any MailBackend, service: any AutoReplyManaging) {
+    init(title: String, backend: any MailBackend, service: any AutoReplyManaging) {
+        self.title = title
         self.backend = backend
         self.service = service
         _draft = State(initialValue: VacationResponderDraftState.empty)
@@ -207,7 +138,7 @@ private struct VacationResponderPane: View {
     /// The switch comes first and stands alone while the reply is off. The rest
     /// appears once there is something to write or save.
     private var macPane: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.lg) {
+        SettingsGroup(title: title) {
             if lastLoadedAccountID != backend.account.id {
                 if let loadError {
                     SettingsInfoCallout(symbolName: "exclamationmark.triangle", message: loadError, tone: .warning)
@@ -236,8 +167,6 @@ private struct VacationResponderPane: View {
                 }
             }
         }
-        .settingsGroupedSurface()
-        .id(String(localized: "Vacation responder", bundle: .module))
         .onChange(of: draft) {
             if draft != savedDraft { saveMessage = nil }
         }
@@ -287,85 +216,79 @@ private struct VacationResponderPane: View {
 
     #if os(iOS)
     private var phonePane: some View {
-        SettingsGroup(
-            title: String(localized: "Vacation responder", bundle: .module),
-            subtitle: String(localized: "Provider-side automatic reply for this account.", bundle: .module),
-            symbolName: "airplane.departure"
-        ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
-                if isLoading && settings.isEmpty {
-                    HStack(spacing: BrevSpacing.sm) {
-                        ProgressView().controlSize(.small)
-                        Text("Loading vacation responder…", bundle: .module)
-                            .brevFont(.body)
-                            .foregroundStyle(theme.textSecondary.color)
-                    }
-                } else {
-                    toggleRow
-                    if features.contains(.schedule) || features.contains(.weekdayRecurrence) {
-                        scheduleRows
-                    }
-                    if features.contains(.subject) { subjectRow }
-                    messageRow
-                    if features.contains(.excludedRecipients) { excludedRecipientsRow }
+        SettingsGroup(title: title) {
+            if isLoading && settings.isEmpty {
+                HStack(spacing: BrevSpacing.sm) {
+                    ProgressView().controlSize(.small)
+                    Text("Loading vacation responder…", bundle: .module)
+                        .brevFont(.body)
+                        .foregroundStyle(theme.textSecondary.color)
                 }
-
-                if let loadError {
-                    SettingsInfoCallout(
-                        symbolName: "exclamationmark.triangle",
-                        message: loadError,
-                        tone: .warning
-                    )
+            } else {
+                toggleRow
+                if features.contains(.schedule) || features.contains(.weekdayRecurrence) {
+                    scheduleRows
                 }
-                if let saveMessage {
-                    SettingsInfoCallout(
-                        symbolName: "checkmark.circle",
-                        message: saveMessage,
-                        tone: .success
-                    )
+                if features.contains(.subject) { subjectRow }
+                messageRow
+                if features.contains(.excludedRecipients) { excludedRecipientsRow }
+            }
+
+            if let loadError {
+                SettingsInfoCallout(
+                    symbolName: "exclamationmark.triangle",
+                    message: loadError,
+                    tone: .warning
+                )
+            }
+            if let saveMessage {
+                SettingsInfoCallout(
+                    symbolName: "checkmark.circle",
+                    message: saveMessage,
+                    tone: .success
+                )
+            }
+
+            SettingsButtonRow {
+                SettingsButton(
+                    isSaving ? String(localized: "Saving…", bundle: .module) : String(
+                        localized: "Save vacation responder",
+                        bundle: .module
+                    ),
+                    style: .primary
+                ) {
+                    Task { await save() }
                 }
+                .disabled(isVacationBusy || !draft.canSave)
+                .accountPermissionPrompt(permissionBinding(for: .save)) { await save(afterGrant: true) }
 
-                SettingsButtonRow {
-                    SettingsButton(
-                        isSaving ? String(localized: "Saving…", bundle: .module) : String(
-                            localized: "Save vacation responder",
-                            bundle: .module
-                        ),
-                        style: .primary
-                    ) {
-                        Task { await save() }
-                    }
-                    .disabled(isVacationBusy || !draft.canSave)
-                    .accountPermissionPrompt(permissionBinding(for: .save)) { await save(afterGrant: true) }
-
-                    SettingsButton(
-                        isLoading ? String(localized: "Refreshing…", bundle: .module) : String(
-                            localized: "Refresh",
-                            bundle: .module
-                        ),
-                        style: .secondary
-                    ) {
-                        Task { await load(force: true) }
-                    }
-                    .disabled(isVacationBusy)
-
-                    SettingsButton(
-                        isResettingCounter ? String(localized: "Resetting…", bundle: .module) : String(
-                            localized: "Reset counter",
-                            bundle: .module
-                        ),
-                        style: .tertiary
-                    ) {
-                        Task { await resetCounter() }
-                    }
-                    .disabled(isVacationBusy || draft.id == nil)
-
-                    SettingsButton(String(localized: "Disable", bundle: .module), style: .destructive) {
-                        Task { await disable() }
-                    }
-                    .disabled(isVacationBusy || draft.id == nil)
-                    .accountPermissionPrompt(permissionBinding(for: .disable)) { await disable(afterGrant: true) }
+                SettingsButton(
+                    isLoading ? String(localized: "Refreshing…", bundle: .module) : String(
+                        localized: "Refresh",
+                        bundle: .module
+                    ),
+                    style: .secondary
+                ) {
+                    Task { await load(force: true) }
                 }
+                .disabled(isVacationBusy)
+
+                SettingsButton(
+                    isResettingCounter ? String(localized: "Resetting…", bundle: .module) : String(
+                        localized: "Reset counter",
+                        bundle: .module
+                    ),
+                    style: .tertiary
+                ) {
+                    Task { await resetCounter() }
+                }
+                .disabled(isVacationBusy || draft.id == nil)
+
+                SettingsButton(String(localized: "Disable", bundle: .module), style: .destructive) {
+                    Task { await disable() }
+                }
+                .disabled(isVacationBusy || draft.id == nil)
+                .accountPermissionPrompt(permissionBinding(for: .disable)) { await disable(afterGrant: true) }
             }
         }
     }
@@ -386,20 +309,9 @@ private struct VacationResponderPane: View {
         isLoading || isSaving || isResettingCounter
     }
 
-    /// The Mac page already says this above the switch.
-    private static let toggleSubtitle: String = {
-        #if os(macOS)
-        ""
-        #else
-        String(localized: "Reply to incoming messages while you're away.", bundle: .module)
-        #endif
-    }()
-
     private var toggleRow: some View {
         SettingsToggleRow(
-            symbolName: "moon",
             title: String(localized: "Send automatic reply", bundle: .module),
-            subtitle: Self.toggleSubtitle,
             isOn: $draft.isEnabled
         )
     }
@@ -431,65 +343,62 @@ private struct VacationResponderPane: View {
         }
     }
 
+    @ViewBuilder
     private var scheduleRows: some View {
-        SettingsRowStack(spacing: BrevSpacing.sm) {
-            #if os(macOS)
-            if features.contains(.schedule) {
-                SettingsToggleRow(
-                    symbolName: "calendar",
-                    title: String(localized: "Only between two dates", bundle: .module),
-                    subtitle: "",
-                    isOn: datesEnabledBinding
-                )
-                if draft.startsAt != nil {
-                    scheduleDateRow(
-                        symbolName: "arrow.right.to.line",
-                        title: String(localized: "Active from", bundle: .module),
-                        selection: startsAtBinding
-                    )
-                }
-                if draft.endsAt != nil {
-                    scheduleDateRow(
-                        symbolName: "arrow.left.to.line",
-                        title: String(localized: "Active until", bundle: .module),
-                        selection: endsAtBinding
-                    )
-                }
-                if draft.hasInvalidDates {
-                    Text("End date must be after the start date.", bundle: .module)
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.danger.color)
-                }
-            }
-            #else
-            if features.contains(.schedule) {
+        #if os(macOS)
+        if features.contains(.schedule) {
+            SettingsToggleRow(
+                title: String(localized: "Only between two dates", bundle: .module),
+                subtitle: "",
+                isOn: datesEnabledBinding
+            )
+            if draft.startsAt != nil {
                 scheduleDateRow(
-                    symbolName: "calendar",
+                    symbolName: "arrow.right.to.line",
                     title: String(localized: "Active from", bundle: .module),
                     selection: startsAtBinding
                 )
+            }
+            if draft.endsAt != nil {
                 scheduleDateRow(
-                    symbolName: "calendar.badge.checkmark",
+                    symbolName: "arrow.left.to.line",
                     title: String(localized: "Active until", bundle: .module),
                     selection: endsAtBinding
                 )
             }
-            #endif
-            if features.contains(.weekdayRecurrence) {
-                SettingsToggleRow(
-                    symbolName: "calendar.badge.clock",
-                    title: String(localized: "Repeats on weekdays", bundle: .module),
-                    subtitle: String(localized: "Send the auto-reply only on these weekdays.", bundle: .module),
-                    isOn: recurrenceEnabledBinding
-                )
-                if draft.recurrenceEnabled {
-                    Picker(String(localized: "Days", bundle: .module), selection: weekdayBinding) {
-                        ForEach(MailWeekday.allCases, id: \.self) { day in
-                            Text(weekdayLabel(day)).tag(day)
-                        }
+            if draft.hasInvalidDates {
+                Text("End date must be after the start date.", bundle: .module)
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.danger.color)
+            }
+        }
+        #else
+        if features.contains(.schedule) {
+            scheduleDateRow(
+                symbolName: "calendar",
+                title: String(localized: "Active from", bundle: .module),
+                selection: startsAtBinding
+            )
+            scheduleDateRow(
+                symbolName: "calendar.badge.checkmark",
+                title: String(localized: "Active until", bundle: .module),
+                selection: endsAtBinding
+            )
+        }
+        #endif
+        if features.contains(.weekdayRecurrence) {
+            SettingsToggleRow(
+                title: String(localized: "Repeats on weekdays", bundle: .module),
+                subtitle: String(localized: "Send the auto-reply only on these weekdays.", bundle: .module),
+                isOn: recurrenceEnabledBinding
+            )
+            if draft.recurrenceEnabled {
+                Picker(String(localized: "Days", bundle: .module), selection: weekdayBinding) {
+                    ForEach(MailWeekday.allCases, id: \.self) { day in
+                        Text(weekdayLabel(day)).tag(day)
                     }
-                    .pickerStyle(.segmented)
                 }
+                .pickerStyle(.segmented)
             }
         }
     }

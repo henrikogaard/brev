@@ -20,8 +20,7 @@ import UniformTypeIdentifiers
 import AppKit
 #endif
 
-/// Saves and restores a `.brevbackup` package. The page that shows
-/// ``BackupSettingsGroup`` owns it and adds `backupSettingsPresentations`.
+/// Saves and restores a `.brevbackup` package for ``BackupSection``.
 @MainActor
 @Observable
 final class BackupSettingsModel {
@@ -250,86 +249,70 @@ final class BackupSettingsModel {
     }
 }
 
-/// The settings group that makes and restores a Brev backup.
-struct BackupSettingsGroup: View {
-    @Environment(\.brevTheme) private var theme
-    @Bindable var model: BackupSettingsModel
-    let accounts: [BrevAccount]
+/// Makes a backup of Brev's own data and restores one.
+struct BackupSection: View {
+    @State private var model: BackupSettingsModel
+    private let accounts: [BrevAccount]
+
+    init(
+        settingsStore: SettingsPersistenceStore,
+        accounts: [BrevAccount],
+        localBackendProvider: @escaping @MainActor () -> LocalMailBackend? = { nil }
+    ) {
+        self.accounts = accounts
+        _model = State(initialValue: BackupSettingsModel(
+            settingsStore: settingsStore, localBackendProvider: localBackendProvider
+        ))
+    }
 
     var body: some View {
-        SettingsGroup(
-            title: String(localized: "Brev backup", bundle: .module),
+        SectionScaffold(
+            title: SettingsSubpage.backup.title,
             subtitle: String(
                 localized: "Save settings and account setup to a .brevbackup package. Passwords and tokens are never included.",
                 bundle: .module
-            ),
-            symbolName: "archivebox"
+            )
         ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
-                HStack(spacing: BrevSpacing.sm) {
-                    SettingsButton(String(localized: "Back up settings and accounts…", bundle: .module), style: .primary) {
-                        model.startExport(accounts: accounts)
+            SettingsGroupStack {
+                SettingsGroup {
+                    if let summary = model.localMailSummary, summary.folderCount > 0 {
+                        SettingsToggleRow(
+                            title: String(
+                                localized: "Include local folders (\(ByteCountFormatter.string(fromByteCount: summary.bytes, countStyle: .file)))",
+                                bundle: .module
+                            ),
+                            subtitle: String(
+                                localized: "Local folders are your mail, not a cache. The backup carries one MBOX file per folder.",
+                                bundle: .module
+                            ),
+                            isOn: $model.includesLocalMail
+                        )
                     }
-                    SettingsButton(String(localized: "Restore from backup…", bundle: .module)) {
-                        model.startRestore(accounts: accounts)
+                    SettingsButtonRow {
+                        SettingsButton(
+                            String(localized: "Back up settings and accounts…", bundle: .module), style: .primary
+                        ) {
+                            model.startExport(accounts: accounts)
+                        }
+                        SettingsButton(String(localized: "Restore from backup…", bundle: .module)) {
+                            model.startRestore(accounts: accounts)
+                        }
                     }
-                }
-
-                if let localMailSummary = model.localMailSummary, localMailSummary.folderCount > 0 {
-                    #if os(macOS)
-                    SettingsToggleRow(
-                        symbolName: "externaldrive",
-                        title: String(
-                            localized: "Include local folders (\(ByteCountFormatter.string(fromByteCount: localMailSummary.bytes, countStyle: .file)))",
-                            bundle: .module
-                        ),
-                        subtitle: String(
-                            localized: "Local folders are your mail, not a cache. The backup carries one MBOX file per folder.",
-                            bundle: .module
-                        ),
-                        isOn: $model.includesLocalMail
-                    )
-                    #else
-                    Toggle(
-                        String(
-                            localized: "Include local folders (\(ByteCountFormatter.string(fromByteCount: localMailSummary.bytes, countStyle: .file)))",
-                            bundle: .module
-                        ),
-                        isOn: $model.includesLocalMail
-                    )
-                    Text("Local folders are your mail, not a cache. The backup carries one MBOX file per folder.",
-                         bundle: .module)
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.textSecondary.color)
-                    #endif
-                }
-
-                if let resultMessage = model.resultMessage {
-                    SettingsInfoCallout(
-                        symbolName: "checkmark.circle",
-                        message: resultMessage,
-                        tone: .success
-                    )
-                }
-                if let errorMessage = model.errorMessage {
-                    SettingsInfoCallout(
-                        symbolName: "exclamationmark.triangle",
-                        message: errorMessage,
-                        tone: .warning
-                    )
+                    if let resultMessage = model.resultMessage {
+                        SettingsInfoCallout(symbolName: "checkmark.circle", message: resultMessage, tone: .success)
+                    }
+                    if let errorMessage = model.errorMessage {
+                        SettingsInfoCallout(symbolName: "exclamationmark.triangle", message: errorMessage, tone: .warning)
+                    }
                 }
             }
         }
+        .task { await model.loadLocalMailSummary() }
+        .modifier(BackupSettingsPresentations(model: model, accounts: accounts))
     }
 }
 
-extension View {
-    /// The restore preview and, on iPhone and iPad, the file pickers of a Brev backup.
-    func backupSettingsPresentations(_ model: BackupSettingsModel, accounts: [BrevAccount]) -> some View {
-        modifier(BackupSettingsPresentations(model: model, accounts: accounts))
-    }
-}
-
+/// The restore preview and, on iPhone and iPad, the file pickers of a Brev backup.
 private struct BackupSettingsPresentations: ViewModifier {
     @Bindable var model: BackupSettingsModel
     let accounts: [BrevAccount]

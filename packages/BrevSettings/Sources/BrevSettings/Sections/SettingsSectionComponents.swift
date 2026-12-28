@@ -18,18 +18,21 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
-/// One grid for every Settings pane: a fixed symbol column, one gap between
-/// symbol and text, and a fixed trailing control slot. Group content indents
-/// by exactly one symbol column, so row symbols sit under the group title and
-/// stacked controls, previews and notes share the row text edge.
+/// One grid for every Settings page: the title, the group headings and the row
+/// text share a left edge, and controls end on the same right edge. On the Mac
+/// only accounts, mailboxes and folders have a badge or symbol before the text.
 enum SettingsLayout {
-    static let groupTitleSize: CGFloat = 19
+    static let pageTitleSize: CGFloat = 24
+    static let groupTitleSize: CGFloat = 14
+    static let rowTitleSize: CGFloat = 13
+    /// Space between a Mac row and the edge of its card.
+    static let rowInset: CGFloat = 14
     static let symbolWidth: CGFloat = 24
     static let symbolSpacing: CGFloat = BrevSpacing.sm
     static let symbolColumn: CGFloat = symbolWidth + symbolSpacing
     /// Trailing slot for popups; each popup hugs its value and ends on the
     /// same right edge as the switches above and below it.
-    static let trailingControlWidth: CGFloat = 220
+    static let trailingControlWidth: CGFloat = 240
     /// The narrowest a row label gets before its control moves below it.
     static let wrappingLabelWidth: CGFloat = 240
     static let segmentedControlWidth: CGFloat = 320
@@ -66,6 +69,21 @@ enum SettingsLayout {
         density.desktopSpacing(BrevSpacing.xxl)
         #endif
     }
+
+    /// Space above and below what a Mac row contains.
+    static func rowPadding(_ density: MailboxListDensity) -> CGFloat {
+        density.desktopSpacing(BrevSpacing.sm)
+    }
+
+    /// The least height of what a Mac row contains, so a row with only text is
+    /// as tall as the one with a menu or a button.
+    static func rowContentHeight(_ density: MailboxListDensity) -> CGFloat {
+        switch density {
+        case .compact: 24
+        case .comfortable: 28
+        case .spacious: 32
+        }
+    }
 }
 
 enum SettingsCalloutTone {
@@ -92,24 +110,28 @@ func settingsText(mac: @autoclosure () -> String, phone: @autoclosure () -> Stri
     #endif
 }
 
-/// A titled group of settings rows. macOS draws it like System Settings: a
-/// plain heading and footnote above one rounded inset surface. iOS renders a
-/// native `Section` inside the pane's `Form`, with the subtitle as footer.
+/// A group of settings rows. macOS draws a small heading above one rounded
+/// card, a hairline between the rows and the explanation below, like System
+/// Settings. iOS renders a native `Section` inside the pane's `Form`, with the
+/// subtitle as footer.
 ///
 /// Attach sheets, dialogs and alerts to one row or to the `SectionScaffold`,
 /// never to a group or a stack of groups or rows. On iOS those have no view of
 /// their own, so every row would present the sheet, and that closes Settings.
 struct SettingsGroup<Content: View>: View {
-    @AppStorage(MailboxViewPreferenceKey.listDensity) private var interfaceDensityRaw = MailboxListDensity.platformDefault
-        .rawValue
-    private var interfaceDensity: MailboxListDensity { MailboxListDensity(rawValue: interfaceDensityRaw) ?? .comfortable }
     @Environment(\.brevTheme) private var theme
     let title: String
     let subtitle: String
-    /// Kept for call sites and search metadata; Apple's grouped headings
-    /// carry no glyph, so only rows show symbols.
-    let symbolName: String
-    @ViewBuilder let content: Content
+    let content: Content
+
+    /// - Parameters:
+    ///   - title: The heading. Leave it out for the first group of a page, whose title says enough.
+    ///   - subtitle: One short sentence below the rows, only when the rows need it.
+    init(title: String = "", subtitle: String = "", @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.subtitle = subtitle
+        self.content = content()
+    }
 
     var body: some View {
         #if os(iOS)
@@ -118,11 +140,13 @@ struct SettingsGroup<Content: View>: View {
                 .listRowBackground(theme.bgPrimary.color)
                 .listRowSeparatorTint(theme.separator.color)
         } header: {
-            Text(title)
-                .id(title)
-                .textCase(nil)
-                .brevFont(.footnote)
-                .foregroundStyle(theme.textSecondary.color)
+            if !title.isEmpty {
+                Text(title)
+                    .id(title)
+                    .textCase(nil)
+                    .brevFont(.footnote)
+                    .foregroundStyle(theme.textSecondary.color)
+            }
         } footer: {
             if !subtitle.isEmpty {
                 Text(subtitle)
@@ -132,29 +156,86 @@ struct SettingsGroup<Content: View>: View {
         }
         #else
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+            if !title.isEmpty {
                 Text(title)
                     .id(title)
                     .brevFont(.headline, desktopSize: SettingsLayout.groupTitleSize)
                     .foregroundStyle(theme.textPrimary.color)
                     .accessibilityAddTraits(.isHeader)
-                if !subtitle.isEmpty {
-                    Text(subtitle)
-                        .brevFont(.callout)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                    .padding(.horizontal, BrevSpacing.xxs)
             }
-
-            VStack(alignment: .leading, spacing: interfaceDensity.desktopSpacing(BrevSpacing.md)) {
-                content
+            SettingsCard { content }
+            if !subtitle.isEmpty {
+                SettingsFootnote(subtitle)
             }
-            .settingsGroupedSurface()
         }
-        .padding(.bottom, interfaceDensity.desktopSpacing(BrevSpacing.xs))
         #endif
     }
 }
+
+/// Small text below the card or page it explains.
+struct SettingsFootnote: View {
+    @Environment(\.brevTheme) private var theme
+    private let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        #if os(iOS)
+        Section {} footer: {
+            Text(verbatim: text)
+                .brevFont(.footnote)
+                .foregroundStyle(theme.textSecondary.color)
+        }
+        #else
+        Text(verbatim: text)
+            .brevFont(.callout)
+            .foregroundStyle(theme.textSecondary.color)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, BrevSpacing.xxs)
+        #endif
+    }
+}
+
+#if os(macOS)
+/// The rounded surface of a group. Each view inside it is a row: rows get one
+/// height and inset and a hairline between them.
+struct SettingsCard<Content: View>: View {
+    @AppStorage(MailboxViewPreferenceKey.listDensity) private var densityRaw = MailboxListDensity.platformDefault.rawValue
+    @ViewBuilder let content: Content
+
+    private var density: MailboxListDensity { MailboxListDensity(rawValue: densityRaw) ?? .comfortable }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if #available(macOS 15, *) {
+                Group(subviews: content) { rows in
+                    ForEach(rows) { row in
+                        if row.id != rows.first?.id { BrevDivider() }
+                        row
+                            .frame(
+                                maxWidth: .infinity,
+                                minHeight: SettingsLayout.rowContentHeight(density),
+                                alignment: .leading
+                            )
+                            .padding(.vertical, SettingsLayout.rowPadding(density))
+                            .padding(.horizontal, SettingsLayout.rowInset)
+                    }
+                }
+            } else {
+                // macOS 14 cannot take the rows apart, so they are only spaced.
+                VStack(alignment: .leading, spacing: density.desktopSpacing(BrevSpacing.md)) { content }
+                    .padding(.vertical, density.desktopSpacing(BrevSpacing.md))
+                    .padding(.horizontal, SettingsLayout.rowInset)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .brevQuietSurface(cornerRadius: BrevRadius.lg)
+    }
+}
+#endif
 
 /// Stacks the groups of a pane. macOS spaces them in a `VStack`; on iOS the
 /// stack disappears so every `SettingsGroup` becomes a `Section` of the
@@ -166,29 +247,13 @@ struct SettingsGroupStack<Content: View>: View {
         #if os(iOS)
         Group { content }
         #else
-        VStack(alignment: .leading, spacing: BrevSpacing.xl) { content }
+        VStack(alignment: .leading, spacing: 22) { content }
         #endif
     }
 }
 
-/// Stacks the rows of a group. macOS spaces them in a `VStack`; on iOS each
-/// child becomes its own `Form` row with native separators.
-struct SettingsRowStack<Content: View>: View {
-    var spacing: CGFloat = BrevSpacing.md
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        #if os(iOS)
-        Group { content }
-        #else
-        VStack(alignment: .leading, spacing: spacing) { content }
-        #endif
-    }
-}
-
-/// The rows of an editable list, such as rules, templates and VIP senders.
-/// macOS draws flat rows with a hairline between them, as in Accounts (#405);
-/// on iOS each row is its own `Form` row.
+/// The rows of an editable list, such as rules, templates and VIP senders. Put
+/// it straight in a `SettingsGroup`, which makes every element a row of its own.
 struct SettingsList<Element, ID: Hashable, Row: View>: View {
     private let elements: [Element]
     private let id: KeyPath<Element, ID>
@@ -202,19 +267,7 @@ struct SettingsList<Element, ID: Hashable, Row: View>: View {
     }
 
     var body: some View {
-        #if os(iOS)
         ForEach(elements, id: id) { row($0) }
-        #else
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(elements, id: id) { element in
-                if element[keyPath: id] != elements.first?[keyPath: id] {
-                    BrevDivider()
-                }
-                row(element)
-                    .padding(.vertical, BrevSpacing.sm)
-            }
-        }
-        #endif
     }
 }
 
@@ -398,14 +451,14 @@ struct SettingsButtonRow<Content: View>: View {
 
 struct SettingsToggleRow: View {
     @Environment(\.brevTheme) private var theme
-    let symbolName: String
+    /// The symbol macOS draws in `category`'s colour, for a row that stands for a mailbox type.
+    var symbolName = ""
     let title: String
-    let subtitle: String
+    var subtitle = ""
     @Binding var isOn: Bool
     var isEnabled = true
-    /// Draws the account's badge in the symbol column on macOS.
+    /// Draws the account's badge on macOS.
     var account: BrevAccount?
-    /// The symbol's colour on macOS when the row stands for a mailbox type.
     var category: BrevCategoryColor?
 
     var body: some View {
@@ -553,28 +606,25 @@ private struct SettingsHighContrastSwitchToggleStyle: ToggleStyle {
 struct SettingsPickerRow<Selection: Hashable, Content: View>: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    let symbolName: String
     let title: String
     let subtitle: String
     @Binding var selection: Selection
     var selectionTitle: String?
-    /// Draws the account's badge in the symbol column on macOS.
+    /// Draws the account's badge on macOS.
     var account: BrevAccount?
     /// Like `account`, for a row that stands for one mailbox.
     var mailbox: SettingsMailbox?
     @ViewBuilder let content: Content
 
     init(
-        symbolName: String,
         title: String,
-        subtitle: String,
+        subtitle: String = "",
         selection: Binding<Selection>,
         selectionTitle: String? = nil,
         account: BrevAccount? = nil,
         mailbox: SettingsMailbox? = nil,
         @ViewBuilder content: () -> Content
     ) {
-        self.symbolName = symbolName
         self.title = title
         self.subtitle = subtitle
         _selection = selection
@@ -619,9 +669,7 @@ struct SettingsPickerRow<Selection: Hashable, Content: View>: View {
     }
 
     private var label: some View {
-        SettingsRowLabel(
-            symbolName: symbolName, title: title, subtitle: subtitle, account: account, mailbox: mailbox
-        )
+        SettingsRowLabel(title: title, subtitle: subtitle, account: account, mailbox: mailbox)
     }
 
     private var stacked: some View {
@@ -673,9 +721,8 @@ struct SettingsPickerRow<Selection: Hashable, Content: View>: View {
 struct SettingsSegmentedRow<Selection: Hashable, Content: View>: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    let symbolName: String
     let title: String
-    let subtitle: String
+    var subtitle = ""
     @Binding var selection: Selection
     var isEnabled = true
     var controlWidth: CGFloat?
@@ -736,7 +783,7 @@ struct SettingsSegmentedRow<Selection: Hashable, Content: View>: View {
     }
 
     private var label: some View {
-        SettingsRowLabel(symbolName: symbolName, title: title, subtitle: subtitle)
+        SettingsRowLabel(title: title, subtitle: subtitle)
     }
 
     private var picker: some View {
@@ -753,16 +800,15 @@ struct SettingsSegment<Value: Hashable> {
 }
 
 struct SettingsEqualWidthSegmentedRow<Selection: Hashable>: View {
-    let symbolName: String
     let title: String
-    let subtitle: String
+    var subtitle = ""
     @Binding var selection: Selection
     let segments: [SettingsSegment<Selection>]
     let controlWidth: CGFloat
 
     var body: some View {
         HStack(alignment: .center, spacing: BrevSpacing.md) {
-            SettingsRowLabel(symbolName: symbolName, title: title, subtitle: subtitle)
+            SettingsRowLabel(title: title, subtitle: subtitle)
                 .frame(maxWidth: .infinity, alignment: .leading)
             SettingsEqualWidthSegmentedControl(
                 selection: $selection,
@@ -828,8 +874,9 @@ struct SettingsEqualWidthSegmentedControl<Selection: Hashable>: NSViewRepresenta
 }
 #endif
 
-/// A note under the rows it explains: a tinted symbol and small text on the
-/// row grid. It has no surface of its own, which would be a card in a card.
+/// A note under the rows it explains, on their left edge. It has no surface of
+/// its own, which would be a card in a card. On the Mac only a warning has a
+/// symbol, so the one note that needs attention stands out.
 struct SettingsInfoCallout: View {
     @Environment(\.brevTheme) private var theme
     let symbolName: String
@@ -838,13 +885,23 @@ struct SettingsInfoCallout: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: SettingsLayout.symbolSpacing) {
-            SettingsSymbol(symbolName: symbolName, color: theme[keyPath: tone.symbolColor])
+            if showsSymbol {
+                SettingsSymbol(symbolName: symbolName, color: theme[keyPath: tone.symbolColor])
+            }
             Text(message)
                 .brevFont(.caption, desktopSize: 12)
                 .foregroundStyle(textColor)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var showsSymbol: Bool {
+        #if os(macOS)
+        tone == .warning
+        #else
+        true
+        #endif
     }
 
     private var textColor: Color {
@@ -856,18 +913,19 @@ struct SettingsInfoCallout: View {
     }
 }
 
+/// The text of a row, after the badge of the account, mailbox or folder it
+/// stands for. iPhone and iPad also draw the row's symbol.
 struct SettingsRowLabel: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.isEnabled) private var isEnabled
-    let symbolName: String
+    var symbolName = ""
     let title: String
-    let subtitle: String
-    /// Draws the account's badge instead of the symbol on macOS.
+    var subtitle = ""
+    /// Draws the account's badge on macOS.
     var account: BrevAccount?
     /// Like `account`, for a row that stands for one mailbox.
     var mailbox: SettingsMailbox?
-    /// The symbol's colour on macOS when the row stands for a mailbox type.
-    /// Every other row symbol stays neutral.
+    /// Draws the symbol in this colour on macOS, when the row stands for a mailbox type.
     var category: BrevCategoryColor?
 
     var body: some View {
@@ -877,10 +935,7 @@ struct SettingsRowLabel: View {
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 Text(title)
                     .id(title)
-                    .brevFont(.body, desktopSize: 14)
-                #if os(macOS)
-                    .fontWeight(.medium)
-                #endif
+                    .brevFont(.body, desktopSize: SettingsLayout.rowTitleSize)
                     .foregroundStyle(titleColor)
                     .fixedSize(horizontal: false, vertical: true)
                 if !subtitle.isEmpty {
@@ -900,11 +955,13 @@ struct SettingsRowLabel: View {
             SettingsAccountBadge(mailbox: mailbox, diameter: SettingsLayout.symbolWidth)
         } else if let account {
             SettingsAccountBadge(account: account, diameter: SettingsLayout.symbolWidth)
-        } else {
-            SettingsSymbol(symbolName: symbolName, color: category.map { theme.categoryColor($0) })
+        } else if let category {
+            SettingsSymbol(symbolName: symbolName, color: theme.categoryColor(category))
         }
         #else
-        SettingsSymbol(symbolName: symbolName)
+        if !symbolName.isEmpty {
+            SettingsSymbol(symbolName: symbolName)
+        }
         #endif
     }
 
@@ -916,6 +973,24 @@ struct SettingsRowLabel: View {
         #else
         theme.textPrimary.color
         #endif
+    }
+}
+
+/// A row with a fixed value, such as the account type or the version.
+struct SettingsValueRow: View {
+    @Environment(\.brevTheme) private var theme
+    let title: String
+    let value: String
+
+    var body: some View {
+        LabeledContent {
+            Text(verbatim: value)
+                .brevFont(.body, desktopSize: SettingsLayout.rowTitleSize)
+                .foregroundStyle(theme.textSecondary.color)
+                .textSelection(.enabled)
+        } label: {
+            SettingsRowLabel(title: title)
+        }
     }
 }
 
@@ -993,12 +1068,12 @@ extension EnvironmentValues {
     }
 }
 
-/// A row that shows or hides the rows below it: symbol, title and a trailing
-/// chevron on the shared grid. A stock `DisclosureGroup` puts its chevron in
-/// the symbol column and its title in the small control size.
+/// A row that shows or hides the rows below it: a title and a trailing chevron
+/// on the shared grid. A stock `DisclosureGroup` indents its title and draws it
+/// in the small control size.
 struct SettingsDisclosureRow: View {
     @Environment(\.brevTheme) private var theme
-    let symbolName: String
+    var symbolName = ""
     let title: String
     var count: Int?
     @Binding var isExpanded: Bool
@@ -1008,10 +1083,12 @@ struct SettingsDisclosureRow: View {
             withAnimation(.snappy) { isExpanded.toggle() }
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: SettingsLayout.symbolSpacing) {
-                SettingsSymbol(symbolName: symbolName)
+                #if os(iOS)
+                if !symbolName.isEmpty { SettingsSymbol(symbolName: symbolName) }
+                #endif
                 Text(title)
                     .id(title)
-                    .brevFont(.body, desktopSize: 14)
+                    .brevFont(.body, desktopSize: SettingsLayout.rowTitleSize)
                     .foregroundStyle(theme.textPrimary.color)
                 Spacer(minLength: BrevSpacing.md)
                 if let count {
@@ -1032,6 +1109,88 @@ struct SettingsDisclosureRow: View {
         .accessibilityValue(isExpanded
             ? String(localized: "Expanded", bundle: .module)
             : String(localized: "Collapsed", bundle: .module))
+    }
+}
+
+/// Says what a page is waiting for.
+struct SettingsProgressRow: View {
+    @Environment(\.brevTheme) private var theme
+    private let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        HStack(spacing: BrevSpacing.sm) {
+            ProgressView().controlSize(.small)
+            Text(verbatim: text)
+                .brevFont(.body, desktopSize: SettingsLayout.rowTitleSize)
+                .foregroundStyle(theme.textSecondary.color)
+        }
+    }
+}
+
+/// Chooses the account a page is about. There is nothing to choose with one account.
+struct SettingsAccountPickerGroup: View {
+    let accounts: [BrevAccount]
+    @Binding var selection: BrevAccount.ID?
+
+    /// The account a page starts with: the one asked for while it exists, otherwise the first.
+    static func initialSelection(_ requested: BrevAccount.ID?, among accounts: [BrevAccount]) -> BrevAccount.ID? {
+        accounts.contains { $0.id == requested } ? requested : accounts.first?.id
+    }
+
+    var body: some View {
+        if accounts.count > 1 {
+            SettingsGroup {
+                SettingsPickerRow(
+                    title: String(localized: "Account", bundle: .module),
+                    selection: $selection,
+                    account: accounts.first { $0.id == selection }
+                ) {
+                    ForEach(accounts) { account in
+                        Text(verbatim: AccountsSectionPresentation.title(for: account)).tag(Optional(account.id))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What a list says while it has nothing in it.
+struct SettingsEmptyRow: View {
+    @Environment(\.brevTheme) private var theme
+    private let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        Text(verbatim: text)
+            .brevFont(.body, desktopSize: SettingsLayout.rowTitleSize)
+            .foregroundStyle(theme.textSecondary.color)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// A sender in a list that is only there to be taken off it again.
+struct SettingsSenderRow: View {
+    let title: String
+    var detail = ""
+    /// What the button does, naming the sender.
+    let removeLabel: String
+    let remove: () -> Void
+
+    var body: some View {
+        HStack(spacing: BrevSpacing.sm) {
+            SettingsRowLabel(title: title, subtitle: detail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            SettingsDeleteButton(
+                title: String(localized: "Remove", bundle: .module), label: removeLabel, action: remove
+            )
+        }
     }
 }
 
@@ -1144,7 +1303,7 @@ extension View {
         #if os(iOS)
         brevFont(.subheadline)
         #else
-        brevFont(.body, desktopSize: 14)
+        brevFont(.body, desktopSize: SettingsLayout.rowTitleSize)
         #endif
     }
 
@@ -1157,7 +1316,7 @@ extension View {
         #endif
     }
 
-    /// Indents a control stacked below a row label to the label's text edge.
+    /// Lines a control stacked below a row label up with the label's text.
     /// - Parameter isMenu: Offsets the iOS menu button's internal label padding.
     func settingsStackedControl(isMenu: Bool = false) -> some View {
         modifier(SettingsStackedControl(isMenu: isMenu))
@@ -1170,23 +1329,25 @@ private struct SettingsStackedControl: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .padding(
-                .leading,
-                symbolWidth + SettingsLayout.symbolSpacing - (isMenu ? SettingsLayout.stackedMenuButtonInset : 0)
-            )
-            .frame(maxWidth: .infinity, alignment: .leading)
+        #if os(iOS)
+        .padding(
+            .leading,
+            symbolWidth + SettingsLayout.symbolSpacing - (isMenu ? SettingsLayout.stackedMenuButtonInset : 0)
+        )
+        #endif
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
 extension View {
-    /// The rounded inset surface every Settings group draws its rows on.
+    /// The rounded surface of a group, for content that is not a stack of rows.
     /// iOS rows already sit on the `Form`'s grouped surface, so nothing is added.
     @ViewBuilder
     func settingsGroupedSurface() -> some View {
         #if os(iOS)
         self
         #else
-        padding(.horizontal, BrevSpacing.md)
+        padding(.horizontal, SettingsLayout.rowInset)
             .padding(.vertical, BrevSpacing.md)
             .frame(maxWidth: .infinity, alignment: .leading)
             .brevQuietSurface(cornerRadius: BrevRadius.lg)

@@ -35,8 +35,6 @@ struct PIMSourceRowPresentation: Sendable, Hashable, Identifiable {
     let displayName: String
     /// "Provider · Kind" — e.g. "CalDAV · Calendar".
     let subtitle: String
-    /// Heading above the source's collection list, named for its kind.
-    let collectionsTitle: String
     /// Menu title for the reconnect action — OAuth-backed sources name
     /// the grant they re-run, credential-backed ones the sheet they open.
     let reconnectTitle: String
@@ -60,11 +58,6 @@ struct PIMSourceRowPresentation: Sendable, Hashable, Identifiable {
         id = source.id
         displayName = source.displayName
         subtitle = Self.subtitle(provider: source.provider, kind: source.kind)
-        collectionsTitle = switch source.kind {
-        case .calendar: String(localized: "Calendars", bundle: .module)
-        case .contacts: String(localized: "Contact groups", bundle: .module)
-        case .tasks: String(localized: "Task lists", bundle: .module)
-        }
         reconnectTitle = source.provider == .google
             ? String(localized: "Re-authorize with Google…", bundle: .module)
             : String(localized: "Reconnect…", bundle: .module)
@@ -90,12 +83,7 @@ struct PIMSourceRowPresentation: Sendable, Hashable, Identifiable {
         case .calDAV: "CalDAV"
         case .cardDAV: "CardDAV"
         }
-        let kindTitle = switch kind {
-        case .calendar: String(localized: "Calendar", bundle: .module)
-        case .contacts: String(localized: "Contacts", bundle: .module)
-        case .tasks: String(localized: "Tasks", bundle: .module)
-        }
-        return providerTitle + " · " + kindTitle
+        return providerTitle + " · " + kind.settingsTitle
     }
 }
 
@@ -119,431 +107,124 @@ enum PIMSourceRemovalPresentation {
     }
 }
 
-// MARK: - Sources group
+// MARK: - One source
 
-/// The connected-source list for calendars, contacts and tasks.
+/// One connected calendar, contact or task source: its state, what may be done
+/// with it and which of its calendars or lists Brev shows.
 ///
 /// Rows report state through the shared presenter and offer the lifecycle
 /// actions valid for that state: sync opt-in, disconnect, reconnect, and
-/// removal with the ADR-0072 two-step cache choice. Google enablement is
-/// listed as "Not available yet" until feature-triggered reauthorization
-/// ships — never labeled ready.
-struct PIMSourcesSettingsView: View {
+/// removal with the ADR-0072 two-step cache choice.
+struct PIMSourceGroup: View {
     @Environment(\.brevTheme) private var theme
-    @Environment(\.dynamicTypeSize) private var typeSize
 
+    let source: PIMSource
     let model: PIMSourceSettingsModel
-    /// Google mail accounts eligible for feature enablement. Empty in
-    /// previews and sessions without a Google account.
-    let googleAccounts: [BrevAccount]
 
-    @State private var isShowingConnectSheet = false
-    @State private var removalCandidate: PIMSource?
-    /// Offline changes that removing `removalCandidate` would delete,
-    /// loaded before the dialog opens.
-    @State private var removalUnsyncedChangeCount = 0
-    #if os(iOS)
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    #endif
+    @State private var isRemoving = false
+    /// Offline changes that removing the source would delete, counted before the dialog opens.
+    @State private var unsyncedChangeCount = 0
 
-    /// iPhone Settings is a stack inside a sheet; the forms push there
-    /// instead of nesting a second sheet (see `PIMSourceConnectSheet`).
-    private var pushesForms: Bool {
-        #if os(iOS)
-        horizontalSizeClass == .compact
-        #else
-        false
-        #endif
-    }
-
-    private var groupTitle: String {
-        #if os(iOS)
-        if horizontalSizeClass == .compact { return SettingsSection.calendarContacts.title }
-        #endif
-        return String(localized: "Sources", bundle: .module)
-    }
+    private var row: PIMSourceRowPresentation { PIMSourceRowPresentation(source: source) }
+    private var isBusy: Bool { model.pendingSourceID == source.id }
 
     var body: some View {
-        SettingsGroup(
-            title: groupTitle,
-            subtitle: String(
-                localized: "Connect calendars, contacts and task lists from Google or DAV.",
-                bundle: .module
-            ),
-            symbolName: "person.crop.rectangle.stack"
-        ) {
-            SettingsRowStack(spacing: BrevSpacing.sm) {
-                if let lastError = model.lastError {
-                    SettingsInfoCallout(
-                        symbolName: "exclamationmark.triangle",
-                        message: lastError,
-                        tone: .warning
-                    )
-                }
-
-                if model.sources.isEmpty, !model.isLoading {
-                    Text(String(localized: "No sources connected yet.", bundle: .module))
-                        .brevFont(.footnote)
-                        .foregroundStyle(theme.textSecondary.color)
-                }
-
-                ForEach(Array(model.sources.enumerated()), id: \.element.id) { index, source in
-                    sourceRow(PIMSourceRowPresentation(source: source))
-                        .sheet(item: reconnectSheetBinding(for: source)) { source in
-                            reconnectForm(source, isPushed: false)
-                        }
-                        .confirmationDialog(
-                            String(localized: "Remove source?", bundle: .module),
-                            isPresented: removalBinding(for: source)
-                        ) {
-                            removalButtons(for: source)
-                        } message: {
-                            Text(PIMSourceRemovalPresentation.message(
-                                for: source,
-                                unsyncedChangeCount: removalUnsyncedChangeCount
-                            ))
-                        }
-                    // An iOS Form already separates rows; a Divider there
-                    // becomes an empty row of its own.
-                    #if os(macOS)
-                    if index < model.sources.count - 1 {
-                        Divider()
+        SettingsGroup(title: row.displayName) {
+            statusRow
+                .confirmationDialog(
+                    String(localized: "Remove source?", bundle: .module),
+                    isPresented: $isRemoving
+                ) {
+                    Button(String(localized: "Remove, keep cached copy", bundle: .module)) {
+                        Task { await model.remove(sourceID: source.id, deleteCachedContent: false) }
                     }
-                    #endif
-                }
-
-                HStack(spacing: BrevSpacing.sm) {
-                    SettingsButton(
-                        String(localized: "Add DAV Source…", bundle: .module),
-                        systemImage: "plus"
-                    ) {
-                        isShowingConnectSheet = true
+                    Button(String(localized: "Remove and delete cached data", bundle: .module), role: .destructive) {
+                        Task { await model.remove(sourceID: source.id, deleteCachedContent: true) }
                     }
-                    .accessibilityHint(String(
-                        localized: "Connect a CalDAV or CardDAV source",
-                        bundle: .module
-                    ))
+                    Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+                } message: {
+                    Text(PIMSourceRemovalPresentation.message(for: source, unsyncedChangeCount: unsyncedChangeCount))
                 }
-                .padding(.top, BrevSpacing.xxs)
-                // Forms hang off this row, not the whole group: a destination
-                // on the group changes how its rows lay out, and a sheet there
-                // closes Settings (see `SettingsGroup`).
-                .navigationDestination(isPresented: connectBinding(pushed: true)) {
-                    connectForm(isPushed: true)
-                }
-                .navigationDestination(item: pushedReconnectBinding) { source in
-                    reconnectForm(source, isPushed: true)
-                }
-                .sheet(isPresented: connectBinding(pushed: false)) {
-                    connectForm(isPushed: false)
-                }
-
-                googleRows
+            if row.canToggleSync {
+                SettingsToggleRow(
+                    title: PIMSourceRowPresentation.syncToggleTitle,
+                    isOn: Binding(
+                        get: { row.syncEnabled },
+                        set: { isOn in Task { await model.setSyncEnabled(isOn, for: source.id) } }
+                    ),
+                    isEnabled: !isBusy
+                )
+                .accessibilityLabel(String(localized: "Background sync for \(row.displayName)", bundle: .module))
             }
-        }
-    }
-
-    private func connectBinding(pushed: Bool) -> Binding<Bool> {
-        Binding(
-            get: { isShowingConnectSheet && pushesForms == pushed },
-            set: { isShowingConnectSheet = $0 }
-        )
-    }
-
-    private var pushedReconnectBinding: Binding<PIMSource?> {
-        Binding(
-            get: { pushesForms ? model.credentialSheetSource : nil },
-            set: { model.credentialSheetSource = $0 }
-        )
-    }
-
-    /// The source to reconnect in a sheet, for the row of that source only.
-    private func reconnectSheetBinding(for source: PIMSource) -> Binding<PIMSource?> {
-        Binding(
-            get: { !pushesForms && model.credentialSheetSource?.id == source.id ? model.credentialSheetSource : nil },
-            set: { model.credentialSheetSource = $0 }
-        )
-    }
-
-    private func connectForm(isPushed: Bool) -> some View {
-        PIMSourceConnectSheet(
-            title: PIMSourceSetupCopy.davTitle,
-            submitTitle: PIMSourceSetupCopy.connectAndSync,
-            showsEndpointFields: true,
-            isSubmitting: model.isConnecting,
-            connectError: model.lastError,
-            isPushed: isPushed
-        ) { form in
-            await model.connectDAV(form)
-        }
-    }
-
-    private func reconnectForm(_ source: PIMSource, isPushed: Bool) -> some View {
-        PIMSourceConnectSheet(
-            title: String(localized: "Reconnect Source", bundle: .module),
-            submitTitle: String(localized: "reconnect.action", bundle: .module),
-            showsEndpointFields: false,
-            isSubmitting: model.pendingSourceID == source.id,
-            connectError: model.lastError,
-            isPushed: isPushed
-        ) { form in
-            await model.reconnect(sourceID: source.id, form: form)
-        }
-    }
-
-    @ViewBuilder
-    private func removalButtons(for source: PIMSource) -> some View {
-        Button(String(localized: "Remove, keep cached copy", bundle: .module)) {
-            Task { await model.remove(sourceID: source.id, deleteCachedContent: false) }
-        }
-        Button(String(localized: "Remove and delete cached data", bundle: .module), role: .destructive) {
-            Task { await model.remove(sourceID: source.id, deleteCachedContent: true) }
-        }
-        Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-    }
-
-    /// Asks in the row of the source being removed only.
-    private func removalBinding(for source: PIMSource) -> Binding<Bool> {
-        Binding(
-            get: { removalCandidate?.id == source.id },
-            set: { isPresented in
-                if !isPresented {
-                    removalCandidate = nil
-                }
+            if model.canToggleWrite(sourceID: source.id) {
+                SettingsToggleRow(
+                    title: PIMSourceRowPresentation.editingToggleTitle,
+                    isOn: Binding(
+                        get: { model.isWriteEnabled(sourceID: source.id) },
+                        set: { isOn in Task { await model.setWriteEnabled(isOn, for: source.id) } }
+                    ),
+                    isEnabled: !isBusy
+                )
+                .accessibilityLabel(String(localized: "Editing for \(row.displayName)", bundle: .module))
             }
-        )
+            collectionRows
+        }
     }
 
-    // MARK: - Rows
+    // MARK: - State and actions
 
-    private func sourceRow(_ row: PIMSourceRowPresentation) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            HStack(alignment: .top, spacing: BrevSpacing.sm) {
-                #if os(macOS)
-                SettingsSymbol(symbolName: row.statusSymbolName, color: statusColor(for: row))
-                #else
-                Image(systemName: row.statusSymbolName)
-                    .resizable()
-                    .symbolRenderingMode(.hierarchical)
-                    .scaledToFit()
-                    .foregroundStyle(statusColor(for: row).color)
-                    .frame(width: Self.statusGlyphWidth, height: Self.statusGlyphWidth)
-                    .accessibilityHidden(true)
-                #endif
+    private var statusRow: some View {
+        HStack(spacing: BrevSpacing.sm) {
+            HStack(alignment: .firstTextBaseline, spacing: SettingsLayout.symbolSpacing) {
+                SettingsSymbol(symbolName: row.statusSymbolName, color: statusColor)
                 VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                    Text(row.displayName)
+                    Text(verbatim: statusLine)
                         .settingsListTitle()
                         .foregroundStyle(theme.textPrimary.color)
-                    Text(statusLine(for: row))
-                        .settingsListDetail()
-                        .foregroundStyle(theme.textSecondary.color)
                     if let detail = row.statusDetail {
-                        Text(detail)
+                        Text(verbatim: detail)
                             .settingsListDetail()
                             .foregroundStyle(theme.warning.color)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                Spacer(minLength: BrevSpacing.sm)
-                if model.pendingSourceID == row.id {
-                    ProgressView()
-                        .controlSize(.small)
-                }
-                sourceMenu(row)
+                .fixedSize(horizontal: false, vertical: true)
             }
-            // Give large text the full row width while keeping every switch aligned.
-            VStack(alignment: .leading, spacing: Self.controlSpacing) {
-                sourceSyncToggle(row)
-                sourceEditingToggle(row)
-                collectionList(for: row)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            if isBusy {
+                ProgressView().controlSize(.small)
             }
-            .padding(.leading, typeSize.isAccessibilitySize ? 0 : Self.statusGlyphWidth + BrevSpacing.sm)
+            actionsMenu
         }
-        .padding(.vertical, BrevSpacing.xxs)
     }
 
-    /// iOS switches are taller than a footnote line, so they need more air
-    /// than macOS small switches to avoid touching.
-    #if os(iOS)
-    private static let statusGlyphWidth: CGFloat = 18
-    private static let controlSpacing = BrevSpacing.md
-    #else
-    private static let statusGlyphWidth = SettingsLayout.symbolWidth
-    private static let controlSpacing = BrevSpacing.xs
-    #endif
-
-    /// "Provider · Kind · Status", plus the cached item count when known,
-    /// so the count does not float as its own line under the list.
-    private func statusLine(for row: PIMSourceRowPresentation) -> String {
+    /// "Provider · Kind · Status", plus the cached item count when known.
+    private var statusLine: String {
         var parts = [row.subtitle, row.statusTitle]
-        if let count = model.eventCountsBySource[row.id] {
+        if let count = model.eventCountsBySource[source.id] {
             parts.append(String(localized: "\(count) events cached", bundle: .module))
         }
-        if let count = model.contactCountsBySource[row.id] {
+        if let count = model.contactCountsBySource[source.id] {
             parts.append(String(localized: "\(count) contacts cached", bundle: .module))
         }
         return parts.joined(separator: " · ")
     }
 
-    /// A full-width switch row: label leading, switch trailing. A macOS
-    /// switch otherwise hugs its label and lands at a different x per row.
-    private func settingsSwitch(
-        _ title: String,
-        isOn: Binding<Bool>
-    ) -> some View {
-        Toggle(isOn: isOn) {
-            Text(title)
-                .brevFont(.footnote)
-                .foregroundStyle(theme.textPrimary.color)
-                .lineLimit(nil)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .settingsSwitchStyle()
-    }
-
-    @ViewBuilder
-    private func sourceSyncToggle(
-        _ row: PIMSourceRowPresentation
-    ) -> some View {
-        if row.canToggleSync {
-            settingsSwitch(
-                PIMSourceRowPresentation.syncToggleTitle,
-                isOn: syncBinding(for: row.id, enabled: row.syncEnabled)
-            )
-            .accessibilityLabel(String(
-                localized: "Background sync for \(row.displayName)",
-                bundle: .module
-            ))
-            .disabled(model.pendingSourceID == row.id)
+    private var statusColor: BrevColor {
+        switch source.status {
+        case .ready: theme.success
+        case .syncing, .connecting: theme.info
+        case .disconnected: theme.textTertiary
+        case .permissionLimited, .authenticationRequired: theme.warning
+        case .failed: theme.danger
         }
     }
 
-    @ViewBuilder
-    private func sourceEditingToggle(
-        _ row: PIMSourceRowPresentation
-    ) -> some View {
-        if model.canToggleWrite(sourceID: row.id) {
-            settingsSwitch(
-                PIMSourceRowPresentation.editingToggleTitle,
-                isOn: writeBinding(for: row.id)
-            )
-            .accessibilityLabel(String(
-                localized: "Editing for \(row.displayName)",
-                bundle: .module
-            ))
-            .disabled(model.pendingSourceID == row.id)
-        }
-    }
-
-    /// The discovered collections under a source row. Each toggles
-    /// whether it participates in sync and browsing; provider colors show
-    /// as the leading dot via the theme hex parser.
-    @ViewBuilder
-    private func collectionList(
-        for row: PIMSourceRowPresentation
-    ) -> some View {
-        let collections = model.collectionsBySource[row.id] ?? []
-        if !collections.isEmpty {
-            VStack(alignment: .leading, spacing: Self.controlSpacing) {
-                Text(row.collectionsTitle)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .accessibilityAddTraits(.isHeader)
-                ForEach(collections) { collection in
-                    collectionRow(collection, sourceID: row.id)
-                }
-            }
-            .padding(.top, BrevSpacing.xs)
-        } else if row.canRefreshCollections, model.canManageCollections {
-            Text(String(
-                localized: "No collections discovered yet.",
-                bundle: .module
-            ))
-            .brevFont(.caption)
-            .foregroundStyle(theme.textSecondary.color)
-            .padding(.top, BrevSpacing.xxs)
-        }
-    }
-
-    private func collectionRow(
-        _ collection: PIMCollection,
-        sourceID: PIMSource.ID
-    ) -> some View {
-        HStack(spacing: BrevSpacing.xs) {
-            Circle()
-                .fill(collectionColor(for: collection))
-                .frame(width: 7, height: 7)
-                .accessibilityHidden(true)
-            let labels = typeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: BrevSpacing.xxs))
-                : AnyLayout(HStackLayout(spacing: BrevSpacing.xs))
-            labels {
-                Text(collection.displayName)
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textPrimary.color)
-                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .truncationMode(.middle)
-                    .help(collection.displayName)
-                if collection.isPrimary {
-                    Text(String(localized: "Primary", bundle: .module))
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            if collection.isReadOnly {
-                Image(systemName: "lock")
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .accessibilityLabel(String(
-                        localized: "Read-only",
-                        bundle: .module
-                    ))
-            }
-            Spacer(minLength: BrevSpacing.xs)
-            SettingsSwitch(
-                label: String(localized: "Show \(collection.displayName)", bundle: .module),
-                isOn: collectionVisibilityBinding(
-                    for: collection,
-                    sourceID: sourceID
-                )
-            )
-            .disabled(model.pendingSourceID == sourceID)
-        }
-    }
-
-    private func collectionColor(for collection: PIMCollection) -> Color {
-        guard let hex = collection.colorHex else {
-            return theme.textSecondary.color
-        }
-        return BrevColor(hex).color
-    }
-
-    private func collectionVisibilityBinding(
-        for collection: PIMCollection,
-        sourceID: PIMSource.ID
-    ) -> Binding<Bool> {
-        Binding(
-            get: { collection.isVisible },
-            set: { isVisible in
-                Task {
-                    await model.setCollectionVisible(
-                        isVisible,
-                        collectionID: collection.id,
-                        sourceID: sourceID
-                    )
-                }
-            }
-        )
-    }
-
-    private func sourceMenu(_ row: PIMSourceRowPresentation) -> some View {
+    private var actionsMenu: some View {
         Menu {
-            if row.canSyncNow, model.canSyncNow(sourceID: row.id) {
+            if row.canSyncNow, model.canSyncNow(sourceID: source.id) {
                 Button {
-                    Task { await model.syncNow(sourceID: row.id) }
+                    Task { await model.syncNow(sourceID: source.id) }
                 } label: {
                     Label(
                         String(localized: "Sync Now", bundle: .module),
@@ -553,7 +234,7 @@ struct PIMSourcesSettingsView: View {
             }
             if row.canRefreshCollections, model.canManageCollections {
                 Button {
-                    Task { await model.refreshCollections(sourceID: row.id) }
+                    Task { await model.refreshCollections(sourceID: source.id) }
                 } label: {
                     Label(
                         String(localized: "Refresh Collections", bundle: .module),
@@ -565,14 +246,14 @@ struct PIMSourcesSettingsView: View {
                 // The model picks the mechanism — OAuth re-run for
                 // token-backed sources, the credential sheet otherwise.
                 Button {
-                    Task { await model.reconnect(row.id) }
+                    Task { await model.reconnect(source.id) }
                 } label: {
                     Label(row.reconnectTitle, systemImage: "arrow.triangle.2.circlepath")
                 }
             }
             if row.canDisconnect {
                 Button {
-                    Task { await model.disconnect(sourceID: row.id) }
+                    Task { await model.disconnect(sourceID: source.id) }
                 } label: {
                     Label(String(localized: "Disconnect", bundle: .module), systemImage: "cable.connector")
                 }
@@ -580,11 +261,9 @@ struct PIMSourcesSettingsView: View {
             if row.canRemove {
                 Divider()
                 Button(role: .destructive) {
-                    if let source = model.sources.first(where: { $0.id == row.id }) {
-                        Task {
-                            removalUnsyncedChangeCount = await model.unsyncedChangeCount(for: [source.id])
-                            removalCandidate = source
-                        }
+                    Task {
+                        unsyncedChangeCount = await model.unsyncedChangeCount(for: [source.id])
+                        isRemoving = true
                     }
                 } label: {
                     Label(String(localized: "removeSource.menu", bundle: .module), systemImage: "trash")
@@ -593,140 +272,72 @@ struct PIMSourcesSettingsView: View {
         } label: {
             Image(systemName: "ellipsis.circle")
                 .foregroundStyle(theme.textSecondary.color)
+            #if os(iOS)
+                .frame(minWidth: BrevHitTarget.minimum, minHeight: BrevHitTarget.minimum)
+            #endif
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .disabled(model.pendingSourceID == row.id)
+        .disabled(isBusy)
+        .accessibilityLabel(String(localized: "Actions for \(row.displayName)", bundle: .module))
     }
 
-    /// Offer setup only where a connected account can request the additional scope.
+    // MARK: - Calendars and lists
+
+    /// Each collection the provider has, with a switch for whether it takes
+    /// part in sync and browsing.
     @ViewBuilder
-    private var googleRows: some View {
-        if model.canEnableGoogleFeatures, !googleAccounts.isEmpty {
-            ForEach(googleAccounts) { account in
-                googleAccountRow(account)
-            }
-        } else {
-            googlePlaceholderRow
+    private var collectionRows: some View {
+        let collections = model.collectionsBySource[source.id] ?? []
+        if !collections.isEmpty {
+            ForEach(collections) { collectionRow($0) }
+        } else if row.canRefreshCollections, model.canManageCollections {
+            Text("No collections discovered yet.", bundle: .module)
+                .settingsListDetail()
+                .foregroundStyle(theme.textSecondary.color)
         }
     }
 
-    private func googleAccountRow(_ account: BrevAccount) -> some View {
-        let enabledKinds = Set(
-            model.sources
-                .filter { $0.provider == .google && $0.linkedAccountID == account.id }
-                .map(\.kind)
-        )
-        let missingKinds = PIMSourceKind.allCases.filter { !enabledKinds.contains($0) }
-        return Group {
-            if missingKinds.isEmpty {
-                EmptyView()
-            } else {
-                HStack(alignment: .top, spacing: BrevSpacing.sm) {
-                    Image(systemName: "g.circle")
-                        .symbolRenderingMode(.hierarchical)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .frame(width: 18)
-                    VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                        Text(account.emailAddress)
-                            .brevFont(.subheadline)
-                            .foregroundStyle(theme.textPrimary.color)
-                        Text(String(localized: "Google", bundle: .module))
-                            .brevFont(.caption)
-                            .foregroundStyle(theme.textSecondary.color)
-                        Text(verbatim: PIMSourceSetupCopy.syncConsent)
-                            .brevFont(.callout)
-                            .foregroundStyle(theme.textSecondary.color)
-                            .fixedSize(horizontal: false, vertical: true)
-                        SettingsButtonRow {
-                            ForEach(missingKinds, id: \.self) { kind in
-                                PIMGoogleConnectionButton(kind: kind, connect: { editing in
-                                    Task {
-                                        await model.enableGoogleFeature(
-                                            accountID: account.id,
-                                            kind: kind,
-                                            allowEditing: editing
-                                        )
-                                    }
-                                }) { action in
-                                    SettingsButton(googleKindButtonTitle(kind), action: action)
-                                }
-                                .disabled(model.pendingGoogleAccountID != nil || model.isLoading)
-                            }
-                            if model.pendingGoogleAccountID == account.id {
-                                ProgressView()
-                                    .controlSize(.small)
-                            }
-                        }
-                        .padding(.top, BrevSpacing.xxs)
-                    }
+    private func collectionRow(_ collection: PIMCollection) -> some View {
+        Toggle(isOn: Binding(
+            get: { collection.isVisible },
+            set: { isVisible in
+                Task {
+                    await model.setCollectionVisible(isVisible, collectionID: collection.id, sourceID: source.id)
                 }
-                .padding(.vertical, BrevSpacing.xxs)
             }
-        }
-    }
-
-    private func googleKindButtonTitle(_ kind: PIMSourceKind) -> String {
-        switch kind {
-        case .calendar:
-            return String(localized: "Enable Calendar", bundle: .module)
-        case .contacts:
-            return String(localized: "Enable Contacts", bundle: .module)
-        case .tasks:
-            return String(localized: "Enable Tasks", bundle: .module)
-        }
-    }
-
-    /// Distinguish a missing account from an unavailable authorization flow.
-    private var googlePlaceholderRow: some View {
-        HStack(alignment: .firstTextBaseline, spacing: SettingsLayout.symbolSpacing) {
-            SettingsSymbol(symbolName: "g.circle", color: theme.textTertiary)
-            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                Text(String(localized: "Google Calendar, Contacts & Tasks", bundle: .module))
-                    .brevFont(.body)
+        )) {
+            HStack(spacing: SettingsLayout.symbolSpacing) {
+                Circle()
+                    .fill(collection.colorHex.map { BrevColor($0).color } ?? theme.textSecondary.color)
+                    .frame(width: 8, height: 8)
+                    .frame(width: SettingsLayout.symbolWidth)
+                    .accessibilityHidden(true)
+                Text(verbatim: collection.displayName)
+                    .settingsListTitle()
                     .foregroundStyle(theme.textPrimary.color)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(googleAccounts.isEmpty
-                    ? String(localized: "Add a Google account to choose which services to sync.", bundle: .module)
-                    : String(localized: "Not available yet", bundle: .module))
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-                    .fixedSize(horizontal: false, vertical: true)
+                if let note = note(on: collection) {
+                    Text(verbatim: note)
+                        .settingsListDetail()
+                        .foregroundStyle(theme.textSecondary.color)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.vertical, BrevSpacing.xxs)
+        .settingsSwitchStyle()
+        .disabled(isBusy)
+        .accessibilityLabel(String(localized: "Show \(collection.displayName)", bundle: .module))
     }
 
-    private func syncBinding(for sourceID: PIMSource.ID, enabled: Bool) -> Binding<Bool> {
-        Binding(
-            get: { enabled },
-            set: { newValue in
-                Task { await model.setSyncEnabled(newValue, for: sourceID) }
-            }
-        )
-    }
-
-    private func writeBinding(for sourceID: PIMSource.ID) -> Binding<Bool> {
-        Binding(
-            get: { model.isWriteEnabled(sourceID: sourceID) },
-            set: { newValue in
-                Task { await model.setWriteEnabled(newValue, for: sourceID) }
-            }
-        )
-    }
-
-    private func statusColor(for row: PIMSourceRowPresentation) -> BrevColor {
-        guard let source = model.sources.first(where: { $0.id == row.id }) else {
-            return theme.textTertiary
-        }
-        return switch source.status {
-        case .ready: theme.success
-        case .syncing, .connecting: theme.info
-        case .disconnected: theme.textTertiary
-        case .permissionLimited, .authenticationRequired: theme.warning
-        case .failed: theme.danger
-        }
+    private func note(on collection: PIMCollection) -> String? {
+        let notes = [
+            collection.isPrimary ? String(localized: "Primary", bundle: .module) : nil,
+            collection.isReadOnly ? String(localized: "Read-only", bundle: .module) : nil
+        ]
+        .compactMap { $0 }
+        return notes.isEmpty ? nil : notes.joined(separator: ", ")
     }
 }
 

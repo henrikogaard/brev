@@ -15,7 +15,8 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
-public struct PerFolderSyncSection: View {
+/// Which folders of a mailbox the sidebar shows and how long each keeps mail on this device.
+struct PerFolderSyncSection: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .body) private var symbolWidth = SettingsLayout.symbolWidth
@@ -26,6 +27,8 @@ public struct PerFolderSyncSection: View {
     @State private var filter = ""
     private let aliases: FolderAliasPreferences
 
+    private let mailboxes: [SettingsMailbox]
+    @Binding private var selection: MailSourceID?
     private let folders: [Folder]
     private let sourceID: MailSourceID?
     private let settingsStore: SettingsPersistenceStore
@@ -40,7 +43,12 @@ public struct PerFolderSyncSection: View {
     private let onPolicyChanged: ((Folder) -> Void)?
     private let onVisibilityChanged: ((Folder) -> Void)?
 
-    public init(
+    /// - Parameters:
+    ///   - mailboxes: The mailboxes to choose from. The page asks only when there are several.
+    ///   - selection: The mailbox chosen there.
+    init(
+        mailboxes: [SettingsMailbox] = [],
+        selection: Binding<MailSourceID?> = .constant(nil),
         folders: [Folder],
         sourceID: MailSourceID? = nil,
         settings: AccountMailboxSyncSettings,
@@ -54,6 +62,8 @@ public struct PerFolderSyncSection: View {
         onPolicyChanged: ((Folder) -> Void)? = nil,
         onVisibilityChanged: ((Folder) -> Void)? = nil
     ) {
+        self.mailboxes = mailboxes
+        _selection = selection
         self.folders = folders
         aliases = FolderAliasPreferencesStorage.load(from: settingsStore.defaults)
         self.isLoading = isLoading
@@ -73,15 +83,15 @@ public struct PerFolderSyncSection: View {
         _visibilityPreferences = State(initialValue: settingsStore.folderVisibilityPreferences())
     }
 
-    public var body: some View {
-        SectionScaffold(
-            title: String(localized: "Folder Sync", bundle: .module),
-            subtitle: String(localized: "Choose offline retention and sidebar visibility for this mailbox.", bundle: .module)
-        ) {
+    var body: some View {
+        SectionScaffold(title: SettingsSubpage.folders(nil).title) {
             SettingsGroupStack {
+                mailboxGroup
                 folderOverridesGroup
-                relatedMailGroup
-                attachmentIndexingGroup
+                if sourceID != nil {
+                    relatedMailGroup
+                    attachmentIndexingGroup
+                }
             }
         }
         .task(id: sourceID) {
@@ -99,51 +109,56 @@ public struct PerFolderSyncSection: View {
         }
     }
 
-    /// Per-mailbox consent for remote related-header lookup (ADR-0074). The
+    @ViewBuilder
+    private var mailboxGroup: some View {
+        if mailboxes.count > 1 {
+            SettingsGroup {
+                SettingsPickerRow(
+                    title: String(localized: "Mailbox", bundle: .module),
+                    selection: $selection,
+                    mailbox: mailboxes.first { $0.id == selection }
+                ) {
+                    if !mailboxes.contains(where: { $0.id == selection }) {
+                        Text("Choose mailbox", bundle: .module).tag(MailSourceID?.none)
+                    }
+                    ForEach(mailboxes) { item in
+                        Text(verbatim: SettingsMailbox.pickerTitle(item, among: mailboxes)).tag(Optional(item.id))
+                    }
+                }
+                .accessibilityLabel(String(localized: "Settings mailbox", bundle: .module))
+            }
+        }
+    }
+
+    /// What a folder does when nothing else was chosen for it.
+    private var defaultNote: String {
+        let policy = settings.policy(forAccountID: sourceID?.accountID).displayName
+        return String(
+            localized: "Default is \(policy) for this account. Hiding a folder only removes it from the sidebar.",
+            bundle: .module
+        )
+    }
+
+    /// Per-account consent for remote related-header lookup (ADR-0074). The
     /// explicit reader "Load related mail" action always stays available; this
     /// toggle only authorizes the same metadata lookup automatically when a
-    /// conversation opens. The account comes from the context bar's mailbox —
-    /// one mailbox belongs to exactly one account.
+    /// conversation opens.
     private var relatedMailGroup: some View {
         SettingsGroup(
             title: String(localized: "Related mail", bundle: .module),
             subtitle: String(
-                localized: "Look up conversation members across this mailbox's folders.",
+                localized: "Headers only. Bodies and attachments are never downloaded, and nothing is marked read. You can always use Load related mail on a single conversation instead.",
                 bundle: .module
-            ),
-            symbolName: "arrow.triangle.branch"
+            )
         ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
-                if sourceID == nil {
-                    SettingsInfoCallout(
-                        symbolName: "tray",
-                        message: String(
-                            localized: "Open a mailbox to control related-mail lookup.",
-                            bundle: .module
-                        ),
-                        tone: .info
-                    )
-                } else {
-                    SettingsToggleRow(
-                        symbolName: "arrow.triangle.2.circlepath",
-                        title: String(localized: "Automatically load related mail", bundle: .module),
-                        subtitle: String(
-                            localized: "When you open a conversation, ask the provider for related headers across this mailbox, including folders that aren't synced.",
-                            bundle: .module
-                        ),
-                        isOn: relatedAutoLoadBinding
-                    )
-
-                    SettingsInfoCallout(
-                        symbolName: "shield",
-                        message: String(
-                            localized: "Headers only. Bodies and attachments are never downloaded, and nothing is marked read. You can always use Load related mail on a single conversation instead.",
-                            bundle: .module
-                        ),
-                        tone: .info
-                    )
-                }
-            }
+            SettingsToggleRow(
+                title: String(localized: "Automatically load related mail", bundle: .module),
+                subtitle: String(
+                    localized: "When you open a conversation, ask the provider for related headers across this mailbox, including folders that aren't synced.",
+                    bundle: .module
+                ),
+                isOn: relatedAutoLoadBinding
+            )
         }
     }
 
@@ -162,46 +177,21 @@ public struct PerFolderSyncSection: View {
     /// Capability-gated: only shown when the mailbox's backend advertises
     /// `.localAttachmentIndex`. All extraction is local; nothing is
     /// downloaded for indexing. Disabling removes every indexed row.
+    @ViewBuilder
     private var attachmentIndexingGroup: some View {
-        Group {
-            if supportsAttachmentIndexing {
-                SettingsGroup(
-                    title: String(localized: "Attachments", bundle: .module),
-                    subtitle: String(
-                        localized: "Search the text inside attachments on this device.",
-                        bundle: .module
-                    ),
-                    symbolName: "doc.text.magnifyingglass"
-                ) {
-                    SettingsRowStack(spacing: BrevSpacing.md) {
-                        if sourceID == nil {
-                            SettingsInfoCallout(
-                                symbolName: "tray",
-                                message: String(
-                                    localized: "Open a mailbox to control attachment indexing.",
-                                    bundle: .module
-                                ),
-                                tone: .info
-                            )
-                        } else {
-                            SettingsToggleRow(
-                                symbolName: "doc.text.magnifyingglass",
-                                title: String(localized: "Search inside attachments", bundle: .module),
-                                subtitle: attachmentIndexingSubtitle,
-                                isOn: attachmentIndexingBinding
-                            )
-
-                            SettingsInfoCallout(
-                                symbolName: "shield",
-                                message: String(
-                                    localized: "Local only. Indexed text never leaves this device, and turning this off deletes the index.",
-                                    bundle: .module
-                                ),
-                                tone: .info
-                            )
-                        }
-                    }
-                }
+        if supportsAttachmentIndexing {
+            SettingsGroup(
+                title: String(localized: "Attachments", bundle: .module),
+                subtitle: String(
+                    localized: "Local only. Indexed text never leaves this device, and turning this off deletes the index.",
+                    bundle: .module
+                )
+            ) {
+                SettingsToggleRow(
+                    title: String(localized: "Search inside attachments", bundle: .module),
+                    subtitle: attachmentIndexingSubtitle,
+                    isOn: attachmentIndexingBinding
+                )
             }
         }
     }
@@ -338,7 +328,7 @@ public struct PerFolderSyncSection: View {
                 .brevFont(.footnote)
                 .foregroundStyle(theme.textSecondary.color)
         } footer: {
-            Text("Default follows the app's retention preference. Visibility only changes the sidebar.", bundle: .module)
+            Text(verbatim: defaultNote)
                 .brevFont(.footnote)
                 .foregroundStyle(theme.textSecondary.color)
         }
@@ -390,7 +380,7 @@ public struct PerFolderSyncSection: View {
                 .tint(theme.textSecondary.color)
                 .accessibilityLabel(String(localized: "Offline retention for \(name(of: folder))", bundle: .module))
             } footer: {
-                Text("Default follows the app's retention preference. Visibility only changes the sidebar.", bundle: .module)
+                Text(verbatim: defaultNote)
                     .brevFont(.footnote)
                     .foregroundStyle(theme.textSecondary.color)
             }
@@ -405,11 +395,7 @@ public struct PerFolderSyncSection: View {
     private var macFolderOverridesGroup: some View {
         SettingsGroup(
             title: String(localized: "Folders", bundle: .module),
-            subtitle: String(
-                localized: "Default follows the app's retention preference. Visibility only changes the sidebar.",
-                bundle: .module
-            ),
-            symbolName: "folder"
+            subtitle: defaultNote
         ) {
             macFolderOverridesContent
         }
@@ -663,51 +649,52 @@ public struct PerFolderSyncSection: View {
     }
 }
 
+/// The folders of one mailbox at a time, loaded from its server when Mail has not done it.
 struct FolderSyncSettingsSection: View {
-    @State private var folders: [Folder]
+    private let mailboxes: [SettingsMailbox]
+    private let backendProvider: @MainActor (BrevAccount.ID) -> (any MailBackend)?
+    private let settingsStore: SettingsPersistenceStore
     @State private var sourceID: MailSourceID?
+    /// Folders fetched here, for mailboxes Mail has not opened yet.
+    @State private var loadedFolders: [MailSourceID: [Folder]] = [:]
     @State private var isLoading = false
     @State private var loadErrorMessage: String?
-    @State private var mailboxSyncSettings: AccountMailboxSyncSettings
-
-    private let cachedFolders: [Folder]
-    private let backend: (any MailBackend)?
-    private let settingsStore: SettingsPersistenceStore
 
     init(
-        folders: [Folder],
-        sourceID: MailSourceID?,
-        backend: (any MailBackend)?,
+        mailboxes: [SettingsMailbox],
+        initialSourceID: MailSourceID?,
+        backendProvider: @MainActor @escaping (BrevAccount.ID) -> (any MailBackend)?,
         settingsStore: SettingsPersistenceStore
     ) {
-        self.backend = backend
-        cachedFolders = folders
+        self.mailboxes = mailboxes
+        self.backendProvider = backendProvider
         self.settingsStore = settingsStore
-        _folders = State(initialValue: folders)
-        _sourceID = State(initialValue: sourceID)
-        // Decoded once at init — PerFolderSyncSection keeps itself fresh via
-        // .brevMailboxSyncSettingsDidChange, so body never re-reads the store.
-        _mailboxSyncSettings = State(initialValue: settingsStore.accountMailboxSyncSettings())
+        let hasInitial = mailboxes.contains { $0.id == initialSourceID }
+        _sourceID = State(initialValue: hasInitial ? initialSourceID : mailboxes.first?.id)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.md) {
-            PerFolderSyncSection(
-                folders: folders,
-                sourceID: sourceID,
-                settings: mailboxSyncSettings,
-                settingsStore: settingsStore,
-                supportsAttachmentIndexing: backend?.extendedCapabilities
-                    .contains(.localAttachmentIndex) ?? false,
-                emptyFolderMessage: emptyFolderMessage,
-                isLoading: isLoading,
-                onReload: backend != nil && sourceID != nil ? { Task { await loadFolders() } } : nil
-            )
-        }
-        .onChange(of: cachedFolders) { _, latest in folders = latest }
+        let backend = sourceID.flatMap { backendProvider($0.accountID) }
+        PerFolderSyncSection(
+            mailboxes: mailboxes,
+            selection: $sourceID,
+            folders: folders,
+            sourceID: sourceID,
+            settings: settingsStore.accountMailboxSyncSettings(),
+            settingsStore: settingsStore,
+            supportsAttachmentIndexing: backend?.extendedCapabilities.contains(.localAttachmentIndex) ?? false,
+            emptyFolderMessage: emptyFolderMessage,
+            isLoading: isLoading,
+            onReload: backend != nil && sourceID != nil ? { Task { await loadFolders() } } : nil
+        )
         .task(id: sourceID) {
-            if folders.isEmpty, sourceID != nil { await loadFolders() }
+            if folders.isEmpty { await loadFolders() }
         }
+    }
+
+    private var folders: [Folder] {
+        guard let sourceID else { return [] }
+        return loadedFolders[sourceID] ?? mailboxes.first { $0.id == sourceID }?.folders ?? []
     }
 
     private var emptyFolderMessage: String {
@@ -717,27 +704,22 @@ struct FolderSyncSettingsSection: View {
         if let loadErrorMessage {
             return String(localized: "Couldn't load folders: \(loadErrorMessage)", bundle: .module)
         }
-        if sourceID == nil {
-            return String(localized: "Choose a mailbox above to configure its folders.", bundle: .module)
-        }
         return String(localized: "No folders available. Open a mailbox to configure per-folder sync.", bundle: .module)
     }
 
     private func loadFolders() async {
-        guard let backend, let sourceID else { return }
+        guard let sourceID, let backend = backendProvider(sourceID.accountID) else { return }
 
         isLoading = true
         loadErrorMessage = nil
+        defer { isLoading = false }
         do {
-            let loaded = try await backend.folders(in: sourceID)
-            guard !Task.isCancelled else { return }
-            folders = loaded
+            loadedFolders[sourceID] = try await backend.folders(in: sourceID)
         } catch {
             guard !Task.isCancelled else { return }
             let message = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
             loadErrorMessage = message.isEmpty ? String(localized: "Unknown error", bundle: .module) : message
         }
-        isLoading = false
     }
 }
 
