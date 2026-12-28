@@ -680,7 +680,6 @@ public final class MailboxAgentRunner {
             let turnRequest = AIAgentTurnRequest(
                 messages: requestMessages,
                 tools: tools,
-                maxOutputTokens: 2048,
                 sessionPartitionKey: effectivePartitionKey,
                 sessionAccountID: boundAccountID,
                 mayReadAttachments: canUseAttachmentTool
@@ -777,7 +776,7 @@ public final class MailboxAgentRunner {
             let requestedCalls: [AIToolCall] = rawRequestedCalls.map { call in
                 let uniqueID = Self.uniquifyToolCallID(call.id, used: &usedToolCallIDs)
                 if uniqueID == call.id { return call }
-                return AIToolCall(id: uniqueID, name: call.name, argumentsJSON: call.argumentsJSON)
+                return call.renamed(to: uniqueID)
             }
 
             if !roundText.isEmpty {
@@ -2505,9 +2504,7 @@ public final class MailboxAgentRunner {
                 case .assistant(let text, let toolCalls):
                     let callsAttachmentTool = toolCalls.contains { $0.name == "read_attachment_text" }
                     let sanitizedCalls: [AIToolCall] = if turnReadAttachmentText || callsAttachmentTool {
-                        toolCalls.map { call in
-                            AIToolCall(id: call.id, name: call.name, argumentsJSON: "{}")
-                        }
+                        toolCalls.map { $0.withoutContent() }
                     } else {
                         toolCalls
                     }
@@ -2596,9 +2593,7 @@ public final class MailboxAgentRunner {
             case .assistant(let text, let toolCalls):
                 let callsAttachmentTool = toolCalls.contains { $0.name == "read_attachment_text" }
                 let sanitizedCalls: [AIToolCall] = if turnReadAttachmentText || callsAttachmentTool {
-                    toolCalls.map { call in
-                        AIToolCall(id: call.id, name: call.name, argumentsJSON: "{}")
-                    }
+                    toolCalls.map { $0.withoutContent() }
                 } else {
                     toolCalls
                 }

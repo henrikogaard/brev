@@ -149,6 +149,8 @@ All notable changes to Brev are documented here.
 - Choose what AI may read: which accounts, your calendar, your writing style and its memory. Each account can have its own assistant or none.
 - AI in the compose window works with your own accounts. Before, it only worked in the demo.
 - Downloaded AI models start on Mac when you have llama.cpp. Before, macOS stopped them. Adding your own AI service works too. Before, it could not be saved.
+- When you add Anthropic, OpenAI or Google Gemini with your own key, Brev suggests a model that the service still has. If a service has shut down the model you chose, Brev says so and asks you to choose another.
+- Google Gemini no longer stops with an error when an answer needs your mail.
 - Messages that you chose to keep offline stay on your device when you change how much mail Brev keeps or download all mail.
 - On Mac, all dialogs share one layout, with Cancel and the main button in the same place. Profiles moved from a separate window to Settings → Mailboxes.
 - Settings shows the same folder names as the sidebar.
@@ -164,6 +166,7 @@ All notable changes to Brev are documented here.
 - The privacy notice now explains which notes sync through iCloud, when backups contain messages and how we handle support and website visits. It links to the policy and terms in English and Norwegian.
 - An AI app that Brev starts on your Mac runs with limits that macOS enforces. It can use its own folders and Brev's mail tools, but not the rest of your home folder, other disks or the clipboard. It stops after five minutes without use. The app sends what it is shown to its own provider and keeps its own history. [PRIVACY.md](PRIVACY.md) explains the details.
 - The AI app you choose can read the accounts you have left on for AI, one account per conversation. AI apps that you start outside Brev get nothing until you turn on **Let other AI apps read mail** and pick accounts.
+- When you use your own OpenAI key, Brev asks OpenAI not to store the answers. OpenAI otherwise keeps them for 30 days.
 - Before AI is turned on, Brev names the assistant and says where your text goes. Turning AI off withdraws that consent, so Brev asks again next time.
 - Ogard Labs AS (Norwegian organisation number 938 990 948) provides Brev and is its data controller from 24 December 2026. The privacy policy, the terms and the About page name the company. The privacy contact is still privacy@brevmail.eu. The policy links to the services Brev can connect to and explains that they may process information outside the EEA.
 - Brev no longer looks for an address book on your mail domain when you add a Google or Microsoft account over IMAP. That lookup sent the account's sign-in token to the domain's web server, which on a custom domain is not Google's or Microsoft's. Accounts that use the Gmail or Microsoft 365 connection were not affected.

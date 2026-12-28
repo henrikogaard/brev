@@ -1047,6 +1047,9 @@ endpoint in the background.
   Mac uses its own sign-in, and Brev never reads it.
 - Local endpoints are still network calls from Brev to the configured
   host, but can avoid public-internet transit when they stay local.
+- Brev asks OpenAI not to store its answers (`"store": false`). OpenAI
+  otherwise keeps them for 30 days so that an app can fetch them again, which
+  Brev never does.
 - Brev cannot enforce the retention, training, or logging policy of a
   provider you configure. Review that provider's privacy policy before
   sending message content.

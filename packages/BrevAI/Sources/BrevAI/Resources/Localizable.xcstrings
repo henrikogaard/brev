@@ -1166,6 +1166,23 @@
           }
         }
       }
+    },
+    "The service doesn’t have the model “%@”. Choose another one in Settings → AI.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The service doesn’t have the model “%@”. Choose another one in Settings → AI."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tjenesten har ikke modellen «%@». Velg en annen i Innstillinger → AI."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

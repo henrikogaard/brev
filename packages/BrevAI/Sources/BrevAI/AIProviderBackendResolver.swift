@@ -261,6 +261,7 @@ public actor AIProviderBackendResolver {
                 apiKey: resolvedSecret,
                 modelID: configuration.modelID,
                 profileID: configuration.id.rawValue,
+                maxOutputTokens: configuration.maxOutputTokens,
                 urlSession: responsesURLSession
             )
         case .appleIntelligence, .onDeviceDownloadedModel:
