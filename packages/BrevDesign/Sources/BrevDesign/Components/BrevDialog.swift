@@ -64,16 +64,20 @@ public struct BrevDialog<Content: View, Footer: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             header
             BrevDivider()
-            if scrolls {
-                ScrollView {
+            Group {
+                if scrolls {
+                    ScrollView {
+                        content
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(BrevSpacing.lg)
+                    }
+                } else {
                     content
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(BrevSpacing.lg)
+                        .frame(maxWidth: .infinity, alignment: .top)
                 }
-            } else {
-                content
-                    .frame(maxWidth: .infinity, alignment: .top)
             }
+            .brevInlineStatusPlacement(.form)
+            .datePickerStyle(.compact)
             if let footer {
                 BrevDivider()
                 footer
@@ -148,6 +152,17 @@ public extension BrevDialog where Footer == EmptyView {
         self.onClose = onClose
         self.content = content()
         footer = nil
+    }
+}
+
+public extension View {
+    /// Sizes a ``BrevDialog`` whose content scrolls: a set width, and as tall as
+    /// the content needs. Content that would not fit a small screen scrolls.
+    /// - Parameters:
+    ///   - width: The dialog's width.
+    ///   - maxHeight: Where the dialog stops growing.
+    func brevDialogSize(width: CGFloat, maxHeight: CGFloat = 640) -> some View {
+        frame(width: width).frame(maxHeight: maxHeight)
     }
 }
 
@@ -247,16 +262,25 @@ public struct BrevFormField<Content: View>: View {
 
     private let title: String
     private let note: String?
+    private let problem: String?
     private let content: Content
 
     /// Creates a field from an already-localized heading.
     /// - Parameters:
     ///   - title: Names the control.
     ///   - note: One short line under the control that explains it.
+    ///   - problem: What is wrong with the value. Replaces the note, so the
+    ///     field that needs a change is the one that says so.
     ///   - content: The control.
-    public init(_ title: String, note: String? = nil, @ViewBuilder content: () -> Content) {
+    public init(
+        _ title: String,
+        note: String? = nil,
+        problem: String? = nil,
+        @ViewBuilder content: () -> Content
+    ) {
         self.title = title
         self.note = note
+        self.problem = problem
         self.content = content()
     }
 
@@ -268,10 +292,10 @@ public struct BrevFormField<Content: View>: View {
                 .foregroundStyle(theme.textSecondary.color)
                 .accessibilityHidden(true)
             content
-            if let note {
-                Text(verbatim: note)
+            if let line = problem ?? note {
+                Text(verbatim: line)
                     .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
+                    .foregroundStyle((problem == nil ? theme.textSecondary : theme.danger).color)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -378,7 +402,7 @@ public struct BrevTextField: View {
 
     @ViewBuilder
     private var field: some View {
-        let prompt = Text(verbatim: prompt).foregroundStyle(theme.textSecondary.color)
+        let prompt = Text(verbatim: prompt).foregroundStyle(theme.placeholderText.color)
         if isSecure {
             SecureField(title, text: $text, prompt: prompt)
         } else {
@@ -402,16 +426,31 @@ public extension View {
     ///   - minHeight: Height at rest. The editor grows with the dialog.
     func brevTextArea(_ label: String, minHeight: CGFloat = 96) -> some View {
         scrollContentBackground(.hidden)
+            // With a mouse connected, the Mac draws an empty track inside the border.
+            .scrollIndicators(.never)
             .modifier(BrevFieldSurfaceModifier(minHeight: minHeight))
             .accessibilityLabel(Text(verbatim: label))
+    }
+
+    /// Keeps a menu in a dialog as wide as its text. A text that is too long for
+    /// the dialog is shortened, and never pushes the dialog wider.
+    func brevFittedWidth() -> some View {
+        ViewThatFits(in: .horizontal) {
+            fixedSize()
+            self
+        }
     }
 }
 
 private struct BrevFieldSurfaceModifier: ViewModifier {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.controlSize) private var controlSize
     @FocusState private var isFocused: Bool
     /// Set for an editor with several lines.
     let minHeight: CGFloat?
+
+    /// Large controls get a field as tall as the main button beside or under it.
+    private var isRoomy: Bool { minHeight == nil && controlSize == .large }
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
@@ -419,8 +458,8 @@ private struct BrevFieldSurfaceModifier: ViewModifier {
             .brevFont(.body)
             .focused($isFocused)
             .frame(minHeight: minHeight)
-            .padding(.horizontal, minHeight == nil ? BrevSpacing.sm : BrevSpacing.xs)
-            .padding(.vertical, minHeight == nil ? 6 : BrevSpacing.xs)
+            .padding(.horizontal, isRoomy ? 10 : minHeight == nil ? BrevSpacing.sm : BrevSpacing.xs)
+            .padding(.vertical, isRoomy ? 10 : minHeight == nil ? 6 : BrevSpacing.xs)
             .background(shape.fill(theme.bgSecondary.color))
             .overlay {
                 shape.strokeBorder(

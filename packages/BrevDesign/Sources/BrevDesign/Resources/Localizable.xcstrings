@@ -957,6 +957,74 @@
           }
         }
       }
+    },
+    "Beside the list": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beside the list"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ved siden av listen"
+          }
+        }
+      }
+    },
+    "Below the list": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Below the list"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Under listen"
+          }
+        }
+      }
+    },
+    "Mail from people in one tab, newsletters and notices in another. Sorted on this device.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mail from people in one tab, newsletters and notices in another. Sorted on this device."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-post fra personer i én fane, nyhetsbrev og varsler i en annen. Sorteres på denne enheten."
+          }
+        }
+      }
+    },
+    "Primary, Transactions, Updates, Promotions and Other. Sorted on this device.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Primary, Transactions, Updates, Promotions and Other. Sorted on this device."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Primær, Transaksjoner, Oppdateringer, Kampanjer og Annet. Sorteres på denne enheten."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

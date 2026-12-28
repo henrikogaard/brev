@@ -45,12 +45,56 @@ public enum BrevInlineStatusTone: Sendable, Hashable, CaseIterable {
             return theme.danger.color
         }
     }
+
+    /// The tint behind a message in a form. Information stays neutral, so only
+    /// something that went right or wrong gets a colour.
+    func formFill(in theme: BrevTheme) -> Color {
+        switch self {
+        case .info:
+            return theme.textPrimary.color.opacity(0.06)
+        case .success, .warning, .danger:
+            return color(in: theme).opacity(theme.mode == .dark ? 0.18 : 0.10)
+        }
+    }
+}
+
+/// Where a ``BrevInlineStatus`` sits. The place decides its shape, so a message
+/// never brings a toolbar's bar into the middle of a form.
+public enum BrevInlineStatusPlacement: Sendable, Hashable {
+    /// Under a toolbar or above a list, from edge to edge, with a hairline.
+    case bar
+    /// Between fields: a rounded tinted shape that lines up with them.
+    case form
+    /// Inside a list row that already has a surface: only the symbol and the text.
+    case row
+}
+
+private struct BrevInlineStatusPlacementKey: EnvironmentKey {
+    static let defaultValue = BrevInlineStatusPlacement.bar
+}
+
+public extension EnvironmentValues {
+    /// The shape ``BrevInlineStatus`` takes here.
+    var brevInlineStatusPlacement: BrevInlineStatusPlacement {
+        get { self[BrevInlineStatusPlacementKey.self] }
+        set { self[BrevInlineStatusPlacementKey.self] = newValue }
+    }
+}
+
+public extension View {
+    /// Tells every ``BrevInlineStatus`` inside where it sits. `BrevDialog` sets
+    /// ``BrevInlineStatusPlacement/form`` for its content by itself.
+    func brevInlineStatusPlacement(_ placement: BrevInlineStatusPlacement) -> some View {
+        environment(\.brevInlineStatusPlacement, placement)
+    }
 }
 
 /// Compact, theme-aware status banner for retryable or dismissible
 /// states inside mail surfaces.
 public struct BrevInlineStatus: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.brevInlineStatusPlacement) private var placement
+    @Environment(\.colorSchemeContrast) private var contrast
 
     private let message: String
     private let tone: BrevInlineStatusTone
@@ -80,34 +124,21 @@ public struct BrevInlineStatus: View {
     }
 
     public var body: some View {
-        content
-            .padding(.horizontal, BrevSpacing.md)
-            .padding(.vertical, BrevSpacing.xs)
-            .background {
-                if inset {
-                    RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                        .fill(theme.bgSecondary.color)
-                } else {
-                    Rectangle().fill(theme.bgSecondary.color)
-                }
+        Group {
+            switch placement {
+            case .bar: bar
+            case .form: form
+            case .row: stacked
             }
-            .overlay(alignment: .bottom) {
-                if !inset {
-                    Rectangle()
-                        .fill(BrevSeparator.color(for: theme))
-                        .frame(height: 0.5)
-                }
-            }
-            .padding(.horizontal, inset ? BrevSpacing.sm : 0)
-            .padding(.top, inset ? BrevSpacing.xxs : 0)
-            .accessibilityElement(children: combinesInteractiveAccessibilityChildren ? .combine : .contain)
+        }
+        .accessibilityElement(children: combinesInteractiveAccessibilityChildren ? .combine : .contain)
     }
 
-    private var content: some View {
+    // MARK: - Bar
+
+    private var bar: some View {
         HStack(spacing: BrevSpacing.sm) {
-            Image(systemName: tone.symbolName)
-                .foregroundStyle(tone.color(in: theme))
-                .accessibilityHidden(true)
+            symbol
 
             Text(message)
                 .brevFont(.caption)
@@ -117,30 +148,99 @@ public struct BrevInlineStatus: View {
 
             Spacer(minLength: BrevSpacing.sm)
 
-            if let actionTitle,
-               let onAction {
-                Button(actionTitle, action: onAction)
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(theme.accent.color)
+            actionButton
+            dismissButton
+        }
+        .padding(.horizontal, BrevSpacing.md)
+        .padding(.vertical, BrevSpacing.xs)
+        .background {
+            if inset {
+                RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
+                    .fill(theme.bgSecondary.color)
+            } else {
+                Rectangle().fill(theme.bgSecondary.color)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if !inset {
+                Rectangle()
+                    .fill(BrevSeparator.color(for: theme))
+                    .frame(height: 0.5)
+            }
+        }
+        .padding(.horizontal, inset ? BrevSpacing.sm : 0)
+        .padding(.top, inset ? BrevSpacing.xxs : 0)
+    }
+
+    // MARK: - Form
+
+    private var form: some View {
+        let shape = RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
+        return stacked
+            .padding(.horizontal, BrevSpacing.md)
+            .padding(.vertical, 10)
+            .background(shape.fill(tone.formFill(in: theme)))
+            .overlay {
+                if contrast == .increased {
+                    shape.strokeBorder(tone.color(in: theme), lineWidth: 1)
+                }
+            }
+    }
+
+    /// The whole message, with its button under it. A message in a form is read
+    /// before the next step, so it is never cut short.
+    private var stacked: some View {
+        HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
+            symbol
+            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                Text(message)
+                    .brevFont(.callout)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                actionButton
+                    .brevFont(.callout)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            dismissButton
+        }
+    }
+
+    // MARK: - Parts
+
+    private var symbol: some View {
+        Image(systemName: tone.symbolName)
+            .foregroundStyle(tone.color(in: theme))
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private var actionButton: some View {
+        if let actionTitle,
+           let onAction {
+            Button(actionTitle, action: onAction)
+                .buttonStyle(.borderless)
+                .foregroundStyle(theme.accent.color)
+            #if os(iOS)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            #endif
+        }
+    }
+
+    @ViewBuilder
+    private var dismissButton: some View {
+        if let onDismiss {
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .accessibilityHidden(true)
                 #if os(iOS)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
                 #endif
             }
-
-            if let onDismiss {
-                Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                        .accessibilityHidden(true)
-                    #if os(iOS)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                    #endif
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(theme.textTertiary.color)
-                .accessibilityLabel(Text("Dismiss", bundle: .module))
-            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(theme.textTertiary.color)
+            .accessibilityLabel(Text("Dismiss", bundle: .module))
         }
     }
 }

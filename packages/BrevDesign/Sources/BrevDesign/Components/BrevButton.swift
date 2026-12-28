@@ -47,6 +47,7 @@ public struct BrevButton: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.controlSize) private var controlSize
     @ScaledMetric(relativeTo: .headline) private var scaledMinimumHeight: CGFloat = 44
     @State private var isHovered = false
 
@@ -224,7 +225,7 @@ public struct BrevButton: View {
         #if os(iOS)
         BrevHitTarget.resolved(scaled: scaledMinimumHeight)
         #else
-        size == .compact ? 24 : 32
+        size == .compact ? 24 : controlSize == .large ? 36 : 32
         #endif
     }
 
@@ -273,6 +274,83 @@ private struct BrevButtonLabelFont: ViewModifier {
         switch size {
         case .regular: content.brevFont(.headline)
         case .compact: content.brevFont(.body).fontWeight(.medium)
+        }
+    }
+}
+
+/// Gives a `Link` or `ShareLink` the shape of a regular primary ``BrevButton``,
+/// for the few main actions that open something outside Brev.
+public struct BrevPrimaryLinkStyle: ButtonStyle {
+    /// Creates the style.
+    public init() {}
+
+    /// Draws the label on the theme's accent.
+    public func makeBody(configuration: Configuration) -> some View {
+        Face(configuration: configuration)
+    }
+
+    private struct Face: View {
+        @Environment(\.brevTheme) private var theme
+        @Environment(\.isEnabled) private var isEnabled
+        let configuration: Configuration
+
+        var body: some View {
+            configuration.label
+                .brevFont(.headline)
+                .foregroundStyle(theme.onAccent.color)
+                .padding(.horizontal, BrevSpacing.lg)
+                .padding(.vertical, BrevSpacing.sm)
+            #if os(iOS)
+                .frame(minHeight: 44)
+            #else
+                .frame(minHeight: 32)
+            #endif
+                .background(theme.accent.color, in: RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
+                .opacity(isEnabled ? configuration.isPressed ? 0.8 : 1 : 0.5)
+        }
+    }
+}
+
+/// Gives a system control that draws its own button, such as `PhotosPicker` or
+/// `ShareLink`, the shape of a compact secondary ``BrevButton``.
+public struct BrevCompactButtonStyle: ButtonStyle {
+    /// Creates the style.
+    public init() {}
+
+    /// Draws the label on a quiet neutral fill.
+    public func makeBody(configuration: Configuration) -> some View {
+        Face(configuration: configuration)
+    }
+
+    private struct Face: View {
+        @Environment(\.brevTheme) private var theme
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.colorSchemeContrast) private var contrast
+        @State private var isHovered = false
+        let configuration: Configuration
+
+        private var fill: Double {
+            BrevStateOpacity.neutralFill(isHovered: isHovered && isEnabled, increasedContrast: contrast == .increased)
+        }
+
+        var body: some View {
+            configuration.label
+                .modifier(BrevButtonLabelFont(size: .compact))
+                .foregroundStyle(theme.textPrimary.color)
+                .padding(.horizontal, BrevSpacing.md)
+                .padding(.vertical, BrevSpacing.xxs)
+            #if os(iOS)
+                .frame(minHeight: 44)
+            #else
+                .frame(minHeight: 24)
+            #endif
+                .background(
+                    theme.textPrimary.color.opacity(fill),
+                    in: RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
+                )
+                .contentShape(Rectangle())
+                .opacity(isEnabled ? configuration.isPressed ? 0.7 : 1 : 0.5)
+                .onHover { isHovered = $0 }
         }
     }
 }
