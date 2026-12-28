@@ -108,19 +108,27 @@ struct AgentContainmentTests {
         #expect(home.text(of: ".probe/settings.json") == "original")
     }
 
-    @Test("It reaches Brev's socket, not those of other programs")
+    @Test("It reaches Brev's socket, not those of other programs, whatever Brev asks for")
     func sockets() async throws {
         let home = try TestHome()
         // Socket paths have to be short.
         let folder = "/tmp/brev-\(UUID().uuidString.prefix(8))"
-        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: folder + "/shared", withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(atPath: folder) }
-        let brev = try LocalSocket(folder + "/brev.sock")
+        home.sharedFolder = folder + "/shared"
+        let brev = try LocalSocket(folder + "/shared/brev.sock")
         let docker = try LocalSocket(folder + "/docker.sock")
-        let output = try await run("""
-        for name in brev docker; do /usr/bin/nc -U "\(folder)/$name.sock" </dev/null 2>/dev/null && echo "$name"; done
-        """, in: home, helpers: ["/usr/bin/nc"], toolSocket: brev.path)
-        #expect(output == ["brev"])
+        let link = folder + "/shared/link.sock"
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: docker.path)
+        for (asked, reached) in [(brev.path, ["brev"]), (docker.path, []), (link, [])] {
+            let output = try await run("""
+            for name in shared/brev docker shared/link; do
+              /usr/bin/nc -U "\(folder)/$name.sock" </dev/null 2>/dev/null && echo "${name#shared/}"
+            done
+            """, in: home, helpers: ["/usr/bin/nc"], toolSocket: asked)
+            #expect(output == reached)
+        }
+        withExtendedLifetime(brev) {}
         withExtendedLifetime(docker) {}
     }
 
@@ -202,8 +210,9 @@ private final class LocalSocket {
         self.descriptor = descriptor
         guard isBound else { throw POSIXError(.EADDRNOTAVAIL) }
         DispatchQueue.global().async {
-            let visitor = accept(descriptor, nil, nil)
-            if visitor >= 0 { close(visitor) }
+            while case let visitor = accept(descriptor, nil, nil), visitor >= 0 {
+                close(visitor)
+            }
         }
     }
 

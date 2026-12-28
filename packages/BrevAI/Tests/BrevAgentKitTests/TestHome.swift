@@ -17,8 +17,12 @@ import Foundation
 /// A home folder of its own for one test, with stand-in programs.
 final class TestHome {
     let path: String
+    /// Where Brev's mail tools answer. A test with a real socket needs a short path.
+    var sharedFolder: String?
     var places: AgentPlaces {
-        AgentPlaces(home: path, programFolders: [path + "/.local/bin", "/usr/bin", "/bin"])
+        AgentPlaces(
+            home: path, programFolders: [path + "/.local/bin", "/usr/bin", "/bin"], sharedFolder: sharedFolder
+        )
     }
 
     init() throws {

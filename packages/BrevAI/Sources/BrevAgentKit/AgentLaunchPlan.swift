@@ -87,7 +87,7 @@ struct AgentLaunchPlan: Equatable, Sendable {
         )
     }
 
-    /// Plans the start of a command the user has typed. It gets the same limits as a known client.
+    /// Plans the start of a command the user has typed. It gets the same limits as a known client, or stricter ones.
     static func make(
         command: String, arguments: [String], places: AgentPlaces, scratch: String, mailTool: String?,
         toolSocket: String? = nil
@@ -99,7 +99,7 @@ struct AgentLaunchPlan: Equatable, Sendable {
         return try AgentLaunchPlan(
             start: .find(program, arguments: arguments, places: places),
             environment: [:],
-            folders: .usual(for: (program as NSString).lastPathComponent),
+            folders: .typed(program, places: places),
             otherPrograms: [AgentClient.keychainReader] + [mailTool].compactMap { $0 },
             places: places,
             scratch: scratch,
@@ -127,7 +127,7 @@ struct AgentLaunchPlan: Equatable, Sendable {
             writable: [scratch] + inHome(folders.own),
             readable: inHome(folders.readable) + start.readable + otherPrograms.compactMap(Start.installation(of:)),
             locked: inHome(folders.settings),
-            sockets: [scratch] + [toolSocket].compactMap { $0 }
+            sockets: [scratch] + [toolSocket.flatMap(places.toolSocket)].compactMap { $0 }
         )
     }
 

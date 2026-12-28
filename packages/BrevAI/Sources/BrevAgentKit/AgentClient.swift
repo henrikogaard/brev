@@ -96,6 +96,16 @@ extension AgentClient.Folders {
             "Library/Application Support/\(name)", "Library/Caches/\(name)", "Library/Keychains",
         ])
     }
+
+    /// The folders of a command the user has typed. The name decides which they are, so a program gets them only if
+    /// it was installed. Brev could have written any other file itself and called it `ssh`.
+    static func typed(_ program: String, places: AgentPlaces) -> Self {
+        let name = (program as NSString).lastPathComponent
+        return places.hasInstalled(program) && !generalTools.contains(name.lowercased()) ? .usual(for: name) : Self()
+    }
+
+    /// Tools whose folders hold keys, or settings that make other programs run something.
+    private static let generalTools: Set = ["bash", "emacs", "fish", "git", "nvim", "ssh", "tmux", "vim", "zsh"]
 }
 
 /// The clients Brev knows by name.

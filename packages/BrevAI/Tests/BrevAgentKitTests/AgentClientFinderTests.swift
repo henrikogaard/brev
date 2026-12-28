@@ -195,6 +195,22 @@ struct AgentLaunchPlanTests {
         #expect(!plan.containment.profile.contains(".gemini"))
     }
 
+    @Test("A typed command gets its own folders only if it is installed and no general tool", arguments: [
+        (".local/bin/my-agent", [".my-agent", ".config/my-agent"]),
+        (".local/bin/SSH", []),
+        ("Downloads/my-agent", []),
+    ])
+    func typedCommand(file: String, folders: [String]) throws {
+        let home = try TestHome()
+        let command = try home.write("#!/bin/bash\n", to: file, isProgram: true)
+        let plan = try AgentLaunchPlan.make(
+            command: command, arguments: [], places: home.places, scratch: "/tmp/x", mailTool: nil
+        )
+        let own = plan.containment.writable.filter { $0 != "/tmp/x" }
+        #expect(own.isEmpty == folders.isEmpty)
+        #expect(folders.allSatisfy { own.contains(home.path + "/" + $0) })
+    }
+
     @Test("A client that is not installed cannot be planned")
     func missingClient() throws {
         let home = try TestHome()

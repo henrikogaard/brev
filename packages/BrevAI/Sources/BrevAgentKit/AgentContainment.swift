@@ -31,6 +31,7 @@ struct AgentContainment: Equatable, Sendable {
     var locked: [String] = []
     /// Files or folders of local sockets it may connect to, besides the one macOS uses to look up names. Any other
     /// socket could lead to a program without limits, such as Docker, an SSH agent or the client's own daemon.
+    /// These are real paths and not looked up again, so a link among them leads nowhere.
     var sockets: [String] = []
     var hasNetwork = true
 
@@ -65,9 +66,10 @@ struct AgentContainment: Equatable, Sendable {
             rules.insert("(deny file-write-unlink \(filters(foldersAboveLocked, as: "literal")))", at: 7)
         }
         if hasNetwork {
-            let sockets = filters(["/var/run/mDNSResponder"] + sockets, as: "subpath")
+            let names = ["/var/run/mDNSResponder", "/private/var/run/mDNSResponder"]
+            let sockets = (names + sockets).map { "(subpath \(Self.quoted($0)))" }
             rules.append("(deny network-outbound (remote unix-socket))")
-            rules.append("(allow network-outbound \(sockets))")
+            rules.append("(allow network-outbound \(sockets.joined(separator: " ")))")
         } else {
             rules.append("(deny network*)")
         }

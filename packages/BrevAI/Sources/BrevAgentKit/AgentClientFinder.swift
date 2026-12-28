@@ -22,12 +22,18 @@ public struct AgentPlaces: Equatable, Sendable {
     let programFolders: [String]
     /// Folder where the helper keeps downloaded connectors.
     let connectors: String
+    /// Folder that Brev shares with its helpers. Its mail tools answer there.
+    let sharedFolder: String
 
     /// Creates the places for a home folder. The defaults are this Mac's.
-    public init(home: String = AgentPlaces.userHome, programFolders: [String]? = nil, connectors: String? = nil) {
+    public init(
+        home: String = AgentPlaces.userHome, programFolders: [String]? = nil, connectors: String? = nil,
+        sharedFolder: String? = nil
+    ) {
         self.home = home
         self.programFolders = programFolders ?? Self.usualProgramFolders(home: home)
         self.connectors = connectors ?? home + "/Library/Application Support/Brev/Connectors"
+        self.sharedFolder = sharedFolder ?? home + "/Library/Group Containers/group.eu.brevmail.brev"
     }
 
     /// The home folder from the user database. A sandboxed app's own idea of home is its container.
@@ -39,6 +45,19 @@ public struct AgentPlaces: Equatable, Sendable {
     /// Returns the program called `name`, or `nil` when it is not installed.
     func program(_ name: String) -> String? {
         programFolders.lazy.map { $0 + "/" + name }.first(where: Self.isProgram)
+    }
+
+    /// Whether `program` is where people and package managers install programs. Brev itself can't write there.
+    func hasInstalled(_ program: String) -> Bool {
+        let folder = (program as NSString).deletingLastPathComponent
+        return programFolders.contains(folder) && !Self.systemFolders.contains(folder)
+    }
+
+    /// The real path of the socket Brev's mail tools answer on, or `nil` if it isn't in Brev's shared folder.
+    func toolSocket(_ path: String) -> String? {
+        let folder = AgentContainment.realPath((path as NSString).deletingLastPathComponent)
+        guard folder == AgentContainment.realPath(sharedFolder) else { return nil }
+        return folder + "/" + (path as NSString).lastPathComponent
     }
 
     /// Whether `path` is a file someone may run. Works in the sandbox too, which only refuses to open the file.
@@ -73,8 +92,10 @@ public struct AgentPlaces: Equatable, Sendable {
             return names.sorted { $0.compare($1, options: .numeric) == .orderedDescending }
                 .map { "\(root)/\($0)/\(bin)" }
         }
-        return own + ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"] + versions + ["/usr/bin", "/bin"]
+        return own + ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"] + versions + systemFolders
     }
+
+    private static let systemFolders = ["/usr/bin", "/bin"]
 }
 
 /// What it takes to use a client on this Mac.
