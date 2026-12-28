@@ -46,15 +46,6 @@ struct MessageReadReceiptResponses {
         case declined
         case failed
 
-        var message: String? {
-            switch self {
-            case .pending, .sending: nil
-            case .sent: String(localized: "Read receipt sent.", bundle: .module)
-            case .declined: String(localized: "Read receipt declined.", bundle: .module)
-            case .failed: String(localized: "Couldn't send read receipt. Try again.", bundle: .module)
-            }
-        }
-
         var canRespond: Bool { self == .pending || self == .failed }
     }
 
@@ -77,19 +68,6 @@ struct MessageReadReceiptResponses {
         guard self[id].canRespond else { return }
         statuses[id] = .declined
     }
-}
-
-struct MessageReadReceiptPrompt: Equatable, Sendable {
-    let title: String
-    let subtitle: String
-    let sendTitle: String
-    let declineTitle: String
-}
-
-struct MessageReadReceiptNotificationPresentation: Equatable, Sendable {
-    let title: String
-    let subtitle: String
-    let icon: String
 }
 
 enum MessageDetailBodyPresentation: Equatable {
@@ -167,47 +145,12 @@ enum MessageOpenRenderCompletionPolicy {
 }
 
 enum MessageDetailPresentation {
-    static func readReceiptPrompt(for request: ReadReceiptRequest) -> MessageReadReceiptPrompt {
-        _ = request
-        return MessageReadReceiptPrompt(
-            title: String(localized: "Read receipt requested", bundle: .module),
-            subtitle: String(
-                localized: "The sender asked to be notified that you opened this message. Brev will only send a receipt if you choose to.",
-                bundle: .module
-            ),
-            sendTitle: String(localized: "Send Receipt", bundle: .module),
-            declineTitle: String(localized: "Decline", bundle: .module)
-        )
-    }
-
-    static func readReceiptNotification(
-        _ notification: ReadReceiptNotification
-    ) -> MessageReadReceiptNotificationPresentation {
-        MessageReadReceiptNotificationPresentation(
-            title: String(localized: "Read receipt received", bundle: .module),
-            subtitle: readReceiptNotificationSubtitle(notification),
-            icon: "checkmark.seal"
-        )
-    }
-
-    static func sentReadReceiptNotification(
-        _ records: [MessageReadReceiptNotificationRecord]
-    ) -> MessageReadReceiptNotificationPresentation {
+    /// What the receipts for a message you sent say, in one sentence.
+    static func readReceiptsSentence(_ records: [MessageReadReceiptNotificationRecord]) -> String {
         if records.count == 1, let record = records.first {
-            return MessageReadReceiptNotificationPresentation(
-                title: String(localized: "Read receipt received", bundle: .module),
-                subtitle: sentReadReceiptNotificationSubtitle(record),
-                icon: "checkmark.seal"
-            )
+            return readReceiptSentence(recipient: record.finalRecipient, disposition: record.disposition)
         }
-        return MessageReadReceiptNotificationPresentation(
-            title: String(localized: "Read receipts received", bundle: .module),
-            subtitle: String(
-                localized: "\(records.count) recipients sent read receipts for this message.",
-                bundle: .module
-            ),
-            icon: "checkmark.seal"
-        )
+        return String(localized: "\(records.count) recipients sent read receipts for this message.", bundle: .module)
     }
 
     static func displayPlainText(bodyPlainText: String?, fallbackSnippet: String) -> String? {
@@ -321,7 +264,7 @@ enum MessageDetailPresentation {
 
     static func inviteResponseErrorStatus(for error: any Error) -> MessageDetailStatus {
         MessageDetailStatus(
-            title: String(localized: "Couldn't respond to invite", bundle: .module),
+            title: String(localized: "Couldn't send your answer", bundle: .module),
             icon: "exclamationmark.triangle",
             subtitle: localizedMessage(for: error, fallback: ""),
             actionTitle: String(localized: "Try Again", bundle: .module)
@@ -330,7 +273,7 @@ enum MessageDetailPresentation {
 
     static func inviteLoadErrorStatus(for error: any Error) -> MessageDetailStatus {
         MessageDetailStatus(
-            title: String(localized: "Couldn't load calendar invite", bundle: .module),
+            title: String(localized: "Couldn't load the invitation", bundle: .module),
             icon: "exclamationmark.triangle",
             subtitle: localizedMessage(for: error, fallback: ""),
             actionTitle: String(localized: "Try Again", bundle: .module)
@@ -339,10 +282,10 @@ enum MessageDetailPresentation {
 
     static func inviteParseErrorStatus(filename: String) -> MessageDetailStatus {
         MessageDetailStatus(
-            title: String(localized: "Couldn't read calendar invite", bundle: .module),
+            title: String(localized: "Couldn't read the invitation", bundle: .module),
             icon: "exclamationmark.triangle",
             subtitle: String(
-                localized: "“\(attachmentDisplayName(filename))” is not a calendar invite Brev understands.",
+                localized: "Brev doesn't understand “\(attachmentDisplayName(filename))”.",
                 bundle: .module
             ),
             actionTitle: String(localized: "Try Again", bundle: .module)
@@ -353,18 +296,6 @@ enum MessageDetailPresentation {
         MessageAttachmentDownloadFilenamePolicy.safeFilename(
             suggestedName: filename
         )
-    }
-
-    private static func readReceiptNotificationSubtitle(
-        _ notification: ReadReceiptNotification
-    ) -> String {
-        readReceiptSentence(recipient: notification.finalRecipient, disposition: notification.disposition)
-    }
-
-    private static func sentReadReceiptNotificationSubtitle(
-        _ record: MessageReadReceiptNotificationRecord
-    ) -> String {
-        readReceiptSentence(recipient: record.finalRecipient, disposition: record.disposition)
     }
 
     /// What a receipt says happened, as a sentence. The last part of the

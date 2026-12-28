@@ -12,7 +12,7 @@
 
 import Foundation
 
-extension String {
+public extension String {
     /// A button or menu title whose press asks or opens something first: "Insert Link…".
     var askingFirst: String {
         String(localized: "asksFirst.title", defaultValue: "\(self)…", bundle: .module)

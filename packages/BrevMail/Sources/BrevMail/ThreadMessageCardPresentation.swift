@@ -168,10 +168,7 @@ struct ThreadCalendarInvitePresentation: Equatable {
             attachment: attachment,
             responseLabel: responsePresentation?.label,
             showsActions: showsActions,
-            unsupportedMessage: supportsReplies ? nil : String(
-                localized: "This account can't send an answer to invitations.",
-                bundle: .module
-            )
+            unsupportedMessage: supportsReplies ? nil : CalendarInviteResponsePresentation.cannotAnswerText
         )
     }
 

@@ -320,7 +320,7 @@ struct BrevApp: App {
                 settingsSheet
             }
             .alert(
-                String(localized: "Account error"),
+                String(localized: "Couldn’t connect all your accounts"),
                 isPresented: $showRestoreErrorAlert
             ) {
                 Button(String(localized: "Open Settings")) {
@@ -333,7 +333,7 @@ struct BrevApp: App {
                 }
             } message: {
                 Text(
-                    "Brev couldn't connect all your accounts again. Sign in to them again or remove them in Settings → Accounts."
+                    "Sign in to them again or remove them in Settings → Accounts."
                 )
             }
             .alert(item: Binding<SignInCodeLinkConfirmation?>(

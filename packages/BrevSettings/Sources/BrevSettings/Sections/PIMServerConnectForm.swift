@@ -95,10 +95,10 @@ struct PIMSourceConnectSheet: View {
 
     private var title: String {
         switch kind {
-        case .calendar: String(localized: "Connect calendar", bundle: .module)
-        case .contacts: String(localized: "Connect contacts", bundle: .module)
-        case .tasks: String(localized: "Connect tasks", bundle: .module)
-        case nil: String(localized: "Connect a server", bundle: .module)
+        case .calendar: String(localized: "Connect Calendar", bundle: .module)
+        case .contacts: String(localized: "Connect Contacts", bundle: .module)
+        case .tasks: String(localized: "Connect Tasks", bundle: .module)
+        case nil: String(localized: "Connect a Server", bundle: .module)
         }
     }
 

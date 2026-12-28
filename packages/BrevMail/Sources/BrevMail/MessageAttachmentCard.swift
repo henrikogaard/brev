@@ -42,13 +42,15 @@ struct AttachmentTypeTile: View {
     @ScaledMetric(relativeTo: .callout) private var fullSide: CGFloat = 40
     #endif
     let filename: String
+    /// For something whose name does not say what it is.
+    var symbolName: String?
     /// Smaller than on a card, for a row with one line.
     var side: CGFloat?
     /// Swaps shades, so the tile stays visible on a card that is lit up.
     var isOnHighlight = false
 
     var body: some View {
-        Image(systemName: MessageAttachmentsSection.fileTypeSymbol(for: filename))
+        Image(systemName: symbolName ?? MessageAttachmentsSection.fileTypeSymbol(for: filename))
             .foregroundStyle(theme.textSecondary.color)
             .frame(width: side ?? fullSide, height: side ?? fullSide)
             .background(

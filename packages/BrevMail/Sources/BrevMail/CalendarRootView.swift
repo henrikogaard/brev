@@ -857,28 +857,29 @@ public struct CalendarRootView: View {
     }
 
     private var dateControls: some View {
-        HStack(spacing: BrevSpacing.xxs) {
-            Button {
-                model.goToPrevious()
-            } label: {
-                Image(systemName: "chevron.left")
+        HStack(spacing: BrevSpacing.xs) {
+            Button(String(localized: "Today", bundle: .module)) { model.goToToday() }
+                .buttonStyle(BrevCompactButtonStyle())
+            HStack(spacing: 0) {
+                BrevIconButton(
+                    systemName: "chevron.left",
+                    accessibilityLabel: "Previous",
+                    bundle: .module,
+                    iconSize: 12,
+                    macHitSize: 24
+                ) {
+                    model.goToPrevious()
+                }
+                BrevIconButton(
+                    systemName: "chevron.right",
+                    accessibilityLabel: "Next",
+                    bundle: .module,
+                    iconSize: 12,
+                    macHitSize: 24
+                ) {
+                    model.goToNext()
+                }
             }
-            .accessibilityLabel(
-                String(localized: "Previous", bundle: .module)
-            )
-            Button {
-                model.goToToday()
-            } label: {
-                Text(String(localized: "Today", bundle: .module))
-            }
-            Button {
-                model.goToNext()
-            } label: {
-                Image(systemName: "chevron.right")
-            }
-            .accessibilityLabel(
-                String(localized: "Next", bundle: .module)
-            )
         }
         .fixedSize()
     }

@@ -76,8 +76,8 @@ private struct RuleEditor: View {
     var body: some View {
         SettingsEditorFrame(
             title: draft.isNew
-                ? String(localized: "New rule", bundle: .module)
-                : String(localized: "Edit rule", bundle: .module),
+                ? String(localized: "New Rule", bundle: .module)
+                : String(localized: "Edit Rule", bundle: .module),
             subtitle: scope.title,
             systemImage: "line.3.horizontal.decrease.circle",
             width: 560,

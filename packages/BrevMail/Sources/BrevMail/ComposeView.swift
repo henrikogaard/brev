@@ -2609,7 +2609,7 @@ public struct ComposeView: View {
 
     private var sendButtonLabel: String {
         if isSending { return String(localized: "Sending", bundle: .module) }
-        if scheduledSendDate != nil { return String(localized: "Schedule send", bundle: .module) }
+        if scheduledSendDate != nil { return String(localized: "Schedule Send", bundle: .module) }
         return String(localized: "Send", bundle: .module)
     }
 
@@ -3257,16 +3257,18 @@ public struct ComposeView: View {
     @ViewBuilder
     private var bodyField: some View {
         if restorationBlocksWork {
-            VStack(spacing: BrevSpacing.md) {
+            Group {
                 if isDraftRestorationPending, draftRestorationError == nil {
-                    ProgressView(String(localized: "Restoring draft…", bundle: .module))
+                    BrevLoadingState(String(localized: "Opening the draft…", bundle: .module))
                 } else {
-                    Text(draftRestorationError ?? ComposeDraftBodyRestoration.unsupportedMessage)
-                        .foregroundStyle(theme.textSecondary.color)
+                    BrevEmptyState(
+                        title: String(localized: "Couldn't open this draft", bundle: .module),
+                        message: draftRestorationError ?? ComposeDraftBodyRestoration.unsupportedMessage,
+                        systemImage: "exclamationmark.triangle",
+                        actionTitle: String(localized: "Close", bundle: .module)
+                    ) { close() }
                 }
-                Button(String(localized: "Close", bundle: .module)) { close() }
             }
-            .padding(BrevSpacing.lg)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             #if os(macOS)
@@ -4036,7 +4038,7 @@ public struct ComposeView: View {
         if !supportsOutboundSMIME {
             Divider()
             Text(
-                "This account doesn't support S/MIME signing or encryption. Switch to a supported account or turn off message security before sending.",
+                "This account can't sign or encrypt mail. Send from another account, or turn off signing and encryption for this message.",
                 bundle: .module
             )
         } else if !hasTrustedSigningIdentity || !hasTrustedEncryptionIdentity {

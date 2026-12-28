@@ -92,6 +92,7 @@ private struct ThreadCardAttachmentsHost: View {
 struct ThreadMessageCard: View {
     @AppStorage(MailboxViewPreferenceKey.listDensity) private var interfaceDensityRaw = MailboxListDensity.platformDefault
         .rawValue
+    private var calendarClock = CalendarDisplayClock()
     @Environment(\.brevTheme) private var theme
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -126,7 +127,7 @@ struct ThreadMessageCard: View {
     @State private var errorMessage: String?
     @State private var parsedInvite: ICSParser.ParsedEvent?
     @State private var calendarInviteEvent: CalendarEvent?
-    @State private var inviteLoadErrorMessage: String?
+    @State private var inviteLoadStatus: MessageDetailStatus?
     @State private var loadedInviteMessageID: MessageHeader.ID?
     @State private var calendarResponse: CalendarInviteLocalResponse?
     @State private var inviteResponseConfirmation: MailRootStatus?
@@ -356,7 +357,7 @@ struct ThreadMessageCard: View {
             refreshNativeHTMLImportIfNeeded()
         }
         .alert(
-            pendingSuspiciousLink?.confirmationTitle ?? String(localized: "Open suspicious link?", bundle: .module),
+            pendingSuspiciousLink?.confirmationTitle ?? "",
             isPresented: Binding(
                 get: { pendingSuspiciousLink != nil },
                 set: { if !$0 { pendingSuspiciousLink = nil } }
@@ -598,10 +599,10 @@ struct ThreadMessageCard: View {
     @ViewBuilder
     private var cardBody: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.md) {
-            securitySummary
+            MessageSecurityNotice(state: renderedBody?.securityState ?? .none)
             SenderWarningBanner(header: header, authenticationResults: renderedBody?.authenticationResults)
-            if let note, let onEditNote { MessageNoteCard(note: note, onEdit: onEditNote) }
             inviteContent
+            if let note, let onEditNote { MessageNoteCard(note: note, onEdit: onEditNote) }
             if #available(macOS 15, iOS 18, *), let translation, let renderedBody,
                translation.target == .init(header, sourceID: sourceID, accountID: backend.account.id) {
                 ReaderTranslation(subject: header.subject, plainText: renderedBody.plainText, html: renderedBody.html) {
@@ -648,27 +649,6 @@ struct ThreadMessageCard: View {
             },
             currentSelection: { (sourceID, isInReader() ? messageID : nil) }
         )
-    }
-
-    @ViewBuilder
-    private var securitySummary: some View {
-        if let renderedBody,
-           !renderedBody.securityState.summary.isEmpty {
-            HStack(spacing: BrevSpacing.xs) {
-                Image(systemName: renderedBody.securityState.hasWarning ? "exclamationmark.shield" : "checkmark.shield")
-                    .foregroundStyle(
-                        renderedBody.securityState.hasWarning
-                            ? theme.warning.color
-                            : theme.success.color
-                    )
-                Text(renderedBody.securityState.summary)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
-            }
-            .padding(.horizontal, BrevSpacing.sm)
-            .padding(.vertical, BrevSpacing.xxs)
-            .brevQuietSurface(cornerRadius: BrevRadius.sm)
-        }
     }
 
     @ViewBuilder
@@ -724,13 +704,13 @@ struct ThreadMessageCard: View {
             }
 
         case .remoteBlocked(let text, let isPlainText):
-            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+            VStack(alignment: .leading, spacing: BrevSpacing.md) {
                 remoteContentBlockedBanner
                 if isPlainText {
                     // The consent banner already separates this compact fallback from the header.
                     PlainReaderBody(text: text, revision: renderedBodyRevision, style: messageBodyStyle, compactSpacing: true)
                 } else {
-                    ReaderText(text.isEmpty ? String(localized: "(No body)", bundle: .module) : text)
+                    ReaderText(text.isEmpty ? String(localized: "This message has no text.", bundle: .module) : text)
                         .font(messageBodyFont)
                         .foregroundStyle(theme.textSecondary.color)
                         .textSelection(.enabled)
@@ -739,7 +719,7 @@ struct ThreadMessageCard: View {
             }
 
         case .richHTML(let html, let allowRemoteContent, let showsRemoteContentBanner):
-            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+            VStack(alignment: .leading, spacing: BrevSpacing.md) {
                 if showsRemoteContentBanner {
                     remoteContentBlockedBanner
                 } else if allowRemoteContent {
@@ -775,7 +755,7 @@ struct ThreadMessageCard: View {
                         plainText: renderedBody?.plainText
                     )
                     PlainReaderBody(
-                        text: previewText.isEmpty ? String(localized: "(No body)", bundle: .module) : previewText,
+                        text: previewText.isEmpty ? String(localized: "This message has no text.", bundle: .module) : previewText,
                         revision: renderedBodyRevision,
                         style: messageBodyStyle
                     )
@@ -792,14 +772,14 @@ struct ThreadMessageCard: View {
             }
 
         case .htmlFallback(let text):
-            ReaderText(text.isEmpty ? String(localized: "(No body)", bundle: .module) : text)
+            ReaderText(text.isEmpty ? String(localized: "This message has no text.", bundle: .module) : text)
                 .font(messageBodyFont)
                 .foregroundStyle(theme.textSecondary.color)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
         case .empty:
-            Text("(No body)", bundle: .module)
+            Text("This message has no text.", bundle: .module)
                 .font(messageBodyFont)
                 .foregroundStyle(theme.textTertiary.color)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -844,23 +824,21 @@ struct ThreadMessageCard: View {
     }
 
     private var remoteContentBlockedBanner: some View {
-        HStack(spacing: BrevSpacing.xs) {
-            Image(systemName: "eye.slash")
-            Text("Remote content blocked", bundle: .module)
-                .brevFont(.caption)
-            Spacer(minLength: BrevSpacing.sm)
-            BrevButton(MessageRemoteContentPrivacyPresentation.downloadImagesActionTitle, style: .secondary) {
-                showRemoteContent = true
-                refreshNativeHTMLImportIfNeeded()
+        BlockedImagesNotice(
+            report: renderedBody?.htmlAnalysis.assets ?? .empty,
+            senderEmail: header.from.email,
+            onLoad: loadRemoteContent,
+            onAlwaysLoad: { allow in
+                allow(&remoteContentPolicy)
+                remoteContentPolicy.save()
+                loadRemoteContent()
             }
-        }
-        .foregroundStyle(theme.textSecondary.color)
-        .padding(.horizontal, BrevSpacing.sm)
-        .padding(.vertical, BrevSpacing.xs)
-        .background(
-            RoundedRectangle(cornerRadius: 6)
-                .fill(theme.bgTertiary.color)
         )
+    }
+
+    private func loadRemoteContent() {
+        showRemoteContent = true
+        refreshNativeHTMLImportIfNeeded()
     }
 
     @ViewBuilder
@@ -872,28 +850,27 @@ struct ThreadMessageCard: View {
             localResponse: calendarResponse
         ) {
             if let calendarInviteEvent {
-                ThreadCalendarInviteCard(
+                CalendarInviteCard(
                     event: calendarInviteEvent,
-                    eventLink: inviteEventDeepLink,
-                    presentation: presentation,
+                    calendar: calendarClock.displayCalendar,
+                    answer: presentation.responseLabel ?? presentation.unsupportedMessage,
+                    showsAnswerButtons: presentation.showsActions,
                     confirmation: inviteResponseConfirmation,
-                    errorMessage: inviteResponseErrorMessage,
-                    failedResponse: failedInviteResponse,
-                    isResponding: isRespondingToInvite,
-                    isBlocked: isWorkBlocked
-                ) { response in
-                    Task { await respondToInvite(response) }
-                } onRetry: { response in
-                    Task { await respondToInvite(response) }
-                } onDismissConfirmation: {
-                    inviteResponseConfirmation = nil
-                }
-            } else if let inviteLoadErrorMessage {
-                BrevInlineStatus(
-                    message: inviteLoadErrorMessage,
-                    tone: .warning
-                ) {
-                    self.inviteLoadErrorMessage = nil
+                    problem: inviteResponseErrorMessage,
+                    isSending: isRespondingToInvite,
+                    isBlocked: isWorkBlocked,
+                    eventLink: inviteEventDeepLink,
+                    onAnswer: { answer in Task { await respondToInvite(answer) } },
+                    onRetry: {
+                        guard let failedInviteResponse else { return }
+                        Task { await respondToInvite(failedInviteResponse) }
+                    },
+                    onDismissConfirmation: { inviteResponseConfirmation = nil }
+                )
+            } else if let inviteLoadStatus {
+                MessageDetailStatusView(status: inviteLoadStatus) {
+                    loadedInviteMessageID = nil
+                    Task { await loadInviteIfNeeded() }
                 }
             }
         }
@@ -1130,27 +1107,25 @@ struct ThreadMessageCard: View {
                 ?? String(data: data, encoding: .isoLatin1),
                 let parsed = ICSParser.parseFirstEvent(from: raw)
             else {
-                inviteLoadErrorMessage = MessageDetailPresentation
-                    .inviteParseErrorStatus(filename: attachment.name).notice
+                inviteLoadStatus = MessageDetailPresentation.inviteParseErrorStatus(filename: attachment.name)
                 parsedInvite = nil
                 calendarInviteEvent = nil
                 return
             }
             guard let displayEvent = CalendarInviteDisplayEvent.makeCalendarEvent(from: parsed) else {
-                inviteLoadErrorMessage = MessageDetailPresentation
-                    .inviteParseErrorStatus(filename: attachment.name).notice
+                inviteLoadStatus = MessageDetailPresentation.inviteParseErrorStatus(filename: attachment.name)
                 parsedInvite = nil
                 calendarInviteEvent = nil
                 return
             }
             parsedInvite = parsed
             calendarInviteEvent = displayEvent
-            inviteLoadErrorMessage = nil
+            inviteLoadStatus = nil
             await resolveInviteDeepLink(parsed, messageID: header.id)
         } catch is CancellationError {
             // Task cancelled — normal during scroll off-screen.
         } catch {
-            inviteLoadErrorMessage = String(localized: "Couldn't load calendar invite", bundle: .module)
+            inviteLoadStatus = MessageDetailPresentation.inviteLoadErrorStatus(for: error)
             parsedInvite = nil
             calendarInviteEvent = nil
         }
@@ -1165,13 +1140,12 @@ struct ThreadMessageCard: View {
     ) async {
         inviteDeepLinkMessageID = messageID
         inviteEventDeepLink = nil
-        guard let reconciler = inviteReconciler,
-              let uid = invite.uid,
-              let event = await reconciler.cachedEvent(forUID: uid),
+        guard let uid = invite.uid,
+              let link = await inviteReconciler?.eventLink(forUID: uid),
               inviteDeepLinkMessageID == messageID else {
             return
         }
-        inviteEventDeepLink = PIMDeepLinkPolicy.url(forEventID: event.id)
+        inviteEventDeepLink = link
     }
 
     private func respondToInvite(_ response: AttendeeState) async {
@@ -1277,7 +1251,7 @@ struct ThreadMessageCard: View {
         case .clientSideIMIP:
             guard let parsedInvite else {
                 throw MailBackendError.backendSpecific(
-                    message: String(localized: "Calendar invite is not loaded.", bundle: .module)
+                    message: String(localized: "The invitation is not loaded yet.", bundle: .module)
                 )
             }
             let payload = try CalendarInviteClientReplyComposer.compose(
@@ -1344,176 +1318,5 @@ private struct ThreadCardHeaderAffordance: ViewModifier {
 private struct ThreadMessageBodyLoadTimeoutError: LocalizedError {
     var errorDescription: String? {
         String(localized: "Message content is taking too long to load. Check the connection and try again.", bundle: .module)
-    }
-}
-
-private struct ThreadCalendarInviteCard: View {
-    var calendarClock = CalendarDisplayClock()
-    @Environment(\.brevTheme) private var theme
-    @Environment(\.openURL) private var openURL
-
-    let event: CalendarEvent
-    /// brev://event link to the synced copy of this invite (#10); nil
-    /// hides the Open in Calendar action.
-    let eventLink: URL?
-    let presentation: ThreadCalendarInvitePresentation
-    let confirmation: MailRootStatus?
-    let errorMessage: String?
-    let failedResponse: AttendeeState?
-    let isResponding: Bool
-    let isBlocked: Bool
-    let onRespond: (AttendeeState) -> Void
-    let onRetry: (AttendeeState) -> Void
-    let onDismissConfirmation: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            HStack(spacing: BrevSpacing.xs) {
-                Image(systemName: "calendar")
-                    .foregroundStyle(theme.accent.color)
-                Text("Calendar invite", bundle: .module)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-                    .textCase(.uppercase)
-                Spacer()
-                if let responseLabel = presentation.responseLabel {
-                    Text(responseLabel)
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.success.color)
-                }
-            }
-
-            if !event.title.isEmpty {
-                Text(event.title)
-                    .brevFont(.headline)
-                    .foregroundStyle(theme.textPrimary.color)
-            }
-
-            inviteDetailRow(
-                symbolName: "clock",
-                text: formatEventRange(
-                    start: event.start,
-                    end: event.end,
-                    isAllDay: event.isAllDay
-                )
-            )
-
-            if let location = event.location, !location.isEmpty {
-                inviteDetailRow(symbolName: "mappin.and.ellipse", text: location)
-            }
-
-            if let organizer = event.organizer {
-                inviteDetailRow(
-                    symbolName: "person",
-                    text: String(
-                        localized: "Organizer: \(organizer.name ?? organizer.email)",
-                        bundle: .module
-                    )
-                )
-            }
-
-            if let eventLink {
-                Button {
-                    openURL(eventLink)
-                } label: {
-                    Label(
-                        String(
-                            localized: "Open in Calendar",
-                            bundle: .module
-                        ),
-                        systemImage: "calendar"
-                    )
-                    .brevFont(.subheadline)
-                    .foregroundStyle(theme.accent.color)
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint(
-                    String(
-                        localized: "Shows the synced event in Brev Calendar",
-                        bundle: .module
-                    )
-                )
-            }
-
-            if let unsupportedMessage = presentation.unsupportedMessage {
-                BrevInlineStatus(message: unsupportedMessage, tone: .info)
-            }
-
-            if let confirmation {
-                BrevInlineStatus(
-                    message: confirmation.message,
-                    tone: Self.inlineStatusTone(for: confirmation.tone),
-                    onDismiss: onDismissConfirmation
-                )
-            }
-
-            if let errorMessage {
-                BrevInlineStatus(
-                    message: errorMessage,
-                    tone: .danger
-                )
-            }
-
-            if presentation.showsActions {
-                HStack(spacing: BrevSpacing.sm) {
-                    BrevButton("Accept", style: .primary, bundle: .module) {
-                        onRespond(.accepted)
-                    }
-                    .disabled(isResponding || isBlocked)
-                    BrevButton("Maybe", style: .secondary, bundle: .module) {
-                        onRespond(.tentative)
-                    }
-                    .disabled(isResponding || isBlocked)
-                    BrevButton("Decline", style: .tertiary, bundle: .module) {
-                        onRespond(.declined)
-                    }
-                    .disabled(isResponding || isBlocked)
-                    if isResponding {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-                }
-            } else if let failedResponse {
-                BrevButton("Try Again", style: .secondary, bundle: .module) {
-                    onRetry(failedResponse)
-                }
-                .disabled(isResponding || isBlocked)
-            }
-        }
-        .padding(BrevSpacing.sm)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 8)
-                .fill(theme.bgSecondary.color)
-        )
-    }
-
-    private func inviteDetailRow(symbolName: String, text: String) -> some View {
-        HStack(spacing: BrevSpacing.xxs) {
-            Image(systemName: symbolName)
-                .foregroundStyle(theme.textTertiary.color)
-            Text(text)
-                .brevFont(.footnote)
-                .foregroundStyle(theme.textSecondary.color)
-        }
-    }
-
-    private func formatEventRange(start: Date, end: Date?, isAllDay: Bool) -> String {
-        CalendarEventRangeFormatter.string(
-            start: start, end: end, isAllDay: isAllDay, separator: "-", calendar: calendarClock.displayCalendar
-        )
-    }
-
-    private static func inlineStatusTone(for tone: MailRootStatus.Tone) -> BrevInlineStatusTone {
-        switch tone {
-        case .info:
-            return .info
-        case .success:
-            return .success
-        case .warning:
-            return .warning
-        case .danger:
-            return .danger
-        }
     }
 }

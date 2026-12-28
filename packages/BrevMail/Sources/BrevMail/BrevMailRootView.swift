@@ -71,7 +71,7 @@ private enum MailRootImportError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .importingUnsupported:
-            String(localized: "This account does not support importing mail.", bundle: .module)
+            String(localized: "Mail can't be imported into this account.", bundle: .module)
         case .emptySource(let name):
             String(localized: "No messages were found in \(name).", bundle: .module)
         }
@@ -1522,12 +1522,16 @@ public struct BrevMailRootView: View {
             } message: {
                 Text(folderConfirmationMessage)
             }
-            .alert(
-                String(localized: "Permanently Delete?", bundle: .module),
+            .deleteMailAlert(
                 isPresented: isPermanentDeleteAlertPresented,
-                presenting: pendingPermanentDeleteTarget
-            ) { target in
-                Button(String(localized: "Delete", bundle: .module), role: .destructive) {
+                item: pendingPermanentDeleteTarget,
+                confirmation: { target in
+                    MailDeleteConfirmation(
+                        headers: [target.header],
+                        folders: moveFolders(for: target.sourceID ?? navigation.selectedSourceID)
+                    )
+                },
+                onDelete: { target in
                     pendingPermanentDeleteTarget = nil
                     Task {
                         guard canStartCommandMutation() else {
@@ -1544,14 +1548,7 @@ public struct BrevMailRootView: View {
                         await trash(header: target.header, confirmedPermanent: true)
                     }
                 }
-                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
-                    pendingPermanentDeleteTarget = nil
-                }
-            } message: { target in
-                Text(MailDeleteConfirmation(
-                    headers: [target.header], folders: moveFolders(for: target.sourceID ?? navigation.selectedSourceID)
-                ).message)
-            }
+            )
             .sheet(item: $pendingReaderSnoozeTarget) { target in
                 // Snooze-time picker for detached-window / consolidated-reader
                 // snooze actions; hosted here for the owning reader command handler.
@@ -1568,24 +1565,13 @@ public struct BrevMailRootView: View {
                 )
                 .brevSheetAppearance(theme)
             }
-            .alert(
-                String(localized: "Block Sender?", bundle: .module),
+            .blockSenderAlert(
                 isPresented: isReaderBlockSenderAlertPresented,
-                presenting: pendingReaderBlockSenderTarget
-            ) { target in
-                Button(String(localized: "Block", bundle: .module), role: .destructive) {
-                    // Dismissal clears the pending target before an asynchronous action can read it.
-                    Task { await confirmReaderBlockSender(target: target, afterGrant: false) }
-                }
-                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
-                    pendingReaderBlockSenderTarget = nil
-                }
-            } message: { target in
-                Text(String(
-                    localized: "Block \(target.header.from.email)?",
-                    bundle: .module
-                ))
-            }
+                item: pendingReaderBlockSenderTarget,
+                address: \.header.from.email,
+                // Dismissal clears the pending target before an asynchronous action can read it.
+                onBlock: { target in Task { await confirmReaderBlockSender(target: target, afterGrant: false) } }
+            )
             .accountPermissionPrompt($readerBlockSenderPermission) {
                 guard let target = readerBlockSenderRetryTarget else { return }
                 readerBlockSenderRetryTarget = nil
@@ -6142,15 +6128,15 @@ public struct BrevMailRootView: View {
     }
 
     private var folderNamePromptTitle: String {
-        folderNamePrompt?.title ?? "Folder"
+        folderNamePrompt?.title ?? ""
     }
 
     private var folderNamePromptActionTitle: String {
-        folderNamePrompt?.actionTitle ?? "Save"
+        folderNamePrompt?.actionTitle ?? ""
     }
 
     private var folderNameTextFieldTitle: String {
-        folderNamePrompt?.textFieldTitle ?? "Folder name"
+        folderNamePrompt?.textFieldTitle ?? ""
     }
 
     private var folderNamePromptMessage: String {
@@ -6177,11 +6163,11 @@ public struct BrevMailRootView: View {
     }
 
     private var folderConfirmationTitle: String {
-        folderConfirmation?.title ?? "Folder"
+        folderConfirmation?.title ?? ""
     }
 
     private var folderConfirmationActionTitle: String {
-        folderConfirmation?.actionTitle ?? "Continue"
+        folderConfirmation?.actionTitle ?? ""
     }
 
     private var folderConfirmationMessage: String {
@@ -10855,19 +10841,12 @@ public struct BrevMailRootView: View {
                 .map(\.error)
                 .prefix(3)
                 .joined(separator: "; ")
-            rootStatus = MailRootStatus(
-                message: String(
-                    localized: "\(result.succeeded) of \(messageIDs.count) messages filed locally. \(detail)",
-                    bundle: .module
-                ),
-                tone: .warning
+            let problem = String(
+                localized: "\(result.failures.count) messages couldn’t be saved in “\(destination.name)”.",
+                bundle: .module
             )
-            throw MailBackendError.backendSpecific(
-                message: String(
-                    localized: "\(result.failures.count) messages could not be filed locally.",
-                    bundle: .module
-                )
-            )
+            rootStatus = MailRootStatus(message: "\(problem) \(detail)", tone: .warning)
+            throw MailBackendError.backendSpecific(message: problem)
         }
         rootStatus = MailRootStatus(
             message: isMove

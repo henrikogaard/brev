@@ -55,7 +55,7 @@ enum MessageRemoteContentRenderPolicy {
         // Settings disables both automatic remote-image preferences while rich HTML
         // rendering is off; enforce the same gate here so disabled toggles cannot
         // auto-fetch remote assets in the native importer. Explicit per-message
-        // "Download Images" (loadOnce) and sender/domain allowlists still apply.
+        // "Load Images" (loadOnce) and sender/domain allowlists still apply.
         let effectiveAllowRemoteDefault = useRichRenderer && allowRemoteContentDefault
         let effectiveAllowTrustedSenders = useRichRenderer && allowRemoteContentForTrustedSenders
         let allowedByPolicy = policy.allows(senderEmail: senderEmail, resourceHost: nil)
@@ -90,55 +90,24 @@ struct MessageRemoteContentPrivacyCopy: Equatable, Sendable {
 }
 
 enum MessageRemoteContentPrivacyPresentation {
-    static var downloadImagesActionTitle: String { String(localized: "Download Images", bundle: .module) }
-
-    static func resolve(_ state: MessageRemoteContentRenderState) -> MessageRemoteContentPrivacyCopy {
-        let report = state.report
-        let title = report.hasLikelyTrackers
-            ? String(localized: "Tracking pixels blocked", bundle: .module)
-            : String(localized: "Remote content blocked", bundle: .module)
+    static func resolve(_ report: MessageRemoteContentAssetReport) -> MessageRemoteContentPrivacyCopy {
+        let trackers = MessageTrackerNote.text(trackerCount: report.likelyTrackerCount)
+        // A message whose only pictures are trackers has nothing else to show.
+        let images = report.assetCount > report.likelyTrackerCount || trackers == nil
+            ? String(localized: "Images are not loaded", bundle: .module)
+            : nil
         return MessageRemoteContentPrivacyCopy(
-            title: title,
-            explanation: explanation(for: report),
-            primaryActionTitle: downloadImagesActionTitle
-        )
-    }
-
-    private static func explanation(for report: MessageRemoteContentAssetReport) -> String {
-        let blockedSummary: String
-        if report.hasLikelyTrackers {
-            let trackerCount = report.likelyTrackerCount
-            // Singular and plural are separate keys chosen here: SwiftPM test
-            // builds on older toolchains do not resolve catalog plural variations.
-            let trackerText = trackerCount == 1
-                ? String(localized: "1 likely tracking pixel", bundle: .module)
-                : String(localized: "\(trackerCount) likely tracking pixels", bundle: .module)
-            let otherAssetCount = report.assetCount - report.likelyTrackerCount
-            if otherAssetCount > 0 {
-                let otherAssetText = otherAssetCount == 1
-                    ? String(localized: "1 other remote asset", bundle: .module)
-                    : String(localized: "\(otherAssetCount) other remote assets", bundle: .module)
-                blockedSummary = String(localized: "Brev blocked \(trackerText) and \(otherAssetText).", bundle: .module)
-            } else {
-                blockedSummary = String(localized: "Brev blocked \(trackerText).", bundle: .module)
-            }
-        } else {
-            let assetCount = report.assetCount
-            let assetText = assetCount == 1
-                ? String(localized: "1 remote asset", bundle: .module)
-                : String(localized: "\(assetCount) remote assets", bundle: .module)
-            blockedSummary = String(localized: "Brev blocked \(assetText).", bundle: .module)
-        }
-
-        let hosts = hostSummary(report.hosts)
-        return String(
-            localized: "\(blockedSummary) Loading remote content would contact \(hosts), which can reveal your IP address and when you opened this message.",
-            bundle: .module
+            title: [images, trackers].compactMap(\.self).joined(separator: " · "),
+            explanation: String(
+                localized: "Loading them tells \(hostSummary(report.hosts)) that you opened this message, and roughly where you are.",
+                bundle: .module
+            ),
+            primaryActionTitle: String(localized: "Load Images", bundle: .module)
         )
     }
 
     private static func hostSummary(_ hosts: [String]) -> String {
-        guard !hosts.isEmpty else { return String(localized: "the remote hosts", bundle: .module) }
+        guard !hosts.isEmpty else { return String(localized: "the sender", bundle: .module) }
         if hosts.count == 1 {
             return hosts[0]
         }

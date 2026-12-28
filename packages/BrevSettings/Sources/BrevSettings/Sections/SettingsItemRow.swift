@@ -174,8 +174,7 @@ struct SettingsItemRow<Leading: View, Trailing: View, MenuItems: View>: View {
     }
 
     private var deleteMenuTitle: String {
-        guard deleteQuestion != nil else { return deleteTitle }
-        return String(localized: "asksFirst.title", defaultValue: "\(deleteTitle)…", bundle: .module)
+        deleteQuestion == nil ? deleteTitle : deleteTitle.askingFirst
     }
 
     private func startDeleting() {

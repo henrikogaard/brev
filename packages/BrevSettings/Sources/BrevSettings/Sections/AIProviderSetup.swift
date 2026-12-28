@@ -72,7 +72,7 @@ private struct AIProviderChooser: View {
     let onClose: () -> Void
     #endif
 
-    private var title: String { String(localized: "Add a provider", bundle: .module) }
+    private var title: String { String(localized: "Add a Provider", bundle: .module) }
 
     #if os(macOS)
     var body: some View {

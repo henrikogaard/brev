@@ -162,12 +162,11 @@ struct AutoReplyEditor: View {
         _draft = State(initialValue: AutoReplyDraft(reply: model.reply, now: now()))
     }
 
-    private static let subjectTitle = String(localized: "Subject", bundle: .module)
     private static let messageTitle = String(localized: "Message", bundle: .module)
 
     var body: some View {
         SettingsEditorFrame(
-            title: String(localized: "Automatic reply", bundle: .module),
+            title: String(localized: "Automatic Reply", bundle: .module),
             subtitle: model.account.emailAddress,
             systemImage: "airplane.departure",
             confirmTitle: isOn || model.isBusy ? nil : String(localized: "Turn On", bundle: .module),
@@ -184,12 +183,8 @@ struct AutoReplyEditor: View {
                 SettingsEditorTextArea(label: Self.messageTitle, text: $draft.message)
             }
             if model.features.contains(.subject) {
-                SettingsEditorField(Self.subjectTitle) {
-                    SettingsEditorTextField(
-                        label: Self.subjectTitle,
-                        text: $draft.subject,
-                        prompt: String(localized: "Optional", bundle: .module)
-                    )
+                SettingsEditorField(String(localized: "Subject (optional)", bundle: .module)) {
+                    SettingsEditorTextField(label: String(localized: "Subject", bundle: .module), text: $draft.subject)
                 }
             }
             if model.features.contains(.schedule) {

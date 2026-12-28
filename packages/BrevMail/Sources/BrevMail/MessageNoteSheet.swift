@@ -120,7 +120,7 @@ struct MessageNoteSheet: View {
                         Button(role: .destructive) {
                             isConfirmingDelete = true
                         } label: {
-                            Text("Delete Note", bundle: .module)
+                            Text(verbatim: String(localized: "Delete Note", bundle: .module).askingFirst)
                                 .foregroundStyle(theme.danger.color)
                         }
                         .brevSheetRow()
@@ -166,7 +166,11 @@ struct MessageNoteSheet: View {
                 onConfirm: save,
                 leading: {
                     if note != nil {
-                        BrevButton("Delete Note", style: .destructive, size: .compact, bundle: .module) {
+                        BrevButton(
+                            verbatim: String(localized: "Delete Note", bundle: .module).askingFirst,
+                            style: .destructive,
+                            size: .compact
+                        ) {
                             isConfirmingDelete = true
                         }
                     }

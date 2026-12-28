@@ -107,9 +107,9 @@ struct AIWriterSection: View {
     // MARK: - Groups
 
     private var writerGroup: some View {
-        SettingsGroup(title: "", subtitle: "", symbolName: "wand.and.stars") {
+        SettingsGroup(title: "", subtitle: "", symbolName: "sparkles") {
             SettingsToggleRow(
-                symbolName: "wand.and.stars",
+                symbolName: "sparkles",
                 title: Self.switchTitle,
                 subtitle: Self.explanation,
                 isOn: enabledBinding,

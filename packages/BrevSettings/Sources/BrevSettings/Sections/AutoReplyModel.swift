@@ -189,7 +189,7 @@ struct AutoReplyDraft: Equatable {
     func request(features: AutoReplyFeatures, replacing reply: VacationResponderSettings?) -> VacationResponderDraft {
         VacationResponderDraft(
             id: reply?.id,
-            name: reply?.name ?? String(localized: "Automatic reply", bundle: .module),
+            name: reply?.name ?? String(localized: "Automatic Reply", bundle: .module),
             isEnabled: true,
             message: message,
             startsAt: features.contains(.schedule) ? startsAt : nil,

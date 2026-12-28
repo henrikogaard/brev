@@ -156,7 +156,6 @@ struct MessageListDialogsHost: View {
     let allFolders: [Folder]
     let workflowSourceID: MailSourceID?
     let resolveHeader: (MessageHeader.ID) -> MessageHeader?
-    let isPermanentDelete: (MessageHeader) -> Bool
     let bulkDeleteConfirmation: () -> MailDeleteConfirmation
     let onConfirmDelete: (MessageHeader) -> Void
     let onConfirmBulkPermanentDelete: () -> Void
@@ -167,49 +166,24 @@ struct MessageListDialogsHost: View {
 
     var body: some View {
         Color.clear
-            .alert(String(localized: "Delete Message?", bundle: .module), isPresented: isDeleteMessageAlertPresented,
-                   presenting: dialogState.pendingDeleteHeaderID.flatMap(resolveHeader)) { header in
-                Button(String(localized: "Delete", bundle: .module), role: .destructive) {
-                    onConfirmDelete(header)
-                }
-                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
-                    dialogState.clearPendingDelete()
-                }
-            } message: { header in
-                if isPermanentDelete(header) {
-                    Text(MailDeleteConfirmation(headers: [header], folders: allFolders).message)
-                } else {
-                    Text("Delete “\(header.subject)”?", bundle: .module)
-                }
-            }
-            .alert(
-                String(localized: "Permanently Delete?", bundle: .module),
-                isPresented: isBulkPermanentDeletePresented
-            ) {
-                Button(String(localized: "Delete", bundle: .module), role: .destructive) {
-                    onConfirmBulkPermanentDelete()
-                }
-                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-            } message: {
-                Text(bulkDeleteConfirmation().message)
-            }
-            .alert(
-                String(localized: "Block Sender?", bundle: .module),
+            .deleteMailAlert(
+                isPresented: isDeleteMessageAlertPresented,
+                item: dialogState.pendingDeleteHeaderID.flatMap(resolveHeader),
+                confirmation: { MailDeleteConfirmation(headers: [$0], folders: allFolders) },
+                onDelete: onConfirmDelete
+            )
+            .deleteMailAlert(
+                isPresented: isBulkPermanentDeletePresented,
+                item: dialogState.isBulkPermanentDeletePresented ? bulkDeleteConfirmation() : nil,
+                confirmation: { $0 },
+                onDelete: { _ in onConfirmBulkPermanentDelete() }
+            )
+            .blockSenderAlert(
                 isPresented: isBlockSenderAlertPresented,
-                presenting: dialogState.pendingBlockSenderHeader
-            ) { header in
-                Button(String(localized: "Block", bundle: .module), role: .destructive) {
-                    onConfirmBlockSender(header)
-                }
-                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
-                    dialogState.clearPendingBlockSender()
-                }
-            } message: { header in
-                Text(
-                    "Block “\(header.from.email)”? Future messages from this address won't reach your inbox.",
-                    bundle: .module
-                )
-            }
+                item: dialogState.pendingBlockSenderHeader,
+                address: \.from.email,
+                onBlock: onConfirmBlockSender
+            )
             .alert(
                 String(localized: "newLabel.action", bundle: .module),
                 isPresented: isNewLabelAlertPresented,

@@ -12,7 +12,7 @@
 
 import Foundation
 
-/// Pure date math for the compose "Schedule send" sheet.
+/// Pure date math for the compose "Schedule Send" sheet.
 ///
 /// Calendar is injected so tests can pin a specific date; the default
 /// uses the user's current calendar so "Tonight 8pm" lands on the

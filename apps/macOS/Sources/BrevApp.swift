@@ -256,7 +256,7 @@ struct BrevApp: App {
             .brevTransparentWindowToolbarBackground(theme: session.theme)
             .brevHiddenWindowTitle()
             .alert(
-                String(localized: "Account error"),
+                String(localized: "Couldn’t connect all your accounts"),
                 isPresented: $showRestoreErrorAlert
             ) {
                 Button(String(localized: "Open Settings")) {
@@ -269,7 +269,7 @@ struct BrevApp: App {
             } message: {
                 Text(
                     String(
-                        localized: "Brev couldn't connect all your accounts again. Sign in to them again or remove them in Settings → Accounts."
+                        localized: "Sign in to them again or remove them in Settings → Accounts."
                     )
                 )
             }

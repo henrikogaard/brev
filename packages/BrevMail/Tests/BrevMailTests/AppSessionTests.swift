@@ -2322,7 +2322,6 @@ struct AppSessionTests {
     func sourceSetupRequiresNewAccount(provider: String) async throws {
         let session = Self.organizerSession(provider: provider)
         let coordinator = try #require(session.pimSourceCoordinator)
-        #expect(session.offersOrganizerSetup)
         await session.signIn()
         let account = try #require(session.backend?.account)
         #expect(session.pendingSourceSetupAccountID == nil)

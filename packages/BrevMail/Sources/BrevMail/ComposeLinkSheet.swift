@@ -184,7 +184,7 @@ struct ComposeLinkSheet: View {
                 onConfirm: attemptConfirm
             ) {
                 if input.hasExistingLink {
-                    BrevButton("Remove Link", style: .tertiary, bundle: .module) {
+                    BrevButton("Remove Link", style: .secondary, size: .compact, bundle: .module) {
                         onRemove()
                         dismiss()
                     }
@@ -197,8 +197,8 @@ struct ComposeLinkSheet: View {
 
     private var title: String {
         input.hasExistingLink
-            ? String(localized: "Edit link", bundle: .module)
-            : String(localized: "link.insert.title", defaultValue: "Insert link", bundle: .module)
+            ? String(localized: "Edit Link", bundle: .module)
+            : String(localized: "Insert Link", bundle: .module)
     }
 
     private var confirmTitle: String {

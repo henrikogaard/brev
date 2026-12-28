@@ -72,7 +72,7 @@ public struct SavedSearchEditorView: View {
 
                 if editingID != nil {
                     Section {
-                        Button(String(localized: "Delete Smart View", bundle: .module), role: .destructive) {
+                        Button(String(localized: "Delete Smart View", bundle: .module).askingFirst, role: .destructive) {
                             confirmsDelete = true
                         }
                     }
@@ -197,7 +197,11 @@ public struct SavedSearchEditorView: View {
                 onConfirm: save
             ) {
                 if editingID != nil {
-                    BrevButton("Delete", style: .tertiary, bundle: .module) { confirmsDelete = true }
+                    BrevButton(
+                        verbatim: String(localized: "Delete", bundle: .module).askingFirst,
+                        style: .destructive,
+                        size: .compact
+                    ) { confirmsDelete = true }
                 }
             }
         }

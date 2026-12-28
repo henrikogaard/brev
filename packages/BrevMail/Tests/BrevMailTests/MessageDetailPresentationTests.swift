@@ -325,7 +325,7 @@ struct MessageDetailPresentationTests {
         #expect(MessageDetailPresentation.inviteResponseErrorStatus(
             for: MailBackendError.network(underlying: "offline")
         ) == MessageDetailStatus(
-            title: "Couldn't respond to invite",
+            title: "Couldn't send your answer",
             icon: "exclamationmark.triangle",
             subtitle: "Network error: offline",
             actionTitle: "Try Again"
@@ -344,7 +344,7 @@ struct MessageDetailPresentationTests {
         #expect(MessageDetailPresentation.inviteLoadErrorStatus(
             for: MailBackendError.network(underlying: "offline")
         ) == MessageDetailStatus(
-            title: "Couldn't load calendar invite",
+            title: "Couldn't load the invitation",
             icon: "exclamationmark.triangle",
             subtitle: "Network error: offline",
             actionTitle: "Try Again"
@@ -356,7 +356,7 @@ struct MessageDetailPresentationTests {
         #expect(MessageDetailPresentation.inviteParseErrorStatus(
             filename: "meeting.ics"
         ) == MessageDetailStatus(
-            title: "Couldn't read calendar invite",
+            title: "Couldn't read the invitation",
             icon: "exclamationmark.triangle",
             subtitle: "Brev couldn't parse \"meeting.ics\" as a calendar invite.",
             actionTitle: "Try Again"
@@ -368,7 +368,7 @@ struct MessageDetailPresentationTests {
         #expect(MessageDetailPresentation.inviteParseErrorStatus(
             filename: "calendar:reply\nmaybe.ics"
         ) == MessageDetailStatus(
-            title: "Couldn't read calendar invite",
+            title: "Couldn't read the invitation",
             icon: "exclamationmark.triangle",
             subtitle: "Brev couldn't parse \"calendar_reply_maybe.ics\" as a calendar invite.",
             actionTitle: "Try Again"

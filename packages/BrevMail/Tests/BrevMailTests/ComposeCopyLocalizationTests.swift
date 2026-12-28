@@ -55,7 +55,7 @@ struct ComposeCopyLocalizationTests {
         "This draft's formatting cannot be restored safely in the current editor mode. "
             + "Close this window to leave the original unchanged.",
         "This draft has pictures in the text that Brev can't open for editing yet. The draft is unchanged.",
-        "Attachments for this draft are not available locally. The draft was left unchanged.",
+        "The attachments in this draft aren't on this device, so Brev can't open it for editing. The draft is unchanged.",
         // Accessibility labels and row actions audited in Norwegian UI (#281).
         "Message body",
         "Open"

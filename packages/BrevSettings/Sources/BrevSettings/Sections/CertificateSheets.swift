@@ -100,7 +100,7 @@ struct CertificateAddSheet: View {
     var body: some View {
         if let candidate = model.candidate {
             SettingsEditorFrame(
-                title: String(localized: "Add certificate", bundle: .module),
+                title: String(localized: "Add Certificate", bundle: .module),
                 subtitle: candidate.fileName,
                 systemImage: "person.text.rectangle",
                 confirmTitle: String(localized: "Add", bundle: .module),

@@ -68,7 +68,7 @@ struct ScheduleSendSheet: View {
     var body: some View {
         TimeChoiceSheet(
             wording: .init(
-                title: String(localized: "Schedule send", bundle: .module),
+                title: String(localized: "Schedule Send", bundle: .module),
                 systemImage: "calendar.badge.clock",
                 context: scheduledDate.map { date in
                     let time = ScheduleSendDateResolver.formattedScheduleDate(date, calendar: calendar, locale: locale)

@@ -224,7 +224,7 @@ struct ComposePresentationTests {
             "Message Security",
             "AI Writer",
             "Save Draft",
-            "Schedule send",
+            "Schedule Send",
             "Discard Draft"
         ].joined(separator: ", "))
     }
@@ -303,7 +303,7 @@ struct ComposePresentationTests {
         #expect(ComposeToolbarAction.editorAppearance.accessibilityLabel == "Editor Appearance")
         #expect(ComposeToolbarAction.preview.accessibilityLabel == "Preview")
         #expect(ComposeToolbarAction.moreActions.accessibilityLabel == "Compose actions")
-        #expect(ComposeToolbarAction.scheduleSend.accessibilityLabel == "Schedule send")
+        #expect(ComposeToolbarAction.scheduleSend.accessibilityLabel == "Schedule Send")
     }
 
     @Test("iOS landscape compose scrolls headers with body and compacts vertical bars (#362)")

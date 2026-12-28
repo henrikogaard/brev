@@ -189,11 +189,11 @@ private struct MailCommandPaletteView: View {
                                 .padding(.horizontal, 4)
                                 .padding(.vertical, 2)
                                 .background(
-                                    RoundedRectangle(cornerRadius: 4)
+                                    RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous)
                                         .fill(isSelected ? theme.bgPrimary.color : theme.bgSecondary.color)
                                 )
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 4)
+                                    RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous)
                                         .strokeBorder(theme.border.color, lineWidth: 0.5)
                                 )
                         }

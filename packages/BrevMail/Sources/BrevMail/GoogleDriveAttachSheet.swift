@@ -99,6 +99,18 @@ struct GoogleDriveAttachSheet: View {
     }
 }
 
+private extension GoogleDrivePick {
+    /// Folders and Google's own documents have no filename extension to go by.
+    var symbolName: String? {
+        switch mimeType {
+        case "application/vnd.google-apps.document": "doc.text"
+        case "application/vnd.google-apps.spreadsheet": "tablecells"
+        case "application/vnd.google-apps.presentation": "rectangle.on.rectangle"
+        default: isFolder ? "folder" : nil
+        }
+    }
+}
+
 /// The explicit choice for one file: a copy of it, in a format when Google has
 /// to convert it, or a link to it in Drive.
 struct GoogleDriveChosenFile: View {
@@ -111,7 +123,7 @@ struct GoogleDriveChosenFile: View {
         ScrollView {
             VStack(alignment: .leading, spacing: BrevSpacing.lg) {
                 HStack(spacing: BrevSpacing.md) {
-                    AttachmentTypeTile(filename: pick.name)
+                    AttachmentTypeTile(filename: pick.name, symbolName: pick.symbolName)
                     Text(verbatim: pick.name)
                         .brevFont(.headline)
                         .foregroundStyle(theme.textPrimary.color)

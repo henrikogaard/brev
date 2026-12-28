@@ -104,18 +104,16 @@ enum MessagePrintExportRenderer {
 
     /// A thin line across the page between two messages.
     private static var rule: NSAttributedString {
+        let line = NSTextBlock()
+        line.setContentWidth(100, type: .percentageValueType)
+        line.setWidth(1, type: .absoluteValueType, for: .border, edge: .minY)
+        line.setBorderColor(.tertiaryLabelColor, for: .minY)
+        line.setWidth(20, type: .absoluteValueType, for: .margin, edge: .minY)
         let paragraph = NSMutableParagraphStyle()
-        paragraph.tabStops = [NSTextTab(textAlignment: .right, location: contentWidth)]
-        paragraph.paragraphSpacingBefore = 12
-        paragraph.paragraphSpacing = 20
+        paragraph.textBlocks = [line]
         return NSAttributedString(
-            string: "\t\n",
-            attributes: [
-                .font: NSFont.systemFont(ofSize: 6),
-                .paragraphStyle: paragraph,
-                .underlineStyle: NSUnderlineStyle.single.rawValue,
-                .underlineColor: NSColor.separatorColor
-            ]
+            string: "\n",
+            attributes: [.font: NSFont.systemFont(ofSize: 6), .paragraphStyle: paragraph]
         )
     }
 

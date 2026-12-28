@@ -10,6 +10,8 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevDesign
+
 enum MessageAttachmentActionKind: Equatable, Sendable, Hashable {
     case preview
     /// Present the native iOS system Share Sheet (`UIActivityViewController`).

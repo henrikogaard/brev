@@ -11,6 +11,7 @@
  */
 
 import BrevBackend
+import BrevDesign
 import CoreGraphics
 import Foundation
 
@@ -189,7 +190,7 @@ enum ComposeToolbarAction: Equatable, Sendable, Hashable {
         case .saveDraft:
             return String(localized: "Save Draft", bundle: .module)
         case .scheduleSend:
-            return String(localized: "Schedule send", bundle: .module)
+            return String(localized: "Schedule Send", bundle: .module)
         case .send:
             return String(localized: "Send", bundle: .module)
         case .discardDraft:

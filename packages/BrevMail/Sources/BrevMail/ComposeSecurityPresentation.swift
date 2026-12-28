@@ -49,7 +49,7 @@ enum ComposeSecurityPresentation {
             return nil
         }
         return String(
-            localized: "This account doesn't support S/MIME signing or encryption. Switch to a supported account or turn off message security before sending.",
+            localized: "This account can't sign or encrypt mail. Send from another account, or turn off signing and encryption for this message.",
             bundle: .module
         )
     }

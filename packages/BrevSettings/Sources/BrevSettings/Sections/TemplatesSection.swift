@@ -148,8 +148,8 @@ struct TemplateEditor: View {
     var body: some View {
         SettingsEditorFrame(
             title: isNew
-                ? String(localized: "New template", bundle: .module)
-                : String(localized: "Edit template", bundle: .module),
+                ? String(localized: "New Template", bundle: .module)
+                : String(localized: "Edit Template", bundle: .module),
             systemImage: "doc.text",
             canSave: !template.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
             onCancel: onCancel,

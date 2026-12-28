@@ -136,7 +136,7 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
         case .agentAccess: return "terminal"
         case .notifications: return "bell"
         case .updates: return "arrow.triangle.2.circlepath"
-        case .aiWriter: return "wand.and.stars"
+        case .aiWriter: return "sparkles"
         case .developer: return "hammer"
         case .about: return "info.circle"
         }

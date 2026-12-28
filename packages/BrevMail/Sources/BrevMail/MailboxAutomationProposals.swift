@@ -26,9 +26,9 @@ public enum MailboxAutomationProposalError: Error, LocalizedError, Equatable, Se
         case .emptyName:
             return String(localized: "Enter a name for the proposed rule or smart view.", bundle: .module)
         case .emptyConditions:
-            return String(localized: "At least one match condition is required.", bundle: .module)
+            return String(localized: "Add at least one condition.", bundle: .module)
         case .emptyActions:
-            return String(localized: "At least one non-destructive rule action is required.", bundle: .module)
+            return String(localized: "Choose at least one action that doesn't delete mail.", bundle: .module)
         case .destructiveActionNotAllowed:
             return String(
                 localized: "Ask Brev can't suggest rules that delete mail for good or forward it automatically.",

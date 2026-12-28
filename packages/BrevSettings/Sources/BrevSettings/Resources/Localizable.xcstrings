@@ -390,17 +390,6 @@
         }
       }
     },
-    "Add VIP sender": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Legg til VIP-avsender"
-          }
-        }
-      }
-    },
     "Add at least one action.": {
       "extractionState": "manual",
       "localizations": {
@@ -1951,7 +1940,13 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Oppfølgings­påminnelser"
+            "value": "Oppfølgingspåminnelser"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow-up reminders"
           }
         }
       }
@@ -2864,17 +2859,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ny e-post"
-          }
-        }
-      }
-    },
-    "New template": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ny mal"
           }
         }
       }
@@ -6036,74 +6020,6 @@
         }
       }
     },
-    "Connect a server": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connect a server"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Koble til en server"
-          }
-        }
-      }
-    },
-    "Connect calendar": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connect calendar"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Koble til kalender"
-          }
-        }
-      }
-    },
-    "Connect contacts": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connect contacts"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Koble til kontakter"
-          }
-        }
-      }
-    },
-    "Connect tasks": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connect tasks"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Koble til oppgaver"
-          }
-        }
-      }
-    },
     "Connecting…": {
       "extractionState": "manual",
       "localizations": {
@@ -7341,23 +7257,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ikke tilgjengelig"
-          }
-        }
-      }
-    },
-    "Add a provider": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add a provider"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Legg til en leverandør"
           }
         }
       }
@@ -9392,40 +9291,6 @@
         }
       }
     },
-    "New rule": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "New rule"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ny regel"
-          }
-        }
-      }
-    },
-    "Edit rule": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Edit rule"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rediger regel"
-          }
-        }
-      }
-    },
     "Every message": {
       "extractionState": "manual",
       "localizations": {
@@ -9473,23 +9338,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Flytt ned"
-          }
-        }
-      }
-    },
-    "asksFirst.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@…"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ …"
           }
         }
       }
@@ -9575,40 +9423,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Vis når jeg skriver"
-          }
-        }
-      }
-    },
-    "New signature": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "New signature"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ny signatur"
-          }
-        }
-      }
-    },
-    "Edit signature": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Edit signature"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rediger signatur"
           }
         }
       }
@@ -9728,23 +9542,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "En annen konto"
-          }
-        }
-      }
-    },
-    "Edit template": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Edit template"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rediger mal"
           }
         }
       }
@@ -13154,23 +12951,6 @@
         }
       }
     },
-    "Add certificate": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add certificate"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Legg til sertifikat"
-          }
-        }
-      }
-    },
     "Show Details": {
       "extractionState": "manual",
       "localizations": {
@@ -15024,23 +14804,6 @@
         }
       }
     },
-    "Automatic reply": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Automatic reply"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Automatisk svar"
-          }
-        }
-      }
-    },
     "Your mail provider answers new mail while you’re away, even when Brev is closed.": {
       "extractionState": "manual",
       "localizations": {
@@ -15139,23 +14902,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Slå på"
-          }
-        }
-      }
-    },
-    "Optional": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Optional"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Valgfritt"
           }
         }
       }
@@ -17443,6 +17189,232 @@
           "stringUnit": {
             "state": "translated",
             "value": "Disse vises i postkasselisten og Samlet innboks."
+          }
+        }
+      }
+    },
+    "Add VIP Sender": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Legg til VIP-avsender"
+          }
+        }
+      }
+    },
+    "Add a Provider": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add a Provider"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Legg til en leverandør"
+          }
+        }
+      }
+    },
+    "Add Certificate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Certificate"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Legg til sertifikat"
+          }
+        }
+      }
+    },
+    "Automatic Reply": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic Reply"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatisk svar"
+          }
+        }
+      }
+    },
+    "Connect a Server": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect a Server"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koble til en server"
+          }
+        }
+      }
+    },
+    "Connect Calendar": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect Calendar"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koble til kalender"
+          }
+        }
+      }
+    },
+    "Connect Contacts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect Contacts"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koble til kontakter"
+          }
+        }
+      }
+    },
+    "Connect Tasks": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect Tasks"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koble til oppgaver"
+          }
+        }
+      }
+    },
+    "Edit Rule": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit Rule"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rediger regel"
+          }
+        }
+      }
+    },
+    "Edit Signature": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit Signature"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rediger signatur"
+          }
+        }
+      }
+    },
+    "Edit Template": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit Template"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rediger mal"
+          }
+        }
+      }
+    },
+    "New Rule": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Rule"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ny regel"
+          }
+        }
+      }
+    },
+    "New Signature": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Signature"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ny signatur"
+          }
+        }
+      }
+    },
+    "New Template": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ny mal"
           }
         }
       }

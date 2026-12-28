@@ -10,6 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevDesign
 import Foundation
 
 /// One source in the iOS compose paperclip menu. Everything it brings in is

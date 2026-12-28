@@ -54,7 +54,7 @@ struct TodayCleanUpSheet: View {
         summary.allItems.filter { !excluded.contains($0.category) }
     }
 
-    private var title: String { String(localized: "Clean up", bundle: .module) }
+    private var title: String { String(localized: "Clean Up", bundle: .module) }
     private var intro: Text { Text("Choose what to clean up. You can undo it right after.", bundle: .module) }
     private var archiveTitle: String { String(localized: "Archive \(selected.count) Messages", bundle: .module) }
     private var trashTitle: String { String(localized: "Move to Trash", bundle: .module) }

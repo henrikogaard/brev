@@ -138,12 +138,15 @@ public struct LoginView: View {
         offersEmailSetup && !session.canStartGoogleSignIn && !session.canStartMicrosoftSignIn
     }
 
+    /// What Brev is for a new person, or what to do for one who adds an account.
     @ViewBuilder
-    private var providerSubtitle: some View {
-        if emailOnly {
+    private var subtitle: some View {
+        if closePicker == nil {
+            Text("Your mail, calendar, contacts and tasks in one private app.", bundle: .module)
+        } else if emailOnly {
             Text(verbatim: IMAPAccountSetupPresentation.emailFirstSubtitle)
         } else {
-            Text("Choose your email provider to get started.", bundle: .module)
+            Text("Choose your mail provider.", bundle: .module)
         }
     }
 
@@ -155,26 +158,21 @@ public struct LoginView: View {
                     .brevFont(.largeTitle)
                     .foregroundStyle(theme.textPrimary.color)
                     .accessibilityAddTraits(.isHeader)
-                Group {
-                    #if os(iOS)
-                    if session.offersOrganizerSetup {
-                        Text(
-                            "Set up mail first. Then choose whether to connect Calendar, Contacts and Tasks.",
-                            bundle: .module
-                        )
-                    } else {
-                        providerSubtitle
-                    }
-                    #else
-                    providerSubtitle
-                    #endif
-                }
-                .brevFont(.body)
-                .foregroundStyle(theme.textSecondary.color)
+                subtitle
+                    .brevFont(.body)
+                    .foregroundStyle(theme.textSecondary.color)
             }
             .multilineTextAlignment(.center)
             restoreFailureStatus
             if session.canStartGoogleSignIn || session.canStartMicrosoftSignIn || offersOtherAccount {
+                if closePicker == nil {
+                    Text("Start with your mail account", bundle: .module)
+                        .brevFont(.callout)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, BrevSpacing.sm)
+                        .padding(.bottom, -BrevSpacing.sm)
+                }
                 VStack(spacing: 0) {
                     if session.canStartGoogleSignIn {
                         providerRow("Google", icon: Image("GoogleMark", bundle: .module)) {

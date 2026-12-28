@@ -61,7 +61,7 @@ struct MessageSecurityLinkWarning: Equatable, Sendable {
     let reason: MessageSecurityLinkWarningReason
 
     var confirmationTitle: String {
-        String(localized: "Open suspicious link?", bundle: .module)
+        String(localized: "Open this link?", bundle: .module)
     }
 
     var confirmationMessage: String {
@@ -76,7 +76,7 @@ struct MessageSecurityLinkWarning: Equatable, Sendable {
             return String(localized: "This link opens \(destinationHost).", bundle: .module)
         case .internationalizedDomain:
             return String(
-                localized: "\(destinationHost) uses an internationalized domain spelling. Check it carefully before opening.",
+                localized: "\(destinationHost) can be made to look like another address. Check it before you open the link.",
                 bundle: .module
             )
         }
@@ -254,13 +254,13 @@ enum MessageSecurityWarningPolicy {
                     displayedDomain: linkWarning.displayedHost ?? "unknown",
                     destinationDomain: linkWarning.destinationHost
                 ),
-                title: String(localized: "Link destination differs", bundle: .module),
+                title: String(localized: "A link doesn't lead where it says", bundle: .module),
                 message: linkWarning.confirmationMessage
             )
         case .internationalizedDomain:
             return MessageSecurityWarning(
                 kind: .internationalizedLink(destinationDomain: linkWarning.destinationHost),
-                title: String(localized: "Link uses a look-alike domain spelling", bundle: .module),
+                title: String(localized: "A link uses letters that look like others", bundle: .module),
                 message: linkWarning.confirmationMessage
             )
         }

@@ -35,36 +35,9 @@ struct SubscriptionSenderGroup: Identifiable, Equatable, Sendable {
 
     var messageCount: Int { headers.count }
 
-    /// Confirmation presentation describing the exact unsubscribe action before execution.
-    var primaryUnsubscribeAction: MessageListUnsubscribeActionPresentation? {
-        MessageListUnsubscribePresentation.resolve(options: unsubscribeOptions)?.actions.first
-    }
-
-    /// Plain-language explanation of what confirming Unsubscribe will do.
-    var confirmationSummary: String? {
-        guard let action = primaryUnsubscribeAction else { return nil }
-        switch action.method {
-        case .https(let url, _):
-            let host = url.host ?? url.absoluteString
-            // Brev opens HTTPS unsubscribe targets in the user's browser rather
-            // than issuing an automatic background POST (ADR-0006).
-            return String(
-                format: String(
-                    localized: "Brev will open %@ in your browser. The site may learn your IP address and request time.",
-                    bundle: .module
-                ),
-                host
-            )
-        case .mailto(let url):
-            let target = url.absoluteString.replacingOccurrences(of: "mailto:", with: "")
-            return String(
-                format: String(
-                    localized: "Brev will open an unsubscribe email draft addressed to %@. Nothing is sent until you press Send.",
-                    bundle: .module
-                ),
-                target
-            )
-        }
+    /// The question before leaving the list.
+    var unsubscribeQuestion: UnsubscribeQuestion? {
+        UnsubscribeQuestion(senderName: senderName, options: unsubscribeOptions)
     }
 }
 
@@ -262,28 +235,8 @@ struct SubscriptionsView: View {
             groups = loaded
             isLoading = false
         }
-        .alert(
-            pendingConfirmationGroup?.primaryUnsubscribeAction?.confirmationTitle
-                ?? String(localized: "Unsubscribe", bundle: .module),
-            isPresented: Binding(
-                get: { pendingConfirmationGroup != nil },
-                set: { if !$0 { pendingConfirmationGroup = nil } }
-            )
-        ) {
-            if let group = pendingConfirmationGroup,
-               let action = group.primaryUnsubscribeAction {
-                Button(action.confirmButtonTitle, role: .destructive) {
-                    pendingConfirmationGroup = nil
-                    onConfirmedUnsubscribe(group, action.method)
-                }
-            }
-            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
-                pendingConfirmationGroup = nil
-            }
-        } message: {
-            if let summary = pendingConfirmationGroup?.confirmationSummary {
-                Text(verbatim: summary)
-            }
+        .unsubscribeAlert(for: $pendingConfirmationGroup, question: \.unsubscribeQuestion) { group, method in
+            onConfirmedUnsubscribe(group, method)
         }
     }
 
@@ -341,7 +294,7 @@ struct SubscriptionsView: View {
         Button { pendingConfirmationGroup = group } label: {
             Label(Self.unsubscribeTitle, systemImage: "hand.raised")
         }
-        .disabled(group.primaryUnsubscribeAction == nil)
+        .disabled(group.unsubscribeOptions.methods.isEmpty)
         if canArchive(group) {
             Button { archiveAll(group) } label: {
                 Label(String(localized: "Archive All", bundle: .module), systemImage: "archivebox")
@@ -430,7 +383,7 @@ struct SubscriptionsView: View {
                 pendingConfirmationGroup = group
             }
             .fixedSize()
-            .disabled(group.primaryUnsubscribeAction == nil)
+            .disabled(group.unsubscribeOptions.methods.isEmpty)
             if canArchive(group) {
                 BrevIconButton(
                     systemName: "archivebox",
@@ -449,7 +402,7 @@ struct SubscriptionsView: View {
             }
             .buttonStyle(.bordered)
             .frame(minHeight: BrevHitTarget.minimum)
-            .disabled(group.primaryUnsubscribeAction == nil)
+            .disabled(group.unsubscribeOptions.methods.isEmpty)
             #endif
         }
     }

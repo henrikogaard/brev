@@ -1,17 +1,6 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    "Account error": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Konto­feil"
-          }
-        }
-      }
-    },
     "Brev Settings": {
       "extractionState": "manual",
       "localizations": {
@@ -548,23 +537,6 @@
         }
       }
     },
-    "Brev couldn't connect all your accounts again. Sign in to them again or remove them in Settings → Accounts.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev couldn't connect all your accounts again. Sign in to them again or remove them in Settings → Accounts."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev fikk ikke koblet til alle kontoene igjen. Logg inn på dem på nytt eller fjern dem i Innstillinger → Kontoer."
-          }
-        }
-      }
-    },
     "Restoring mailbox…": {
       "extractionState": "manual",
       "localizations": {
@@ -578,6 +550,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "Gjenoppretter postkassen …"
+          }
+        }
+      }
+    },
+    "Couldn’t connect all your accounts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t connect all your accounts"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke koble til alle kontoene dine"
+          }
+        }
+      }
+    },
+    "Sign in to them again or remove them in Settings → Accounts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in to them again or remove them in Settings → Accounts."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logg inn på dem på nytt, eller fjern dem i Innstillinger → Kontoer."
           }
         }
       }

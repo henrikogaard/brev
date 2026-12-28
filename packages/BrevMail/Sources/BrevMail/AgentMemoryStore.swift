@@ -69,7 +69,7 @@ public enum AgentMemoryProvenance: String, Codable, Hashable, Sendable {
         case .userExplicit:
             String(localized: "You told Brev", bundle: .module)
         case .derivedLocalState:
-            String(localized: "Learned locally", bundle: .module)
+            String(localized: "From your accounts and settings", bundle: .module)
         case .approvedSuggestion:
             String(localized: "Approved suggestion", bundle: .module)
         }

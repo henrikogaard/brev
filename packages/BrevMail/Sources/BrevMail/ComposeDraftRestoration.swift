@@ -259,7 +259,10 @@ enum ComposeDraftRestoration {
     }
 
     static var unavailableMessage: String {
-        String(localized: "Attachments for this draft are not available locally. The draft was left unchanged.", bundle: .module)
+        String(
+            localized: "The attachments in this draft aren't on this device, so Brev can't open it for editing. The draft is unchanged.",
+            bundle: .module
+        )
     }
 
     static func allowsSender(_ candidate: ComposeSenderOption, current: ComposeSenderOption, isRestored: Bool) -> Bool {

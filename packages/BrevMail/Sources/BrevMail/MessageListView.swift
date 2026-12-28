@@ -519,7 +519,6 @@ public struct MessageListView: View {
                     allFolders: allFolders,
                     workflowSourceID: workflowSourceID,
                     resolveHeader: { id in headers.first(where: { $0.id == id }) },
-                    isPermanentDelete: { isPermanentDelete(for: $0) },
                     bulkDeleteConfirmation: { MailDeleteConfirmation(headers: selectedBulkHeaders, folders: allFolders) },
                     onConfirmDelete: { header in
                         // Dismissal clears dialog state before an asynchronous action can read it.

@@ -89,6 +89,26 @@ public extension View {
     }
 }
 
+/// The symbol before a message. Symbols differ in width, so in a form they share one and the texts line up.
+struct BrevStatusSymbol: View {
+    #if os(iOS)
+    @ScaledMetric(relativeTo: .body) private var width: CGFloat = 26
+    #else
+    private let width: CGFloat = 20
+    #endif
+
+    let name: String
+    let color: Color
+    var isAligned = true
+
+    var body: some View {
+        Image(systemName: name)
+            .foregroundStyle(color)
+            .frame(width: isAligned ? width : nil)
+            .accessibilityHidden(true)
+    }
+}
+
 /// Compact, theme-aware status banner for retryable or dismissible
 /// states inside mail surfaces.
 public struct BrevInlineStatus: View {
@@ -233,9 +253,7 @@ public struct BrevInlineStatus: View {
     // MARK: - Parts
 
     private var symbol: some View {
-        Image(systemName: tone.symbolName)
-            .foregroundStyle(tone.color(in: theme))
-            .accessibilityHidden(true)
+        BrevStatusSymbol(name: tone.symbolName, color: tone.color(in: theme), isAligned: placement == .form)
     }
 
     @ViewBuilder

@@ -187,8 +187,8 @@ struct SignatureEditor: View {
     var body: some View {
         SettingsEditorFrame(
             title: draft.signatureID == nil
-                ? String(localized: "New signature", bundle: .module)
-                : String(localized: "Edit signature", bundle: .module),
+                ? String(localized: "New Signature", bundle: .module)
+                : String(localized: "Edit Signature", bundle: .module),
             systemImage: "signature",
             canSave: draft.canSave,
             onCancel: onCancel,

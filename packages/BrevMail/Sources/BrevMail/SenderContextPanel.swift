@@ -102,34 +102,17 @@ struct SenderContextPanel: View {
     }
 
     private var idleState: some View {
-        ContentUnavailableView {
-            Label(MailContextColumnVisibility.idleTitle, systemImage: "mail.stack")
-                .foregroundStyle(theme.textPrimary.color)
-        } description: {
-            Text("Select a message to see sender details.", bundle: .module)
-                .foregroundStyle(theme.textSecondary.color)
-        }
+        BrevEmptyState(
+            title: MailContextColumnVisibility.idleTitle,
+            message: String(localized: "Select a message to see sender details.", bundle: .module),
+            systemImage: "mail.stack"
+        )
         .frame(maxWidth: .infinity, minHeight: 220)
     }
 
     private var loadingState: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            Text("Loading local sender history…", bundle: .module)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
-
-            // Use `bgTertiary` + subtle border so placeholders remain visible
-            // against the inspector's `bgSecondary` sidebar surface.
-            ForEach(0 ..< 3, id: \.self) { _ in
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(theme.bgTertiary.color)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 8)
-                            .strokeBorder(theme.border.color.opacity(0.45), lineWidth: 0.5)
-                    }
-                    .frame(height: 32)
-            }
-        }
+        BrevLoadingState(String(localized: "Loading sender history…", bundle: .module))
+            .frame(maxWidth: .infinity, minHeight: 120)
     }
 
     private var emptyState: some View {
@@ -144,14 +127,7 @@ struct SenderContextPanel: View {
     }
 
     private func errorState(_ message: String) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            Text("Couldn’t load sender history", bundle: .module)
-                .brevFont(.headline)
-                .foregroundStyle(theme.textPrimary.color)
-            Text(message)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
-        }
+        BrevNotice(String(localized: "Couldn't load sender history", bundle: .module), detail: message, tone: .danger)
     }
 
     private func senderCard(for header: MessageHeader, snapshot: SenderContextSnapshot?) -> some View {

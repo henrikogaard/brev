@@ -808,50 +808,31 @@ struct UnifiedInboxListView: View {
             .onChange(of: searchCapabilityKey) {
                 reconcileSearchExecutionWithVisibleSources()
             }
-            .alert(String(localized: "Delete Message?", bundle: .module), isPresented: isDeleteUnifiedItemAlertPresented,
-                   presenting: pendingDeleteItem) { item in
-                Button(String(localized: "Delete", bundle: .module), role: .destructive) {
+            .deleteMailAlert(
+                isPresented: isDeleteUnifiedItemAlertPresented,
+                item: pendingDeleteItem,
+                confirmation: { deleteConfirmation(for: [$0]) },
+                onDelete: { item in
                     performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .delete))
                     Task { await delete([item], confirmedPermanent: true) }
                 }
-                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
-                    pendingDeleteItemID = nil
-                }
-            } message: { item in
-                if isPermanentDelete(for: item) {
-                    Text(deleteConfirmation(for: [item]).message)
-                } else {
-                    Text("Delete “\(item.header.subject)”?", bundle: .module)
-                }
-            }
-            .alert(String(localized: "Permanently Delete?", bundle: .module),
-                   isPresented: $isBulkPermanentDeletePresented) {
-                Button(String(localized: "Delete", bundle: .module), role: .destructive) {
-                    Task { await delete(selectedItems, confirmedPermanent: true) }
-                }
-                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-            } message: {
-                Text(deleteConfirmation(for: selectedItems).message)
-            }
-            .alert(
-                String(localized: "Block Sender?", bundle: .module),
+            )
+            .deleteMailAlert(
+                isPresented: $isBulkPermanentDeletePresented,
+                item: isBulkPermanentDeletePresented ? deleteConfirmation(for: selectedItems) : nil,
+                confirmation: { $0 },
+                onDelete: { _ in Task { await delete(selectedItems, confirmedPermanent: true) } }
+            )
+            .blockSenderAlert(
                 isPresented: isBlockSenderAlertPresented,
-                presenting: pendingBlockSenderItem
-            ) { item in
-                Button(String(localized: "blockSender.action", bundle: .module), role: .destructive) {
+                item: pendingBlockSenderItem,
+                address: \.header.from.email,
+                onBlock: { item in
                     // Dismissal clears the pending item before an asynchronous action can read it.
                     performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .delete))
                     Task { await blockSender(for: item) }
                 }
-                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
-                    pendingBlockSenderItemID = nil
-                }
-            } message: { item in
-                Text(
-                    "Block “\(item.header.from.email)”? Future messages from this address won't reach your inbox.",
-                    bundle: .module
-                )
-            }
+            )
             .accountPermissionPrompt($blockSenderPermission) {
                 guard let item = blockSenderRetryItem else { return }
                 blockSenderRetryItem = nil
