@@ -830,7 +830,7 @@ struct UnifiedInboxListView: View {
                 isPresented: $isBulkPermanentDeletePresented,
                 item: isBulkPermanentDeletePresented ? deleteConfirmation(for: selectedItems) : nil,
                 confirmation: { $0 },
-                onDelete: { _ in Task { await delete(selectedItems, confirmedPermanent: true) } }
+                onDelete: { _ in deleteSelectionForGood() }
             )
             .blockSenderAlert(
                 isPresented: isBlockSenderAlertPresented,
@@ -4151,6 +4151,11 @@ struct UnifiedInboxListView: View {
 
     private func delete(_ item: UnifiedInboxItem) async {
         await delete([item])
+    }
+
+    /// After the question that says the selected messages can't be brought back.
+    private func deleteSelectionForGood() {
+        Task { await delete(selectedItems, confirmedPermanent: true) }
     }
 
     private func delete(_ targetItems: [UnifiedInboxItem], confirmedPermanent: Bool = false) async {

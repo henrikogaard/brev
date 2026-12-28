@@ -165,13 +165,7 @@ public struct SavedSearchEditorView: View {
     private var messageConditions: some View {
         SettingsEditorField(String(localized: "Match", bundle: .module), isGroup: true) {
             matchPicker
-            ForEach($presentation.conditions) { $condition in
-                SmartViewConditionRow(
-                    condition: $condition, removeLabel: removeLabel(for: condition), mailboxes: mailboxes
-                ) {
-                    presentation.conditions.removeAll { $0.id == condition.id }
-                }
-            }
+            conditionRows
             SettingsEditorAddButton(title: String(localized: "Add Condition", bundle: .module)) {
                 presentation.conditions.append(.init())
             }
@@ -205,9 +199,26 @@ public struct SavedSearchEditorView: View {
         #endif
     }
 
-    private func removeLabel(for condition: SmartViewCondition) -> String {
-        let index = presentation.conditions.firstIndex { $0.id == condition.id } ?? 0
-        return String(localized: "Remove condition \(index + 1)", bundle: .module)
+    private var conditionRows: some View {
+        ForEach(Array(presentation.conditions.enumerated()), id: \.element.id) { index, condition in
+            SmartViewConditionRow(
+                condition: binding(to: condition),
+                removeLabel: String(localized: "Remove condition \(index + 1)", bundle: .module),
+                mailboxes: mailboxes
+            ) {
+                presentation.conditions.removeAll { $0.id == condition.id }
+            }
+        }
+    }
+
+    /// SwiftUI can read a row once more after its condition was removed, so the condition is looked up each time.
+    private func binding(to condition: SmartViewCondition) -> Binding<SmartViewCondition> {
+        Binding {
+            presentation.conditions.first { $0.id == condition.id } ?? condition
+        } set: { changed in
+            guard let index = presentation.conditions.firstIndex(where: { $0.id == condition.id }) else { return }
+            presentation.conditions[index] = changed
+        }
     }
 
     @ViewBuilder
