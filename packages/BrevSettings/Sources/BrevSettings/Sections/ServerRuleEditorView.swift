@@ -282,12 +282,23 @@ private extension View {
     @ViewBuilder
     func ruleEditorMenu() -> some View {
         #if os(iOS)
-        padding(.leading, -SettingsLayout.stackedMenuButtonInset)
+        modifier(RuleEditorMenu())
         #else
         self
         #endif
     }
 }
+
+#if os(iOS)
+private struct RuleEditorMenu: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    func body(content: Content) -> some View {
+        content.padding(.leading, dynamicTypeSize.isAccessibilitySize
+            ? -SettingsLayout.stackedMenuButtonInset : -SettingsLayout.menuButtonInset)
+    }
+}
+#endif
 
 // MARK: - Server rule editor
 

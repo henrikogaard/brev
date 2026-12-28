@@ -96,6 +96,8 @@ struct TemplateEditorView: View {
             SettingsGroup(title: Self.bodyTitle, subtitle: Self.bodyNote) {
                 TextEditor(text: $draft.body)
                     .frame(minHeight: 160)
+                    // The editor's own space around the text, so that it starts where the other rows do.
+                    .padding(.horizontal, -5)
                     .accessibilityLabel(Self.bodyTitle)
             }
         }

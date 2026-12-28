@@ -372,6 +372,8 @@ public struct BrevTextField: View {
 
     public var body: some View {
         field
+            // macOS takes the prompt as the name otherwise.
+            .accessibilityLabel(Text(verbatim: title))
             .foregroundStyle(isEnabled ? theme.textPrimary.color : theme.textSecondary.color)
             .brevTextField()
     }

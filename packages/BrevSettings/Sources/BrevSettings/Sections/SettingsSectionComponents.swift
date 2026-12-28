@@ -40,14 +40,13 @@ enum SettingsLayout {
     /// The mail sidebar's selection radius (`FolderSidebarSelectionPresentation`).
     static let sidebarSelectionCornerRadius: CGFloat = 10
 
-    /// Leading/trailing inset shared by pane headers, scope bars and content.
     /// iOS menu pickers pad their label inside the tappable button; offset it
     /// so the visible value lines up with neighbouring text and switches.
-    /// Measured on iOS 27: ~16 pt trailing inline, ~18 pt leading when stacked
-    /// (stacking only happens at accessibility sizes).
+    /// Measured on iOS 27: 12 pt leading at the usual text sizes, ~18 pt at
+    /// accessibility sizes, where controls move below their label.
     static let menuButtonInset: CGFloat = {
         #if os(iOS)
-        BrevSpacing.lg
+        BrevSpacing.md
         #else
         0
         #endif
@@ -1509,6 +1508,8 @@ struct SettingsTextField: View {
 
     var body: some View {
         field
+            // macOS takes the prompt as the name otherwise.
+            .accessibilityLabel(Text(verbatim: title))
             .textFieldStyle(.plain)
             .brevFont(.body)
             .foregroundStyle(theme.textPrimary.color)
