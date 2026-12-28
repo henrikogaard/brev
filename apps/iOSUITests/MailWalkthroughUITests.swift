@@ -362,7 +362,39 @@ final class MailWalkthroughUITests: XCTestCase {
         try walkScreens(prefix: "nb", language: "nb", labels: .norwegian)
     }
 
+    func testScreensInDark() throws {
+        useDarkMode()
+        try walkScreens(prefix: "dark")
+    }
+
+    /// The main button of a sheet is off until something changes. The gallery shows it both ways.
+    func testThemeGalleryInDark() throws {
+        useDarkMode()
+        try openSettings(page: "Appearance")
+        XCTAssertTrue(app.navigationBars["Appearance"].waitForExistence(timeout: 10), "Appearance does not open")
+        try capture("dark-appearance")
+
+        row(containing: "Graphite").tap()
+        let gallery = app.navigationBars["All Themes"]
+        XCTAssertTrue(gallery.waitForExistence(timeout: 10), "The theme gallery does not open")
+        XCTAssertFalse(gallery.buttons["Apply"].isEnabled, "Apply is on before a theme is chosen")
+        try capture("dark-themes")
+
+        app.buttons["Carbon"].firstMatch.tap()
+        XCTAssertTrue(gallery.buttons["Apply"].isEnabled, "Apply is off with a new theme chosen")
+        try capture("dark-themes-chosen")
+        gallery.buttons["Cancel"].tap()
+        XCTAssertTrue(gallery.waitForNonExistence(timeout: 10), "The theme gallery does not close")
+        assertEveryElementIsNamed()
+    }
+
     // MARK: - Steps
+
+    /// Brev follows the device until the user chooses a mode.
+    private func useDarkMode() {
+        XCUIDevice.shared.appearance = .dark
+        addTeardownBlock { @MainActor in XCUIDevice.shared.appearance = .light }
+    }
 
     /// Starts Brev in English and opens a page in Settings.
     private func openSettings(page: String) throws {
@@ -549,7 +581,9 @@ final class MailWalkthroughUITests: XCTestCase {
     // MARK: - Evidence
 
     private func capture(_ name: String) throws {
-        attach(XCTAttachment(screenshot: app.screenshot()), name: name)
+        // The app's own picture of a device on its side is mostly black.
+        let picture = XCUIDevice.shared.orientation.isLandscape ? XCUIScreen.main.screenshot() : app.screenshot()
+        attach(XCTAttachment(screenshot: picture), name: name)
         attach(XCTAttachment(string: app.debugDescription), name: "\(name).tree")
 
         let nameless: XCUIAccessibilityAuditType = [.elementDetection, .sufficientElementDescription, .trait]
