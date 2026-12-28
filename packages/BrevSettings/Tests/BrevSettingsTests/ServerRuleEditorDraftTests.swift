@@ -12,6 +12,7 @@
 
 import BrevBackend
 @testable import BrevSettings
+import SwiftUI
 import Testing
 
 @Suite("Server rule editor fields")
@@ -33,14 +34,15 @@ struct ServerRuleEditorDraftTests {
     @Test("a value keeps its spaces while it is typed and loses the outer ones when saved")
     func valuesAreTrimmedOnSave() {
         var draft = RuleEditorDraft.newLocalRule()
-        draft.conditionValue = "weekly "
-        #expect(draft.conditionValue == "weekly ")
-        draft.conditionValue = "weekly report "
+        let binding = Binding { draft } set: { draft = $0 }
+        binding.conditionValue(at: 0).wrappedValue = "weekly "
+        #expect(binding.conditionValue(at: 0).wrappedValue == "weekly ")
+        binding.conditionValue(at: 0).wrappedValue = "weekly report "
         #expect(draft.makeRule().conditions == [.subjectContains("weekly report")])
     }
 
-    @Test("editing the first condition keeps the others")
-    func keepsOtherConditions() {
+    @Test("editing one condition or action keeps its value and the others")
+    func keepsTheOthers() {
         var draft = RuleEditorDraft(rule: ServerRule(
             id: "1",
             name: "Receipts",
@@ -49,8 +51,12 @@ struct ServerRuleEditorDraftTests {
             actions: [.markRead, .flag]
         ))
         #expect(!draft.isNew)
-        draft.conditionKind = .recipientContains
-        draft.actionKind = .archive
+        let binding = Binding { draft } set: { draft = $0 }
+        binding.conditionKind(at: 0).wrappedValue = .recipientContains
+        binding.actionKind(at: 0).wrappedValue = .archive
+        // SwiftUI may still ask about a row that was just removed.
+        #expect(binding.conditionValue(at: 7).wrappedValue.isEmpty)
+        binding.conditionValue(at: 7).wrappedValue = "gone"
         let rule = draft.makeRule()
         #expect(rule.conditions == [.recipientContains("shop"), .hasAttachment])
         #expect(rule.actions == [.archive, .flag])

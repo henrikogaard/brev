@@ -25,34 +25,39 @@ public struct RulesSection: View {
     @State private var serverRules: ServerRulesModel?
     private let settingsStore: SettingsPersistenceStore
     private let accounts: [BrevAccount]
+    private let mailboxes: [SettingsMailbox]
     private let backendProvider: @MainActor (BrevAccount.ID) -> (any MailBackend)?
 
     /// Creates the page.
     /// - Parameters:
+    ///   - mailboxes: The folders the mail window has loaded, to name them in the list.
     ///   - currentAccountID: The account whose rules show first.
     ///   - backendProvider: Finds the connection that lists an account's folders and server rules.
     public init(
         settingsStore: SettingsPersistenceStore,
         accounts: [BrevAccount],
+        mailboxes: [SettingsMailbox] = [],
         currentAccountID: BrevAccount.ID?,
         backendProvider: @escaping @MainActor (BrevAccount.ID) -> (any MailBackend)?
     ) {
         self.settingsStore = settingsStore
         self.accounts = accounts
+        self.mailboxes = mailboxes
         self.backendProvider = backendProvider
         _accountID = State(initialValue: SettingsAccountPickerGroup.initialSelection(currentAccountID, among: accounts))
     }
 
     public var body: some View {
         let backend = accountID.flatMap(backendProvider)
+        let folders = mailboxes.first { $0.account.id == accountID }?.folders ?? []
         SectionScaffold(title: SettingsSubpage.mailRules.title) {
             SettingsGroupStack {
                 SettingsAccountPickerGroup(accounts: accounts, selection: $accountID)
                 if let backend {
-                    LocalRulesPane(settingsStore: settingsStore, backend: backend)
+                    LocalRulesPane(settingsStore: settingsStore, backend: backend, folders: folders)
                         .id(backend.account.id)
                     if let serverRules, serverRules.backend.account.id == backend.account.id {
-                        ServerRulesPane(model: serverRules)
+                        ServerRulesPane(model: serverRules, folders: folders)
                     }
                 } else {
                     SettingsGroup {
@@ -191,6 +196,7 @@ final class ServerRulesModel {
 
 private struct ServerRulesPane: View {
     @Bindable var model: ServerRulesModel
+    let folders: [Folder]
     @State private var editorDraft: RuleEditorDraft?
     @State private var newRuleDraft: RuleEditorDraft?
     @State private var pendingDeleteID: ServerRule.ID?
@@ -231,9 +237,10 @@ private struct ServerRulesPane: View {
     }
 
     private func row(_ rule: ServerRule) -> some View {
-        ServerRuleRow(
+        RuleRow(
             rule: rule,
-            showsEnabledToggle: model.canTurnRulesOff,
+            folders: folders,
+            canTurnOff: model.canTurnRulesOff,
             onToggle: { model.setEnabled($0, rule) },
             onEdit: { editorDraft = RuleEditorDraft(rule: rule) },
             onDelete: { pendingDeleteID = rule.id }
@@ -302,85 +309,107 @@ private extension Binding where Value == ServerRule.ID? {
     }
 }
 
-private struct ServerRuleRow: View {
+/// A rule in a list: its name, what it does in one sentence and what can be done with it.
+struct RuleRow: View {
+    /// Moves a rule, where Brev decides the order rules run in.
+    struct Order {
+        let isFirst: Bool
+        let isLast: Bool
+        let moveUp: () -> Void
+        let moveDown: () -> Void
+    }
+
     @Environment(\.brevTheme) private var theme
     let rule: ServerRule
+    /// The account's folders, to name the one a rule moves mail to.
+    var folders: [Folder] = []
+    var order: Order?
     /// False when the provider's rules cannot be turned off (Gmail filters).
-    let showsEnabledToggle: Bool
+    var canTurnOff = true
     let onToggle: (Bool) -> Void
     let onEdit: () -> Void
     let onDelete: () -> Void
 
+    #if os(iOS)
     var body: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            HStack(spacing: BrevSpacing.sm) {
-                if showsEnabledToggle {
-                    SettingsSwitch(
-                        label: rule.name,
-                        isOn: Binding(
-                            get: { rule.isEnabled },
-                            set: { onToggle($0) }
-                        )
-                    )
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(rule.name)
-                        .settingsListTitle()
-                        .foregroundStyle(theme.textPrimary.color)
-                    Text(conditionSummary)
-                        .settingsListDetail()
-                        .foregroundStyle(theme.textSecondary.color)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: BrevSpacing.sm)
-
-                SettingsButton(String(localized: "Edit", bundle: .module), style: .tertiary) { onEdit() }
-                SettingsDeleteButton(
-                    label: String(localized: "Delete rule \(rule.name)", bundle: .module),
-                    action: onDelete
-                )
+        SettingsListRow(menuLabel: String(localized: "Rule actions", bundle: .module), edit: onEdit) {
+            details
+        } control: {
+            enabledControl
+        } actions: {
+            if let order {
+                Button(String(localized: "Move Rule Up", bundle: .module), action: order.moveUp)
+                    .disabled(order.isFirst)
+                Button(String(localized: "Move Rule Down", bundle: .module), action: order.moveDown)
+                    .disabled(order.isLast)
             }
-
-            HStack(spacing: BrevSpacing.xs) {
-                ForEach(Array(rule.actions.enumerated()), id: \.offset) { _, action in
-                    ActionBadge(action: action)
-                }
-                if rule.actions.isEmpty {
-                    Text("No actions", bundle: .module)
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.textTertiary.color)
-                }
-            }
+            Button(String(localized: "Delete", bundle: .module), role: .destructive, action: onDelete)
         }
-        #if os(iOS)
-        .padding(BrevSpacing.md)
-        #endif
+    }
+    #else
+    var body: some View {
+        HStack(spacing: BrevSpacing.sm) {
+            enabledControl
+            details
+            Spacer(minLength: BrevSpacing.sm)
+            if let order {
+                SettingsIconButton(
+                    systemName: "chevron.up",
+                    label: String(localized: "Move Rule Up", bundle: .module),
+                    action: order.moveUp
+                )
+                .disabled(order.isFirst)
+                SettingsIconButton(
+                    systemName: "chevron.down",
+                    label: String(localized: "Move Rule Down", bundle: .module),
+                    action: order.moveDown
+                )
+                .disabled(order.isLast)
+            }
+            SettingsButton(String(localized: "Edit", bundle: .module), style: .tertiary) { onEdit() }
+            SettingsDeleteButton(
+                label: String(localized: "Delete rule \(rule.name)", bundle: .module),
+                action: onDelete
+            )
+        }
+    }
+    #endif
+
+    @ViewBuilder
+    private var enabledControl: some View {
+        if canTurnOff {
+            SettingsSwitch(label: rule.name, isOn: Binding(get: { rule.isEnabled }, set: { onToggle($0) }))
+        }
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if !rule.name.isEmpty {
+                Text(rule.name)
+                    .settingsListTitle()
+                    .foregroundStyle(theme.textPrimary.color)
+            }
+            Text("\(conditionSummary) → \(actionSummary)", bundle: .module)
+                .settingsListDetail()
+                .foregroundStyle(theme.textSecondary.color)
+            #if os(macOS)
+                .lineLimit(1)
+            #endif
+        }
     }
 
     private var conditionSummary: String {
-        if rule.conditions.isEmpty {
-            return String(localized: "Always", bundle: .module)
-        }
+        if rule.conditions.isEmpty { return String(localized: "Always", bundle: .module) }
         return rule.conditions
             .map(ServerRuleConditionSummary.shortLabel(for:))
-            .joined(separator: " · ")
+            .joined(separator: " + ")
     }
-}
 
-private struct ActionBadge: View {
-    @Environment(\.brevTheme) private var theme
-    let action: ServerRuleAction
-
-    var body: some View {
-        Text(ServerRuleActionSummary.shortLabel(for: action))
-            .brevFont(.caption)
-            .foregroundStyle(action.isDestructive ? theme.danger.color : theme.textSecondary.color)
-            .padding(.horizontal, BrevSpacing.sm)
-            .padding(.vertical, BrevSpacing.xxs)
-            .background(theme.bgSecondary.color)
-            .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
+    private var actionSummary: String {
+        if rule.actions.isEmpty { return String(localized: "No action", bundle: .module) }
+        return rule.actions
+            .map { ServerRuleActionSummary.shortLabel(for: $0, folders: folders) }
+            .joined(separator: " + ")
     }
 }
 
@@ -390,6 +419,7 @@ private struct LocalRulesPane: View {
     @Environment(\.brevTheme) private var theme
     let settingsStore: SettingsPersistenceStore
     let backend: any MailBackend
+    let folders: [Folder]
 
     @State private var senderMoves: [SenderMoveRule]
     @StoredSettings private var settings: LocalRulesSettings
@@ -400,9 +430,10 @@ private struct LocalRulesPane: View {
     @State private var syncResult: String?
     @State private var syncError: String?
 
-    init(settingsStore: SettingsPersistenceStore, backend: any MailBackend) {
+    init(settingsStore: SettingsPersistenceStore, backend: any MailBackend, folders: [Folder]) {
         self.settingsStore = settingsStore
         self.backend = backend
+        self.folders = folders
         _senderMoves = State(initialValue: SenderMoveRule.load(accountID: backend.account.id, store: settingsStore))
         _settings = StoredSettings(settingsStore)
     }
@@ -440,14 +471,17 @@ private struct LocalRulesPane: View {
     }
 
     private func row(_ rule: ServerRule) -> some View {
-        LocalRuleRow(
+        RuleRow(
             rule: rule,
-            isFirst: rule.id == settings.rules.first?.id,
-            isLast: rule.id == settings.rules.last?.id,
+            folders: folders,
+            order: RuleRow.Order(
+                isFirst: rule.id == settings.rules.first?.id,
+                isLast: rule.id == settings.rules.last?.id,
+                moveUp: { change { $0.moveUp(id: rule.id) } },
+                moveDown: { change { $0.moveDown(id: rule.id) } }
+            ),
             onToggle: { isEnabled in change { $0.setEnabled(isEnabled, id: rule.id) } },
             onEdit: { editorDraft = RuleEditorDraft(rule: rule) },
-            onMoveUp: { change { $0.moveUp(id: rule.id) } },
-            onMoveDown: { change { $0.moveDown(id: rule.id) } },
             onDelete: { pendingDeleteID = rule.id }
         )
         .sheet(item: $editorDraft.forRule(rule.id)) { draft in
@@ -574,105 +608,6 @@ private struct LocalRulesPane: View {
     }
 }
 
-struct LocalRuleRow: View {
-    @Environment(\.brevTheme) private var theme
-    let rule: ServerRule
-    let isFirst: Bool
-    let isLast: Bool
-    let onToggle: (Bool) -> Void
-    let onEdit: () -> Void
-    let onMoveUp: () -> Void
-    let onMoveDown: () -> Void
-    let onDelete: () -> Void
-
-    var body: some View {
-        Group {
-            #if os(iOS)
-            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                details
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: BrevSpacing.sm) {
-                    enabledControl
-                    Spacer(minLength: 0)
-                    SettingsButton(String(localized: "Edit", bundle: .module), style: .tertiary) { onEdit() }
-                    Menu {
-                        Button(String(localized: "Move Rule Up", bundle: .module), action: onMoveUp)
-                            .disabled(isFirst)
-                        Button(String(localized: "Move Rule Down", bundle: .module), action: onMoveDown)
-                            .disabled(isLast)
-                        Button(String(localized: "Delete", bundle: .module), role: .destructive, action: onDelete)
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .foregroundStyle(theme.textPrimary.color)
-                    .accessibilityLabel(String(localized: "Rule actions", bundle: .module))
-                }
-            }
-            #else
-            HStack(spacing: BrevSpacing.sm) {
-                enabledControl
-                details
-                Spacer(minLength: BrevSpacing.sm)
-                SettingsIconButton(
-                    systemName: "chevron.up",
-                    label: String(localized: "Move Rule Up", bundle: .module)
-                ) {
-                    onMoveUp()
-                }
-                .disabled(isFirst)
-                SettingsIconButton(
-                    systemName: "chevron.down",
-                    label: String(localized: "Move Rule Down", bundle: .module)
-                ) {
-                    onMoveDown()
-                }
-                .disabled(isLast)
-                SettingsButton(String(localized: "Edit", bundle: .module), style: .tertiary) { onEdit() }
-                SettingsDeleteButton(
-                    label: String(localized: "Delete rule \(rule.name)", bundle: .module),
-                    action: onDelete
-                )
-            }
-            #endif
-        }
-        #if os(iOS)
-        .padding(BrevSpacing.sm)
-        #endif
-    }
-
-    private var enabledControl: some View {
-        SettingsSwitch(label: rule.name, isOn: Binding(get: { rule.isEnabled }, set: { onToggle($0) }))
-    }
-
-    private var details: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(rule.name)
-                .settingsListTitle()
-                .foregroundStyle(theme.textPrimary.color)
-            Text("\(conditionSummary) → \(actionSummary)", bundle: .module)
-                .settingsListDetail()
-                .foregroundStyle(theme.textSecondary.color)
-                .lineLimit(1)
-        }
-    }
-
-    private var conditionSummary: String {
-        if rule.conditions.isEmpty { return String(localized: "Always", bundle: .module) }
-        return rule.conditions
-            .map(ServerRuleConditionSummary.shortLabel(for:))
-            .joined(separator: " + ")
-    }
-
-    private var actionSummary: String {
-        if rule.actions.isEmpty { return String(localized: "No action", bundle: .module) }
-        return rule.actions
-            .map(ServerRuleActionSummary.shortLabel(for:))
-            .joined(separator: " + ")
-    }
-}
-
 // MARK: - Shared rule summaries
 
 enum ServerRuleConditionSummary {
@@ -699,10 +634,12 @@ enum ServerRuleConditionSummary {
 }
 
 enum ServerRuleActionSummary {
-    static func shortLabel(for action: ServerRuleAction) -> String {
+    /// - Parameter folders: Name the folder an action moves mail to. Providers identify it by something unreadable.
+    static func shortLabel(for action: ServerRuleAction, folders: [Folder] = []) -> String {
         switch action {
         case .moveToFolder(let id):
-            return String(localized: "Move to \(id)", bundle: .module)
+            let name = folders.first { $0.id == id }?.name ?? id
+            return String(localized: "Move to \(name)", bundle: .module)
         case .archive:
             return String(localized: "Archive", bundle: .module)
         case .markRead:

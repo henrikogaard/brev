@@ -340,8 +340,7 @@ private struct SmartViewConditionRow: View {
         case .received:
             if condition.comparison == .inLastDays {
                 HStack {
-                    TextField(String(localized: "Number of days", bundle: .module), text: $condition.value)
-                        .smartViewValueField()
+                    valueField(String(localized: "Number of days", bundle: .module))
                     Text("days.lower", bundle: .module)
                 }
             } else {
@@ -378,9 +377,16 @@ private struct SmartViewConditionRow: View {
                 }
             }.labelsHidden()
         default:
-            TextField(String(localized: "Value", bundle: .module), text: $condition.value)
-                .smartViewValueField()
+            valueField(String(localized: "Value", bundle: .module))
         }
+    }
+
+    private func valueField(_ title: String) -> some View {
+        #if os(macOS)
+        BrevTextField(title, text: $condition.value)
+        #else
+        SettingsTextField(title, text: $condition.value)
+        #endif
     }
 
     private var currentFolderTitle: String {
@@ -424,16 +430,4 @@ private struct SmartViewConditionRow: View {
         .help(String(localized: "Remove condition", bundle: .module))
     }
     #endif
-}
-
-private extension View {
-    /// The dialog's text field on macOS, the native one on iOS.
-    @ViewBuilder
-    func smartViewValueField() -> some View {
-        #if os(macOS)
-        brevTextField()
-        #else
-        textFieldStyle(.roundedBorder)
-        #endif
-    }
 }

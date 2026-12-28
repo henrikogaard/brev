@@ -191,36 +191,29 @@ struct SecuritySection: View {
                 }
             }
 
-            #if os(macOS)
             SettingsDisclosureRow(
-                symbolName: "key",
-                title: String(localized: "Manage certificates", bundle: .module),
+                title: settingsText(
+                    mac: String(localized: "Manage certificates", bundle: .module),
+                    phone: String(localized: "Manage key material", bundle: .module)
+                ),
                 isExpanded: $showsKeyMaterialDetails
             )
             if showsKeyMaterialDetails {
                 keyMaterialManagement
             }
-            #else
-            DisclosureGroup(
-                String(localized: "Manage key material", bundle: .module),
-                isExpanded: $showsKeyMaterialDetails
-            ) {
-                keyMaterialManagement
-                    .padding(.top, BrevSpacing.sm)
-            }
-            .brevFont(.caption)
-            #endif
         }
     }
 
     private var keyMaterialManagement: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.md) {
+        DetailRows(spacing: BrevSpacing.md) {
             if !keyMaterialSettings.records.isEmpty {
                 SettingsList(sortedRecords) { record in
                     recordRow(record)
                 }
 
+                #if os(macOS)
                 BrevDivider()
+                #endif
             }
 
             draftEditor
@@ -268,30 +261,18 @@ struct SecuritySection: View {
                 }
             }
 
-            #if os(macOS)
             SettingsDisclosureRow(
-                symbolName: "slider.horizontal.3",
                 title: String(localized: "Advanced", bundle: .module),
                 isExpanded: $showsImportExportDetails
             )
             if showsImportExportDetails {
                 importExportAdvancedRows
             }
-            #else
-            DisclosureGroup(
-                String(localized: "Advanced", bundle: .module),
-                isExpanded: $showsImportExportDetails
-            ) {
-                importExportAdvancedRows
-                    .padding(.top, BrevSpacing.sm)
-            }
-            .brevFont(.caption)
-            #endif
         }
     }
 
     private var importExportAdvancedRows: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.md) {
+        DetailRows(spacing: BrevSpacing.md) {
             SettingsToggleRow(
                 title: Self.privateKeysTitle,
                 subtitle: settingsText(
@@ -322,11 +303,12 @@ struct SecuritySection: View {
     }
 
     private var draftEditor: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+        DetailRows(spacing: BrevSpacing.sm) {
             Text("Add material record", bundle: .module)
                 .brevFont(.headline)
                 .foregroundStyle(theme.textPrimary.color)
 
+            #if os(macOS)
             HStack(spacing: BrevSpacing.sm) {
                 Label {
                     Text("S/MIME", bundle: .module)
@@ -344,18 +326,25 @@ struct SecuritySection: View {
                 }
                 .frame(maxWidth: 170)
             }
+            #else
+            SettingsPickerRow(title: String(localized: "Trust", bundle: .module), selection: $draftRecord.trust) {
+                ForEach(SecurityKeyMaterialTrustState.allCases, id: \.self) { trust in
+                    Text(trustLabel(for: trust)).tag(trust)
+                }
+            }
+            #endif
 
-            HStack(spacing: BrevSpacing.sm) {
-                TextField(String(localized: "Label", bundle: .module), text: $draftRecord.label)
-                TextField(String(localized: "Email (optional)", bundle: .module), text: $draftRecord.emailAddress)
+            DetailRows(axis: .horizontal, spacing: BrevSpacing.sm) {
+                detailField(String(localized: "Label", bundle: .module), text: $draftRecord.label)
+                detailField(String(localized: "Email (optional)", bundle: .module), text: $draftRecord.emailAddress)
             }
 
-            HStack(spacing: BrevSpacing.sm) {
-                TextField(String(localized: "Fingerprint", bundle: .module), text: $draftRecord.fingerprint)
-                TextField(String(localized: "Algorithm", bundle: .module), text: $draftRecord.algorithm)
+            DetailRows(axis: .horizontal, spacing: BrevSpacing.sm) {
+                detailField(String(localized: "Fingerprint", bundle: .module), text: $draftRecord.fingerprint)
+                detailField(String(localized: "Algorithm", bundle: .module), text: $draftRecord.algorithm)
             }
 
-            HStack(spacing: BrevSpacing.md) {
+            DetailRows(axis: .horizontal, spacing: BrevSpacing.md) {
                 Toggle(String(localized: "Can sign", bundle: .module), isOn: $draftRecord.canSign)
                 Toggle(String(localized: "Can encrypt", bundle: .module), isOn: $draftRecord.canEncrypt)
                 Toggle(String(localized: "Private material", bundle: .module), isOn: $draftRecord.hasPrivateMaterial)
@@ -363,7 +352,7 @@ struct SecuritySection: View {
             #if os(macOS)
             .toggleStyle(.checkbox)
             #else
-            .toggleStyle(.switch)
+            .settingsSwitchStyle()
             #endif
 
             VStack(alignment: .leading, spacing: BrevSpacing.xs) {
@@ -372,19 +361,14 @@ struct SecuritySection: View {
                     .foregroundStyle(theme.textSecondary.color)
                 TextEditor(text: $draftMaterialPayload)
                     .frame(minHeight: 100)
-                #if os(macOS)
                     .settingsEditorSurface()
-                #else
-                    .padding(BrevSpacing.xs)
-                    .background(theme.bgSecondary.color)
-                    .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
-                #endif
             }
 
             if draftRecord.hasPrivateMaterial {
-                SecureField(
+                detailField(
                     String(localized: "PKCS#12 passphrase (optional)", bundle: .module),
-                    text: $draftPKCS12Passphrase
+                    text: $draftPKCS12Passphrase,
+                    isSecure: true
                 )
             }
 
@@ -397,6 +381,20 @@ struct SecuritySection: View {
             }
             .disabled(!draftRecord.isValid)
         }
+    }
+
+    /// A field that shares its row on the Mac and has one of its own on iPhone.
+    @ViewBuilder
+    private func detailField(_ title: String, text: Binding<String>, isSecure: Bool = false) -> some View {
+        #if os(macOS)
+        SettingsTextField(title, text: text, isSecure: isSecure)
+        #else
+        if isSecure {
+            SecureField(title, text: text)
+        } else {
+            TextField(title, text: text)
+        }
+        #endif
     }
 
     private func recordRow(_ record: SecurityKeyMaterialSettings.Record) -> some View {
@@ -412,18 +410,10 @@ struct SecuritySection: View {
                     .brevFont(.caption)
                     .foregroundStyle(theme.textSecondary.color)
 
+                #if os(macOS)
                 Spacer(minLength: BrevSpacing.sm)
-
-                SettingsButton(String(localized: "Export", bundle: .module), style: .secondary) {
-                    exportMaterial(record: record)
-                }
-
-                SettingsDeleteButton(
-                    title: String(localized: "Remove", bundle: .module),
-                    label: String(localized: "Remove \(record.label)", bundle: .module)
-                ) {
-                    requestRemoveRecord(record)
-                }
+                recordActions(record)
+                #endif
             }
 
             Text(record.fingerprint)
@@ -436,10 +426,25 @@ struct SecuritySection: View {
                     .brevFont(.caption)
                     .foregroundStyle(theme.textSecondary.color)
             }
+
+            #if os(iOS)
+            HStack(spacing: BrevSpacing.xl) { recordActions(record) }
+                .padding(.top, BrevSpacing.sm)
+            #endif
         }
-        #if os(iOS)
-        .padding(BrevSpacing.sm)
-        #endif
+    }
+
+    @ViewBuilder
+    private func recordActions(_ record: SecurityKeyMaterialSettings.Record) -> some View {
+        SettingsButton(String(localized: "Export", bundle: .module), style: .secondary) {
+            exportMaterial(record: record)
+        }
+        SettingsDeleteButton(
+            title: String(localized: "Remove", bundle: .module),
+            label: String(localized: "Remove \(record.label)", bundle: .module)
+        ) {
+            requestRemoveRecord(record)
+        }
     }
 
     /// Compact identity row: what is trusted stays visible while the
@@ -492,6 +497,9 @@ struct SecuritySection: View {
         guard let target else { return }
         if Self.importExportDetailTitles.contains(target) {
             showsImportExportDetails = true
+        }
+        if target == Self.certificatesTitle {
+            showsKeyMaterialDetails = true
         }
     }
 
@@ -713,6 +721,26 @@ struct SecuritySection: View {
     }
 }
 
+/// Details below a row that folds out. On the Mac they share one row; on iPhone
+/// and iPad each is a row of its own, wide enough to read and touch.
+private struct DetailRows<Content: View>: View {
+    var axis = Axis.vertical
+    let spacing: CGFloat
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        #if os(iOS)
+        Group { content }
+        #else
+        if axis == .horizontal {
+            HStack(spacing: spacing) { content }
+        } else {
+            VStack(alignment: .leading, spacing: spacing) { content }
+        }
+        #endif
+    }
+}
+
 struct SecurityMaterialExportPreviewSheet: View {
     @Environment(\.brevTheme) private var theme
     let preview: ExportPreview
@@ -731,13 +759,7 @@ struct SecurityMaterialExportPreviewSheet: View {
                 }
                 TextEditor(text: .constant(preview.payload))
                     .frame(minHeight: 220)
-                #if os(macOS)
                     .settingsEditorSurface()
-                #else
-                    .padding(BrevSpacing.xs)
-                    .background(theme.bgSecondary.color)
-                    .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
-                #endif
             }
             .padding(BrevSpacing.lg)
             .navigationTitle(String(localized: "Export Material", bundle: .module))

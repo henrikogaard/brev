@@ -196,7 +196,10 @@ struct AccountSection: View {
                 SettingsNavigationRow(SettingsSubpage.autoReply(nil).title, to: .autoReply(account.id))
             }
             SettingsPickerRow(
-                title: StorageSection.retentionTitle,
+                title: settingsText(
+                    mac: StorageSection.retentionTitle,
+                    phone: String(localized: "Keep mail", bundle: .module)
+                ),
                 subtitle: StorageSection.retentionNote,
                 selection: Binding(
                     get: { syncSettings.accountRetention?[account.id] },
@@ -208,7 +211,7 @@ struct AccountSection: View {
                     }
                 )
             ) {
-                Text("Like all accounts (\(syncSettings.offlineRetentionPolicy.displayName))", bundle: .module)
+                Text(verbatim: settingsLikeAll(syncSettings.offlineRetentionPolicy.displayName))
                     .tag(OfflineRetentionPolicy?.none)
                 ForEach(OfflineRetentionPolicy.allCases) { Text($0.displayName).tag(Optional($0)) }
             }

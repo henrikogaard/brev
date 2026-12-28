@@ -64,6 +64,16 @@ struct VacationResponderDraftStateTests {
         #expect(state.makeDraft(features: .subject).subject == "")
     }
 
+    @Test("a reply needs a message, but can be turned off without one")
+    func messageIsNeededOnlyWhenOn() {
+        var state = VacationResponderDraftState.empty
+        #expect(state.canSave)
+        state.isEnabled = true
+        #expect(!state.canSave)
+        state.message = "Hi"
+        #expect(state.canSave)
+    }
+
     @Test("saving a disabled responder says it is disabled")
     func savedMessage() {
         #expect(VacationResponderDraftState.savedMessage(isEnabled: false) == "Vacation responder disabled.")
@@ -79,6 +89,6 @@ struct VacationResponderDraftStateTests {
             func deleteVacationResponder(id: String, sourceID: MailSourceID) async throws {}
             func resetVacationResponderCounter(id: String, sourceID: MailSourceID) async throws {}
         }
-        #expect(Plain().autoReplyFeatures == [.schedule, .weekdayRecurrence, .excludedRecipients])
+        #expect(Plain().autoReplyFeatures == [.schedule, .weekdayRecurrence, .excludedRecipients, .counterReset])
     }
 }

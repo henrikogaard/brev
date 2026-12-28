@@ -63,15 +63,15 @@ struct VIPSendersSection: View {
     @ViewBuilder
     private var addressRow: some View {
         HStack(spacing: BrevSpacing.sm) {
-            TextField("email@example.com", text: $newAddress)
-                .focused($isAddressFocused)
-                .onSubmit(add)
+            SettingsTextField(
+                String(localized: "Email address", bundle: .module), text: $newAddress, prompt: "email@example.com"
+            )
+            .focused($isAddressFocused)
+            .onSubmit(add)
             #if os(iOS)
                 .keyboardType(.emailAddress)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            #else
-                .textFieldStyle(.roundedBorder)
             #endif
             SettingsButton(String(localized: "Add", bundle: .module), action: add)
             SettingsButton(String(localized: "Cancel", bundle: .module), style: .tertiary, action: stopAdding)

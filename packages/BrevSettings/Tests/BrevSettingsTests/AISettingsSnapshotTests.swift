@@ -71,12 +71,13 @@ struct AISettingsSnapshotTests {
         try await snapshot(.init(.aiAccounts), named: "light", height: 210, showing: "If an assistant stops", in: fixture)
     }
 
-    @Test("memory shows what Brev remembers", arguments: ["light", "empty"])
+    @Test("memory shows what Brev remembers, with a search field when there is much", arguments: ["light", "empty", "many"])
     func memory(_ name: String) async throws {
         let fixture = try SettingsFixture(isEmpty: name == "empty")
         defer { fixture.cleanUp() }
+        if name == "many" { fixture.projectFacts = 6 }
         let text = fixture.isEmpty ? "Nothing yet" : "Kim Dahl is the contact"
-        try await snapshot(.init(.aiMemory), named: name, height: 430, showing: text, in: fixture)
+        try await snapshot(.init(.aiMemory), named: name, height: name == "many" ? 790 : 430, showing: text, in: fixture)
     }
 
     @Test("AI apps outside Brev have a page of their own", arguments: ["light", "dark"])

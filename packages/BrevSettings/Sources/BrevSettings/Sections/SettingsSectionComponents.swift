@@ -109,6 +109,15 @@ func settingsText(mac: @autoclosure () -> String, phone: @autoclosure () -> Stri
     #endif
 }
 
+/// The choice that follows what is chosen for all accounts. It is shorter on
+/// iPhone, where a long one would drop below the title of its row.
+func settingsLikeAll(_ choice: String) -> String {
+    settingsText(
+        mac: String(localized: "Like all accounts (\(choice))", bundle: .module),
+        phone: String(localized: "Default (\(choice))", bundle: .module)
+    )
+}
+
 /// Text below a group on iPhone and iPad, where a switch shows only its title.
 /// On the Mac each row explains itself.
 func settingsPhoneNote(_ text: @autoclosure () -> String) -> String {
@@ -1104,7 +1113,6 @@ extension EnvironmentValues {
 /// in the small control size.
 struct SettingsDisclosureRow: View {
     @Environment(\.brevTheme) private var theme
-    var symbolName = ""
     let title: String
     var count: Int?
     @Binding var isExpanded: Bool
@@ -1114,9 +1122,6 @@ struct SettingsDisclosureRow: View {
             withAnimation(.snappy) { isExpanded.toggle() }
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: SettingsLayout.symbolSpacing) {
-                #if os(iOS)
-                if !symbolName.isEmpty { SettingsSymbol(symbolName: symbolName) }
-                #endif
                 Text(title)
                     .id(title)
                     .brevFont(.body, desktopSize: SettingsLayout.rowTitleSize)
@@ -1277,6 +1282,51 @@ struct SettingsIconButton: View {
     }
 }
 
+#if os(iOS)
+/// One element of a list on iPhone and iPad: what it is and, below that, its
+/// control, an Edit button and a menu with everything else.
+struct SettingsListRow<Details: View, Control: View, Actions: View>: View {
+    /// What the menu is for, to VoiceOver.
+    let menuLabel: String
+    let edit: () -> Void
+    @ViewBuilder let details: Details
+    @ViewBuilder let control: Control
+    @ViewBuilder let actions: Actions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+            details
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: BrevSpacing.sm) {
+                control
+                Spacer(minLength: 0)
+                SettingsButton(String(localized: "Edit", bundle: .module), style: .tertiary, action: edit)
+                SettingsRowMenu(label: menuLabel) { actions }
+            }
+        }
+    }
+}
+
+/// The "…" at the end of a row on iPhone and iPad.
+struct SettingsRowMenu<Actions: View>: View {
+    @Environment(\.brevTheme) private var theme
+    /// What the menu is for, to VoiceOver.
+    let label: String
+    @ViewBuilder let actions: Actions
+
+    var body: some View {
+        Menu { actions } label: {
+            Image(systemName: "ellipsis")
+                // On the edge the switches and menus of other rows end on.
+                .frame(width: BrevHitTarget.minimum, height: BrevHitTarget.minimum, alignment: .trailing)
+                .contentShape(Rectangle())
+        }
+        .foregroundStyle(theme.textPrimary.color)
+        .accessibilityLabel(label)
+    }
+}
+#endif
+
 /// Fixed-width symbol column. Glyph widths vary ("Aa", "Abc", "a.magnify"),
 /// so a minimum width let wide symbols push their titles off the shared edge.
 struct SettingsSymbol: View {
@@ -1410,12 +1460,12 @@ extension View {
 
     /// The box around a multi-line text editor, so every editable text area
     /// in Settings shows where to type.
-    @ViewBuilder
     func settingsEditorSurface() -> some View {
         #if os(iOS)
-        self
+        // The editor has space of its own around the text.
+        modifier(SettingsTextSurface(horizontal: BrevSpacing.xs, vertical: 0))
         #else
-        modifier(SettingsEditorSurface())
+        modifier(SettingsTextSurface())
         #endif
     }
 }
@@ -1432,20 +1482,86 @@ private struct SettingsInlineSurface: ViewModifier {
         )
     }
 }
+#endif
 
-private struct SettingsEditorSurface: ViewModifier {
+/// A one-line text field in a box, for a page or a row it shares with other
+/// things. The system's own box ignores the theme, and on the Mac a placeholder
+/// is as dark as typed text there. Alone in an iPhone row a field needs no box.
+struct SettingsTextField: View {
     @Environment(\.brevTheme) private var theme
+    private let title: String
+    private let prompt: String
+    private let isSecure: Bool
+    @Binding private var text: String
+
+    /// - Parameters:
+    ///   - title: The field's name for VoiceOver, and its placeholder unless
+    ///     `prompt` is set.
+    ///   - text: What is typed.
+    ///   - prompt: A placeholder that differs from the name.
+    ///   - isSecure: Hides what is typed.
+    init(_ title: String, text: Binding<String>, prompt: String? = nil, isSecure: Bool = false) {
+        self.title = title
+        self.prompt = prompt ?? title
+        self.isSecure = isSecure
+        _text = text
+    }
+
+    var body: some View {
+        field
+            .textFieldStyle(.plain)
+            .brevFont(.body)
+            .foregroundStyle(theme.textPrimary.color)
+        #if os(iOS)
+            .modifier(SettingsTextSurface())
+        #else
+            .modifier(SettingsTextSurface(vertical: BrevSpacing.xs))
+        #endif
+    }
+
+    @ViewBuilder
+    private var field: some View {
+        if isSecure {
+            SecureField(title, text: $text, prompt: placeholder)
+        } else {
+            TextField(title, text: $text, prompt: placeholder)
+        }
+    }
+
+    private var placeholder: Text {
+        #if os(iOS)
+        Text(verbatim: prompt)
+        #else
+        Text(verbatim: prompt).foregroundStyle(theme.textSecondary.color)
+        #endif
+    }
+}
+
+private struct SettingsTextSurface: ViewModifier {
+    @Environment(\.brevTheme) private var theme
+    @FocusState private var isFocused: Bool
+    var horizontal = BrevSpacing.sm
+    var vertical = BrevSpacing.sm
 
     func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
         content
             .scrollContentBackground(.hidden)
-            .padding(BrevSpacing.sm)
-            .background(theme.bgPrimary.color)
-            .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
+            .focused($isFocused)
+            .padding(.horizontal, horizontal)
+            .padding(.vertical, vertical)
+            .background {
+                // The room around the text leads to it too.
+                shape
+                    .fill(theme.bgPrimary.color)
+                    .onTapGesture { isFocused = true }
+                    .accessibilityHidden(true)
+            }
+            .clipShape(shape)
             .overlay {
-                RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                    .strokeBorder(theme.controlBorder.color, lineWidth: 1)
+                shape
+                    .strokeBorder((isFocused ? theme.accent : theme.controlBorder).color, lineWidth: isFocused ? 2 : 1)
+                    .allowsHitTesting(false)
             }
     }
 }
-#endif

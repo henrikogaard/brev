@@ -12,6 +12,7 @@
 
 #if os(iOS)
 import BrevAI
+import BrevBackend
 @testable import BrevSettings
 import SwiftUI
 import Testing
@@ -23,19 +24,22 @@ extension SettingsFormSnapshotTests {
         let name: String
         let place: SettingsSubpage
         let height: CGFloat
+        /// The search result that led here, which opens the rows it is in.
+        let row: String?
 
         var testDescription: String { name }
 
-        init(_ name: String, _ place: SettingsSubpage, _ height: CGFloat = 812) {
+        init(_ name: String, _ place: SettingsSubpage, _ height: CGFloat = 812, row: String? = nil) {
             self.name = name
             self.place = place
             self.height = height
+            self.row = row
         }
     }
 
     @Test("a page behind another keeps the theme and leads back", arguments: [
         Subpage("account", .account("personal"), 1300),
-        Subpage("auto-reply", .autoReply("personal"), 900),
+        Subpage("auto-reply", .autoReply("personal"), 1100),
         Subpage("folders", .folders("personal"), 1300),
         Subpage("appearance-details", .appearanceDetails, 1300),
         Subpage("sidebar-folders", .sidebarFolders),
@@ -51,6 +55,7 @@ extension SettingsFormSnapshotTests {
         Subpage("blocked-senders", .blockedSenders),
         Subpage("sender-images", .senderImages),
         Subpage("encryption", .encryption, 1300),
+        Subpage("encryption-details", .encryption, 2000, row: SecuritySection.certificatesTitle),
         Subpage("export-mail", .exportMail),
         Subpage("backup", .backup),
         Subpage("storage-details", .storageDetails, 1300),
@@ -59,9 +64,33 @@ extension SettingsFormSnapshotTests {
     func subpage(_ page: Subpage) async throws {
         let sample = try SettingsFixture()
         defer { sample.cleanUp() }
+        try await sample.fillServer()
         try await loadedSnapshot(
-            sample.settings(at: SettingsPlace(page.place), theme: .brevPaper), "subpage-" + page.name, height: page.height
+            sample.settings(at: SettingsPlace(page.place), theme: .brevPaper, row: page.row), "subpage-" + page.name,
+            height: page.height
         )
+    }
+
+    @Test("a rule has the same form on this device and on the server, and a template has its own")
+    func editors() async throws {
+        let rule = ServerRule(
+            id: "1", name: "Receipts", isEnabled: true,
+            conditions: [.senderContains("shop@example.org"), .hasAttachment],
+            actions: [.moveToFolder(id: "receipts"), .markRead]
+        )
+        let local = LocalRuleEditorSheet(
+            draft: RuleEditorDraft(rule: rule), loadFolders: { SettingsFixture.folders }, onSave: { _ in }, onClose: {}
+        )
+        try await loadedSnapshot(local, "rule-local", height: 900)
+        let server = ServerRuleEditorView(
+            draft: .newServerRule(), backend: MockBackend(), onSave: { _ in }, onClose: {}
+        )
+        try await loadedSnapshot(server, "rule-server", height: 812)
+        let template = TemplateEditorView(
+            template: MessageTemplate(name: "Meeting", body: "Can we meet on Thursday?", subject: "Meeting"),
+            accounts: SettingsFixture.accounts, onSave: { _ in }, onClose: {}
+        )
+        try await loadedSnapshot(template, "template", height: 812)
     }
 
     enum AssistantPage: String, CaseIterable {

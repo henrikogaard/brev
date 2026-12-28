@@ -106,9 +106,12 @@ struct AIMemorySection: View {
             SettingsInfoCallout(symbolName: "exclamationmark.triangle", message: problem, tone: .warning)
         }
         if isSearchable {
+            #if os(macOS)
+            BrevSearchField(text: $query, prompt: String(localized: "Search", bundle: .module))
+            #else
             TextField(String(localized: "Search", bundle: .module), text: $query)
-                .textFieldStyle(.plain)
-                .brevFont(.body, desktopSize: SettingsLayout.rowTitleSize)
+                .brevFont(.body)
+            #endif
         }
         if memory == nil {
             SettingsProgressRow(String(localized: "Loading…", bundle: .module))
@@ -280,11 +283,8 @@ struct AIMemoryFactForm: View {
         !isSaving && !fact.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private var categoryPicker: some View {
-        Picker(Self.categoryTitle, selection: $fact.category) {
-            ForEach(AgentMemorySettingsCategory.allCases) { Text(verbatim: $0.title).tag($0) }
-        }
-        .pickerStyle(.menu)
+    private var categories: some View {
+        ForEach(AgentMemorySettingsCategory.allCases) { Text(verbatim: $0.title).tag($0) }
     }
 
     private func submit() {
@@ -308,7 +308,12 @@ struct AIMemoryFactForm: View {
                 BrevFormField(Self.factTitle, note: example) {
                     BrevTextField(Self.factTitle, text: $fact.text, prompt: "")
                 }
-                BrevFormField(Self.categoryTitle) { categoryPicker.labelsHidden().fixedSize() }
+                BrevFormField(Self.categoryTitle) {
+                    Picker(Self.categoryTitle, selection: $fact.category) { categories }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .fixedSize()
+                }
             }
             .padding(BrevSpacing.lg)
         } footer: {
@@ -335,13 +340,13 @@ struct AIMemoryFactForm: View {
     private var form: some View {
         Form {
             if let problem {
-                Section { SettingsInfoCallout(symbolName: "exclamationmark.triangle", message: problem, tone: .warning) }
+                SettingsGroup {
+                    SettingsInfoCallout(symbolName: "exclamationmark.triangle", message: problem, tone: .warning)
+                }
             }
-            Section {
+            SettingsGroup(subtitle: example) {
                 TextField(Self.factTitle, text: $fact.text, axis: .vertical)
-                categoryPicker
-            } footer: {
-                Text(verbatim: example)
+                SettingsPickerRow(title: Self.categoryTitle, selection: $fact.category) { categories }
             }
         }
         .settingsFormChrome()

@@ -116,16 +116,13 @@ struct AddAssistantSheet: View {
     let model: AIAssistantsModel
     let isPushed: Bool
     let close: () -> Void
+    #if os(macOS)
     @State private var query = ""
+    #endif
     /// The provider being set up.
     @State private var kind: AIProviderKind?
 
-    private var groups: [AIAssistantOfferGroup] {
-        AIAssistantOfferGroup.matching(query, in: AIAssistantOfferGroup.all(for: model))
-    }
-
     private static let title = String(localized: "Add AI", bundle: .module)
-    private static let searchTitle = String(localized: "Search", bundle: .module)
 
     private func choose(_ offer: AIAssistantOffer) {
         switch offer.action {
@@ -143,6 +140,12 @@ struct AddAssistantSheet: View {
     }
 
     #if os(macOS)
+    private static let searchTitle = String(localized: "Search", bundle: .module)
+
+    private var groups: [AIAssistantOfferGroup] {
+        AIAssistantOfferGroup.matching(query, in: AIAssistantOfferGroup.all(for: model))
+    }
+
     var body: some View {
         if let kind {
             AIProviderEditor(kind: kind, assistants: model, isPushed: false, back: { self.kind = nil }, close: close)
@@ -192,8 +195,8 @@ struct AddAssistantSheet: View {
 
     private var list: some View {
         Form {
-            ForEach(groups) { group in
-                Section(group.title) {
+            ForEach(AIAssistantOfferGroup.all(for: model)) { group in
+                SettingsGroup(title: group.title) {
                     ForEach(group.offers) { offer in
                         Button { choose(offer) } label: {
                             HStack(spacing: BrevSpacing.md) {
@@ -213,7 +216,6 @@ struct AddAssistantSheet: View {
             }
         }
         .settingsFormChrome()
-        .searchable(text: $query, prompt: Self.searchTitle)
         .navigationTitle(Self.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

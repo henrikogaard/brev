@@ -284,33 +284,27 @@ struct AIProviderEditor: View {
     private var form: some View {
         Form {
             if let problem = model.problem {
-                Section { SettingsInfoCallout(symbolName: "exclamationmark.triangle", message: problem, tone: .warning) }
+                SettingsGroup {
+                    SettingsInfoCallout(symbolName: "exclamationmark.triangle", message: problem, tone: .warning)
+                }
             }
-            if needsAddress { Section(Self.addressTitle) { addressField } }
-            if model.draft.kind.supportsOAuthSignIn { Section { signInButton } }
+            if needsAddress { SettingsGroup(title: Self.addressTitle) { addressField } }
+            if model.draft.kind.supportsOAuthSignIn { SettingsGroup { signInButton } }
             if showsKey {
-                Section {
+                SettingsGroup(title: Self.keyTitle, subtitle: Self.keyNote) {
                     SecureField(keyPrompt, text: $model.draft.pendingAPIKey)
                         .accessibilityLabel(Self.keyTitle)
                     getKeyButton
-                } header: {
-                    Text(verbatim: Self.keyTitle)
-                } footer: {
-                    Text(verbatim: Self.keyNote)
                 }
             }
-            Section {
+            SettingsGroup(title: Self.modelTitle, subtitle: destination) {
                 TextField(Self.modelTitle, text: $model.draft.modelID)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                 loadModelsButton
                 if !model.models.isEmpty { modelPicker }
-            } header: {
-                Text(verbatim: Self.modelTitle)
-            } footer: {
-                Text(verbatim: destination)
             }
-            Section {
+            SettingsGroup {
                 SettingsDisclosureRow(title: String(localized: "More", bundle: .module), isExpanded: $showsMore)
                 if showsMore {
                     TextField(model.host ?? Self.nameTitle, text: $model.draft.displayName)
@@ -319,7 +313,7 @@ struct AIProviderEditor: View {
                 }
             }
             if !model.isNew {
-                Section {
+                SettingsGroup {
                     SettingsButton(String(localized: "Remove", bundle: .module), style: .destructive) {
                         isRemoving = true
                     }
@@ -438,14 +432,22 @@ struct AIProviderEditor: View {
         .disabled(model.isLoadingModels || model.isWorking || (model.draft.requiresAPIKey && !model.hasCredential))
     }
 
+    @ViewBuilder
     private var modelPicker: some View {
-        Picker(String(localized: "Choose from the list", bundle: .module), selection: $model.draft.modelID) {
-            if !model.models.contains(where: { $0.id == model.draft.modelID }) {
-                Text("Choose from the list", bundle: .module).tag(model.draft.modelID)
-            }
-            ForEach(model.models) { Text(verbatim: $0.displayName).tag($0.id) }
+        #if os(macOS)
+        Picker(String(localized: "Choose from the list", bundle: .module), selection: $model.draft.modelID) { modelList }
+            .pickerStyle(.menu)
+        #else
+        SettingsPickerRow(title: String(localized: "Models", bundle: .module), selection: $model.draft.modelID) { modelList }
+        #endif
+    }
+
+    @ViewBuilder
+    private var modelList: some View {
+        if !model.models.contains(where: { $0.id == model.draft.modelID }) {
+            Text("Choose from the list", bundle: .module).tag(model.draft.modelID)
         }
-        .pickerStyle(.menu)
+        ForEach(model.models) { Text(verbatim: $0.displayName).tag($0.id) }
     }
 
     // MARK: - Actions

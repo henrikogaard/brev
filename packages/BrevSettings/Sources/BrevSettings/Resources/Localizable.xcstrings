@@ -662,39 +662,6 @@
         }
       }
     },
-    "Actions": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Handlinger"
-          }
-        }
-      }
-    },
-    "Active from": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aktiv fra"
-          }
-        }
-      }
-    },
-    "Active until": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aktiv til"
-          }
-        }
-      }
-    },
     "Add": {
       "extractionState": "manual",
       "localizations": {
@@ -790,17 +757,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Legg til minst én handling."
-          }
-        }
-      }
-    },
-    "Add at least one condition, or leave empty to match every message.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Legg til minst én betingelse, eller la stå tomt for å treffe alle meldinger."
           }
         }
       }
@@ -2462,17 +2418,6 @@
         }
       }
     },
-    "Conditions": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Betingelser"
-          }
-        }
-      }
-    },
     "Conflict actions": {
       "extractionState": "manual",
       "localizations": {
@@ -2711,17 +2656,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Kunne ikke slette regel: %@"
-          }
-        }
-      }
-    },
-    "Couldn't disable vacation responder: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kunne ikke slå av fraværssvar: %@"
           }
         }
       }
@@ -3305,17 +3239,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Utvikler"
-          }
-        }
-      }
-    },
-    "Disable": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Slå av"
           }
         }
       }
@@ -4366,17 +4289,6 @@
         }
       }
     },
-    "Give the template a name, optional account scope, and body.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gi malen et navn, valgfritt kontoomfang og innhold."
-          }
-        }
-      }
-    },
     "Glass uses Liquid Glass where available with separate pane and sidebar opacity layers for readability.": {
       "extractionState": "manual",
       "localizations": {
@@ -4384,17 +4296,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Glass bruker Liquid Glass der det er tilgjengelig, med separate lag for gjennomsiktighet i panel og sidepanel for lesbarhet."
-          }
-        }
-      }
-    },
-    "Global templates appear for every account.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Globale maler vises for alle kontoer."
           }
         }
       }
@@ -6272,17 +6173,6 @@
         }
       }
     },
-    "No actions": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ingen handlinger"
-          }
-        }
-      }
-    },
     "No active follow-up reminders.": {
       "extractionState": "manual",
       "localizations": {
@@ -7808,17 +7698,6 @@
         }
       }
     },
-    "Refreshing…": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Oppdaterer …"
-          }
-        }
-      }
-    },
     "Related mail": {
       "extractionState": "manual",
       "localizations": {
@@ -8514,17 +8393,6 @@
         }
       }
     },
-    "Rule": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Regel"
-          }
-        }
-      }
-    },
     "Rule actions": {
       "extractionState": "manual",
       "localizations": {
@@ -8735,17 +8603,6 @@
         }
       }
     },
-    "Save vacation responder": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lagre fraværssvar"
-          }
-        }
-      }
-    },
     "Saved in Keychain (enter new value to replace)": {
       "extractionState": "manual",
       "localizations": {
@@ -8820,17 +8677,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Planlagt"
-          }
-        }
-      }
-    },
-    "Scope": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Omfang"
           }
         }
       }
@@ -9381,17 +9227,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Vis innloggingslenker"
-          }
-        }
-      }
-    },
-    "Shown in the compose picker.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vises i skrivevelgeren."
           }
         }
       }
@@ -9971,17 +9806,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Emne inneholder «%@»"
-          }
-        }
-      }
-    },
-    "Subject line (optional)": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Emnelinje (valgfritt)"
           }
         }
       }
@@ -12329,23 +12153,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Godkjenn med Google på nytt …"
-          }
-        }
-      }
-    },
-    "editTemplate.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Edit \"%@\""
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rediger «%@»"
           }
         }
       }
@@ -16640,6 +16447,61 @@
           "stringUnit": {
             "state": "translated",
             "value": "Etter bruk"
+          }
+        }
+      }
+    },
+    "Keep mail": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Behold e-post"
+          }
+        }
+      }
+    },
+    "Until": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Til"
+          }
+        }
+      }
+    },
+    "Default (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standard (%@)"
+          }
+        }
+      }
+    },
+    "Models": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modeller"
+          }
+        }
+      }
+    },
+    "Edit template": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rediger mal"
           }
         }
       }

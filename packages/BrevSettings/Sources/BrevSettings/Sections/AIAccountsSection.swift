@@ -31,7 +31,7 @@ struct AIAccountsSection: View {
                         selection: exception(for: account.id),
                         account: account
                     ) {
-                        Text("Like all accounts (\(mainName))", bundle: .module)
+                        Text(verbatim: settingsLikeAll(mainName))
                             .tag(AIAssistantChoice.Exception?.none)
                         ForEach(others) { provider in
                             Text(verbatim: model.name(of: .provider(provider.id)))

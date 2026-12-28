@@ -128,11 +128,12 @@ extension SettingsFixture {
     #endif
 
     var memory: AgentMemorySettingsController {
-        let facts: [(String, AgentMemorySettingsCategory, Bool)] = [
+        var facts: [(String, AgentMemorySettingsCategory, Bool)] = [
             ("Prefers short replies in Norwegian to local customers", .identityAndStyle, true),
             ("Kim Dahl is the contact at Example AS", .keyPeople, false),
             ("No meetings before ten on Fridays", .schedulingPreferences, false),
         ]
+        facts += (0 ..< projectFacts).map { ("Project \($0 + 1) is due in June", .activeProjects, false) }
         let entries = facts.enumerated().map { index, fact in
             AgentMemorySettingsEntry(
                 id: UUID(uuidString: "00000000-0000-0000-0000-00000000000\(index)")!, fact: fact.0, category: fact.1,

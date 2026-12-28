@@ -42,6 +42,18 @@ struct MacSettingsDialogSnapshotTests {
         }
     }
 
+    @Test("a template opens in a dialog of its own")
+    func template() async throws {
+        try await snapshot("template", size: CGSize(width: 560, height: 520), showing: "Can we meet on Thursday?") {
+            TemplateEditorView(
+                template: MessageTemplate(name: "Meeting", body: "Can we meet on Thursday?", subject: "Meeting"),
+                accounts: SettingsFixture.accounts,
+                onSave: { _ in },
+                onClose: {}
+            )
+        }
+    }
+
     @Test("connecting a calendar server follows the theme")
     func calendarServer() async throws {
         try await snapshot("calendar-server", size: CGSize(width: 500, height: 640), showing: "Connect") {

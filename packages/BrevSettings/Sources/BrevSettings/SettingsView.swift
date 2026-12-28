@@ -438,6 +438,7 @@ public struct SettingsView: View {
             RulesSection(
                 settingsStore: settingsStore,
                 accounts: accountsModel.accounts,
+                mailboxes: mailboxContext.mailboxes,
                 currentAccountID: currentAccountID,
                 backendProvider: backendProvider
             )

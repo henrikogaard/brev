@@ -117,6 +117,25 @@ struct MacSettingsPagesSnapshotTests {
         try await snapshot(page, theme: .brevMonoLight, isEmpty: true)
     }
 
+    @Test("what the mail service holds shows up with what can be changed", arguments: [
+        Page("autoReply", .autoReply("personal"), 734, "Reset counter"),
+        Page("mailRules", .mailRules, 660, "Invoices from suppliers"),
+    ])
+    func server(_ page: Page) async throws {
+        try await snapshot(page, theme: .brevMonoLight, isServerFilled: true)
+    }
+
+    @Test("a search for something in folded rows opens them")
+    func foldedRows() async throws {
+        let fixture = try SettingsFixture()
+        defer { fixture.cleanUp() }
+        let image = try await fixture.picture(
+            of: SettingsPlace(.encryption), theme: .brevMonoLight, row: SecuritySection.certificatesTitle, height: 1010,
+            showing: "Add material record"
+        )
+        LoadedSettingsImage.assert(image, named: "certificates", testName: #function)
+    }
+
     // MARK: - The whole window
 
     @Test("a Settings window of its own lists every page next to the one on screen", arguments: ["light", "dark"])
@@ -173,10 +192,11 @@ struct MacSettingsPagesSnapshotTests {
     // MARK: - Drawing
 
     private func snapshot(
-        _ page: Page, theme: BrevTheme, isEmpty: Bool = false, testName: String = #function
+        _ page: Page, theme: BrevTheme, isEmpty: Bool = false, isServerFilled: Bool = false, testName: String = #function
     ) async throws {
         let fixture = try SettingsFixture(isEmpty: isEmpty)
         defer { fixture.cleanUp() }
+        if isServerFilled { try await fixture.fillServer() }
         let image = try await fixture.picture(of: page.place, theme: theme, height: page.height, showing: page.text)
         LoadedSettingsImage.assert(image, named: page.name, testName: testName)
     }

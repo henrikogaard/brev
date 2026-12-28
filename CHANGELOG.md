@@ -160,7 +160,10 @@ All notable changes to Brev are documented here.
 - About shows third-party licenses on Mac and links to a form for reporting a problem.
 - VoiceOver, Dynamic Type, keyboard and high-contrast support improved across mail, compose and Settings. The shortcut list on Mac now matches the menus.
 - You can add and edit rules on iPhone and iPad, and connect calendar, contact and task services on iPad. Before, Settings closed as soon as the form opened.
-- On iPhone and iPad, buttons that stand alone in Settings follow your theme.
+- Rules on your device and on the server look the same and use the same form, and the list names the folder a rule moves mail to. On iPhone and iPad, a local rule can have several conditions and actions, and you choose its folder from a menu.
+- Templates open in a form of their own. On the auto-reply page, the rest of the choices show when you turn it on.
+- Turning a Gmail auto-reply off, or changing only its dates or subject, keeps the formatting of its text.
+- On iPhone and iPad, buttons and text boxes in Settings follow your theme.
 
 ### Security and privacy
 

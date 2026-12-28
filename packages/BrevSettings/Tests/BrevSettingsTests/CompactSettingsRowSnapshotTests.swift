@@ -76,10 +76,10 @@ struct CompactSettingsRowSnapshotTests {
                 onEdit: {},
                 onDelete: {}
             )
-            LocalRuleRow(rule: ServerRule(id: "rule", name: "Invoices from suppliers", isEnabled: true,
-                                          conditions: [.subjectContains("Invoice")], actions: [.flag]),
-                         isFirst: false, isLast: false, onToggle: { _ in }, onEdit: {},
-                         onMoveUp: {}, onMoveDown: {}, onDelete: {})
+            RuleRow(rule: ServerRule(id: "rule", name: "Invoices from suppliers", isEnabled: true,
+                                     conditions: [.subjectContains("Invoice")], actions: [.flag]),
+                    order: .init(isFirst: false, isLast: false, moveUp: {}, moveDown: {}),
+                    onToggle: { _ in }, onEdit: {}, onDelete: {})
             Spacer()
         }
         .brevTheme(.brevMonoLight)

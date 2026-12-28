@@ -100,7 +100,6 @@ private struct VacationResponderPane: View {
     let backend: any MailBackend
     let service: any AutoReplyManaging
 
-    @State private var settings: [VacationResponderSettings] = []
     @State private var draft: VacationResponderDraftState
     /// What the provider has, to tell whether there is anything to save.
     @State private var savedDraft: VacationResponderDraftState
@@ -111,9 +110,6 @@ private struct VacationResponderPane: View {
     @State private var isResettingCounter = false
     @State private var lastLoadedAccountID: String?
     @State private var permissionRequirement: AccountPermissionRequiredError?
-    @State private var pendingAction: PendingAction?
-
-    private enum PendingAction { case save, disable }
 
     init(title: String, backend: any MailBackend, service: any AutoReplyManaging) {
         self.title = title
@@ -123,21 +119,9 @@ private struct VacationResponderPane: View {
         _savedDraft = State(initialValue: VacationResponderDraftState.empty)
     }
 
-    var body: some View {
-        Group {
-            #if os(macOS)
-            macPane
-            #else
-            phonePane
-            #endif
-        }
-        .task(id: backend.account.id) { await load() }
-    }
-
-    #if os(macOS)
     /// The switch comes first and stands alone while the reply is off. The rest
     /// appears once there is something to write or save.
-    private var macPane: some View {
+    var body: some View {
         SettingsGroup(title: title) {
             if lastLoadedAccountID != backend.account.id {
                 if let loadError {
@@ -147,33 +131,27 @@ private struct VacationResponderPane: View {
                     }
                     .disabled(isLoading)
                 } else {
-                    HStack(spacing: BrevSpacing.sm) {
-                        ProgressView().controlSize(.small)
-                        Text("Loading vacation responder…", bundle: .module)
-                            .brevFont(.body)
-                            .foregroundStyle(theme.textSecondary.color)
-                    }
+                    // One row loads for the group, see `SettingsGroup`.
+                    SettingsProgressRow(String(localized: "Loading vacation responder…", bundle: .module))
+                        .task(id: backend.account.id) { await load() }
                 }
             } else {
                 toggleRow
                 if draft.isEnabled || draft != savedDraft {
-                    macDetails
+                    details
                 }
                 if let loadError {
                     SettingsInfoCallout(symbolName: "exclamationmark.triangle", message: loadError, tone: .warning)
                 }
-                if let saveMessage {
+                if let saveMessage, draft == savedDraft {
                     SettingsInfoCallout(symbolName: "checkmark.circle", message: saveMessage, tone: .success)
                 }
             }
         }
-        .onChange(of: draft) {
-            if draft != savedDraft { saveMessage = nil }
-        }
     }
 
     @ViewBuilder
-    private var macDetails: some View {
+    private var details: some View {
         if features.contains(.subject) { subjectRow }
         messageRow
         if features.contains(.schedule) || features.contains(.weekdayRecurrence) { scheduleRows }
@@ -186,9 +164,9 @@ private struct VacationResponderPane: View {
                 Task { await save() }
             }
             .disabled(isVacationBusy || draft == savedDraft || !draft.canSave || draft.hasInvalidDates)
-            .accountPermissionPrompt(permissionBinding(for: .save)) { await save(afterGrant: true) }
+            .accountPermissionPrompt($permissionRequirement) { await save(afterGrant: true) }
 
-            if savedDraft.isEnabled, savedDraft.id != nil {
+            if features.contains(.counterReset), savedDraft.isEnabled, savedDraft.id != nil {
                 SettingsButton(
                     isResettingCounter ? String(localized: "Resetting…", bundle: .module) : String(
                         localized: "Reset counter",
@@ -201,106 +179,7 @@ private struct VacationResponderPane: View {
                 .disabled(isVacationBusy)
                 .help(String(localized: "Reply again to people who already got an automatic reply.", bundle: .module))
             }
-
-            Spacer(minLength: 0)
-
-            SettingsIconButton(
-                systemName: "arrow.clockwise", label: String(localized: "Refresh", bundle: .module)
-            ) {
-                Task { await load(force: true) }
-            }
-            .disabled(isVacationBusy)
         }
-    }
-    #endif
-
-    #if os(iOS)
-    private var phonePane: some View {
-        SettingsGroup(title: title) {
-            if isLoading && settings.isEmpty {
-                HStack(spacing: BrevSpacing.sm) {
-                    ProgressView().controlSize(.small)
-                    Text("Loading vacation responder…", bundle: .module)
-                        .brevFont(.body)
-                        .foregroundStyle(theme.textSecondary.color)
-                }
-            } else {
-                toggleRow
-                if features.contains(.schedule) || features.contains(.weekdayRecurrence) {
-                    scheduleRows
-                }
-                if features.contains(.subject) { subjectRow }
-                messageRow
-                if features.contains(.excludedRecipients) { excludedRecipientsRow }
-            }
-
-            if let loadError {
-                SettingsInfoCallout(
-                    symbolName: "exclamationmark.triangle",
-                    message: loadError,
-                    tone: .warning
-                )
-            }
-            if let saveMessage {
-                SettingsInfoCallout(
-                    symbolName: "checkmark.circle",
-                    message: saveMessage,
-                    tone: .success
-                )
-            }
-
-            SettingsButtonRow {
-                SettingsButton(
-                    isSaving ? String(localized: "Saving…", bundle: .module) : String(
-                        localized: "Save vacation responder",
-                        bundle: .module
-                    ),
-                    style: .primary
-                ) {
-                    Task { await save() }
-                }
-                .disabled(isVacationBusy || !draft.canSave)
-                .accountPermissionPrompt(permissionBinding(for: .save)) { await save(afterGrant: true) }
-
-                SettingsButton(
-                    isLoading ? String(localized: "Refreshing…", bundle: .module) : String(
-                        localized: "Refresh",
-                        bundle: .module
-                    ),
-                    style: .secondary
-                ) {
-                    Task { await load(force: true) }
-                }
-                .disabled(isVacationBusy)
-
-                SettingsButton(
-                    isResettingCounter ? String(localized: "Resetting…", bundle: .module) : String(
-                        localized: "Reset counter",
-                        bundle: .module
-                    ),
-                    style: .tertiary
-                ) {
-                    Task { await resetCounter() }
-                }
-                .disabled(isVacationBusy || draft.id == nil)
-
-                SettingsButton(String(localized: "Disable", bundle: .module), style: .destructive) {
-                    Task { await disable() }
-                }
-                .disabled(isVacationBusy || draft.id == nil)
-                .accountPermissionPrompt(permissionBinding(for: .disable)) { await disable(afterGrant: true) }
-            }
-        }
-    }
-    #endif
-
-    /// The missing permission for the button that asked for it, so only that row
-    /// presents the prompt (see `SettingsGroup`).
-    private func permissionBinding(for action: PendingAction) -> Binding<AccountPermissionRequiredError?> {
-        Binding(
-            get: { pendingAction == action ? permissionRequirement : nil },
-            set: { permissionRequirement = $0 }
-        )
     }
 
     private var features: AutoReplyFeatures { service.autoReplyFeatures }
@@ -316,8 +195,7 @@ private struct VacationResponderPane: View {
         )
     }
 
-    @ViewBuilder
-    private func scheduleDateRow(symbolName: String, title: String, selection: Binding<Date>) -> some View {
+    private func dateRow(_ title: String, _ selection: Binding<Date>) -> some View {
         #if os(iOS)
         DatePicker(selection: selection, displayedComponents: [.date, .hourAndMinute]) {
             Text(title)
@@ -325,46 +203,27 @@ private struct VacationResponderPane: View {
                 .foregroundStyle(theme.textPrimary.color)
         }
         #else
-        macScheduleDateRow(symbolName: symbolName, title: title, selection: selection)
-        #endif
-    }
-
-    private func macScheduleDateRow(symbolName: String, title: String, selection: Binding<Date>) -> some View {
-        HStack(alignment: .center, spacing: BrevSpacing.md) {
-            HStack(alignment: .firstTextBaseline, spacing: SettingsLayout.symbolSpacing) {
-                SettingsSymbol(symbolName: symbolName)
-                Text(title)
-                    .brevFont(.body)
-                    .foregroundStyle(theme.textPrimary.color)
-            }
-            Spacer(minLength: BrevSpacing.md)
+        HStack(spacing: BrevSpacing.md) {
+            SettingsRowLabel(title: title, subtitle: "")
+                .frame(maxWidth: .infinity, alignment: .leading)
             DatePicker(title, selection: selection, displayedComponents: [.date, .hourAndMinute])
                 .labelsHidden()
         }
+        #endif
     }
 
     @ViewBuilder
     private var scheduleRows: some View {
-        #if os(macOS)
         if features.contains(.schedule) {
             SettingsToggleRow(
                 title: String(localized: "Only between two dates", bundle: .module),
-                subtitle: "",
                 isOn: datesEnabledBinding
             )
             if draft.startsAt != nil {
-                scheduleDateRow(
-                    symbolName: "arrow.right.to.line",
-                    title: String(localized: "Active from", bundle: .module),
-                    selection: startsAtBinding
-                )
+                dateRow(String(localized: "From", bundle: .module), startsAtBinding)
             }
             if draft.endsAt != nil {
-                scheduleDateRow(
-                    symbolName: "arrow.left.to.line",
-                    title: String(localized: "Active until", bundle: .module),
-                    selection: endsAtBinding
-                )
+                dateRow(String(localized: "Until", bundle: .module), endsAtBinding)
             }
             if draft.hasInvalidDates {
                 Text("End date must be after the start date.", bundle: .module)
@@ -372,25 +231,11 @@ private struct VacationResponderPane: View {
                     .foregroundStyle(theme.danger.color)
             }
         }
-        #else
-        if features.contains(.schedule) {
-            scheduleDateRow(
-                symbolName: "calendar",
-                title: String(localized: "Active from", bundle: .module),
-                selection: startsAtBinding
-            )
-            scheduleDateRow(
-                symbolName: "calendar.badge.checkmark",
-                title: String(localized: "Active until", bundle: .module),
-                selection: endsAtBinding
-            )
-        }
-        #endif
         if features.contains(.weekdayRecurrence) {
             SettingsToggleRow(
                 title: String(localized: "Repeats on weekdays", bundle: .module),
                 subtitle: String(localized: "Send the auto-reply only on these weekdays.", bundle: .module),
-                isOn: recurrenceEnabledBinding
+                isOn: $draft.recurrenceEnabled
             )
             if draft.recurrenceEnabled {
                 Picker(String(localized: "Days", bundle: .module), selection: weekdayBinding) {
@@ -404,68 +249,54 @@ private struct VacationResponderPane: View {
     }
 
     private var subjectRow: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            Text("Subject", bundle: .module)
-                .brevFont(.subheadline)
-                .foregroundStyle(theme.textPrimary.color)
-            TextField(
-                String(localized: "Subject of the automatic reply", bundle: .module),
-                text: $draft.subject
-            )
-            .textFieldStyle(.roundedBorder)
+        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            SettingsRowLabel(title: String(localized: "Subject", bundle: .module))
+            SettingsTextField(String(localized: "Subject of the automatic reply", bundle: .module), text: $draft.subject)
         }
     }
 
     private var messageRow: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            Text("Reply message", bundle: .module)
-                .brevFont(.subheadline)
-                .foregroundStyle(theme.textPrimary.color)
-            Text("Plain text. Leave a blank line between paragraphs.", bundle: .module)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
+        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            SettingsRowLabel(
+                title: String(localized: "Reply message", bundle: .module),
+                subtitle: String(localized: "Plain text. Leave a blank line between paragraphs.", bundle: .module)
+            )
             TextEditor(text: $draft.message)
+                .brevFont(.body)
                 .frame(minHeight: 120)
-            #if os(iOS)
-                .scrollContentBackground(.hidden)
-                .padding(BrevSpacing.xs)
-                .settingsInlineSurface(cornerRadius: BrevRadius.sm)
-            #else
                 .settingsEditorSurface()
-            #endif
-            if draft.isEnabled, let validationError {
-                Text(validationError)
-                    .brevFont(.caption)
+                .accessibilityLabel(String(localized: "Reply message", bundle: .module))
+            if !draft.canSave {
+                Text("Add a message before saving.", bundle: .module)
+                    .brevFont(.callout)
                     .foregroundStyle(theme.danger.color)
             }
         }
     }
 
-    private var validationError: String? {
-        #if os(macOS)
-        // The dates carry their own error beside them.
-        draft.canSave ? nil : draft.firstValidationError
-        #else
-        draft.firstValidationError
-        #endif
-    }
-
     private var excludedRecipientsRow: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            Text("Skip these recipients (optional)", bundle: .module)
-                .brevFont(.subheadline)
-                .foregroundStyle(theme.textPrimary.color)
-            Text("Comma-separated. The auto-reply won't be sent to these addresses.", bundle: .module)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
-            TextField("name@example.org, other@example.org", text: $draft.excludedRecipientsText)
-                .textFieldStyle(.roundedBorder)
+        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            SettingsRowLabel(
+                title: String(localized: "Skip these recipients (optional)", bundle: .module),
+                subtitle: String(
+                    localized: "Comma-separated. The auto-reply won't be sent to these addresses.", bundle: .module
+                )
+            )
+            SettingsTextField(
+                String(localized: "Skip these recipients (optional)", bundle: .module),
+                text: $draft.excludedRecipientsText,
+                prompt: "name@example.org, other@example.org"
+            )
+            #if os(iOS)
+            .keyboardType(.emailAddress)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            #endif
         }
     }
 
     // MARK: - Bindings
 
-    #if os(macOS)
     private var datesEnabledBinding: Binding<Bool> {
         Binding(
             get: { draft.startsAt != nil || draft.endsAt != nil },
@@ -476,7 +307,6 @@ private struct VacationResponderPane: View {
             }
         )
     }
-    #endif
 
     private var startsAtBinding: Binding<Date> {
         Binding(
@@ -489,13 +319,6 @@ private struct VacationResponderPane: View {
         Binding(
             get: { draft.endsAt ?? Date().addingTimeInterval(60 * 60 * 24 * 7) },
             set: { draft.endsAt = $0 }
-        )
-    }
-
-    private var recurrenceEnabledBinding: Binding<Bool> {
-        Binding(
-            get: { draft.recurrenceEnabled },
-            set: { draft.recurrenceEnabled = $0 }
         )
     }
 
@@ -513,15 +336,14 @@ private struct VacationResponderPane: View {
         isLoading = true
         defer { isLoading = false }
         do {
-            let sourceID = currentSourceID
-            let fetched = try await service.vacationResponderSettings(for: sourceID)
-            settings = fetched
-            let selected = fetched.first
-            draft = selected.map(VacationResponderDraftState.init(settings:)) ?? .empty
+            let settings = try await service.vacationResponderSettings(for: currentSourceID)
+            draft = settings.first.map(VacationResponderDraftState.init(settings:)) ?? .empty
             savedDraft = draft
             lastLoadedAccountID = backend.account.id
             loadError = nil
         } catch {
+            // The row that loads left the screen. It starts over when it comes back.
+            guard !Task.isCancelled else { return }
             loadError = String(localized: "Couldn't load vacation responder: \(error.localizedDescription)", bundle: .module)
         }
     }
@@ -533,38 +355,16 @@ private struct VacationResponderPane: View {
         do {
             let payload = draft.makeDraft(features: features)
             let saved = try await service.saveVacationResponder(payload, sourceID: currentSourceID)
-            settings = settings
-                .filter { $0.id != saved.id }
-                + [saved]
             draft = VacationResponderDraftState(settings: saved)
             savedDraft = draft
             saveMessage = VacationResponderDraftState.savedMessage(isEnabled: saved.isEnabled)
             loadError = nil
         } catch {
             if !afterGrant, let requirement = AccountPermissionRetry.requirement(in: error) {
-                pendingAction = .save
                 permissionRequirement = requirement
                 return
             }
             loadError = String(localized: "Couldn't save vacation responder: \(error.localizedDescription)", bundle: .module)
-        }
-    }
-
-    private func disable(afterGrant: Bool = false) async {
-        guard let id = draft.id else { return }
-        do {
-            try await service.deleteVacationResponder(id: id, sourceID: currentSourceID)
-            settings = settings.filter { $0.id != id }
-            draft = .empty
-            savedDraft = .empty
-            saveMessage = String(localized: "Vacation responder disabled.", bundle: .module)
-        } catch {
-            if !afterGrant, let requirement = AccountPermissionRetry.requirement(in: error) {
-                pendingAction = .disable
-                permissionRequirement = requirement
-                return
-            }
-            loadError = String(localized: "Couldn't disable vacation responder: \(error.localizedDescription)", bundle: .module)
         }
     }
 
@@ -575,7 +375,9 @@ private struct VacationResponderPane: View {
         do {
             try await service.resetVacationResponderCounter(id: id, sourceID: currentSourceID)
             saveMessage = String(localized: "Counter reset. New replies will be sent to incoming messages.", bundle: .module)
+            loadError = nil
         } catch {
+            saveMessage = nil
             loadError = String(localized: "Couldn't reset counter: \(error.localizedDescription)", bundle: .module)
         }
     }
@@ -674,24 +476,15 @@ struct VacationResponderDraftState: Equatable {
         self.subject = subject
     }
 
+    /// Whether there is something to send, or the reply is turned off.
     var canSave: Bool {
-        !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !isEnabled || !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// Whether the reply would stop before it starts.
     var hasInvalidDates: Bool {
         guard let startsAt, let endsAt else { return false }
         return endsAt < startsAt
-    }
-
-    var firstValidationError: String? {
-        if message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return String(localized: "Add a message before saving.", bundle: .module)
-        }
-        if hasInvalidDates {
-            return String(localized: "End date must be after the start date.", bundle: .module)
-        }
-        return nil
     }
 
     /// Builds the draft to save, leaving out fields the provider does not store.

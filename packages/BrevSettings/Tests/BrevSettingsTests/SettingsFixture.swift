@@ -37,7 +37,7 @@ final class SettingsFixture {
         )
     }
 
-    private static let folders = [
+    static let folders = [
         Folder(id: "inbox", name: "Inbox", role: .inbox, unreadCount: 11),
         Folder(id: "drafts", name: "Drafts", role: .drafts),
         Folder(id: "sent", name: "Sent", role: .sent),
@@ -54,6 +54,8 @@ final class SettingsFixture {
     let store: SettingsPersistenceStore
     private let suite = "MacSettings-" + UUID().uuidString
     let isEmpty: Bool
+    /// More facts in the assistant's memory than the usual three.
+    var projectFacts = 0
     private let localRoot = FileManager.default.temporaryDirectory
         .appendingPathComponent("mac-settings-\(UUID().uuidString)", isDirectory: true)
     private lazy var backends: [any MailBackend] = Self.accounts.map {
@@ -73,6 +75,33 @@ final class SettingsFixture {
         }
     }
 
+    /// Puts an automatic reply and a rule on the server of the first account. The backends also
+    /// have their folders ready then, so no page is drawn while it waits for them.
+    func fillServer() async throws {
+        for backend in backends.prefix(2) {
+            let source = MailSourceID(accountID: backend.account.id, mailboxID: backend.account.id)
+            _ = try await backend.folders(in: source)
+            guard backend.account.id == Self.personal.id else { continue }
+            let day = try Self.sampleDay
+            _ = try await #require(backend.extensionService(AutoReplyManaging.self)).saveVacationResponder(
+                VacationResponderDraft(
+                    name: "Away", isEnabled: true, message: "I am away and will reply when I am back.",
+                    startsAt: day, endsAt: day.addingTimeInterval(14 * 86400),
+                    excludedRecipients: ["kim@example.org"], subject: "Away until June"
+                ),
+                sourceID: source
+            )
+            _ = try await #require(backend.extensionService(ServerRuleManaging.self)).saveServerRule(
+                ServerRule(
+                    id: "s1", name: "Invoices from suppliers", isEnabled: true,
+                    conditions: [.subjectContains("Invoice"), .hasAttachment],
+                    actions: [.moveToFolder(id: "Receipts"), .markRead]
+                ),
+                sourceID: source
+            )
+        }
+    }
+
     func cleanUp() {
         store.defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: localRoot)
@@ -88,7 +117,7 @@ final class SettingsFixture {
         let view = SettingsView(
             accountStore: InMemoryAccountStore(accounts: accounts, current: Self.personal),
             activeTheme: .constant(theme),
-            sectionAvailability: .allVisible,
+            sectionAvailability: Self.availability,
             initialAccounts: accounts,
             initialCurrentAccountID: Self.personal.id,
             mailboxContext: SettingsMailboxContext(
@@ -174,11 +203,12 @@ final class SettingsFixture {
 
     /// A picture of one page, without the sidebar next to it, once it shows `text`.
     func picture(
-        of place: SettingsPlace, theme: BrevTheme, model: AIAssistantsModel? = nil, height: CGFloat, showing text: String
+        of place: SettingsPlace, theme: BrevTheme, model: AIAssistantsModel? = nil, row: String? = nil, height: CGFloat,
+        showing text: String
     ) async throws -> NSImage {
         // Settings is at least 600 points high. The picture of a shorter page leaves out the room below it.
         try await LoadedSettingsImage.capture(
-            page(place, theme: theme, model: model), size: CGSize(width: 1000, height: max(600, height)), showing: text
+            page(place, theme: theme, model: model, row: row), size: CGSize(width: 1000, height: max(600, height)), showing: text
         ) { view in
             let start = Self.sidebarWidth + 1
             return NSRect(x: start, y: 0, width: view.bounds.width - start, height: height)
@@ -188,8 +218,23 @@ final class SettingsFixture {
 
     // MARK: - Sample content
 
-    private var updates: SettingsUpdateActions {
-        SettingsUpdateActions(isManualCheckAvailable: true, checkForUpdates: {}, settingsDidChange: { _ in })
+    // The iPhone app comes from the App Store, so it offers no updates and none of the Mac's own pages.
+    #if os(macOS)
+    private static let availability = SettingsSectionAvailability.allVisible
+    private let updates = SettingsUpdateActions(
+        isManualCheckAvailable: true, checkForUpdates: {}, settingsDidChange: { _ in }
+    )
+    #else
+    private static let availability = SettingsSectionAvailability.v1Default
+    private let updates = SettingsUpdateActions.unavailable
+    #endif
+
+    private static var sampleDay: Date {
+        get throws {
+            try #require(DateComponents(
+                calendar: Calendar(identifier: .gregorian), timeZone: .gmt, year: 2026, month: 5, day: 28, hour: 9, minute: 30
+            ).date)
+        }
     }
 
     private func fillMail() throws {
@@ -229,9 +274,7 @@ final class SettingsFixture {
         blocked.block("offers@example.net")
         blocked.save(to: store.defaults)
 
-        let day = try #require(DateComponents(
-            calendar: Calendar(identifier: .gregorian), timeZone: .gmt, year: 2026, month: 5, day: 28, hour: 9, minute: 30
-        ).date)
+        let day = try Self.sampleDay
         var reminders = FollowUpSettings.defaults
         reminders.add(FollowUpReminder(
             id: "f1", messageID: "m1", threadID: "m1", accountID: Self.personal.id,

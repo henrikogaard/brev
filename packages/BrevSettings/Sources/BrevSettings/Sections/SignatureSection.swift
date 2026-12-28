@@ -91,7 +91,7 @@ struct SignatureSection: View {
                     HStack(spacing: BrevSpacing.sm) {
                         signatureEnabledToggle(signature)
                         Spacer(minLength: 0)
-                        Menu {
+                        SettingsRowMenu(label: String(localized: "Signature actions", bundle: .module)) {
                             Button(String(localized: "Move Signature Up", bundle: .module)) {
                                 moveSignature(signature.id, direction: .up)
                             }
@@ -103,13 +103,7 @@ struct SignatureSection: View {
                             Button(String(localized: "Delete Signature", bundle: .module), role: .destructive) {
                                 removeSignature(signature.id)
                             }
-                        } label: {
-                            Image(systemName: "ellipsis")
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
                         }
-                        .foregroundStyle(theme.textPrimary.color)
-                        .accessibilityLabel(String(localized: "Signature actions", bundle: .module))
                     }
                 }
                 #else
@@ -145,15 +139,9 @@ struct SignatureSection: View {
             TextEditor(text: bodyBinding(for: signature.id))
                 .brevFont(.body)
                 .foregroundStyle(theme.textPrimary.color)
-            #if os(macOS)
                 .frame(minHeight: 96)
                 .settingsEditorSurface()
                 .accessibilityLabel(String(localized: "Signature text", bundle: .module))
-            #else
-                .scrollContentBackground(.hidden)
-                .padding(BrevSpacing.sm)
-                .frame(minHeight: 120)
-            #endif
 
             #if os(macOS)
             Text(note(for: signature))
@@ -174,7 +162,7 @@ struct SignatureSection: View {
             #endif
         }
         #if os(iOS)
-        .padding(BrevSpacing.md)
+        .padding(.vertical, BrevSpacing.sm)
         #endif
     }
 
@@ -201,14 +189,7 @@ struct SignatureSection: View {
     #endif
 
     private func signatureNameField(_ signature: SignatureSettings.Signature) -> some View {
-        TextField(
-            String(localized: "Signature name", bundle: .module),
-            text: nameBinding(for: signature.id),
-            prompt: Text("Signature name", bundle: .module)
-        )
-        .textFieldStyle(.roundedBorder)
-        .brevFont(.body)
-        .foregroundStyle(theme.textPrimary.color)
+        SettingsTextField(String(localized: "Signature name", bundle: .module), text: nameBinding(for: signature.id))
     }
 
     private func signatureEnabledToggle(_ signature: SignatureSettings.Signature) -> some View {

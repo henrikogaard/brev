@@ -194,7 +194,9 @@ struct AIAssistantRow: View {
                 Image(systemName: "ellipsis.circle")
                     .foregroundStyle(theme.textSecondary.color)
                 #if os(iOS)
-                    .frame(minWidth: BrevHitTarget.minimum, minHeight: BrevHitTarget.minimum)
+                    .frame(
+                        minWidth: BrevHitTarget.minimum, minHeight: BrevHitTarget.minimum, alignment: .trailing
+                    )
                 #endif
             }
             .menuStyle(.borderlessButton)
