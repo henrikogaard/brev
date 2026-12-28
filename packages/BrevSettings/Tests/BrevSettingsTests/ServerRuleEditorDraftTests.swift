@@ -12,6 +12,7 @@
 
 import BrevBackend
 @testable import BrevSettings
+import SwiftUI
 import Testing
 
 @Suite("Rule editor fields")

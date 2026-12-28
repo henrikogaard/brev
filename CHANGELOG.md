@@ -202,6 +202,8 @@ All notable changes to Brev are documented here.
 - VoiceOver, Dynamic Type, keyboard and high-contrast support improved across mail, compose and Settings. The shortcut list on Mac now matches the menus.
 - You can add and edit rules on iPhone and iPad, and connect calendar, contact and task services on iPad. Before, Settings closed as soon as the form opened. Your first rule turns rules on, and Gmail rules add and remove labels by name.
 - Automatic replies on Gmail no longer have **Reset counter**. Gmail doesn't offer it, so it always failed.
+- Rules in Brev and on the server use the same form, with several conditions and actions and a menu with your folders. The list names the folder a rule moves mail to.
+- Turning a Gmail auto-reply off, or changing only its dates or subject, keeps the formatting of its text.
 
 ### Security and privacy
 

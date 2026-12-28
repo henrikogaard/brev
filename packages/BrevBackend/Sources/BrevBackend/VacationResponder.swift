@@ -114,7 +114,8 @@ public struct VacationResponderDraft: Sendable, Hashable, Codable {
 
     public var validationErrors: Set<VacationResponderValidationError> {
         var errors: Set<VacationResponderValidationError> = []
-        if message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        // A reply can be turned off whatever it says.
+        if isEnabled, message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             errors.insert(.emptyMessage)
         }
         if let startsAt, let endsAt, endsAt < startsAt {

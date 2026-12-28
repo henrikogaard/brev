@@ -191,7 +191,7 @@ struct SettingsSearchRowTests {
 
     @Test("a result scrolls to a row that is on the page", arguments: places)
     func rows(place: SettingsPlace) async throws {
-        let fixture = try MacSettingsFixture()
+        let fixture = try SettingsFixture()
         defer { fixture.cleanUp() }
         let rows = SettingsSearch.pageEntries.filter { $0.place == place }.compactMap(\.row)
         // Picking a row that is folded away opens the part it is in.

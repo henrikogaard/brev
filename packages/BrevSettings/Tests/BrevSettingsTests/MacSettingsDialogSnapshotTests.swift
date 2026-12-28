@@ -36,7 +36,7 @@ struct MacSettingsDialogSnapshotTests {
     func rules() async throws {
         try await snapshot("local-rule", showing: "Receipts") {
             LocalRuleEditorSheet(
-                draft: RuleEditorDraft(rule: Self.rule), loadFolders: { MacSettingsFixture.mailboxes[0].folders },
+                draft: RuleEditorDraft(rule: Self.rule), loadFolders: { SettingsFixture.mailboxes[0].folders },
                 onSave: { _ in }, onClose: {}
             )
         }
@@ -62,9 +62,9 @@ struct MacSettingsDialogSnapshotTests {
 
     @Test("a profile is a name and a set of mailboxes")
     func profile() async throws {
-        let work = MailProfile(id: "p1", name: "Work", sourceIDs: [MacSettingsFixture.mailboxes[1].id])
+        let work = MailProfile(id: "p1", name: "Work", sourceIDs: [SettingsFixture.mailboxes[1].id])
         try await snapshot("profile", showing: "robin@example.com") {
-            MailProfileEditorSheet(profile: work, mailboxes: MacSettingsFixture.mailboxes, onCancel: {}) { _ in }
+            MailProfileEditorSheet(profile: work, mailboxes: SettingsFixture.mailboxes, onCancel: {}) { _ in }
         }
     }
 
@@ -79,7 +79,7 @@ struct MacSettingsDialogSnapshotTests {
         let template = MessageTemplate(id: "t2", name: "Meeting", body: "Can we meet on Thursday?", subject: "Meeting")
         try await snapshot("template", showing: "Meeting") {
             TemplateEditor(
-                template: template, isNew: false, accounts: MacSettingsFixture.accounts, onCancel: {}, onSave: { _ in }
+                template: template, isNew: false, accounts: SettingsFixture.accounts, onCancel: {}, onSave: { _ in }
             )
         }
         try await snapshot("vip", showing: "Cancel") {
@@ -89,20 +89,20 @@ struct MacSettingsDialogSnapshotTests {
 
     @Test("an automatic reply has a text and a last day")
     func autoReply() async throws {
-        let fixture = try MacSettingsFixture()
+        let fixture = try SettingsFixture()
         defer { fixture.cleanUp() }
         let model = AutoReplyModel(
-            account: MacSettingsFixture.personal, service: SampleAutoReplyService(MacSettingsFixture.reply)
+            account: SettingsFixture.personal, service: SampleAutoReplyService(SettingsFixture.reply)
         )
         await model.load()
         try await snapshot("auto-reply", showing: "Cancel") {
-            AutoReplyEditor(model: model, settingsStore: fixture.store, now: { MacSettingsFixture.now }) {}
+            AutoReplyEditor(model: model, settingsStore: fixture.store, now: { SettingsFixture.now }) {}
         }
     }
 
     @Test("a certificate comes from a file and says whom it is for")
     func certificates() async throws {
-        let fixture = try MacSettingsFixture(isEmpty: true)
+        let fixture = try SettingsFixture(isEmpty: true)
         defer { fixture.cleanUp() }
         let model = CertificatesModel(settingsStore: fixture.store, materialStore: SampleKeychain())
         await model.open(SampleCertificates.locked, fileName: "Robin Berg.p12")
@@ -126,7 +126,7 @@ struct MacSettingsDialogSnapshotTests {
         settings.selectTheme(theme)
         let picker = ThemePickerSheet(themeSettings: .constant(settings), initialMode: .dark, onSettingsChanged: {})
         let image = try await LoadedSettingsImage.capture(
-            MacSettingsFixture.host(picker, theme: theme), size: CGSize(width: 640, height: 560), showing: theme.name
+            SettingsFixture.host(picker, theme: theme), size: CGSize(width: 640, height: 560), showing: theme.name
         )
         LoadedSettingsImage.assert(image, named: theme.id, testName: #function)
     }
@@ -138,8 +138,8 @@ struct MacSettingsDialogSnapshotTests {
     ) async throws {
         for theme in [BrevTheme.brevMonoLight, .brevMonoDark] {
             let image = try await LoadedSettingsImage.capture(
-                MacSettingsFixture.host(
-                    content().environment(\.settingsAccountSources, MacSettingsFixture.mailboxes.map(\.id)), theme: theme
+                SettingsFixture.host(
+                    content().environment(\.settingsAccountSources, SettingsFixture.mailboxes.map(\.id)), theme: theme
                 ),
                 size: CGSize(width: 560, height: 480), showing: text
             )

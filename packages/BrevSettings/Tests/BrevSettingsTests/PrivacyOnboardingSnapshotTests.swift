@@ -51,7 +51,7 @@ struct PrivacyOnboardingSnapshotTests {
             mode: origin, settingsStore: store, appleIntelligenceAvailability: availability, onAvatarPreferencesChanged: { _ in }
         )
         let image = try await LoadedSettingsImage.capture(
-            MacSettingsFixture.host(sheet.defaultAppStorage(defaults), theme: mode == "dark" ? .brevMonoDark : .brevMonoLight),
+            SettingsFixture.host(sheet.defaultAppStorage(defaults), theme: mode == "dark" ? .brevMonoDark : .brevMonoLight),
             size: CGSize(width: 560, height: 720), showing: "Load images from people I know"
         )
         LoadedSettingsImage.assert(image, named: mode, testName: testName)

@@ -35,7 +35,7 @@ struct MailFolderExportStatusSnapshotTests {
         .padding(16)
         .frame(width: 640)
         let image = try await LoadedSettingsImage.capture(
-            MacSettingsFixture.host(view, theme: mode == "dark" ? .brevMonoDark : .brevMonoLight),
+            SettingsFixture.host(view, theme: mode == "dark" ? .brevMonoDark : .brevMonoLight),
             size: CGSize(width: 640, height: 250), showing: "Show in Finder"
         )
         LoadedSettingsImage.assert(image, named: mode, testName: #function)

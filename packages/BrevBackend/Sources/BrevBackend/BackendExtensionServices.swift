@@ -49,11 +49,13 @@ public struct AutoReplyFeatures: OptionSet, Sendable, Hashable {
     public static let weekdayRecurrence = AutoReplyFeatures(rawValue: 1 << 2)
     /// Chosen recipients are skipped.
     public static let excludedRecipients = AutoReplyFeatures(rawValue: 1 << 3)
+    /// People who already got the reply can be made to get it again.
+    public static let counterReset = AutoReplyFeatures(rawValue: 1 << 4)
 }
 
 public protocol AutoReplyManaging: BackendExtensionService {
-    /// Which auto-reply fields this provider stores. Defaults to dates, weekday repeats and
-    /// skipped recipients, without a subject.
+    /// What this provider's auto-reply can do. Defaults to dates, weekday repeats, skipped
+    /// recipients and a counter that can be reset, without a subject.
     var autoReplyFeatures: AutoReplyFeatures { get }
     func vacationResponderSettings(
         for sourceID: MailSourceID
@@ -69,7 +71,7 @@ public protocol AutoReplyManaging: BackendExtensionService {
 }
 
 public extension AutoReplyManaging {
-    var autoReplyFeatures: AutoReplyFeatures { [.schedule, .weekdayRecurrence, .excludedRecipients] }
+    var autoReplyFeatures: AutoReplyFeatures { [.schedule, .weekdayRecurrence, .excludedRecipients, .counterReset] }
 }
 
 /// Rule fields a provider stores, so the UI hides the ones it would drop.

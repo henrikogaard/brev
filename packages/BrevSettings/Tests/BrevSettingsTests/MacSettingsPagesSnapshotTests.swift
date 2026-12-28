@@ -118,9 +118,20 @@ struct MacSettingsPagesSnapshotTests {
         try await snapshot(page, theme: .brevMonoLight, isEmpty: true)
     }
 
+    @Test("a rule on the server names the folder it moves mail to")
+    func serverRules() async throws {
+        let fixture = try SettingsFixture()
+        defer { fixture.cleanUp() }
+        try await fixture.fillServer()
+        let image = try await fixture.picture(
+            of: SettingsPlace(.mailRules), theme: .brevMonoLight, showing: "Invoices from suppliers"
+        )
+        LoadedSettingsImage.assert(image, named: "light", testName: #function)
+    }
+
     @Test("changes the server refused can be tried again or forgotten", arguments: ["light", "dark"])
     func failedChanges(_ mode: String) async throws {
-        let fixture = try MacSettingsFixture()
+        let fixture = try SettingsFixture()
         defer { fixture.cleanUp() }
         try await fixture.refuseChanges()
         let image = try await fixture.picture(
@@ -134,11 +145,11 @@ struct MacSettingsPagesSnapshotTests {
 
     @Test("a Settings window of its own lists every page next to the one on screen", arguments: ["light", "dark"])
     func window(_ mode: String) async throws {
-        let fixture = try MacSettingsFixture()
+        let fixture = try SettingsFixture()
         defer { fixture.cleanUp() }
         let theme: BrevTheme = mode == "dark" ? .brevMonoDark : .brevMonoLight
         let image = try await LoadedSettingsImage.capture(
-            MacSettingsFixture.host(
+            SettingsFixture.host(
                 fixture.settings(at: SettingsPlace(.accounts), theme: theme), theme: theme, fillsWindow: true
             ),
             size: CGSize(width: 1000, height: 620), showing: "robin@example.com"
@@ -148,7 +159,7 @@ struct MacSettingsPagesSnapshotTests {
 
     @Test("text size and density change Settings too", arguments: ["small-compact", "large-spacious"])
     func sizes(_ name: String) async throws {
-        let fixture = try MacSettingsFixture()
+        let fixture = try SettingsFixture()
         defer { fixture.cleanUp() }
         let isLarge = name == "large-spacious"
         fixture.store.defaults.set(
@@ -158,7 +169,7 @@ struct MacSettingsPagesSnapshotTests {
             (isLarge ? MailboxListDensity.spacious : .compact).rawValue, forKey: MailboxViewPreferenceKey.listDensity
         )
         let image = try await LoadedSettingsImage.capture(
-            MacSettingsFixture.host(
+            SettingsFixture.host(
                 fixture.settings(at: SettingsPlace(.writing)), theme: .brevMonoLight, fillsWindow: true
             ),
             size: CGSize(width: 1000, height: 620), showing: "Undo send"
@@ -168,7 +179,7 @@ struct MacSettingsPagesSnapshotTests {
 
     @Test("transparency choices explain how much of the window they cover", arguments: WindowTransparencySelection.allCases)
     func transparency(_ selection: WindowTransparencySelection) async throws {
-        let fixture = try MacSettingsFixture()
+        let fixture = try SettingsFixture()
         defer { fixture.cleanUp() }
         var preferences = WindowAppearancePreferences.defaults
         selection.apply(to: &preferences)
@@ -178,7 +189,7 @@ struct MacSettingsPagesSnapshotTests {
         .padding(24)
         .frame(width: 680, height: 470, alignment: .topLeading)
         let image = try await LoadedSettingsImage.capture(
-            MacSettingsFixture.host(view, theme: .brevMonoGrey), size: CGSize(width: 680, height: 470), showing: "Transparency"
+            SettingsFixture.host(view, theme: .brevMonoGrey), size: CGSize(width: 680, height: 470), showing: "Transparency"
         )
         LoadedSettingsImage.assert(image, named: String(describing: selection), testName: #function)
     }
@@ -186,9 +197,9 @@ struct MacSettingsPagesSnapshotTests {
     // MARK: - Drawing
 
     private func snapshot(
-        _ page: Page, theme: BrevTheme, isEmpty: Bool = false, testName: String = #function
+        _ page: Page, theme: BrevTheme, isEmpty: Bool = false, isServerFilled: Bool = false, testName: String = #function
     ) async throws {
-        let fixture = try MacSettingsFixture(isEmpty: isEmpty)
+        let fixture = try SettingsFixture(isEmpty: isEmpty)
         defer { fixture.cleanUp() }
         let image = try await fixture.picture(of: page.place, theme: theme, showing: page.text)
         LoadedSettingsImage.assert(image, named: page.name, testName: testName)

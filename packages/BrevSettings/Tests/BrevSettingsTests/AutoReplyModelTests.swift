@@ -172,7 +172,7 @@ struct AutoReplyModelTests {
         #expect(model.isLoaded && model.problem == nil && model.reply?.id == "r")
     }
 
-    @Test("providers store dates, weekday repeats and skipped recipients unless they say otherwise")
+    @Test("providers store dates, weekday repeats, skipped recipients and a counter unless they say otherwise")
     func defaultFeatures() {
         struct Plain: AutoReplyManaging {
             func vacationResponderSettings(for sourceID: MailSourceID) async throws -> [VacationResponderSettings] { [] }
@@ -181,6 +181,6 @@ struct AutoReplyModelTests {
             func deleteVacationResponder(id: String, sourceID: MailSourceID) async throws {}
             func resetVacationResponderCounter(id: String, sourceID: MailSourceID) async throws {}
         }
-        #expect(Plain().autoReplyFeatures == [.schedule, .weekdayRecurrence, .excludedRecipients])
+        #expect(Plain().autoReplyFeatures == [.schedule, .weekdayRecurrence, .excludedRecipients, .counterReset])
     }
 }

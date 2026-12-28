@@ -59,7 +59,8 @@ struct GmailSettingsService: AutoReplyManaging, ServerRuleManaging {
 
     // MARK: AutoReplyManaging
 
-    /// Gmail stores a subject and dates, but no weekday repeats or skipped recipients.
+    /// Gmail stores a subject and dates, but no weekday repeats or skipped recipients, and it
+    /// has no way to reset the counter.
     var autoReplyFeatures: AutoReplyFeatures { [.subject, .schedule] }
 
     func vacationResponderSettings(for sourceID: MailSourceID) async throws -> [VacationResponderSettings] {
@@ -78,9 +79,12 @@ struct GmailSettingsService: AutoReplyManaging, ServerRuleManaging {
             var settings = try await client.getVacationSettings()
             settings.enableAutoReply = draft.isEnabled
             if let subject = draft.subject { settings.responseSubject = subject }
-            settings.responseBodyPlainText = draft.message
-            // Gmail sends the HTML body when present, so clear it or the old text wins.
-            settings.responseBodyHtml = nil
+            // Unchanged text keeps the formatting it has in Gmail.
+            if draft.message != Self.vacationSettings(from: settings).message {
+                settings.responseBodyPlainText = draft.message
+                // Gmail sends the HTML body when present, so clear it or the old text wins.
+                settings.responseBodyHtml = nil
+            }
             settings.startTime = draft.startsAt.map(Self.milliseconds)
             settings.endTime = draft.endsAt.map(Self.milliseconds)
             return try await Self.vacationSettings(from: client.updateVacationSettings(settings))

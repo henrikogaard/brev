@@ -146,6 +146,24 @@ struct GmailSettingsTests {
         #expect(body["endTime"] == nil)
     }
 
+    @Test("turning the reply off keeps the formatting of text that is unchanged", arguments: [
+        "<p>I am <b>away</b></p>", #"<img src='away.png'>"#
+    ])
+    func vacationKeepsFormatting(html: String) async throws {
+        let json = #"{"enableAutoReply":true,"responseBodyHtml":"\#(html)"}"#
+        let executor = SettingsExecutor { _ in (200, json) }
+        let service = Self.service(executor)
+        let shown = try #require(await service.vacationResponderSettings(for: Self.source).first)
+        _ = try await service.saveVacationResponder(
+            VacationResponderDraft(id: shown.id, name: shown.name, isEnabled: false, message: shown.message),
+            sourceID: Self.source
+        )
+        let body = try Self.json(#require(await executor.requests().last))
+        #expect(body["enableAutoReply"] as? Bool == false)
+        #expect(body["responseBodyHtml"] as? String == html)
+        #expect(body["responseBodyPlainText"] == nil)
+    }
+
     @Test("Gmail stores a subject and dates but no weekday repeats or skipped recipients")
     func gmailAutoReplyFeatures() {
         #expect(Self.service(SettingsExecutor { _ in (200, "{}") }).autoReplyFeatures == [.subject, .schedule])

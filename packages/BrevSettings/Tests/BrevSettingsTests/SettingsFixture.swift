@@ -12,7 +12,7 @@
 
 #if os(macOS)
 import AppKit
-import BrevAgentKit
+#endif
 import BrevAI
 import BrevBackend
 import BrevDesign
@@ -21,10 +21,10 @@ import BrevThemes
 import SwiftUI
 import Testing
 
-/// Settings on the Mac with sample accounts and content. Nothing on its pages comes from
-/// the Mac the tests run on.
+/// Settings with sample accounts and content. Nothing on its pages comes from the Mac or
+/// simulator the tests run on.
 @MainActor
-final class MacSettingsFixture {
+final class SettingsFixture {
     static let personal = BrevAccount(
         id: "personal", displayName: "Personal", emailAddress: "robin@example.org",
         backendIdentifier: BrevAccount.gmailAPIBackendIdentifier, backendDisplayName: "Gmail"
@@ -40,7 +40,7 @@ final class MacSettingsFixture {
         )
     }
 
-    private static let folders = [
+    static let folders = [
         Folder(id: "inbox", name: "Inbox", role: .inbox, unreadCount: 11),
         Folder(id: "drafts", name: "Drafts", role: .drafts),
         Folder(id: "sent", name: "Sent", role: .sent),
@@ -52,12 +52,16 @@ final class MacSettingsFixture {
     /// The day the pages are shown on, where they tell how long something lasts.
     static let now = Date(timeIntervalSince1970: 1_779_960_600)
 
+    #if os(macOS)
     /// How much of the window the sidebar takes.
     private static let sidebarWidth: CGFloat = 236
+    #endif
 
     let store: SettingsPersistenceStore
     private let suite = "MacSettings-" + UUID().uuidString
     let isEmpty: Bool
+    /// More facts in the assistant's memory than the usual three.
+    var projectFacts = 0
     private let localRoot = FileManager.default.temporaryDirectory
         .appendingPathComponent("mac-settings-\(UUID().uuidString)", isDirectory: true)
     private lazy var backends: [any MailBackend] = Self.accounts.map {
@@ -93,6 +97,24 @@ final class MacSettingsFixture {
         }
     }
 
+    /// Puts a rule on the server of the first account. The backends also have their folders ready
+    /// then, so no page is drawn while it waits for them.
+    func fillServer() async throws {
+        for backend in backends.prefix(2) {
+            let source = MailSourceID(accountID: backend.account.id, mailboxID: backend.account.id)
+            _ = try await backend.folders(in: source)
+            guard backend.account.id == Self.personal.id else { continue }
+            _ = try await #require(backend.extensionService(ServerRuleManaging.self)).saveServerRule(
+                ServerRule(
+                    id: "s1", name: "Invoices from suppliers", isEnabled: true,
+                    conditions: [.subjectContains("Invoice"), .hasAttachment],
+                    actions: [.moveToFolder(id: "Receipts"), .markRead]
+                ),
+                sourceID: source
+            )
+        }
+    }
+
     func cleanUp() {
         store.defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: localRoot)
@@ -101,14 +123,13 @@ final class MacSettingsFixture {
     // MARK: - Pages
 
     /// All of Settings, open at one place.
-    /// - Parameter row: The row someone picked in the search results.
-    func settings(at place: SettingsPlace, theme: BrevTheme = .brevMonoLight, row: String? = nil) -> SettingsView {
+    func settings(at place: SettingsPlace, theme: BrevTheme = .brevMonoLight) -> SettingsView {
         let accounts = Self.accounts
         let sources = PIMSourcesFixture.services(accountID: Self.personal.id, email: Self.personal.emailAddress)
         let view = SettingsView(
             accountStore: InMemoryAccountStore(accounts: accounts, current: Self.personal),
             activeTheme: .constant(theme),
-            sectionAvailability: .allVisible,
+            sectionAvailability: Self.availability,
             initialAccounts: accounts,
             initialCurrentAccountID: Self.personal.id,
             mailboxContext: SettingsMailboxContext(
@@ -129,21 +150,13 @@ final class MacSettingsFixture {
             agentMemoryController: memory
         )
         view.navigation.go(to: place)
-        if let row {
-            view.navigation.open(SettingsSearchEntry(section: .accounts, place: place, title: row, row: row))
-        }
         return view
     }
 
-    /// One page. Those that ask macOS or read shared files get sample answers.
-    /// - Parameters:
-    ///   - model: The assistants on the AI pages, when a test needs others than the usual ones.
-    ///   - row: The row someone picked in the search results.
-    func page(
-        _ place: SettingsPlace, theme: BrevTheme = .brevMonoLight, model: AIAssistantsModel? = nil, row: String? = nil
-    ) -> NSHostingController<some View> {
-        let model = model ?? assistants()
-        let page: AnyView? = switch place {
+    /// A page that asks the system, the Keychain or a mail server, with sample answers instead.
+    /// Nil for the pages that need none.
+    private func sampled(_ place: SettingsPlace, model: AIAssistantsModel) -> AnyView? {
+        switch place {
         case SettingsPlace(.notifications): AnyView(NotificationSection(
                 settingsStore: store, accounts: Self.accounts, authorizationStatus: { .authorized }
             ))
@@ -165,17 +178,45 @@ final class MacSettingsFixture {
             ))
         case SettingsPlace(.ai): AnyView(AISection(model: model, settingsStore: store, memoryController: memory))
         case SettingsPlace(.aiAccounts): AnyView(AIAccountsSection(model: model, accounts: Self.accounts))
+        #if os(macOS)
         case SettingsPlace(.aiDetails): AnyView(AIDetailsSection(model: model, modelStates: modelStates))
         case SettingsPlace(.agentAccess): AnyView(AgentAccessSection(
                 settingsStore: store, auditStore: auditLog, accounts: Self.accounts,
                 helperPath: "/Applications/Brev.app/Contents/Helpers/brev-mcp",
                 socketPath: "/Users/demo/Library/Group Containers/group.eu.brevmail.brev/mcp.sock"
             ))
+        #endif
         default: nil
         }
+    }
+
+    #if os(iOS)
+    /// One page as Settings shows it on iPhone.
+    func page(_ place: SettingsPlace) -> AnyView {
+        guard let page = sampled(place, model: assistants()) else { return AnyView(settings(at: place, theme: .brevPaper)) }
+        return AnyView(
+            NavigationStack {
+                page
+                    .navigationTitle(place.title)
+                    .navigationBarTitleDisplayMode(.inline)
+            }
+            .environment(SettingsNavigationState(selected: .accounts))
+            .defaultAppStorage(store.defaults)
+        )
+    }
+    #endif
+
+    #if os(macOS)
+    /// One page. Those that ask macOS or read shared files get sample answers.
+    /// - Parameters:
+    ///   - model: The assistants on the AI pages, when a test needs others than the usual ones.
+    ///   - row: The row someone picked in the search results.
+    func page(
+        _ place: SettingsPlace, theme: BrevTheme = .brevMonoLight, model: AIAssistantsModel? = nil, row: String? = nil
+    ) -> NSHostingController<some View> {
         // A page on its own leaves room for the sidebar, so it is as wide as in Settings.
-        let view = page.map { AnyView($0.padding(.leading, Self.sidebarWidth)) }
-            ?? AnyView(settings(at: place, theme: theme, row: row))
+        let view = sampled(place, model: model ?? assistants()).map { AnyView($0.padding(.leading, Self.sidebarWidth)) }
+            ?? AnyView(settings(at: place, theme: theme))
         return Self.host(view
             .environment(SettingsNavigationState(selected: .accounts, availability: .allVisible))
             .environment(\.settingsAccountSources, Self.mailboxes.map(\.id))
@@ -232,11 +273,27 @@ final class MacSettingsFixture {
         }
         return min(end, view.bounds.height)
     }
+    #endif
 
     // MARK: - Sample content
 
-    private var updates: SettingsUpdateActions {
-        SettingsUpdateActions(isManualCheckAvailable: true, checkForUpdates: {}, settingsDidChange: { _ in })
+    // The iPhone app comes from the App Store, so it offers no updates and none of the Mac's own pages.
+    #if os(macOS)
+    private static let availability = SettingsSectionAvailability.allVisible
+    private let updates = SettingsUpdateActions(
+        isManualCheckAvailable: true, checkForUpdates: {}, settingsDidChange: { _ in }
+    )
+    #else
+    private static let availability = SettingsSectionAvailability.v1Default
+    private let updates = SettingsUpdateActions.unavailable
+    #endif
+
+    private static var sampleDay: Date {
+        get throws {
+            try #require(DateComponents(
+                calendar: Calendar(identifier: .gregorian), timeZone: .gmt, year: 2026, month: 5, day: 28, hour: 9, minute: 30
+            ).date)
+        }
     }
 
     private func fillMail() throws {
@@ -276,9 +333,7 @@ final class MacSettingsFixture {
         blocked.block("offers@example.net")
         blocked.save(to: store.defaults)
 
-        let day = try #require(DateComponents(
-            calendar: Calendar(identifier: .gregorian), timeZone: .gmt, year: 2026, month: 5, day: 28, hour: 9, minute: 30
-        ).date)
+        let day = try Self.sampleDay
         var reminders = FollowUpSettings.defaults
         reminders.add(FollowUpReminder(
             id: "f1", messageID: "m1", threadID: "m1", accountID: Self.personal.id,
@@ -342,4 +397,3 @@ final class MacSettingsFixture {
         return log
     }
 }
-#endif

@@ -526,7 +526,9 @@ import Testing
         )
         #expect(!firstDisabled.isEnabled)
         #expect(firstDisabled.message == "Back Tuesday.")
-        #expect(autoReply.autoReplyFeatures == [.subject, .schedule, .weekdayRecurrence, .excludedRecipients])
+        #expect(autoReply.autoReplyFeatures == [
+            .subject, .schedule, .weekdayRecurrence, .excludedRecipients, .counterReset
+        ])
         let withSubject = try await autoReply.saveVacationResponder(
             VacationResponderDraft(
                 id: savedResponder.id, name: "Holiday", isEnabled: false, message: "Back Tuesday.",

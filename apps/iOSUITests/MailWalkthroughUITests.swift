@@ -299,15 +299,7 @@ final class MailWalkthroughUITests: XCTestCase {
     /// The editor used to be presented by every row of the rules page, which
     /// closed both the editor and Settings.
     func testRuleEditorAndDeleteDialogKeepSettingsOpen() throws {
-        launch()
-        try showMailboxes()
-        app.buttons["Settings"].firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 15), "Settings does not open")
-        let rules = app.buttons["Rules"].firstMatch
-        for _ in 0 ..< 5 where !rules.isHittable {
-            app.swipeUp(velocity: .slow)
-        }
-        rules.tap()
+        try openSettings(page: "Rules")
         // The page also holds reminders and lists of senders. Its first row leads to the rules.
         let mailRules = row(containing: "Sort, label and move mail automatically")
         XCTAssertTrue(mailRules.waitForExistence(timeout: 10), "The Rules page does not open")
@@ -319,11 +311,15 @@ final class MailWalkthroughUITests: XCTestCase {
         let editor = app.navigationBars["New Rule"]
         XCTAssertTrue(editor.waitForExistence(timeout: 10), "The rule editor does not open")
         XCTAssertFalse(editor.waitForNonExistence(timeout: 3), "The rule editor closes by itself")
-        let sender = app.textFields["Name or address"].firstMatch
-        XCTAssertTrue(sender.waitForExistence(timeout: 5), "A new rule does not start with the sender")
-        sender.tap()
-        sender.typeText("news")
-        editor.buttons["Save"].tap()
+        let save = editor.buttons["Save"]
+        XCTAssertFalse(save.isEnabled, "A rule can be saved without the words it looks for")
+        let words = app.textFields.matching(NSPredicate(
+            format: "label == 'Words in the subject' OR placeholderValue == 'Words in the subject'"
+        )).firstMatch
+        XCTAssertTrue(words.waitForExistence(timeout: 10), "The rule has no field for the words in the subject")
+        words.tap()
+        words.typeText("Newsletter")
+        save.tap()
 
         let actions = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Actions for '")).firstMatch
         XCTAssertTrue(actions.waitForExistence(timeout: 10), "The saved rule is not listed")
@@ -334,6 +330,33 @@ final class MailWalkthroughUITests: XCTestCase {
         confirm.tap()
         XCTAssertTrue(actions.waitForNonExistence(timeout: 10), "The rule is still listed")
         XCTAssertTrue(addRule.exists, "Settings closed")
+    }
+
+    /// Forms are pages in Settings on iPhone, because a sheet on top of Settings closed it.
+    func testTemplateFormIsAPageInSettings() throws {
+        try openSettings(page: "Writing")
+        let templates = row(containing: "Templates")
+        XCTAssertTrue(templates.waitForExistence(timeout: 10), "The Writing page does not open")
+        for _ in 0 ..< 5 where !templates.isHittable {
+            app.swipeUp(velocity: .slow)
+        }
+        templates.tap()
+
+        let add = app.buttons["New Template…"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 10), "The templates page does not open")
+        add.tap()
+        let form = app.navigationBars["New Template"]
+        XCTAssertTrue(form.waitForExistence(timeout: 10), "The template form does not open")
+        XCTAssertFalse(form.waitForNonExistence(timeout: 3), "The template form closes by itself")
+        let name = app.textFields["Template name"].firstMatch
+        name.tap()
+        name.typeText("Thanks")
+        form.buttons["Save"].tap()
+        XCTAssertTrue(form.waitForNonExistence(timeout: 10), "The template form stays open")
+        XCTAssertTrue(
+            app.buttons["Actions for Thanks"].firstMatch.waitForExistence(timeout: 10), "The saved template is not listed"
+        )
+        XCTAssertTrue(add.exists, "Settings closed")
     }
 
     func testScreensInEnglish() throws {
@@ -353,6 +376,19 @@ final class MailWalkthroughUITests: XCTestCase {
     }
 
     // MARK: - Steps
+
+    /// Starts Brev in English and opens a page in Settings.
+    private func openSettings(page: String) throws {
+        launch()
+        try showMailboxes()
+        app.buttons["Settings"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 15), "Settings does not open")
+        let pageRow = app.buttons[page].firstMatch
+        for _ in 0 ..< 5 where !pageRow.isHittable {
+            app.swipeUp(velocity: .slow)
+        }
+        pageRow.tap()
+    }
 
     private func walkScreens(
         prefix: String,

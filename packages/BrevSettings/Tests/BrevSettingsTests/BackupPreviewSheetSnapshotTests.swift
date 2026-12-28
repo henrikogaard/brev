@@ -68,7 +68,7 @@ struct BackupPreviewSheetSnapshotTests {
             alreadySignedInAccounts: 0
         )
         let image = try await LoadedSettingsImage.capture(
-            MacSettingsFixture.host(BackupPreviewSheet(preview: preview, onCancel: {}, onRestore: { _, _ in }), theme: theme),
+            SettingsFixture.host(BackupPreviewSheet(preview: preview, onCancel: {}, onRestore: { _, _ in }), theme: theme),
             size: CGSize(width: 460, height: 560), showing: "In this backup"
         )
         LoadedSettingsImage.assert(image, named: mode + (withMail ? "-with-mail" : ""), testName: #function)
