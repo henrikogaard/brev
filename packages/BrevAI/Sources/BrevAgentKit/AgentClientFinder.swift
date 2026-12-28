@@ -99,7 +99,7 @@ public struct AgentPlaces: Equatable, Sendable {
     private static func usualProgramFolders(home: String) -> [String] {
         let own = [
             ".local/bin", ".opencode/bin", "bin", ".npm-global/bin", ".cargo/bin", ".bun/bin", ".deno/bin",
-            ".claude/local", "Library/pnpm",
+            ".claude/local", "Library/pnpm", ".local/share/mise/installs/node/latest/bin",
         ].map { home + "/" + $0 }
         // Version managers keep one folder per version. Only the helper is allowed to list them. The programs in
         // `shims` and `.volta/bin` are the manager itself, which goes by the name it is started with.

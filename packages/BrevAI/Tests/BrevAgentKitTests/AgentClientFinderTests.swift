@@ -109,13 +109,13 @@ struct AgentClientFinderTests {
     func versionManagers() throws {
         let home = try TestHome()
         let mise = try home.write("binary", to: ".local/bin/mise", isProgram: true)
-        for name in ["brev-test-agent", "brev-test-node", "brev-test-removed"] {
+        for name in ["node", "brev-test-agent", "brev-test-removed"] {
             try home.link(".local/share/mise/shims/" + name, to: mise)
         }
         let installs = ".local/share/mise/installs"
         try home.write("binary", to: installs + "/github-maker-agent/1.2.0/brev-test-agent", isProgram: true)
         try home.link(installs + "/github-maker-agent/latest", to: "./1.2.0")
-        try home.write("binary", to: installs + "/node/24.1.0/bin/brev-test-node", isProgram: true)
+        try home.write("binary", to: installs + "/node/24.1.0/bin/node", isProgram: true)
         try home.link(installs + "/node/latest", to: "./24.1.0")
         let others = [".asdf/installs/nodejs/24.1.0/bin", ".volta/tools/image/node/24.1.0/bin"]
         for folder in others {
@@ -124,9 +124,15 @@ struct AgentClientFinderTests {
 
         let places = AgentPlaces(home: home.path), folder = home.path + "/" + installs
         #expect(places.program("brev-test-agent") == folder + "/github-maker-agent/latest/brev-test-agent")
-        #expect(places.program("brev-test-node") == folder + "/node/latest/bin/brev-test-node")
+        #expect(places.program("node") == folder + "/node/latest/bin/node")
         #expect(places.program("brev-test-removed") == nil)
         #expect(others.allSatisfy { places.programFolders.contains(home.path + "/" + $0) })
+
+        // On another disk, only what has a fixed place is found.
+        let linked = try TestHome()
+        try linked.link(".local/share/mise", to: home.path + "/.local/share/mise")
+        #expect(AgentPlaces(home: linked.path).program("node") == linked.path + "/" + installs + "/node/latest/bin/node")
+        #expect(AgentPlaces(home: linked.path).program("brev-test-agent") == nil)
     }
 
     @Test("Every client in the catalog has its own identifier and a website")
