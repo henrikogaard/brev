@@ -95,10 +95,12 @@ struct MessageListAppearLoadTests {
                 }
                 let oneLine = parentHeight(lines: 1, compactWidth: true)
                 let twoLines = parentHeight(lines: 2, compactWidth: true)
+                let threeLines = parentHeight(lines: 3, compactWidth: true)
                 #expect(twoLines > oneLine)
+                #expect(threeLines > twoLines)
                 let child = ThreadInlineChildRow(header: header, isSelected: false, onSelect: {},
                                                  textSize: size, density: .compact, referenceDate: now)
-                return [oneLine, twoLines, parentHeight(lines: 2, compactWidth: false),
+                return [oneLine, twoLines, threeLines, parentHeight(lines: 2, compactWidth: false),
                         NSHostingView(rootView: child.frame(width: 300)).fittingSize.height]
             }
             let empty = heights("")

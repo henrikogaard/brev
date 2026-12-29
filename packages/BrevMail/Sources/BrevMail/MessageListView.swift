@@ -5998,22 +5998,10 @@ struct MessageListRow: View {
                         ? MessageLabelPresentation.rowChips(from: header.labels)
                         : nil
                     let hasVisibleChips = chips.map { !$0.visible.isEmpty } ?? false
-                    // Reserve the configured preview lines while a snippet
-                    // is missing or short. Loading text must not push every
-                    // subsequent row down. Accessibility sizes can grow freely.
-                    let lines = contentPresentation.previewLineCount
                     HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.xs) {
-                        if !preview.isEmpty || !usesAccessibilityLayout {
-                            Text(verbatim: preview.isEmpty ? " " : preview)
-                                .font(fontFamily.font(size: detailPointSize))
-                                .foregroundStyle(isSelected ? selectionPalette.detail.color : theme.textTertiary.color)
-                                .lineLimit(
-                                    usesAccessibilityLayout ? max(2, lines) : lines,
-                                    reservesSpace: !usesAccessibilityLayout
-                                )
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .accessibilityHidden(preview.isEmpty)
-                        }
+                        previewSlot(preview, lines: contentPresentation.previewLineCount)
+                            .font(fontFamily.font(size: detailPointSize))
+                            .foregroundStyle(isSelected ? selectionPalette.detail.color : theme.textTertiary.color)
                         if let chips, hasVisibleChips {
                             labelChips(chips)
                                 .fixedSize(horizontal: true, vertical: false)
@@ -6295,6 +6283,31 @@ struct MessageListRow: View {
         #else
             .accessibilityHidden(header.isRead)
         #endif
+    }
+
+    /// SwiftUI's reserved lines can be shorter than wrapped text at the same
+    /// point size. Measure real line breaks in the row font so a new snippet
+    /// cannot change the height. Accessibility sizes keep their natural layout.
+    @ViewBuilder
+    private func previewSlot(_ preview: String, lines: Int) -> some View {
+        if !usesAccessibilityLayout, lines > 1 {
+            Text(verbatim: lines == 2 ? "Ag\nAg" : "Ag\nAg\nAg")
+                .lineLimit(lines)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .hidden()
+                .accessibilityHidden(true)
+                .overlay(alignment: .topLeading) {
+                    if !preview.isEmpty {
+                        Text(verbatim: preview).lineLimit(lines)
+                    }
+                }
+        } else if !preview.isEmpty || !usesAccessibilityLayout {
+            Text(verbatim: preview.isEmpty ? " " : preview)
+                .lineLimit(usesAccessibilityLayout ? max(2, lines) : lines, reservesSpace: !usesAccessibilityLayout)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityHidden(preview.isEmpty)
+        }
     }
 
     /// Provider label chips (Gmail labels). `header.labels` is only populated
