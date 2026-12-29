@@ -347,15 +347,19 @@ public struct AIAgentMailScope: Hashable, Sendable {
     public let folderID: String?
     public let senderEmail: String?
     public let threadID: String?
+    /// Validated cached members keyed by folder. Missing for an unresolved native thread.
+    public let threadMembers: [String: Set<String>]?
 
     /// Combines the specified restrictions. An omitted field adds no restriction.
     public init(
-        mailboxID: String? = nil, folderID: String? = nil, senderEmail: String? = nil, threadID: String? = nil
+        mailboxID: String? = nil, folderID: String? = nil, senderEmail: String? = nil, threadID: String? = nil,
+        threadMembers: [String: Set<String>]? = nil
     ) {
         self.mailboxID = mailboxID
         self.folderID = folderID
         self.senderEmail = senderEmail
         self.threadID = threadID
+        self.threadMembers = threadMembers
     }
 }
 

@@ -135,7 +135,6 @@ struct MailboxChatPanel: View {
             onScheduleFollowUpReminder: onScheduleFollowUpReminder,
             turns: initialTurns,
             store: initialTurns.isEmpty ? .shared : nil,
-            threadSearch: threadSearch,
             search: search
         ))
     }
@@ -188,7 +187,9 @@ struct MailboxChatPanel: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .aiConsentPrompt(isPresented: $showAIConsent, backend: aiBackend) { isFieldFocused = true }
         .task(id: controllerConfigurationID) {
-            await controller.prepareHistory()
+            let thread = await controller.prepareHistory(
+                scope: effectiveScope, sourceID: sourceID, threadSearch: threadSearch
+            )
             guard !Task.isCancelled else { return }
             controller.configure(
                 scope: effectiveScope,
@@ -207,7 +208,7 @@ struct MailboxChatPanel: View {
                 undoQueue: undoQueue,
                 onScheduleFollowUpReminder: onScheduleFollowUpReminder,
                 profileID: profileID,
-                threadSearch: threadSearch,
+                thread: thread,
                 search: controllerSearch
             )
         }

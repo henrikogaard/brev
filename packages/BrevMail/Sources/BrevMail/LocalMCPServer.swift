@@ -894,7 +894,7 @@ public final class LocalMCPBroker {
                 query: rawQuery,
                 from: arguments["from"] as? String,
                 exactFromEmail: boundary?.senderEmail,
-                threadID: boundary?.threadID,
+                mailScope: boundary,
                 to: arguments["to"] as? String,
                 subject: arguments["subject"] as? String,
                 folderID: boundary?.folderID ?? (folderID?.isEmpty == false ? folderID : nil),
@@ -1245,7 +1245,7 @@ public final class LocalMCPBroker {
                 query: query,
                 folderID: boundary?.folderID,
                 senderEmail: boundary?.senderEmail,
-                threadID: boundary?.threadID,
+                mailScope: boundary,
                 limit: limit,
                 scope: .externalAgent(settings: settings)
             )

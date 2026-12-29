@@ -11,14 +11,25 @@
  */
 
 import BrevAI
+import BrevBackend
 import Foundation
 
 extension AIAgentMailScope {
-    var isNarrow: Bool { folderID != nil || senderEmail != nil || threadID != nil }
+    var isNarrow: Bool { folderID != nil || senderEmail != nil || threadID != nil || threadMembers != nil }
+
+    func matches(_ header: MessageHeader) -> Bool {
+        matches(id: header.id, threadID: header.threadID, folderID: header.folderID, sender: header.from.email)
+    }
 
     func matches(id: String, threadID: String, folderID: String, sender: String) -> Bool {
         if let expected = self.folderID, expected != folderID { return false }
-        if let expected = self.threadID, expected != (threadID.isEmpty ? id : threadID) { return false }
+        // Some providers give each reply its own raw thread ID. A resolved
+        // snapshot is authoritative, including when a nonmember shares that ID.
+        if let threadMembers {
+            guard threadMembers[folderID]?.contains(id) == true else { return false }
+        } else if let expected = self.threadID, expected != (threadID.isEmpty ? id : threadID) {
+            return false
+        }
         if let senderEmail {
             let email = senderEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             return !email.isEmpty && email == sender.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -33,7 +44,7 @@ extension AIAgentMailScope {
         case "list_accounts", "search_messages", "read_message", "read_thread", "read_attachment_text":
             return true
         case "list_calendar_events", "find_scheduling_conflicts", "find_free_slots", "list_tasks":
-            return threadID == nil && senderEmail == nil
+            return threadID == nil && threadMembers == nil && senderEmail == nil
         default:
             return false
         }

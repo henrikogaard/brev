@@ -27,6 +27,7 @@ struct MailboxChatKey: Hashable, Codable, Sendable {
     enum Topic: Hashable, Codable, Sendable {
         case folder(String)
         case thread(String)
+        case threadMember(folderID: String, messageID: String, identifier: String)
         case sender(String)
         case account
     }
@@ -36,7 +37,10 @@ struct MailboxChatKey: Hashable, Codable, Sendable {
     let provider: String
     let topic: Topic
 
-    init?(source: MailSourceID?, profile: String, provider: String?, scope: MailboxChatScope, folder: Folder?) {
+    init?(
+        source: MailSourceID?, profile: String, provider: String?, scope: MailboxChatScope, folder: Folder?,
+        threadMember: MessageHeader? = nil
+    ) {
         guard let source, let provider, !provider.isEmpty else { return nil }
         self.source = source
         self.profile = profile
@@ -47,7 +51,12 @@ struct MailboxChatKey: Hashable, Codable, Sendable {
             topic = .folder(folder.id)
         case .thread(let id):
             guard !id.isEmpty else { return nil }
-            topic = .thread(id)
+            // An RFC Message-ID belongs to the sender and can be reused on an unrelated message.
+            if let threadMember, threadMember.messageID == id {
+                topic = .threadMember(folderID: threadMember.folderID, messageID: threadMember.id, identifier: id)
+            } else {
+                topic = .thread(id)
+            }
         case .sender(let email):
             let address = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard !address.isEmpty else { return nil }
@@ -186,6 +195,10 @@ final class MailboxChatStore {
             canWrite = false
             isUnavailable = true
         }
+    }
+
+    func hasConversation(for key: MailboxChatKey) -> Bool {
+        drafts[key] != nil || records.contains { $0.key == key }
     }
 
     func exchanges(for key: MailboxChatKey) -> [MailboxChatExchange] {

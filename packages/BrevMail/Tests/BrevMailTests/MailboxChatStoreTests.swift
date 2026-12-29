@@ -143,6 +143,8 @@ struct MailboxChatStoreTests {
         let controller = MailboxChatController(
             scope: .account, sourceID: source, aiBackend: backend, store: store, search: search
         )
+        let members = [match, unrelated].map { ConversationMember(sourceID: source, header: $0) }
+        let thread = try ConversationMembershipResolver.cached(around: members[0], candidates: members)
         func select(_ scope: MailboxChatScope) {
             controller.configure(
                 scope: scope, sourceID: source, aiBackend: backend, focusedFolder: inbox,
@@ -150,7 +152,7 @@ struct MailboxChatStoreTests {
                     accountID: source.accountID, sourceID: source,
                     selectedMessageID: match.id, selectedThreadID: match.threadID
                 ),
-                threadSearch: { _, _ in [match, unrelated] }, search: search
+                thread: thread, search: search
             )
         }
         select(sender)
@@ -185,6 +187,52 @@ struct MailboxChatStoreTests {
         select(.thread(id: "one"))
         #expect(controller.turns.count == 2)
         select(sender)
+        #expect(controller.turns.isEmpty)
+        #expect(controller.draft.isEmpty)
+    }
+
+    @Test("A reference-linked reply resumes its parent's chat and includes both messages in the fallback prompt")
+    func referenceLinkedThread() async throws {
+        let store = MailboxChatStore(fileURL: nil)
+        let ai = RecordingBackend()
+        func linked(_ id: String, identifier: String) -> MessageHeader {
+            MessageHeader(
+                id: id, threadID: identifier, folderID: inbox.id, from: Correspondent(email: "ada@example.org"),
+                subject: "Project \(id)", snippet: "Update", date: .now, messageID: identifier
+            )
+        }
+        let root = linked("parent", identifier: "parent@example.org")
+        let reply = linked("reply", identifier: "reply@example.org")
+        let controller = MailboxChatController(
+            scope: .account, sourceID: source, aiBackend: ai, store: store, search: { _, _ in [] }
+        )
+        let members = [root, reply].map { ConversationMember(sourceID: source, header: $0) }
+        func select(_ member: ConversationMember, members: [ConversationMember]) throws {
+            try controller.configure(
+                scope: .thread(id: member.header.threadID), sourceID: source, aiBackend: ai,
+                activeContext: MailboxAgentActiveContext(
+                    accountID: source.accountID, sourceID: source,
+                    selectedMessageID: member.header.id, selectedThreadID: member.header.threadID
+                ),
+                thread: ConversationSnapshot(anchor: member.location, members: members, coverage: .cached),
+                search: { _, _ in [] }
+            )
+        }
+        try select(members[1], members: [members[1]])
+        controller.draft = "Continue here"
+        let key = controller.conversationKey
+        try select(members[0], members: members)
+        #expect(controller.conversationKey == key)
+        #expect(controller.draft == "Continue here")
+        await controller.send(userText: "Thread question")
+        let prompt = await ai.last
+        #expect(prompt.contains { $0.content.contains(root.subject) })
+        #expect(prompt.contains { $0.content.contains(reply.subject) })
+        try select(members[1], members: members)
+        #expect(controller.turns.first == .user("Thread question"))
+        let duplicate = ConversationMember(sourceID: source, header: linked("unrelated", identifier: reply.threadID))
+        try select(duplicate, members: [duplicate])
+        #expect(controller.conversationKey != key)
         #expect(controller.turns.isEmpty)
         #expect(controller.draft.isEmpty)
     }

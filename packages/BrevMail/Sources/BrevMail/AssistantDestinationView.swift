@@ -188,7 +188,6 @@ struct AssistantDestinationView: View {
             onScheduleFollowUpReminder: onScheduleFollowUpReminder,
             turns: preloadedTurns,
             store: preloadedTurns.isEmpty ? .shared : nil,
-            threadSearch: threadSearch,
             search: search
         ))
     }
@@ -233,9 +232,11 @@ struct AssistantDestinationView: View {
         .task(id: configurationID) {
             includeAttachmentsForNextMessage = false
             chosenStarter = nil
-            await controller.prepareHistory()
+            let thread = await controller.prepareHistory(
+                scope: effectiveScope, sourceID: sourceID, threadSearch: threadSearch
+            )
             guard !Task.isCancelled else { return }
-            reconfigureController()
+            reconfigureController(thread: thread)
         }
         .task(id: attachmentConsentAccountID) {
             includeAttachmentsForNextMessage = false
@@ -413,7 +414,7 @@ struct AssistantDestinationView: View {
         "\(revision)|\(backend?.identifier ?? "none")|\(backend?.transparencyLabel ?? "")"
     }
 
-    private func reconfigureController() {
+    private func reconfigureController(thread: ConversationSnapshot?) {
         controller.configure(
             scope: effectiveScope,
             sourceID: sourceID,
@@ -430,7 +431,7 @@ struct AssistantDestinationView: View {
             undoQueue: undoQueue,
             onScheduleFollowUpReminder: onScheduleFollowUpReminder,
             profileID: profileID,
-            threadSearch: threadSearch,
+            thread: thread,
             search: search
         )
     }

@@ -33,9 +33,11 @@ public struct MailboxAgentActiveContext: Equatable, Sendable {
     /// Exact conversation key, falling back to the message ID for unthreaded mail.
     public let restrictedThreadID: String?
 
+    var threadMembers: [String: Set<String>]?
+
     var mailScope: AIAgentMailScope {
         AIAgentMailScope(mailboxID: sourceID?.mailboxID, folderID: restrictedFolderID,
-                         senderEmail: restrictedSenderEmail, threadID: restrictedThreadID)
+                         senderEmail: restrictedSenderEmail, threadID: restrictedThreadID, threadMembers: threadMembers)
     }
 
     /// Creates an active mailbox selection anchor for an agent turn.
@@ -1101,7 +1103,7 @@ public final class MailboxAgentRunner {
                     query: args["query"] as? String ?? "",
                     from: activeContext.restrictedSenderEmail == nil ? effectiveFrom : nil,
                     exactFromEmail: activeContext.restrictedSenderEmail,
-                    threadID: activeContext.restrictedThreadID,
+                    mailScope: activeContext.mailScope,
                     to: args["to"] as? String,
                     subject: args["subject"] as? String,
                     folderID: effectiveFolderID,
@@ -1197,7 +1199,7 @@ public final class MailboxAgentRunner {
                     query: query,
                     folderID: activeContext.restrictedFolderID,
                     senderEmail: activeContext.restrictedSenderEmail,
-                    threadID: activeContext.restrictedThreadID,
+                    mailScope: activeContext.mailScope,
                     limit: limit,
                     scope: scope
                 )
@@ -2236,7 +2238,7 @@ public final class MailboxAgentRunner {
                     filter: MailboxToolSearchFilter(
                         query: query,
                         exactFromEmail: activeContext.restrictedSenderEmail,
-                        threadID: activeContext.restrictedThreadID,
+                        mailScope: activeContext.mailScope,
                         folderID: activeContext.restrictedFolderID,
                         limit: 6
                     ),
@@ -2255,7 +2257,7 @@ public final class MailboxAgentRunner {
                             filter: MailboxToolSearchFilter(
                                 query: keyword,
                                 exactFromEmail: activeContext.restrictedSenderEmail,
-                                threadID: activeContext.restrictedThreadID,
+                                mailScope: activeContext.mailScope,
                                 folderID: activeContext.restrictedFolderID,
                                 limit: 6
                             ),
@@ -2271,7 +2273,7 @@ public final class MailboxAgentRunner {
                            filter: MailboxToolSearchFilter(
                                query: "",
                                exactFromEmail: activeContext.restrictedSenderEmail,
-                               threadID: activeContext.restrictedThreadID,
+                               mailScope: activeContext.mailScope,
                                folderID: activeContext.restrictedFolderID,
                                limit: 6
                            ),

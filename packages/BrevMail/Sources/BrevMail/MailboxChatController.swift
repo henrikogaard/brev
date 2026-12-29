@@ -19,7 +19,7 @@ import Foundation
 import Observation
 
 typealias MailboxChatSearch = @Sendable (SearchQuery, MailSourceID?) async throws -> [MessageHeader]
-typealias MailboxChatThreadSearch = @Sendable (String, MailSourceID?) async throws -> [MessageHeader]
+typealias MailboxChatThreadSearch = @Sendable (String, MailSourceID?) async throws -> ConversationSnapshot?
 typealias MailboxChatActionExecute = @Sendable (MailboxActionAgentPlan) async throws -> String
 
 /// Bridges `@MainActor` backend resolution into a `@Sendable` `MailboxChatSearch`
@@ -32,14 +32,16 @@ enum MailboxChatSearchBridge {
         guard let backend, let anchor, let sourceID, sourceID.accountID == backend.account.id else { return nil }
         return { threadID, source in
             guard source == sourceID, (anchor.threadID.isEmpty ? anchor.id : anchor.threadID) == threadID else {
-                return []
+                return nil
             }
-            guard backend.extendedCapabilities.contains(.cachedConversations),
-                  let lookup = backend.extensionService(CachedConversationProviding.self) else { return [anchor] }
-            let snapshot = try await lookup.cachedConversation(
-                around: ConversationMember(sourceID: sourceID, header: anchor), includeSpamAndTrash: false
-            )
-            return snapshot.members.reversed().compactMap { $0.sourceID == sourceID ? $0.header : nil }
+            let member = ConversationMember(sourceID: sourceID, header: anchor)
+            if backend.extendedCapabilities.contains(.cachedConversations),
+               let lookup = backend.extensionService(CachedConversationProviding.self),
+               let snapshot = try? await lookup.cachedConversation(around: member, includeSpamAndTrash: false),
+               snapshot.anchor.sourceID == sourceID, snapshot.anchor.messageID == anchor.id {
+                return snapshot
+            }
+            return try ConversationSnapshot(anchor: member.location, members: [member], coverage: .cached)
         }
     }
 
@@ -106,7 +108,7 @@ final class MailboxChatController: ObservableObject {
     private var aiBackend: (any AIBackend)?
     private var aiRouteRevision: Int
     private var search: Search
-    private var threadSearch: MailboxChatThreadSearch?
+    private var threadHeaders: [MessageHeader] = []
     private let store: MailboxChatStore?
     private(set) var conversationKey: MailboxChatKey?
     var supportsPersistence: Bool { store?.supportsPersistence == true }
@@ -143,8 +145,12 @@ final class MailboxChatController: ObservableObject {
         }
     }
 
-    func prepareHistory() async {
+    func prepareHistory(
+        scope: MailboxChatScope, sourceID: MailSourceID?, threadSearch: MailboxChatThreadSearch?
+    ) async -> ConversationSnapshot? {
         await store?.prepare()
+        guard !Task.isCancelled, case .thread(let id) = scope else { return nil }
+        return try? await threadSearch?(id, sourceID)
     }
 
     private var actionFolders: [Folder]
@@ -197,7 +203,6 @@ final class MailboxChatController: ObservableObject {
         maxBytes: Int = 48 * 1024,
         turns: [MailboxChatTurnKind] = [],
         store: MailboxChatStore? = nil,
-        threadSearch: MailboxChatThreadSearch? = nil,
         search: @escaping Search
     ) {
         self.scope = scope
@@ -232,7 +237,6 @@ final class MailboxChatController: ObservableObject {
         self.maxBytes = maxBytes
         self.turns = turns
         self.store = store
-        self.threadSearch = threadSearch
         self.search = search
         storeObservation = store?.changes.sink { [weak self] change in
             guard let self else { return }
@@ -275,7 +279,7 @@ final class MailboxChatController: ObservableObject {
         undoQueue: UndoQueue? = nil,
         onScheduleFollowUpReminder: (@MainActor (FollowUpReminder, String) -> Void)? = nil,
         profileID: String = MailProfile.allMailboxesID,
-        threadSearch: MailboxChatThreadSearch? = nil,
+        thread: ConversationSnapshot? = nil,
         search: @escaping Search
     ) {
         guard removedAccountID == nil || removedAccountID != sourceID?.accountID else { return }
@@ -286,9 +290,38 @@ final class MailboxChatController: ObservableObject {
             aiRouteRevision: aiRouteRevision,
             focusedFolder: focusedFolder
         )
-        let key = MailboxChatKey(
-            source: sourceID, profile: profileID, provider: aiBackend?.identifier, scope: scope, folder: focusedFolder
+        var context = Self.resolvedActiveContext(
+            explicit: activeContext, scope: scope, sourceID: sourceID, focusedFolder: focusedFolder
         )
+        func chatKey(_ topic: MailboxChatScope, member: MessageHeader? = nil) -> MailboxChatKey? {
+            MailboxChatKey(
+                source: sourceID, profile: profileID, provider: aiBackend?.identifier, scope: topic,
+                folder: focusedFolder, threadMember: member
+            )
+        }
+        var key = chatKey(scope)
+        threadHeaders = []
+        if case .thread(let id) = scope {
+            // Bind every tool, including the external session, to the same trusted snapshot.
+            // Never derive membership from a message ID supplied by the model.
+            context.threadMembers = [:]
+            key = nil
+            if let thread, thread.anchor.sourceID == sourceID, thread.anchor.messageID == context.selectedMessageID,
+               let anchor = thread.members.first(where: { $0.location == thread.anchor })?.header,
+               (anchor.threadID.isEmpty ? anchor.id : anchor.threadID) == id {
+                threadHeaders = thread.members.reversed().map(\.header)
+                context.threadMembers = threadHeaders.reduce(into: [:]) { result, header in
+                    result[header.folderID, default: []].insert(header.id)
+                }
+                // A cached parent may arrive later. Prefer a member with existing history
+                // or a draft, otherwise start at the oldest member in the snapshot.
+                let keys = thread.members.lazy.compactMap { member in
+                    let header = member.header
+                    return chatKey(.thread(id: header.threadID.isEmpty ? header.id : header.threadID), member: header)
+                }
+                key = keys.first { self.store?.hasConversation(for: $0) == true } ?? keys.first
+            }
+        }
         if nextKey != sessionPartitionKey || self.profileID != profileID || (store != nil && key != conversationKey) {
             resetSession()
             if chipChoice?.context.sourceID != sourceID { chipChoice = nil }
@@ -308,7 +341,6 @@ final class MailboxChatController: ObservableObject {
                 hasReadUntrustedContentInPartition = !completed.isEmpty
             }
         }
-        self.threadSearch = threadSearch
         self.scope = scope
         self.sourceID = sourceID
         self.aiBackend = aiBackend
@@ -321,12 +353,7 @@ final class MailboxChatController: ObservableObject {
         self.executeAction = executeAction
         self.toolRuntime = toolRuntime
         self.memoryStore = memoryStore
-        self.activeContext = Self.resolvedActiveContext(
-            explicit: activeContext,
-            scope: scope,
-            sourceID: sourceID,
-            focusedFolder: focusedFolder
-        )
+        self.activeContext = context
         self.undoQueue = undoQueue
         self.onScheduleFollowUpReminder = onScheduleFollowUpReminder
         self.search = search
@@ -395,19 +422,18 @@ final class MailboxChatController: ObservableObject {
     private var scopedSearch: Search {
         let bounds = activeContext.mailScope
         let excluded = Set(actionFolders.filter { $0.role == .trash || $0.role == .spam }.map(\.id))
-        return { [search, threadSearch] query, source in
+        return { [search, threadHeaders, sourceID] query, source in
             let headers: [MessageHeader]
-            if let thread = bounds.threadID {
-                headers = try await threadSearch?(thread, source) ?? []
+            if bounds.threadID != nil {
+                guard source == sourceID else { return [] }
+                headers = threadHeaders
             } else {
                 headers = try await search(query, source)
             }
             return headers.filter { header in
                 !excluded.contains(header.folderID)
                     && (bounds.threadID == nil || query.matchesMetadata(header))
-                    && bounds.matches(
-                        id: header.id, threadID: header.threadID, folderID: header.folderID, sender: header.from.email
-                    )
+                    && bounds.matches(header)
             }
         }
     }
