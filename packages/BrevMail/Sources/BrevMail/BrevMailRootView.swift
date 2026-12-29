@@ -479,7 +479,7 @@ public struct BrevMailRootView: View {
     @State private var sourceLoadTimeoutTask: Task<Void, Never>?
     @State private var shouldRefreshAfterSheetDismissal = false
     @State private var undoQueue = UndoQueue()
-    @State private var restoredSubscription: RestoredSubscription?
+    @State private var subscriptionRestorations = SubscriptionRestorations()
     @State private var triageSession: TriageSession?
     @State private var triageReaderNavigation = MailNavigationState()
     @State private var folderExportController = MailFolderExportController()
@@ -3888,6 +3888,7 @@ public struct BrevMailRootView: View {
     /// and cached `List-Unsubscribe` metadata — zero network calls (#295, ADR-0006).
     private func loadSubscriptionsCatalog(_ sections: [MailSourceSection]) async -> [SubscriptionSenderGroup] {
         var candidates: [SubscriptionsCandidate] = []
+        var cachedIDs: [MailSourceID: Set<MessageHeader.ID>] = [:]
         for section in sections {
             let owner = backend(for: section.id)
             guard let unsubscribeProvider = owner.extensionService(CachedListUnsubscribeProviding.self) else {
@@ -3906,16 +3907,20 @@ public struct BrevMailRootView: View {
                 for: Set(memberships.map(\.id)), sourceID: section.id
             )
             guard !Task.isCancelled else { return [] }
+            cachedIDs[section.id] = []
             for header in memberships {
+                let isArchived = archiveScope?.isArchived(folderID: header.folderID) ?? false
+                if !isArchived { cachedIDs[section.id]?.insert(header.id) }
                 if let value = options[header.id], !value.methods.isEmpty {
                     candidates.append(SubscriptionsCandidate(
-                        sourceID: section.id, header: header, listUnsubscribe: value,
-                        isArchived: archiveScope?.isArchived(folderID: header.folderID) ?? false
+                        sourceID: section.id, header: header, listUnsubscribe: value, isArchived: isArchived
                     ))
                 }
             }
         }
-        return SubscriptionsCatalogBuilder.build(candidates: candidates)
+        return subscriptionRestorations.merge(
+            into: SubscriptionsCatalogBuilder.build(candidates: candidates), cachedIDs: cachedIDs
+        )
     }
 
     private func archiveAllSubscriptionMessages(in group: SubscriptionSenderGroup) async -> Bool {
@@ -3928,10 +3933,15 @@ public struct BrevMailRootView: View {
             folders: section.folders,
             backend: owner,
             undoQueue: undoQueue,
-            onUndone: { restoredSubscription = RestoredSubscription(group: $0) }
+            onUndone: { subscriptionRestorations.add($0) }
         )
-        await loadFolders()
-        navigation.requestReload()
+        if succeeded { subscriptionRestorations.remove(id: group.id) }
+        // The page takes the sender away when this returns. Waiting for the folders first
+        // could take away a sender that Undo has brought back in the meantime.
+        Task {
+            await loadFolders()
+            navigation.requestReload()
+        }
         return succeeded
     }
 
@@ -4123,8 +4133,9 @@ public struct BrevMailRootView: View {
         }
     }
 
-    private static func subscriptionsRefreshKey(_ sections: [MailSourceSection]) -> Int {
+    private static func subscriptionsRefreshKey(_ sections: [MailSourceSection], restorations: Int) -> Int {
         var hasher = Hasher()
+        hasher.combine(restorations)
         for section in sections {
             hasher.combine(section.id)
             for folder in section.folders where folder.role == .inbox {
@@ -4139,7 +4150,9 @@ public struct BrevMailRootView: View {
     @ViewBuilder
     private var subscriptionsPane: some View {
         SubscriptionsView(
-            refreshKey: Self.subscriptionsRefreshKey(sidebarSourceSections),
+            refreshKey: Self.subscriptionsRefreshKey(
+                sidebarSourceSections, restorations: subscriptionRestorations.revision
+            ),
             load: { await loadSubscriptionsCatalog(sidebarSourceSections) },
             canArchive: { group in
                 guard let section = sidebarSourceSections.first(where: { $0.id == group.sourceID }) else {
@@ -4166,8 +4179,7 @@ public struct BrevMailRootView: View {
                 #if os(iOS)
                 if workspaceLayout.usesDrawer { showsPortraitDrawer = false }
                 #endif
-            },
-            restored: restoredSubscription
+            }
         )
     }
 

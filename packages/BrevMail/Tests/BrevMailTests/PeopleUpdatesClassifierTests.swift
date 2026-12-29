@@ -658,35 +658,50 @@ struct PeopleUpdatesClassifierTests {
             .contains { $0.id == returned.first?.headers.first?.id })
     }
 
-    @Test("A sender that Undo brought back stays in the list when a reload doesn't have the mail yet")
-    func restoredSubscriptionSurvivesReload() {
-        func group(_ id: String, minutesAgo: Double) -> SubscriptionSenderGroup {
-            let header = Self.header(id: id, minutesAgo: minutesAgo)
-            return SubscriptionSenderGroup(
-                id: id, sourceID: Self.source, senderName: id, senderEmail: "\(id)@news.example",
-                headers: [header], lastReceived: header.date,
-                unsubscribeOptions: ListUnsubscribeOptions.parse(
-                    listUnsubscribe: "<https://news.example/leave>", listUnsubscribePost: nil
-                )
+    private static func subscription(_ id: String, minutesAgo: Double) -> SubscriptionSenderGroup {
+        let header = header(id: id, minutesAgo: minutesAgo)
+        return SubscriptionSenderGroup(
+            id: id, sourceID: source, senderName: id, senderEmail: "\(id)@news.example",
+            headers: [header], lastReceived: header.date,
+            unsubscribeOptions: ListUnsubscribeOptions.parse(
+                listUnsubscribe: "<https://news.example/leave>", listUnsubscribePost: nil
             )
-        }
-        let first = group("first", minutesAgo: 1)
-        let second = group("second", minutesAgo: 5)
-        var state = SubscriptionsListState(groups: [first, second])
-        state.remove(id: first.id)
-        #expect(state.groups == [second])
-        state.restore(first)
-        #expect(state.groups == [first, second])
-        state.apply(loaded: [second])
-        #expect(state.groups == [first, second])
-        state.apply(loaded: [first, second])
-        #expect(state.groups == [first, second])
-        state.apply(loaded: [second])
-        #expect(state.groups == [second])
-        state.restore(first)
-        state.remove(id: first.id)
-        state.apply(loaded: [second])
-        #expect(state.groups == [second])
+        )
+    }
+
+    @Test("A sender that Undo brought back is listed each time the page loads until the catalog finds it")
+    func restoredSubscriptionWaitsForCache() {
+        let first = Self.subscription("first", minutesAgo: 1)
+        let second = Self.subscription("second", minutesAgo: 5)
+        var restorations = SubscriptionRestorations()
+        restorations.add(first)
+        #expect(restorations.revision == 1)
+        // The page can close and open many times before the mail is cached, and then before its text is.
+        #expect(restorations.merge(into: [second], cachedIDs: [Self.source: ["second"]]) == [first, second])
+        #expect(restorations.merge(into: [second], cachedIDs: [Self.source: ["second"]]) == [first, second])
+        #expect(restorations.merge(into: [second], cachedIDs: [Self.source: ["first", "second"]]) == [first, second])
+        #expect(restorations.merge(into: [first, second], cachedIDs: [Self.source: ["first", "second"]]) == [first, second])
+        #expect(restorations.merge(into: [second], cachedIDs: [Self.source: ["second"]]) == [second])
+    }
+
+    @Test("A restored sender doesn't come back after their mail is archived or deleted, or in another mailbox")
+    func restoredSubscriptionIsForgotten() {
+        let first = Self.subscription("first", minutesAgo: 1)
+        var movedInInbox = SubscriptionRestorations()
+        movedInInbox.add(first)
+        #expect(movedInInbox.merge(into: [], cachedIDs: [Self.source: ["first"]]) == [first])
+        #expect(movedInInbox.merge(into: [], cachedIDs: [Self.source: []]).isEmpty)
+        #expect(movedInInbox.merge(into: [], cachedIDs: [Self.source: ["first"]]).isEmpty)
+
+        var archivedAgain = SubscriptionRestorations()
+        archivedAgain.add(first)
+        archivedAgain.remove(id: first.id)
+        #expect(archivedAgain.merge(into: [], cachedIDs: [Self.source: []]).isEmpty)
+
+        var hiddenMailbox = SubscriptionRestorations()
+        hiddenMailbox.add(first)
+        #expect(hiddenMailbox.merge(into: [], cachedIDs: [:]).isEmpty)
+        #expect(hiddenMailbox.merge(into: [], cachedIDs: [Self.source: []]) == [first])
     }
 
     @Test("Undo gives a header its new ID and leaves other headers alone")

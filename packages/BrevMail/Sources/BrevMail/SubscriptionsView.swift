@@ -73,36 +73,47 @@ struct SubscriptionSenderGroup: Identifiable, Equatable, Sendable {
     }
 }
 
-/// The senders on the Subscriptions page, including one that Undo just brought back.
-struct SubscriptionsListState: Equatable {
-    private(set) var groups: [SubscriptionSenderGroup]
-    /// Undo can finish before the local cache has the mail again, so a reload alone would lose the sender.
-    private var restored: [SubscriptionSenderGroup] = []
+/// Senders that Undo brought back before the local cache has their mail again. IMAP gives restored
+/// mail new IDs and caches it on the next sync, so until then the catalog can't find the sender.
+struct SubscriptionRestorations: Equatable {
+    private struct Entry: Equatable {
+        let group: SubscriptionSenderGroup
+        var wasCached = false
+    }
 
-    init(groups: [SubscriptionSenderGroup] = []) { self.groups = groups }
+    private var entries: [Entry] = []
+    /// Changes when a sender comes back, so an open page reloads.
+    private(set) var revision = 0
 
-    mutating func apply(loaded: [SubscriptionSenderGroup]) {
-        let loadedIDs = Set(loaded.map(\.id))
-        restored.removeAll { loadedIDs.contains($0.id) }
-        groups = (loaded + restored).sorted(by: SubscriptionsCatalogBuilder.newestFirst)
+    mutating func add(_ group: SubscriptionSenderGroup) {
+        remove(id: group.id)
+        entries.append(Entry(group: group))
+        revision += 1
     }
 
     mutating func remove(id: SubscriptionSenderGroup.ID) {
-        restored.removeAll { $0.id == id }
-        groups.removeAll { $0.id == id }
+        entries.removeAll { $0.group.id == id }
     }
 
-    mutating func restore(_ group: SubscriptionSenderGroup) {
-        remove(id: group.id)
-        restored.append(group)
-        groups = (groups + [group]).sorted(by: SubscriptionsCatalogBuilder.newestFirst)
+    /// Adds the senders still waiting for the cache to `loaded`. A sender stops waiting when the catalog has
+    /// found it, or when its mail was cached and has since been archived or deleted.
+    /// `cachedIDs` holds the cached mail outside the archive for each mailbox that was read.
+    mutating func merge(
+        into loaded: [SubscriptionSenderGroup], cachedIDs: [MailSourceID: Set<MessageHeader.ID>]
+    ) -> [SubscriptionSenderGroup] {
+        let loadedIDs = Set(loaded.map(\.id))
+        entries = entries.compactMap { entry in
+            guard !loadedIDs.contains(entry.group.id) else { return nil }
+            guard let cached = cachedIDs[entry.group.sourceID] else { return entry }
+            var entry = entry
+            let isCached = entry.group.headers.contains { cached.contains($0.id) }
+            if entry.wasCached, !isCached { return nil }
+            entry.wasCached = isCached
+            return entry
+        }
+        let waiting = entries.map(\.group).filter { cachedIDs[$0.sourceID] != nil }
+        return (loaded + waiting).sorted(by: SubscriptionsCatalogBuilder.newestFirst)
     }
-}
-
-/// One finished Undo of Archive all.
-struct RestoredSubscription: Equatable {
-    let id = UUID()
-    let group: SubscriptionSenderGroup
 }
 
 /// Builds the Subscriptions catalog strictly from locally cached headers and
@@ -291,10 +302,8 @@ struct SubscriptionsView: View {
     let onArchiveAll: (SubscriptionSenderGroup) async -> Bool
     let onConfirmedUnsubscribe: (SubscriptionSenderGroup, ListUnsubscribeMethod) -> Void
     let onSelectMessage: (MailSourceID, MessageHeader) -> Void
-    /// Changes when Undo has brought a sender's mail back.
-    let restored: RestoredSubscription?
 
-    @State private var listState = SubscriptionsListState()
+    @State private var groups: [SubscriptionSenderGroup] = []
     @State private var isLoading = false
     @State private var pendingConfirmationGroup: SubscriptionSenderGroup?
     @State private var archiveErrorGroupID: String?
@@ -306,7 +315,6 @@ struct SubscriptionsView: View {
         onArchiveAll: @escaping (SubscriptionSenderGroup) async -> Bool,
         onConfirmedUnsubscribe: @escaping (SubscriptionSenderGroup, ListUnsubscribeMethod) -> Void,
         onSelectMessage: @escaping (MailSourceID, MessageHeader) -> Void,
-        restored: RestoredSubscription? = nil,
         preloaded: [SubscriptionSenderGroup]? = nil
     ) {
         self.refreshKey = refreshKey
@@ -315,11 +323,8 @@ struct SubscriptionsView: View {
         self.onArchiveAll = onArchiveAll
         self.onConfirmedUnsubscribe = onConfirmedUnsubscribe
         self.onSelectMessage = onSelectMessage
-        self.restored = restored
-        _listState = State(initialValue: SubscriptionsListState(groups: preloaded ?? []))
+        _groups = State(initialValue: preloaded ?? [])
     }
-
-    private var groups: [SubscriptionSenderGroup] { listState.groups }
 
     var body: some View {
         Group {
@@ -337,11 +342,8 @@ struct SubscriptionsView: View {
             if groups.isEmpty { isLoading = true }
             let loaded = await load()
             guard !Task.isCancelled else { return }
-            listState.apply(loaded: loaded)
+            groups = loaded
             isLoading = false
-        }
-        .onChange(of: restored) { _, restored in
-            if let group = restored?.group { listState.restore(group) }
         }
         .unsubscribeAlert(for: $pendingConfirmationGroup, question: \.unsubscribeQuestion) { group, method in
             onConfirmedUnsubscribe(group, method)
@@ -526,12 +528,12 @@ struct SubscriptionsView: View {
             archiveErrorGroupID = nil
             let succeeded = await onArchiveAll(group)
             if succeeded {
-                listState.remove(id: group.id)
+                groups.removeAll { $0.id == group.id }
             } else {
                 archiveErrorGroupID = group.id
                 let reloaded = await load()
                 guard !Task.isCancelled else { return }
-                listState.apply(loaded: reloaded)
+                groups = reloaded
             }
         }
     }
