@@ -363,7 +363,9 @@ struct MessageListRowSnapshotTests {
             isPinned: false,
             isThreadExpanded: false,
             showAvatar: true,
-            previewLineCount: 2,
+            // This fixed-height reference shows the phone's one-line default.
+            // Two lines need a taller row now that the list reserves their space.
+            previewLineCount: 1,
             isCompactWidth: true,
             fontFamily: .system,
             textSize: .medium,

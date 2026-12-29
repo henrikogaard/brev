@@ -82,16 +82,23 @@ struct MessageListAppearLoadTests {
                 let header = MessageHeader(id: "a", threadID: "t", folderID: "inbox",
                                            from: Correspondent(name: "Ada Lovelace", email: "ada@example.org"),
                                            subject: "Review", snippet: snippet, date: now)
-                let parent = MessageListRow(
-                    header: header, threadCount: 2, isSelected: false, isChecked: false, isInSelectionMode: false,
-                    isPinned: false, isThreadExpanded: true, showAvatar: true, previewLineCount: 2,
-                    fontFamily: .system, textSize: size, density: .compact, showsAbsoluteArrivalTime: false,
-                    sourceContext: nil, isBlockedSender: false, hasFollowUp: false, referenceDate: now,
-                    onActivate: {}, onToggleCheck: {}, onToggleThread: {}
-                )
+                func parentHeight(lines: Int, compactWidth: Bool) -> CGFloat {
+                    let parent = MessageListRow(
+                        header: header, threadCount: 2, isSelected: false, isChecked: false, isInSelectionMode: false,
+                        isPinned: false, isThreadExpanded: true, showAvatar: true, previewLineCount: lines,
+                        isCompactWidth: compactWidth, fontFamily: .system, textSize: size,
+                        density: compactWidth ? .comfortable : .compact, showsAbsoluteArrivalTime: false,
+                        sourceContext: nil, isBlockedSender: false, hasFollowUp: false, referenceDate: now,
+                        onActivate: {}, onToggleCheck: {}, onToggleThread: {}
+                    )
+                    return NSHostingView(rootView: parent.frame(width: compactWidth ? 320 : 300)).fittingSize.height
+                }
+                let oneLine = parentHeight(lines: 1, compactWidth: true)
+                let twoLines = parentHeight(lines: 2, compactWidth: true)
+                #expect(twoLines > oneLine)
                 let child = ThreadInlineChildRow(header: header, isSelected: false, onSelect: {},
                                                  textSize: size, density: .compact, referenceDate: now)
-                return [NSHostingView(rootView: parent.frame(width: 300)).fittingSize.height,
+                return [oneLine, twoLines, parentHeight(lines: 2, compactWidth: false),
                         NSHostingView(rootView: child.frame(width: 300)).fittingSize.height]
             }
             let empty = heights("")
