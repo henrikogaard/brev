@@ -45,6 +45,37 @@ extension UndoQueue {
     }
 }
 
+extension MessageHeader {
+    /// The same header under the ID a message got when Undo moved it back. IMAP gives it a new UID.
+    func remapped(using idMap: [MessageHeader.ID: MessageHeader.ID]) -> MessageHeader {
+        guard let restoredID = idMap[id], restoredID != id else { return self }
+        let restoredThreadID = threadID == id ? restoredID : threadID
+        return MessageHeader(
+            id: restoredID,
+            threadID: restoredThreadID,
+            folderID: folderID,
+            from: from,
+            replyTo: replyTo,
+            to: to,
+            cc: cc,
+            bcc: bcc,
+            subject: subject,
+            snippet: snippet,
+            date: date,
+            isRead: isRead,
+            isFlagged: isFlagged,
+            isAnswered: isAnswered,
+            isForwarded: isForwarded,
+            hasAttachments: hasAttachments,
+            flagColor: flagColor,
+            messageID: messageID,
+            inReplyTo: inReplyTo,
+            references: references,
+            labels: labels
+        )
+    }
+}
+
 extension UndoableMutation {
     static func move(_ receipt: MailMoveUndo, description: String, lease: UndoMutationLease?) -> UndoableMutation {
         UndoableMutation(description: description) {

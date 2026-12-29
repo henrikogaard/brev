@@ -585,6 +585,135 @@ struct PeopleUpdatesClassifierTests {
         #expect(!failed)
     }
 
+    @Test("Subscriptions leaves out a sender once all their mail is archived, also in a folder under Archive")
+    func subscriptionsHidesArchivedSenders() throws {
+        let folders = [
+            Folder(id: "inbox", name: "Inbox", role: .inbox),
+            Folder(id: "letters", name: "Letters", role: .custom),
+            Folder(id: "archive", name: "Archive", role: .archive),
+            Folder(id: "archive-old", name: "Old", role: .custom, parentID: "archive"),
+            Folder(id: "archive-old-2025", name: "2025", role: .custom, parentID: "archive-old"),
+        ]
+        let scope = try #require(SubscriptionsArchiveScope(folders: folders, capabilities: []))
+        #expect(!scope.isArchived(folderID: "inbox"))
+        #expect(!scope.isArchived(folderID: "letters"))
+        #expect(scope.isArchived(folderID: "archive"))
+        #expect(scope.isArchived(folderID: "archive-old-2025"))
+        #expect(SubscriptionsArchiveScope(folders: [folders[0]], capabilities: []) == nil)
+
+        let options = ListUnsubscribeOptions.parse(listUnsubscribe: "<https://news.example/leave>", listUnsubscribePost: nil)
+        func candidate(_ id: String, from email: String, isArchived: Bool) -> SubscriptionsCandidate {
+            SubscriptionsCandidate(
+                sourceID: Self.source, header: Self.header(id: id, fromEmail: email),
+                listUnsubscribe: options, isArchived: isArchived
+            )
+        }
+        let groups = SubscriptionsCatalogBuilder.build(candidates: [
+            candidate("a1", from: "all@archived.example", isArchived: true),
+            candidate("a2", from: "all@archived.example", isArchived: true),
+            candidate("b1", from: "some@archived.example", isArchived: true),
+            candidate("b2", from: "some@archived.example", isArchived: false),
+        ])
+        #expect(groups.map(\.senderEmail) == ["some@archived.example"])
+    }
+
+    @Test("On Gmail, mail is archived when it has left Inbox, whatever stars and labels it keeps")
+    func gmailArchiveScope() throws {
+        let scope = try #require(SubscriptionsArchiveScope(folders: [
+            Folder(id: "INBOX", name: "Inbox", role: .inbox),
+            Folder(id: "STARRED", name: "Starred", role: .starred),
+            Folder(id: "IMPORTANT", name: "Important", role: .custom),
+            Folder(id: "ALL_MAIL", name: "All Mail", role: .allMail),
+        ], capabilities: [.labels]))
+        #expect(!scope.isArchived(folderID: "INBOX"))
+        #expect(["STARRED", "IMPORTANT", "ALL_MAIL"].allSatisfy { scope.isArchived(folderID: $0) })
+    }
+
+    @Test("Undo of Archive all hands the sender back, and archived mail stays where it was filed")
+    func undoReturnsSubscriptionSender() async throws {
+        let backend = MockBackend()
+        let folders = try await backend.folders()
+        let inbox = try #require(folders.first { $0.role == .inbox })
+        let sourceID = MailSourceID(accountID: backend.account.id, mailboxID: backend.account.id)
+        let target = try #require(try await backend.messages(in: inbox, pageToken: nil).headers.first)
+        let filedFolder = try #require(folders.first { $0.id == "archive-newsletters" })
+        let filed = try #require(try await backend.messages(in: filedFolder, pageToken: nil).headers.first)
+        let group = SubscriptionSenderGroup(
+            id: "sender", sourceID: sourceID, senderName: "Sender", senderEmail: target.from.email,
+            headers: [target, filed], lastReceived: target.date,
+            unsubscribeOptions: ListUnsubscribeOptions.parse(
+                listUnsubscribe: "<https://news.example/leave>", listUnsubscribePost: nil
+            )
+        )
+        let undoQueue = UndoQueue(timeout: 30)
+        var returned: [SubscriptionSenderGroup] = []
+        #expect(await SubscriptionsActions.archiveAllMessages(
+            in: group, folders: folders, backend: backend, undoQueue: undoQueue, onUndone: { returned.append($0) }
+        ))
+        #expect(returned.isEmpty)
+        #expect(try await backend.messages(in: filedFolder, pageToken: nil).headers.contains { $0.id == filed.id })
+        #expect(await undoQueue.undo()?.value == true)
+        #expect(returned.map(\.id) == ["sender"])
+        #expect(try await backend.messages(in: inbox, pageToken: nil).headers
+            .contains { $0.id == returned.first?.headers.first?.id })
+    }
+
+    private static func subscription(_ id: String, minutesAgo: Double) -> SubscriptionSenderGroup {
+        let header = header(id: id, minutesAgo: minutesAgo)
+        return SubscriptionSenderGroup(
+            id: id, sourceID: source, senderName: id, senderEmail: "\(id)@news.example",
+            headers: [header], lastReceived: header.date,
+            unsubscribeOptions: ListUnsubscribeOptions.parse(
+                listUnsubscribe: "<https://news.example/leave>", listUnsubscribePost: nil
+            )
+        )
+    }
+
+    @Test("A sender that Undo brought back is listed each time the page loads until the catalog finds it")
+    func restoredSubscriptionWaitsForCache() {
+        let first = Self.subscription("first", minutesAgo: 1)
+        let second = Self.subscription("second", minutesAgo: 5)
+        var restorations = SubscriptionRestorations()
+        restorations.add(first)
+        #expect(restorations.revision == 1)
+        // The page can close and open many times before the mail is cached, and then before its text is.
+        #expect(restorations.merge(into: [second], cachedIDs: [Self.source: ["second"]]) == [first, second])
+        #expect(restorations.merge(into: [second], cachedIDs: [Self.source: ["second"]]) == [first, second])
+        #expect(restorations.merge(into: [second], cachedIDs: [Self.source: ["first", "second"]]) == [first, second])
+        #expect(restorations.merge(into: [first, second], cachedIDs: [Self.source: ["first", "second"]]) == [first, second])
+        #expect(restorations.merge(into: [second], cachedIDs: [Self.source: ["second"]]) == [second])
+    }
+
+    @Test("A restored sender doesn't come back after their mail is archived or deleted, or in another mailbox")
+    func restoredSubscriptionIsForgotten() {
+        let first = Self.subscription("first", minutesAgo: 1)
+        var movedInInbox = SubscriptionRestorations()
+        movedInInbox.add(first)
+        #expect(movedInInbox.merge(into: [], cachedIDs: [Self.source: ["first"]]) == [first])
+        #expect(movedInInbox.merge(into: [], cachedIDs: [Self.source: []]).isEmpty)
+        #expect(movedInInbox.merge(into: [], cachedIDs: [Self.source: ["first"]]).isEmpty)
+
+        var archivedAgain = SubscriptionRestorations()
+        archivedAgain.add(first)
+        archivedAgain.remove(id: first.id)
+        #expect(archivedAgain.merge(into: [], cachedIDs: [Self.source: []]).isEmpty)
+
+        var hiddenMailbox = SubscriptionRestorations()
+        hiddenMailbox.add(first)
+        #expect(hiddenMailbox.merge(into: [], cachedIDs: [:]).isEmpty)
+        #expect(hiddenMailbox.merge(into: [], cachedIDs: [Self.source: []]) == [first])
+    }
+
+    @Test("Undo gives a header its new ID and leaves other headers alone")
+    func headerTakesRestoredID() {
+        let header = Self.header(id: "INBOX:4", subject: "News")
+        let restored = header.remapped(using: ["INBOX:4": "INBOX:9"])
+        #expect(restored.id == "INBOX:9")
+        #expect(restored.threadID == "INBOX:9")
+        #expect(restored.subject == "News")
+        #expect(header.remapped(using: ["INBOX:5": "INBOX:9"]) == header)
+    }
+
     @Test("Simultaneously initialized override stores merge writes across windows without clobbering")
     func overrideStoreMergesAcrossWindows() throws {
         let suite = "PeopleUpdatesCrossWindow-\(UUID().uuidString)"

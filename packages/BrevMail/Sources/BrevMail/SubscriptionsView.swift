@@ -21,6 +21,38 @@ struct SubscriptionsCandidate: Equatable, Sendable {
     let sourceID: MailSourceID
     let header: MessageHeader
     let listUnsubscribe: ListUnsubscribeOptions?
+    var isArchived = false
+}
+
+/// Tells archived mail from mail that Archive all still has to move.
+struct SubscriptionsArchiveScope {
+    let archiveFolder: Folder
+    private let rolesByFolderID: [Folder.ID: FolderRole]
+    private let archivedFolderIDs: Set<Folder.ID>
+
+    /// Nil when the account has nowhere to archive to.
+    init?(folders: [Folder], capabilities: BackendCapabilities) {
+        guard let archive = MailArchiveFolderPolicy.resolve(in: folders, capabilities: capabilities) else { return nil }
+        archiveFolder = archive
+        rolesByFolderID = Dictionary(folders.map { ($0.id, $0.role) }, uniquingKeysWith: { first, _ in first })
+        var archived: Set<Folder.ID> = [archive.id]
+        var pending = [archive.id]
+        while let parent = pending.popLast() {
+            for folder in folders where folder.parentID == parent && archived.insert(folder.id).inserted {
+                pending.append(folder.id)
+            }
+        }
+        archivedFolderIDs = archived
+    }
+
+    func isArchived(folderID: Folder.ID) -> Bool {
+        if archivedFolderIDs.contains(folderID) { return true }
+        let role = rolesByFolderID[folderID]
+        // Gmail archives by taking mail out of Inbox. Its stars and labels stay on the message.
+        if archiveFolder.role == .allMail { return role != .inbox }
+        // Starred and All Mail list mail that lives in another folder.
+        return role == .starred || role == .allMail
+    }
 }
 
 /// One newsletter/subscription sender row in the Subscriptions view (#295).
@@ -41,9 +73,58 @@ struct SubscriptionSenderGroup: Identifiable, Equatable, Sendable {
     }
 }
 
+/// Senders that Undo brought back before the local cache has their mail again. IMAP gives restored
+/// mail new IDs and caches it on the next sync, so until then the catalog can't find the sender.
+struct SubscriptionRestorations: Equatable {
+    private struct Entry: Equatable {
+        let group: SubscriptionSenderGroup
+        var wasCached = false
+    }
+
+    private var entries: [Entry] = []
+    /// Changes when a sender comes back, so an open page reloads.
+    private(set) var revision = 0
+
+    mutating func add(_ group: SubscriptionSenderGroup) {
+        remove(id: group.id)
+        entries.append(Entry(group: group))
+        revision += 1
+    }
+
+    mutating func remove(id: SubscriptionSenderGroup.ID) {
+        entries.removeAll { $0.group.id == id }
+    }
+
+    /// Adds the senders still waiting for the cache to `loaded`. A sender stops waiting when the catalog has
+    /// found it, or when its mail was cached and has since been archived or deleted.
+    /// `cachedIDs` holds the cached mail outside the archive for each mailbox that was read.
+    mutating func merge(
+        into loaded: [SubscriptionSenderGroup], cachedIDs: [MailSourceID: Set<MessageHeader.ID>]
+    ) -> [SubscriptionSenderGroup] {
+        let loadedIDs = Set(loaded.map(\.id))
+        entries = entries.compactMap { entry in
+            guard !loadedIDs.contains(entry.group.id) else { return nil }
+            guard let cached = cachedIDs[entry.group.sourceID] else { return entry }
+            var entry = entry
+            let isCached = entry.group.headers.contains { cached.contains($0.id) }
+            if entry.wasCached, !isCached { return nil }
+            entry.wasCached = isCached
+            return entry
+        }
+        let waiting = entries.map(\.group).filter { cachedIDs[$0.sourceID] != nil }
+        return (loaded + waiting).sorted(by: SubscriptionsCatalogBuilder.newestFirst)
+    }
+}
+
 /// Builds the Subscriptions catalog strictly from locally cached headers and
 /// cached `List-Unsubscribe` metadata — never fetches from the network (#295, ADR-0006).
 enum SubscriptionsCatalogBuilder {
+    static func newestFirst(_ lhs: SubscriptionSenderGroup, _ rhs: SubscriptionSenderGroup) -> Bool {
+        if lhs.lastReceived != rhs.lastReceived { return lhs.lastReceived > rhs.lastReceived }
+        return lhs.senderName.localizedCaseInsensitiveCompare(rhs.senderName) == .orderedAscending
+    }
+
+    /// Leaves out senders whose mail is all archived.
     static func build(candidates: [SubscriptionsCandidate]) -> [SubscriptionSenderGroup] {
         struct SenderKey: Hashable {
             let sourceID: MailSourceID
@@ -60,6 +141,7 @@ enum SubscriptionsCatalogBuilder {
         }
 
         return grouped.compactMap { key, members in
+            guard members.contains(where: { !$0.isArchived }) else { return nil }
             let sorted = members.sorted { lhs, rhs in
                 if lhs.header.date != rhs.header.date { return lhs.header.date > rhs.header.date }
                 return lhs.header.id < rhs.header.id
@@ -77,10 +159,30 @@ enum SubscriptionsCatalogBuilder {
                 unsubscribeOptions: options
             )
         }
-        .sorted { lhs, rhs in
-            if lhs.lastReceived != rhs.lastReceived { return lhs.lastReceived > rhs.lastReceived }
-            return lhs.senderName.localizedCaseInsensitiveCompare(rhs.senderName) == .orderedAscending
-        }
+        .sorted(by: newestFirst)
+    }
+}
+
+private extension SubscriptionSenderGroup {
+    func remapped(using idMap: [MessageHeader.ID: MessageHeader.ID]) -> SubscriptionSenderGroup {
+        SubscriptionSenderGroup(
+            id: id,
+            sourceID: sourceID,
+            senderName: senderName,
+            senderEmail: senderEmail,
+            headers: headers.map { $0.remapped(using: idMap) },
+            lastReceived: lastReceived,
+            unsubscribeOptions: unsubscribeOptions
+        )
+    }
+}
+
+/// Collects the IDs that Undo gives the messages, folder by folder.
+private actor RestoredMessageIDs {
+    private(set) var idMap: [MessageHeader.ID: MessageHeader.ID] = [:]
+
+    func add(_ ids: [MessageHeader.ID: MessageHeader.ID]) {
+        idMap.merge(ids) { _, new in new }
     }
 }
 
@@ -121,23 +223,23 @@ enum SubscriptionsActions {
 
     /// Archives every non-archived message in `group` across all source folders
     /// and registers one combined `UndoQueue` entry. Returns `true` only when
-    /// every folder move succeeds without error (#295).
+    /// every folder move succeeds without error (#295). `onUndone` gets the group
+    /// with its restored message IDs once Undo has moved everything back.
     @MainActor
     @discardableResult
     static func archiveAllMessages(
         in group: SubscriptionSenderGroup,
         folders: [Folder],
         backend: any MailBackend,
-        undoQueue: UndoQueue
+        undoQueue: UndoQueue,
+        onUndone: @escaping @MainActor @Sendable (SubscriptionSenderGroup) -> Void = { _ in }
     ) async -> Bool {
-        guard let archiveFolder = MailArchiveFolderPolicy.resolve(
-            in: folders,
-            capabilities: backend.capabilities
-        ) else {
+        guard let scope = SubscriptionsArchiveScope(folders: folders, capabilities: backend.capabilities) else {
             return false
         }
+        let archiveFolder = scope.archiveFolder
         let byFolder = Dictionary(grouping: group.headers, by: \.folderID)
-            .filter { $0.key != archiveFolder.id }
+            .filter { !scope.isArchived(folderID: $0.key) }
             .sorted { $0.key < $1.key }
         guard !byFolder.isEmpty else { return true }
 
@@ -165,11 +267,17 @@ enum SubscriptionsActions {
         // Preserve every folder's optional receipt so `MailMoveUndoRegistration`
         // suppresses partial Undo if any completed move lacks an Undo receipt.
         if !receipts.isEmpty {
-            undoQueue.registerMoves(
-                receipts,
-                description: String(localized: "Archived", bundle: .module),
-                lease: lease
-            )
+            let description = String(localized: "Archived", bundle: .module)
+            let restoredIDs = RestoredMessageIDs()
+            var actions: [UndoableMutation?] = receipts.map { receipt in
+                receipt.map { receipt in
+                    UndoableMutation(description: description) { try await restoredIDs.add(receipt.restore()) }
+                }
+            }
+            actions.append(UndoableMutation(description: description) {
+                await onUndone(group.remapped(using: restoredIDs.idMap))
+            })
+            undoQueue.registerBatch(actions, description: description, lease: lease)
         }
         return allSucceeded
     }
