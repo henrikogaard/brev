@@ -477,6 +477,9 @@ public struct MessageListView: View {
                 searchWork.cancel()
                 invalidatePendingSnoozeLookup()
             }
+            .onChange(of: groupByThread && backend.groupsMessagesIntoThreads, initial: true) { _, groups in
+                navigation.listGroupsConversations = groups
+            }
             .onChange(of: groupByThread) {
                 activeMutationRequest = nil
                 reconcileNavigationHeaders(selectFirstIfNeeded: selectsFirstMessageWhenNeeded)
@@ -3915,7 +3918,8 @@ public struct MessageListView: View {
             headers = results
             navigation.replaceCurrentFolderHeaders(
                 navigationHeaders(for: results),
-                selectFirstIfNeeded: selectsFirstMessageWhenNeeded
+                selectFirstIfNeeded: selectsFirstMessageWhenNeeded,
+                startsAtTop: true
             )
             MailUIPerformanceDiagnostics.logListSearchFinished(
                 surface: .messageList,
@@ -3998,7 +4002,8 @@ public struct MessageListView: View {
         headers = results
         navigation.replaceCurrentFolderHeaders(
             navigationHeaders(for: results),
-            selectFirstIfNeeded: selectsFirstMessageWhenNeeded
+            selectFirstIfNeeded: selectsFirstMessageWhenNeeded,
+            startsAtTop: true
         )
         finishSearch(request, progressRequest: progressRequest)
         return results.count

@@ -286,6 +286,71 @@ struct MailNavigationStateTests {
         #expect(state.currentFolderHeaders.map(\.id) == [first.id])
     }
 
+    @Test("removing a conversation goes down the list, not to an older message of a conversation above it")
+    func removeSelectionSkipsOlderMessagesOfConversationsAbove() {
+        let newest = Self.makeHeader(id: "newest", threadID: "cabin")
+        let bill = Self.makeHeader(id: "bill")
+        let older = Self.makeHeader(id: "older", threadID: "cabin")
+        let next = Self.makeHeader(id: "next")
+        let headers = [newest, bill, older, next]
+
+        for (groups, expected) in [(true, next.id), (false, older.id)] {
+            let removed = MailNavigationState(selectedMessageID: bill.id, currentFolderHeaders: headers)
+            removed.listGroupsConversations = groups
+            removed.removeHeaders(ids: [bill.id])
+            #expect(removed.selectedMessageID == expected)
+
+            let replaced = MailNavigationState(selectedMessageID: bill.id, currentFolderHeaders: headers)
+            replaced.listGroupsConversations = groups
+            replaced.replaceCurrentFolderHeaders([newest, older, next])
+            #expect(replaced.selectedMessageID == expected)
+        }
+    }
+
+    @Test("removing the bottom conversation selects the newest message of the one above it")
+    func removeBottomConversationSelectsNewestMessageAbove() {
+        let newest = Self.makeHeader(id: "newest", threadID: "cabin")
+        let bill = Self.makeHeader(id: "bill")
+        let older = Self.makeHeader(id: "older", threadID: "cabin")
+        let state = MailNavigationState(selectedMessageID: bill.id, currentFolderHeaders: [newest, bill, older])
+        state.listGroupsConversations = true
+
+        state.removeHeaders(ids: [bill.id])
+
+        #expect(state.selectedMessageID == newest.id)
+    }
+
+    @Test("removing one message of an open conversation stays in it")
+    func removeMessageStaysInItsConversation() {
+        let newest = Self.makeHeader(id: "newest", threadID: "cabin")
+        let middle = Self.makeHeader(id: "middle", threadID: "cabin")
+        let oldest = Self.makeHeader(id: "oldest", threadID: "cabin")
+        let next = Self.makeHeader(id: "next")
+        let state = MailNavigationState(
+            selectedMessageID: middle.id, currentFolderHeaders: [newest, middle, oldest, next]
+        )
+        state.listGroupsConversations = true
+
+        state.removeHeaders(ids: [middle.id])
+
+        #expect(state.selectedMessageID == oldest.id)
+    }
+
+    @Test("search results start at the top when the selected message isn't among them")
+    func searchResultsStartAtTheTop() {
+        let first = Self.makeHeader(id: "first")
+        let second = Self.makeHeader(id: "second")
+        let third = Self.makeHeader(id: "third")
+        let state = MailNavigationState(selectedMessageID: second.id, currentFolderHeaders: [first, second, third])
+
+        state.replaceCurrentFolderHeaders([first, third], startsAtTop: true)
+        #expect(state.selectedMessageID == first.id)
+
+        state.selectedMessageID = third.id
+        state.replaceCurrentFolderHeaders([first, third], startsAtTop: true)
+        #expect(state.selectedMessageID == third.id)
+    }
+
     @Test("removing the only selected header clears selection")
     func removeOnlySelectedHeaderClearsSelection() {
         let only = Self.makeHeader(id: "only")
@@ -778,10 +843,10 @@ struct MailNavigationStateTests {
         #expect(state.selectedHeader?.isFlagged == true)
     }
 
-    private static func makeHeader(id: MessageHeader.ID) -> MessageHeader {
+    private static func makeHeader(id: MessageHeader.ID, threadID: String? = nil) -> MessageHeader {
         MessageHeader(
             id: id,
-            threadID: "thread-\(id)",
+            threadID: threadID ?? "thread-\(id)",
             folderID: "inbox",
             from: Correspondent(name: "Ada Lovelace", email: "ada@example.com"),
             to: [Correspondent(name: "Brev", email: "hello@brev.test")],

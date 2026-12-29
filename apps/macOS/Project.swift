@@ -133,7 +133,9 @@ let project = Project(
                     "ASSETCATALOG_COMPILER_APPICON_NAME": "$(BREV_APP_ICON_NAME)",
                     "PRODUCT_NAME": "$(BREV_APP_PRODUCT_NAME)",
                     "PRODUCT_BUNDLE_IDENTIFIER": "$(BREV_APP_BUNDLE_ID)",
-                    "PRODUCT_MODULE_NAME": "BrevMacOS"
+                    "PRODUCT_MODULE_NAME": "BrevMacOS",
+                    // Alerts and focus rings can't follow Brev's theme, so they use the color chosen in System Settings.
+                    "ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME": ""
                 ],
                 configurations: [
                     .debug(name: "Debug", settings: [

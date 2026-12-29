@@ -216,11 +216,8 @@ final class MailWalkthroughUITests: XCTestCase {
         body.typeText("bold words")
         try capture("compose-filled")
         app.buttons["Send"].firstMatch.tap()
-        // The recipient is outside the demo account's domain, so Brev asks first.
-        let sendAnyway = app.alerts.buttons["Send Anyway"]
-        XCTAssertTrue(sendAnyway.waitForExistence(timeout: 10), "Brev does not ask about an external recipient")
-        sendAnyway.tap()
-        // Undo Send holds the message for five seconds first.
+        // Undo Send holds the message for five seconds first. The recipient is outside the demo
+        // account's domain, and Brev asks about that only when the setting is on.
         XCTAssertTrue(field("Subject").waitForNonExistence(timeout: 40), "Compose stays open after Send")
 
         try openFolder("Sent")
@@ -272,7 +269,10 @@ final class MailWalkthroughUITests: XCTestCase {
 
     func testComposeWithAttachedFileAndDraftNotice() throws {
         // A long Undo Send leaves a slow runner time to leave the app before the message is sent.
-        launch(environment: ["BREV_MOCK_ATTACHED_DRAFT": "1"], arguments: ["-compose.undoSendDelay", "30"])
+        launch(
+            environment: ["BREV_MOCK_ATTACHED_DRAFT": "1"],
+            arguments: ["-compose.undoSendDelay", "30", "-compose.externalRecipientWarningEnabled", "YES"]
+        )
         try openFolder("Drafts")
         openMessage(containing: Self.attachedDraft.subject)
         XCTAssertTrue(field("Subject").waitForExistence(timeout: 15), "The draft does not open")

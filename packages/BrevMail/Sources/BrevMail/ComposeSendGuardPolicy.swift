@@ -28,7 +28,7 @@ struct ComposeSendGuardPreferences: Equatable, Sendable {
             ),
             externalRecipientWarningEnabled: bool(
                 for: externalRecipientWarningKey,
-                defaultValue: true,
+                defaultValue: false,
                 defaults: defaults
             )
         )
