@@ -485,6 +485,7 @@ struct MacMailAuxiliaryWindowPresenter: NSViewRepresentable {
         context.coordinator.update(
             sheet: $sheet,
             makeContent: makeContent,
+            theme: context.environment.brevTheme,
             ownerView: view
         )
     }
@@ -497,6 +498,7 @@ struct MacMailAuxiliaryWindowPresenter: NSViewRepresentable {
     final class Coordinator: NSObject, NSWindowDelegate {
         private var sheet: Binding<MailNavigationState.Sheet?>
         private var makeContent: (MailNavigationState.Sheet, @escaping () -> Void) -> AnyView
+        private var theme: BrevTheme = .brevMonoLight
         private weak var ownerView: NSView?
         private var window: NSWindow?
         private var hostingController: NSHostingController<AnyView>?
@@ -517,10 +519,12 @@ struct MacMailAuxiliaryWindowPresenter: NSViewRepresentable {
         func update(
             sheet: Binding<MailNavigationState.Sheet?>,
             makeContent: @escaping (MailNavigationState.Sheet, @escaping () -> Void) -> AnyView,
+            theme: BrevTheme,
             ownerView: NSView
         ) {
             self.sheet = sheet
             self.makeContent = makeContent
+            self.theme = theme
             self.ownerView = ownerView
 
             guard let presentedSheet = sheet.wrappedValue else {
@@ -609,6 +613,8 @@ struct MacMailAuxiliaryWindowPresenter: NSViewRepresentable {
             } else {
                 hostingController?.rootView = rootView
             }
+            // The transparent title bar shows the window's own color above the content.
+            window?.backgroundColor = NSColor(theme.bgPrimary.color)
 
             if shouldActivate {
                 window?.makeKeyAndOrderFront(nil)
@@ -650,8 +656,11 @@ struct MacMailAuxiliaryWindowPresenter: NSViewRepresentable {
             window.isRestorable = false
             window.delegate = self
             window.contentViewController = hostingController
+            // The content controller has just shrunk the window to the smallest size its content fits in.
+            window.setContentSize(configuration.defaultSize)
             window.center()
-            _ = window.setFrameAutosaveName(configuration.frameAutosaveName)
+            // "Sized" leaves behind the too small frames that earlier versions saved.
+            _ = window.setFrameAutosaveName(configuration.frameAutosaveName + "Sized")
 
             if let parentFrame = ownerView?.window?.frame, window.frame.origin == .zero {
                 window.setFrameOrigin(

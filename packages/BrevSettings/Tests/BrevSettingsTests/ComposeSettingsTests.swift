@@ -24,7 +24,7 @@ struct ComposeSettingsTests {
 
         #expect(settings.messageFormat == .automatic)
         #expect(settings.attachmentReminderEnabled)
-        #expect(settings.externalRecipientWarningEnabled)
+        #expect(!settings.externalRecipientWarningEnabled)
         #expect(settings.quotePlacement == .belowReply)
         #expect(settings.undoSendDelay == .fiveSeconds)
         #expect(settings.textCheckingEnabled)

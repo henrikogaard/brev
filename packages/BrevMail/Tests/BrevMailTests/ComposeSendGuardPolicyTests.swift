@@ -20,6 +20,18 @@ import SwiftUI
 
 @Suite("ComposeSendGuardPolicy")
 struct ComposeSendGuardPolicyTests {
+    @Test("only the attachment reminder is on until someone changes the settings")
+    func defaultPreferences() throws {
+        let name = "ComposeSendGuardPolicyTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+
+        #expect(ComposeSendGuardPreferences.load(from: defaults)
+            == .init(attachmentReminderEnabled: true, externalRecipientWarningEnabled: false))
+        defaults.set(true, forKey: ComposeSendGuardPreferences.externalRecipientWarningKey)
+        #expect(ComposeSendGuardPreferences.load(from: defaults).externalRecipientWarningEnabled)
+    }
+
     @Test("attachment reminder warns when attachment language has no attachments")
     func attachmentReminderWarnsWhenAttachmentLanguageHasNoAttachments() {
         let warning = ComposeSendGuardPolicy.warning(

@@ -125,6 +125,9 @@ public final class MailNavigationState {
 
     var readerExpansionSelectionID: MessageHeader.ID?
 
+    /// Whether the list on screen shows each conversation as one row, placed by its newest message.
+    @ObservationIgnored var listGroupsConversations = false
+
     /// Distinguishes a user selection made while an asynchronous mutation is pending.
     public private(set) var readerSelectionRevision = 0
 
@@ -1178,13 +1181,15 @@ public final class MailNavigationState {
 
     /// Replace the loaded headers after a backend reload while keeping
     /// the current selection valid. If the selected message vanished,
-    /// choose the header that took its index, or the previous final
-    /// header when the vanished message was last.
+    /// choose the row below it, or the last row when it was at the bottom.
+    /// - Parameter startsAtTop: Choose the first header instead, for a new list such as search results.
     public func replaceCurrentFolderHeaders(
         _ headers: [MessageHeader],
-        selectFirstIfNeeded: Bool = false
+        selectFirstIfNeeded: Bool = false,
+        startsAtTop: Bool = false
     ) {
         isAwaitingFolderHeaders = false
+        let previousHeaders = currentFolderHeaders
         let selectedIndex = selectedMessageID.flatMap { currentFolderIndex(of: $0) }
         currentFolderHeaders = headers
         if let restored = restoredSelectionHeader, restored.id == selectedMessageID {
@@ -1204,7 +1209,10 @@ public final class MailNavigationState {
             return
         }
         if let selectedIndex {
-            selectedMessageID = headers[safe: selectedIndex]?.id ?? headers.last?.id
+            selectedMessageID = startsAtTop
+                ? headers.first?.id
+                : inheritedSelection(at: selectedIndex, in: previousHeaders, remaining: Set(headers.map(\.id)))
+                ?? headers[safe: selectedIndex]?.id ?? headers.last?.id
         } else {
             selectedMessageID = nil
         }
@@ -1219,20 +1227,33 @@ public final class MailNavigationState {
                 : nil
         }
 
-        // Capture the survivor that should inherit the selection *before*
-        // mutating: the first header at-or-after the removed selection that
-        // isn't itself being removed. Resolving by surviving id (not by a
-        // pre-removal index) avoids an off-by-one when the same batch also
-        // removes rows *before* the selection — those shifts would otherwise
-        // push a saved index past the intended survivor.
-        let inheritedSelectionID: MessageHeader.ID? = selectedRemovalIndex.flatMap { index in
-            currentFolderHeaders[index...].first { !ids.contains($0.id) }?.id
-        }
-
+        let previousHeaders = currentFolderHeaders
         currentFolderHeaders.removeAll { ids.contains($0.id) }
-        if selectedRemovalIndex != nil {
-            selectedMessageID = inheritedSelectionID ?? currentFolderHeaders.last?.id
+        if let selectedRemovalIndex {
+            selectedMessageID = inheritedSelection(
+                at: selectedRemovalIndex, in: previousHeaders, remaining: Set(currentFolderHeaders.map(\.id))
+            )
         }
+    }
+
+    /// The message that takes over when the one at `index` leaves the list: the row below it, or the last row
+    /// when nothing is below. Resolving by surviving ID avoids an off-by-one when the same batch also removes
+    /// rows before the selection.
+    ///
+    /// Headers are sorted by date, so an older message can follow the removed one while its conversation stands
+    /// higher up in the list. Choosing it would move the highlight up, so such messages are passed over.
+    private func inheritedSelection(
+        at index: Int, in headers: [MessageHeader], remaining: Set<MessageHeader.ID>
+    ) -> MessageHeader.ID? {
+        var rowsAbove: [MessageHeader] = []
+        var threadsAbove: Set<String> = []
+        for header in headers[..<index] where remaining.contains(header.id) {
+            if !listGroupsConversations || threadsAbove.insert(header.threadID).inserted { rowsAbove.append(header) }
+        }
+        // The rest of the removed message's own conversation is still a good place to go.
+        threadsAbove.remove(headers[index].threadID)
+        let below = headers[index...].first { remaining.contains($0.id) && !threadsAbove.contains($0.threadID) }
+        return (below ?? rowsAbove.last)?.id
     }
 
     /// The loaded header before the selected one, or `nil` at the first

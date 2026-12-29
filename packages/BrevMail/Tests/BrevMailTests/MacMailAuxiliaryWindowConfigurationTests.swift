@@ -403,6 +403,33 @@ struct MacMailAuxiliaryWindowConfigurationTests {
         }
         #endif
     }
+
+    @Test("a new window has its default size and the theme's color behind the title bar")
+    @MainActor
+    func newWindowUsesDefaultSizeAndThemeColor() throws {
+        let configuration = MacMailAuxiliaryWindowConfiguration.configuration(for: .outbox)
+        let autosaveKey = "NSWindow Frame \(configuration.frameAutosaveName)Sized"
+        UserDefaults.standard.removeObject(forKey: autosaveKey)
+        defer { UserDefaults.standard.removeObject(forKey: autosaveKey) }
+        let coordinator = MacMailAuxiliaryWindowPresenter
+            .Coordinator(sheet: .constant(.outbox)) { _, _ in AnyView(EmptyView()) }
+        defer { coordinator.closeWindow(updateBinding: false) }
+
+        func update(_ theme: BrevTheme) {
+            coordinator.update(
+                sheet: .constant(.outbox),
+                makeContent: { _, _ in AnyView(Text(verbatim: "Outbox").frame(minWidth: 380, minHeight: 440)) },
+                theme: theme,
+                ownerView: NSView()
+            )
+        }
+        update(.brevMonoLight)
+        let window = try #require(NSApplication.shared.windows.first { $0.delegate === coordinator })
+        #expect(window.contentRect(forFrameRect: window.frame).size == configuration.defaultSize)
+        #expect(window.backgroundColor == NSColor(BrevTheme.brevMonoLight.bgPrimary.color))
+        update(.brevMonoDark)
+        #expect(window.backgroundColor == NSColor(BrevTheme.brevMonoDark.bgPrimary.color))
+    }
 }
 
 @Suite("MacComposeWindowKeyboard")
@@ -438,7 +465,7 @@ struct MacComposeWindowKeyboardTests {
             return AnyView(view.defaultAppStorage(defaults))
         }
         let coordinator = MacMailAuxiliaryWindowPresenter.Coordinator(sheet: sheet, makeContent: content)
-        coordinator.update(sheet: sheet, makeContent: content, ownerView: NSView())
+        coordinator.update(sheet: sheet, makeContent: content, theme: .brevMonoLight, ownerView: NSView())
         defer {
             coordinator.closeWindow(updateBinding: false)
             defaults.removePersistentDomain(forName: defaultsName)

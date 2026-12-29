@@ -63,7 +63,7 @@ All notable changes to Brev are documented here.
 - Outbox shows who a scheduled message goes to and names the folder that a message moves to. **Move to Drafts** takes a scheduled message back, and Brev asks once before it sends a message again that may already have gone out. On iPhone, it also asks before it discards all waiting changes.
 - Send Later holds a message for review if its draft changed or can't be verified. Canceling a schedule keeps newer edits, and the message is always back in Drafts. A Gmail message that is due while you are offline is tried again later. On IMAP accounts, Brev tells you at once if an attachment is missing.
 - Opening Brev without a network no longer leaves a Gmail account half working until the next start. Outbox lists your scheduled messages, they go out when the network is back, and your other sender addresses and signatures appear after the next sync.
-- The attachment reminder, the external recipient warning and S/MIME errors appear when you press Send, before the Undo Send countdown. The reminder also works in Norwegian.
+- The attachment reminder, the external recipient warning and S/MIME errors appear when you press Send, before the Undo Send countdown. The reminder also works in Norwegian. The external recipient warning is now off until you turn it on under Settings → Writing.
 - Preview attachments before sending, insert images into the text, and pick recipients from contacts and recent mail. The menus for attaching and formatting are shorter, attached pictures show a thumbnail, and one choice moves them into the text.
 - On iPhone and iPad, attach files from Google Drive while you write. Brev waits to send until the file has arrived. Before, a message could go out without it.
 - A template you save from a message leaves out your signature and the quoted message.
@@ -93,6 +93,9 @@ All notable changes to Brev are documented here.
 - On Mac, Brev no longer stops responding when you return to Mail after resizing the window in Calendar, Contacts or Tasks, or open Subscriptions in a narrow window with the AI Sidebar open. In a narrow window, the sender's name is shown before the address.
 - On Mac, one click confirms when the assistant archives messages, and Undo brings them back. For other bulk changes you still type a phrase.
 - On Mac, point at a message to archive, delete, flag or mark it. Arrow keys open and close conversations and step through replies.
+- When you archive, move or delete a message, the next one down the list opens. Before, Brev could jump up to an older message of a conversation above it. A search opens its first result.
+- On Mac, Undo appears at the bottom of the open message, above the reply field. New Message, Create Task and other small windows open at their full size, with a title bar in the color of your theme.
+- On Mac, the buttons in the system's own questions follow the accent color you chose in System Settings. Before, they were always teal.
 - Large folders open, scroll and refresh faster. On Mac, your mail is on screen up to a second sooner at launch.
 - Mail that is already on your device shows at launch before Brev has signed in or reached the network. A slow Keychain or mail server no longer holds the window back. If a sign-in is missing, your mail is still there, and Brev asks you to sign in again.
 - Newsletters with many pictures, long lists and Settings take less work to show. Preparing cached mail for Spotlight waits until Brev has started.

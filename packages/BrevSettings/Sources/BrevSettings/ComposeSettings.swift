@@ -76,7 +76,7 @@ struct ComposeSettings: Equatable, Sendable, Codable {
     static let defaults = ComposeSettings(
         messageFormat: .automatic,
         attachmentReminderEnabled: true,
-        externalRecipientWarningEnabled: true,
+        externalRecipientWarningEnabled: false,
         quotePlacement: .belowReply,
         // Matches `ComposeUndoSendPolicy.defaultDelaySeconds` in BrevMail.
         undoSendDelay: .fiveSeconds,

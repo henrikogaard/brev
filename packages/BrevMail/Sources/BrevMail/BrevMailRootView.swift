@@ -1786,19 +1786,22 @@ public struct BrevMailRootView: View {
             undoToastContent(bottomPadding: BrevSpacing.xl + 40)
         }
         #else
-        undoToastContent()
+        if !undoToastSitsInReaderColumn { undoToastContent() }
         #endif
     }
 
-    #if os(iOS)
     /// Beside a list the toast belongs to the message column. Centered in the window it
     /// would lie across the line between the two.
     private var undoToastSitsInReaderColumn: Bool {
-        horizontalSizeClass == .regular && triageSession == nil && unfoldedDivision == nil && unfoldedEditor == nil
-            && (workspace?.route.section ?? .mail) == .mail
-            && !navigation.isAssistantSelected && readingPanePresentation == .splitDetailColumn
+        guard triageSession == nil, (workspace?.route.section ?? .mail) == .mail,
+              !navigation.isAssistantSelected else { return false }
+        #if os(iOS)
+        return horizontalSizeClass == .regular && unfoldedDivision == nil && unfoldedEditor == nil
+            && readingPanePresentation == .splitDetailColumn
+        #else
+        return true
+        #endif
     }
-    #endif
 
     /// Changes whenever a different toast should replace the visible one.
     private var undoToastIdentity: String {
@@ -3200,6 +3203,17 @@ public struct BrevMailRootView: View {
             // stepping between messages does not re-run the detail pane's
             // toolbar, geometry observer, or surface modifiers (#269).
             ObservationScope { backgroundReadingPaneContent }
+            #if os(macOS)
+                .overlay(alignment: .bottom) {
+                    ObservationScope {
+                        if undoToastSitsInReaderColumn {
+                            // Clears the reply field and the address above it.
+                            undoToastContent(bottomPadding: BrevSpacing.xl + 56)
+                                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: undoToastIdentity)
+                        }
+                    }
+                }
+            #endif
             #if os(macOS)
             // Docked here, outside the reader, so it stays open while other
             // messages, the Today page or a bulk selection take the pane.

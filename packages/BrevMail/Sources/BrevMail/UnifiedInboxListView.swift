@@ -3442,7 +3442,7 @@ struct UnifiedInboxListView: View {
         }
 
         items = projection.finalItems(loadedItems)
-        reconcileNavigationAfterItemsChanged()
+        reconcileNavigationAfterItemsChanged(startsAtTop: true)
         let skippedCount = sourceSections.count - searchPlans.count
         if items.isEmpty, let firstError {
             errorMessage = MessageListPresentation.errorReason(for: firstError)
@@ -3739,9 +3739,18 @@ struct UnifiedInboxListView: View {
         if claimsKeyboardFocus { onSelectMessage?(item.header) }
     }
 
-    private func reconcileNavigationAfterItemsChanged(selectFirstIfNeeded: Bool = false) {
+    /// - Parameter startsAtTop: For a new list such as search results: choose its first row when the selected
+    ///   message isn't in it, whichever mailbox that row is from.
+    private func reconcileNavigationAfterItemsChanged(selectFirstIfNeeded: Bool = false, startsAtTop: Bool = false) {
+        navigation.listGroupsConversations = groupByThread
         if let selectedSourceID = navigation.selectedSourceID {
             let sourceHeaders = workflowNavigationHeaders(for: selectedSourceID)
+            if startsAtTop, let selected = navigation.selectedMessageID,
+               !sourceHeaders.contains(where: { $0.id == selected }),
+               let first = presentationSnapshot.visibleItems.first {
+                selectMessage(first, claimsKeyboardFocus: false, expandsSelectedMessage: false)
+                return
+            }
             navigation.replaceCurrentFolderHeaders(
                 sourceHeaders,
                 selectFirstIfNeeded: selectFirstIfNeeded
