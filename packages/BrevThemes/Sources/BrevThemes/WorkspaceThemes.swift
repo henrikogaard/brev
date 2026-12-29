@@ -106,7 +106,7 @@ public extension BrevTheme {
             textPrimary: ink, textSecondary: secondary, textTertiary: subdued,
             accent: BrevColor(action), accentMuted: secondary,
             success: BrevColor(dark ? "#7ED796" : "#24753F"), warning: BrevColor(dark ? "#F2C94C" : "#8A5200"),
-            danger: BrevColor(danger), info: BrevColor(layered ? action : (dark ? "#C6B8E7" : "#644A8D")),
+            danger: BrevColor(danger), info: BrevColor(dark ? "#C6B8E7" : "#644A8D"),
             border: base.mixed(with: ink, amount: 0.21), separator: base.mixed(with: ink, amount: 0.11),
             selection: selection,
             avatarPalette: [0.10, 0.15, 0.12, 0.18, 0.14, 0.11, 0.16, 0.13].map { base.mixed(with: ink, amount: $0) }
