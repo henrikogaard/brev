@@ -46,7 +46,7 @@ struct MessageTaskTarget: Hashable, Sendable, Identifiable {
     )
     static let systemShare = MessageTaskTarget(
         kind: .systemShare,
-        title: String(localized: "Share", bundle: .module)
+        title: String(localized: "Another app…", bundle: .module)
     )
 
     /// The built-in targets plus one entry per writable task list the
@@ -66,34 +66,77 @@ struct MessageTaskTarget: Hashable, Sendable, Identifiable {
 
 struct MessageTaskDraft: Equatable, Sendable {
     var title: String
-    var notes: String
+    /// What the person writes. What the message adds is in `source`.
+    var notes = ""
     var dueDate: Date?
-    var deepLink: URL
+    /// Whether the hour of `dueDate` counts, or only its day.
+    var dueHasTime = false
+    let source: MessageHandoffSource
     var target: MessageTaskTarget
 
     var isCreateEnabled: Bool {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// The notes as they are saved: the text the person edited, then the link
-    /// back to the message, which the editor does not show as raw text.
+    /// The notes as they are saved: the person's own text, then the message with
+    /// the start of its text.
     var savedNotes: String {
-        MessageHandoffNotes.appending(deepLink, to: notes)
+        source.savedNotes(after: notes, title: title, includesPreview: true)
     }
 }
 
-/// Text shared by the task and meeting made from a message.
-enum MessageHandoffNotes {
+/// The message a task or meeting is made from. The form shows it as one row,
+/// and the saved notes get it as text.
+struct MessageHandoffSource: Equatable, Sendable {
+    /// Name and address, or the address alone.
+    let sender: String
+    let subject: String
+    /// The start of the message's text.
+    let preview: String
+    let date: Date
+    /// Opens the message in Brev.
+    let link: URL
+
+    init(header: MessageHeader, link: URL) {
+        let name = header.from.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        sender = name.isEmpty ? header.from.email : "\(name) <\(header.from.email)>"
+        subject = header.subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        preview = header.snippet.trimmingCharacters(in: .whitespacesAndNewlines)
+        date = header.date
+        self.link = link
+    }
+
     /// Date and time as people write them, in their own language and time zone.
     static func dateText(_ date: Date) -> String {
         date.formatted(date: .abbreviated, time: .shortened)
     }
 
-    /// Adds the message link on its own line after the notes.
-    static func appending(_ link: URL, to notes: String) -> String {
-        let text = notes.trimmingCharacters(in: .whitespacesAndNewlines)
-        let line = String(localized: "Open in Brev: \(link.absoluteString)", bundle: .module)
-        return text.isEmpty ? line : text + "\n\n" + line
+    /// The person's notes with the message after them. The subject is left out
+    /// while the title still says the same.
+    /// - Parameters:
+    ///   - notes: What the person wrote.
+    ///   - title: The title of the task or meeting.
+    ///   - extraLines: More about the message, for example who takes part.
+    ///   - includesPreview: Adds the start of the message's text.
+    func savedNotes(
+        after notes: String, title: String, extraLines: [String] = [], includesPreview: Bool = false
+    ) -> String {
+        let own = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        let repeatsTitle = subject == title.trimmingCharacters(in: .whitespacesAndNewlines)
+        var lines = [String(localized: "From: \(sender)", bundle: .module)]
+        if !subject.isEmpty, !repeatsTitle {
+            lines.append(String(localized: "Subject: \(subject)", bundle: .module))
+        }
+        lines.append(String(localized: "Received: \(Self.dateText(date))", bundle: .module))
+        lines += extraLines
+        let opens = String(localized: "Open in Brev: \(link.absoluteString)", bundle: .module)
+        var parts = own.isEmpty ? [] : [own]
+        if includesPreview, !preview.isEmpty {
+            parts += [lines.joined(separator: "\n"), preview, opens]
+        } else {
+            parts.append((lines + [opens]).joined(separator: "\n"))
+        }
+        return parts.joined(separator: "\n\n")
     }
 }
 
@@ -116,9 +159,9 @@ enum MessageTaskCreationError: LocalizedError, Equatable {
         case .remindersUnavailable:
             String(localized: "Apple Reminders is unavailable.", bundle: .module)
         case .remindersAccessDenied:
-            String(localized: "Brev does not have permission to create reminders.", bundle: .module)
+            String(localized: "Brev isn't allowed to create reminders.", bundle: .module)
         case .unsupportedTarget:
-            String(localized: "This task handoff target is unavailable.", bundle: .module)
+            String(localized: "Brev can't save tasks there.", bundle: .module)
         case .providerWriteFailed(let message):
             message
         }
@@ -163,9 +206,8 @@ enum MessageTaskDraftBuilder {
         }
         return MessageTaskDraft(
             title: title(for: header),
-            notes: notes(for: header),
             dueDate: dueDate,
-            deepLink: deepLink,
+            source: MessageHandoffSource(header: header, link: deepLink),
             target: target
         )
     }
@@ -177,39 +219,17 @@ enum MessageTaskDraftBuilder {
         }
         return String(localized: "Email from \(header.from.displayName)", bundle: .module)
     }
-
-    private static func notes(for header: MessageHeader) -> String {
-        let snippet = header.snippet.trimmingCharacters(in: .whitespacesAndNewlines)
-        return [
-            String(localized: "From: \(displayString(header.from))", bundle: .module),
-            String(localized: "Subject: \(title(for: header))", bundle: .module),
-            String(localized: "Received: \(MessageHandoffNotes.dateText(header.date))", bundle: .module),
-            snippet.isEmpty ? nil : "\n" + snippet
-        ]
-        .compactMap { $0 }
-        .joined(separator: "\n")
-    }
-
-    private static func displayString(_ correspondent: Correspondent) -> String {
-        let name = correspondent.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !name.isEmpty else {
-            return correspondent.email
-        }
-        return "\(name) <\(correspondent.email)>"
-    }
 }
 
 enum MessageTaskSharePayload {
     static func text(for draft: MessageTaskDraft) -> String {
-        var parts = [draft.title]
-        let notes = draft.savedNotes
-        if !notes.isEmpty {
-            parts.append(notes)
-        }
+        var parts = [draft.title, draft.savedNotes]
         if let dueDate = draft.dueDate {
             parts.append(String(
                 format: String(localized: "messageHandoff.due", bundle: .module),
-                MessageHandoffNotes.dateText(dueDate)
+                draft.dueHasTime
+                    ? MessageHandoffSource.dateText(dueDate)
+                    : dueDate.formatted(date: .abbreviated, time: .omitted)
             ))
         }
         return parts.joined(separator: "\n\n")
@@ -246,11 +266,14 @@ final class AppleReminderTaskCreator: MessageTaskCreating {
         reminder.title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
         reminder.notes = draft.savedNotes
         if let dueDate = draft.dueDate {
+            // Without a time, Reminders shows the task on the day and reminds at the hour chosen there.
             reminder.dueDateComponents = calendar.dateComponents(
-                [.calendar, .timeZone, .year, .month, .day, .hour, .minute],
+                draft.dueHasTime
+                    ? [.calendar, .timeZone, .year, .month, .day, .hour, .minute]
+                    : [.calendar, .year, .month, .day],
                 from: dueDate
             )
-            reminder.addAlarm(EKAlarm(absoluteDate: dueDate))
+            if draft.dueHasTime { reminder.addAlarm(EKAlarm(absoluteDate: dueDate)) }
         }
         try eventStore.save(reminder, commit: true)
         return MessageTaskCreationResult(message: String(localized: "Task created in Reminders.", bundle: .module))
@@ -286,9 +309,9 @@ struct PIMTaskMessageCreator: MessageTaskCreating {
         var taskDraft = TaskDraft()
         taskDraft.title = draft.title
         taskDraft.notes = draft.savedNotes
-        taskDraft.due = draft.dueDate
+        taskDraft.setDue(draft.dueDate, hasTime: draft.dueHasTime && target.keepsDueTime)
         taskDraft.targetID = target.id
-        taskDraft.links = [draft.deepLink.absoluteString]
+        taskDraft.links = [draft.source.link.absoluteString]
         do {
             _ = try await editing.create(taskDraft)
             return MessageTaskCreationResult(

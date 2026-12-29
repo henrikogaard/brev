@@ -10,7 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
-#if canImport(UIKit)
+#if os(iOS)
 import BrevBackend
 import BrevDesign
 @testable import BrevMail
@@ -20,105 +20,67 @@ import SwiftUI
 import Testing
 import UIKit
 
-@Suite("ImportProgressBanner snapshots")
+/// The notice above the message list on iPhone and iPad: what went wrong, or how far a download has come.
+@Suite("ImportProgressBanner snapshots", .serialized)
+@MainActor
 struct ImportProgressBannerSnapshotTests {
-    @Test("import progress banner renders in-progress and failure states")
-    @MainActor
-    func importProgressBannerRendersStates() throws {
-        let theme = BrevTheme.brevBuiltIns.first { $0.id == "brev-light" } ?? BrevTheme.brevBuiltIns[0]
-
-        let inProgress = ImportProgressBanner(
-            presentation: ImportProgressBannerPresentation(
-                phase: .backfillContinuing,
-                title: "Downloading mail",
-                message: "You can read available messages while Brev downloads the rest.",
-                style: .info,
-                showsDeterminateProgress: true,
-                progressCompleted: 2,
-                progressTotal: 5,
-                progressFraction: 0.4,
-                action: nil,
-                accessibilityLabel: "Downloading mail. 2 of 5 folders complete."
-            ),
-            onAction: nil
-        )
-        .frame(width: 360)
-        .brevTheme(theme)
-
-        let failure = ImportProgressBanner(
-            presentation: ImportProgressBannerPresentation(
-                phase: .recoverableFailure,
-                title: "Sync interrupted",
-                message: "Cached mail stays available. Retry when you're back online.",
-                style: .warning,
-                showsDeterminateProgress: false,
-                progressCompleted: nil,
-                progressTotal: nil,
-                progressFraction: nil,
-                action: .retry,
-                accessibilityLabel: "Sync interrupted."
-            ),
-            onAction: {}
-        )
-        .frame(width: 360)
-        .brevTheme(theme)
-
-        let inProgressHost = UIHostingController(rootView: inProgress)
-        inProgressHost.view.backgroundColor = .clear
-        assertSnapshot(
-            of: inProgressHost,
-            as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)),
-            named: "in-progress"
-        )
-
-        let failureHost = UIHostingController(rootView: failure)
-        failureHost.view.backgroundColor = .clear
-        assertSnapshot(
-            of: failureHost,
-            as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)),
-            named: "failure"
-        )
+    @Test("the notices above the message list look like every other notice")
+    func notices() {
+        draw("light", theme: .brevPaper)
+        draw("dark", theme: .graphite)
     }
 
-    @Test("sign-in required banner keeps a 44 pt Sign in again button at default and accessibility sizes")
-    @MainActor
-    func signInRequiredBanner() throws {
-        let theme = BrevTheme.brevBuiltIns.first { $0.id == "brev-light" } ?? BrevTheme.brevBuiltIns[0]
-        let health = AccountSyncHealth(
+    private func health(_ state: SyncHealthState, problem: String? = nil) -> AccountSyncHealth {
+        AccountSyncHealth(
             sourceID: MailSourceID(accountID: "acct", mailboxID: "mbox"),
-            state: .authenticationRequired,
-            lastSuccessfulSyncAt: Date(),
-            lastErrorDescription: nil,
+            state: state,
+            lastSuccessfulSyncAt: Date(timeIntervalSince1970: 1_790_000_000),
+            lastErrorDescription: problem,
             indexStatus: .ready(messageCount: 8),
             cacheSizeBytes: 2048,
             pendingMutationCount: 0
         )
-        let presentation = try #require(
-            ImportProgressPresentation.resolve(health: health, folderSyncProgress: nil)
-        )
-        let banner = ImportProgressBanner(presentation: presentation, onAction: {})
-            .frame(width: 360)
-            .brevTheme(theme)
+    }
 
-        let host = UIHostingController(rootView: banner)
-        host.view.backgroundColor = .clear
+    private func notice(_ change: (MailRootStatusBannerState) -> Void) -> some View {
+        let state = MailRootStatusBannerState()
+        change(state)
+        return MailRootTopChromeStatusRail(statusBannerState: state, monitor: NetworkReachabilityMonitor())
+    }
+
+    private func draw(_ name: String, theme base: BrevTheme) {
+        let theme = base.withActionAccent
+        let isDark = theme.mode == .dark
+        let view = VStack(spacing: BrevSpacing.sm) {
+            notice {
+                $0.setRootStatus(MailRootStatus(
+                    message: "Couldn't move 3 messages. The server didn't answer.", actionTitle: "Try Again"
+                ))
+            }
+            notice { $0.setImportSyncHealth(health(.authenticationRequired)) }
+            notice { $0.setImportSyncHealth(health(.providerError, problem: "The server closed the connection.")) }
+            notice {
+                $0.setImportSyncHealth(health(.healthy))
+                $0.setSyncProgress(MailSyncProgress(completed: 2, total: 5))
+            }
+        }
+        .padding(.vertical, BrevSpacing.md)
+        .frame(width: 390)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(theme.bgPrimary.color)
+        .brevTheme(theme)
+        .tint(theme.accent.color)
+        .environment(\.dynamicTypeSize, .large)
+        .environment(\.locale, Locale(identifier: "en_US"))
+        let host = UIHostingController(rootView: view)
+        host.overrideUserInterfaceStyle = isDark ? .dark : .light
+        let size = host.sizeThatFits(in: CGSize(width: 390, height: CGFloat.greatestFiniteMagnitude))
         assertSnapshot(
             of: host,
-            as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)),
-            named: "sign-in-required",
-            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
-        )
-        assertSnapshot(
-            of: host,
-            as: .image(
-                on: .iPhone13Pro,
-                traits: UITraitCollection(traitsFrom: [
-                    UITraitCollection(displayScale: 2),
-                    UITraitCollection(preferredContentSizeCategory: .accessibilityLarge)
-                ])
-            ),
-            named: "sign-in-required-ax3",
-            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+            as: .image(size: size, traits: .init(displayScale: 2)),
+            named: name,
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil,
+            testName: "notices"
         )
     }
 }

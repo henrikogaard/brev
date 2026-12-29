@@ -62,8 +62,7 @@ struct MessageCreateEventSheet: View {
             case .some(false):
                 fallbackSheet
             case nil:
-                ProgressView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                BrevLoadingState(String(localized: "Opening your calendars…", bundle: .module))
                     .background(theme.bgPrimary.color)
             }
         }

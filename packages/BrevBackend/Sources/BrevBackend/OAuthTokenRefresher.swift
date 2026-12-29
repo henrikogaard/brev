@@ -280,13 +280,13 @@ public enum OAuthRefreshError: Error, Sendable, Equatable, LocalizedError {
         case .refreshFailed(let code, _):
             // The raw body is intentionally omitted: it can contain token or
             // credential fragments (ADR-0006 forbids secrets in error output).
-            return String(localized: "OAuth2 token refresh failed (HTTP \(code)).", bundle: .module)
+            return String(localized: "The sign-in couldn't be renewed (error \(code)).", bundle: .module)
         case .reauthenticationRequired:
             return String(localized: "Your Google sign-in has expired. Sign in again to continue.", bundle: .module)
         case .malformedResponse(let reason):
-            return String(localized: "OAuth2 token refresh returned an unreadable response: \(reason)", bundle: .module)
+            return String(localized: "The sign-in couldn't be renewed: \(reason)", bundle: .module)
         case .missingRefreshToken:
-            return String(localized: "No refresh token is stored for this account.", bundle: .module)
+            return String(localized: "Sign in again to continue.", bundle: .module)
         }
     }
 }

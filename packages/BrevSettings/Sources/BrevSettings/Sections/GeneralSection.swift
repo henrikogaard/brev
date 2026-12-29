@@ -56,31 +56,30 @@ struct GeneralSection: View {
         #endif
     }
 
+    // Shared with settings search, which scrolls to a row by its title.
+    static let loginTitle = String(localized: "Open Brev at login", bundle: .module)
+    static let backgroundTitle = String(localized: "Check mail when the window is closed", bundle: .module)
+    static let browserTitle = String(localized: "Open links in", bundle: .module)
+    static let keysTitle = String(localized: "Single-key shortcuts", bundle: .module)
+    static let syncTitle = String(localized: "Same settings on all devices", bundle: .module)
+    static let updatesTitle = String(localized: "Look for updates", bundle: .module)
+
     // MARK: - Everyday use
 
     private var everydayGroup: some View {
         SettingsGroup {
             #if os(macOS)
             loginRows
-            SettingsToggleRow(
-                title: String(localized: "Check mail when the window is closed", bundle: .module),
-                subtitle: backgroundMailNote,
-                isOn: $notifications.backgroundMailEnabled.onSet { _ in
-                    // The app starts or stops the menu bar item.
-                    NotificationCenter.default.post(name: .brevNotificationSettingsDidChange, object: nil)
-                }
-            )
+            backgroundRows
             #endif
-            SettingsPickerRow(
-                title: String(localized: "Open links in", bundle: .module), selection: $browser.preferredBrowser
-            ) {
+            SettingsPickerRow(title: Self.browserTitle, selection: $browser.preferredBrowser) {
                 ForEach(BrowserChoice.availableChoices) { Text($0.title).tag($0) }
             }
             #if os(macOS)
             SettingsToggleRow(
-                title: String(localized: "Single-key shortcuts", bundle: .module),
+                title: Self.keysTitle,
                 subtitle: String(
-                    localized: "Use single-key shortcuts in the message list and reader. Shortcuts pause while you type.",
+                    localized: "Press R to reply or E to archive, for example. The Help menu lists them all.",
                     bundle: .module
                 ),
                 isOn: $singleKeyShortcuts
@@ -96,9 +95,7 @@ struct GeneralSection: View {
     private var loginRows: some View {
         if LaunchAtLoginAvailability.isAvailable(bundleIdentifier: Bundle.main.bundleIdentifier) {
             SettingsToggleRow(
-                title: String(localized: "Open Brev at login", bundle: .module),
-                subtitle: loginItemStatus == .requiresApproval
-                    ? String(localized: "macOS needs your approval in System Settings first.", bundle: .module) : "",
+                title: Self.loginTitle,
                 isOn: Binding(
                     get: { loginItemStatus == .enabled },
                     set: { isOn in
@@ -110,42 +107,59 @@ struct GeneralSection: View {
                 isEnabled: loginItemStatus != .requiresApproval
             )
             if loginItemStatus == .requiresApproval {
-                SettingsButton(String(localized: "Open Login Items Settings…", bundle: .module)) {
-                    loginItem.openSystemSettings()
-                }
+                BrevInlineStatus(
+                    message: String(localized: "macOS needs your approval first.", bundle: .module),
+                    tone: .warning,
+                    actionTitle: SystemSettingsPage.openTitle,
+                    onAction: { loginItem.openSystemSettings() }
+                )
+                .settingsStatusPlacement()
             }
         }
     }
 
-    private var backgroundMailNote: String {
-        notifications.backgroundMailEnabled && checksMailByHand
-            ? String(
-                localized: "Your fetch schedule is set to Manually, so background checking only listens for server pushes.",
-                bundle: .module
+    /// ADR-0075: explicit opt-in for keeping the fetch loop and menu-bar status
+    /// alive with no window open.
+    @ViewBuilder
+    private var backgroundRows: some View {
+        SettingsToggleRow(
+            title: Self.backgroundTitle,
+            subtitle: String(localized: "Brev stays in the menu bar and keeps alerting you.", bundle: .module),
+            isOn: $notifications.backgroundMailEnabled.onSet { _ in
+                // The app starts or stops the menu bar item.
+                NotificationCenter.default.post(name: .brevNotificationSettingsDidChange, object: nil)
+            }
+        )
+        if notifications.backgroundMailEnabled, checksMailByHand {
+            BrevInlineStatus(
+                message: String(
+                    localized: "Brev is set to check for mail manually, so you only hear from servers that announce new mail themselves.",
+                    bundle: .module
+                ),
+                tone: .info,
+                lineLimit: nil
             )
-            : String(localized: "Brev stays in the menu bar.", bundle: .module)
+            .settingsStatusPlacement()
+        }
     }
     #endif
 
     // MARK: - Brev itself
 
+    private static let syncNote = String(
+        localized: "Through your own iCloud: signatures, templates, VIP senders, Smart Views and more. Never mail, accounts or passwords.",
+        bundle: .module
+    )
+
     private var brevGroup: some View {
-        SettingsGroup(subtitle: settingsPhoneNote(String(
-            localized: "Settings sync through your own iCloud: signatures, templates, VIP senders, smart views and more. Never mail, accounts or passwords.",
-            bundle: .module
-        ))) {
+        SettingsGroup(subtitle: settingsPhoneNote(Self.syncNote)) {
             SettingsToggleRow(
-                title: String(localized: "Same settings on all devices", bundle: .module),
-                subtitle: String(
-                    localized: "Through your own iCloud: signatures, templates, VIP senders, smart views and more. Never mail, accounts or passwords.",
-                    bundle: .module
-                ),
-                isOn: $preferenceSync.isICloudSyncEnabled
+                title: Self.syncTitle, subtitle: Self.syncNote, isOn: $preferenceSync.isICloudSyncEnabled
             )
             if updateActions.isManualCheckAvailable {
                 SettingsPickerRow(
-                    title: String(localized: "Look for updates", bundle: .module),
-                    subtitle: String(localized: "Update checks contact henrikogaard.github.io.", bundle: .module),
+                    title: Self.updatesTitle,
+                    subtitle: String(localized: "Brev asks henrikogaard.github.io for new versions.", bundle: .module),
                     selection: $updates.cadence.onSet { _ in updateActions.settingsDidChange(updates) }
                 ) {
                     ForEach(UpdateCheckCadence.allCases) { Text($0.title).tag($0) }
@@ -178,7 +192,6 @@ struct ClockFormatSettingsRow: View {
     var body: some View {
         SettingsPickerRow(
             title: CalendarClockFormat.settingTitle,
-            subtitle: String(localized: "System follows your device’s clock.", bundle: .module),
             selection: $clockFormat,
             selectionTitle: Self.selectionTitle(clockFormat)
         ) {

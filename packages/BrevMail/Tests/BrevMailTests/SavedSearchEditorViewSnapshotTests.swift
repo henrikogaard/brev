@@ -10,32 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
-#if canImport(UIKit)
-@testable import BrevMail
-import BrevSettings
-import BrevThemes
-import SnapshotTesting
-import SwiftUI
-import Testing
-import UIKit
-
-@Suite("Saved Search editor snapshots")
-@MainActor
-struct SavedSearchEditorViewSnapshotTests {
-    @Test("Create mode renders")
-    func create() {
-        let theme = BrevTheme.brevBuiltIns.first!
-        let view = SavedSearchEditorView(onFinished: {})
-            .frame(width: 390, height: 600)
-            .background(theme.bgPrimary.color)
-            .brevTheme(theme)
-        let host = UIHostingController(rootView: view)
-        host.view.backgroundColor = .clear
-        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)), named: "create")
-    }
-}
-
-#elseif os(macOS)
+#if os(macOS)
 import AppKit
 @testable import BrevMail
 import BrevSettings

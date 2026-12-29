@@ -18,312 +18,180 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
-/// What is stored for each account and the tools that build it again: background
-/// indexing, the search index, and downloading or resetting local mail.
+/// The page behind Advanced on the Storage page: the download that makes older
+/// mail searchable, what each account takes up, and downloading it all again.
 struct StorageDetailsSection: View {
+    @State private var model: MailStorageModel
     @State private var accountID: BrevAccount.ID?
-    @State private var breakdown: MailStorageBreakdown?
-    @State private var localFolderBytes: Int64?
-    @State private var attachmentIndexBytes: Int?
-    @State private var isChangingAttachmentIndex = false
-    @State private var storageURL: URL?
-    @State private var sourceID: MailSourceID?
-    @State private var syncHealth: AccountSyncHealth?
-    @State private var activeAction: MailStorageRepairAction?
-    @State private var statusMessage: String?
-    @State private var isAskingToReset = false
-    @State private var syncHealthPollingTask: Task<Void, Never>?
+    @State private var isConfirmingReset = false
 
     private let accounts: [BrevAccount]
     private let backendProvider: @MainActor (BrevAccount.ID) -> (any MailBackend)?
     private let settingsStore: SettingsPersistenceStore
-    /// Mail that exists only on this device (ADR-0077).
-    private let localBackend: LocalMailBackend?
-    private let backgroundIndexingModel: BackgroundIndexingStatusModel?
+    private let backgroundIndexing: BackgroundIndexingStatusModel?
 
+    /// Creates the page.
+    /// - Parameters:
+    ///   - accounts: The accounts to choose between.
+    ///   - initialAccountID: The one that is shown first.
+    ///   - localBackend: The mail that only exists on this device (ADR-0077).
+    ///   - backgroundIndexing: How the download for search is going.
     init(
         accounts: [BrevAccount],
         initialAccountID: BrevAccount.ID? = nil,
         backendProvider: @escaping @MainActor (BrevAccount.ID) -> (any MailBackend)?,
         settingsStore: SettingsPersistenceStore,
         localBackend: LocalMailBackend? = nil,
-        backgroundIndexingModel: BackgroundIndexingStatusModel? = nil
+        backgroundIndexing: BackgroundIndexingStatusModel? = nil
     ) {
         self.accounts = accounts
         self.backendProvider = backendProvider
         self.settingsStore = settingsStore
-        self.localBackend = localBackend
-        self.backgroundIndexingModel = backgroundIndexingModel
+        self.backgroundIndexing = backgroundIndexing
         _accountID = State(initialValue: SettingsAccountPickerGroup.initialSelection(initialAccountID, among: accounts))
+        _model = State(initialValue: MailStorageModel(settingsStore: settingsStore, localBackend: localBackend))
     }
 
+    static let storedTitle = settingsText(
+        mac: String(localized: "On this Mac", bundle: .module), phone: String(localized: "On this device", bundle: .module)
+    )
+    static let downloadTitle = String(localized: "Download All Mail Now", bundle: .module)
+    static let resetTitle = String(localized: "Delete and Download Again…", bundle: .module)
+    private static let measuring = String(localized: "Measuring…", bundle: .module)
+
     private var account: BrevAccount? { accounts.first { $0.id == accountID } ?? accounts.first }
-    private var backend: (any MailBackend)? { account.flatMap { backendProvider($0.id) } }
 
     var body: some View {
+        let backend = account.flatMap { backendProvider($0.id) }
         SectionScaffold(title: SettingsSubpage.storageDetails.title) {
             SettingsGroupStack {
-                BackgroundIndexingSettingsGroup(settingsStore: settingsStore, statusModel: backgroundIndexingModel)
-                if account == nil {
-                    SettingsFootnote(String(
-                        localized: "Add or select an account to inspect local mail storage.", bundle: .module
-                    ))
-                } else {
-                    SettingsAccountPickerGroup(accounts: accounts, selection: $accountID)
-                    storedGroup
-                    indexGroup
-                    rebuildGroup
-                }
-                if localBackend != nil { localFoldersGroup }
+                RecentMailSearchGroup(settingsStore: settingsStore, statusModel: backgroundIndexing)
+                SettingsAccountPickerGroup(accounts: accounts, selection: $accountID)
+                if account != nil { storedGroup }
+                localFoldersGroup
             }
         }
-        .task(id: MailStorageReloadKey(accountID: account?.id, backend: backend)) { await reload() }
-        .onDisappear { stopSyncHealthPolling() }
-        .alert(resetQuestion.title, isPresented: $isAskingToReset) {
-            Button(resetQuestion.confirmTitle, role: .destructive) {
-                Task { await run(.resetAndRedownload) }
-            }
-            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-        } message: {
-            Text(resetQuestion.message)
+        .task(id: MailStorageReloadKey(accountID: account?.id, backend: backend)) {
+            await model.open(account, backend: backend)
         }
+        .settingsConfirmation(
+            String(localized: "Delete the mail on this device and download it again?", bundle: .module),
+            message: resetExplanation,
+            confirm: String(localized: "Delete and Download", bundle: .module),
+            isPresented: $isConfirmingReset
+        ) { Task { await model.run(.resetAndRedownload) } }
     }
 
     // MARK: - What is stored
 
     private var storedGroup: some View {
-        SettingsGroup(title: String(localized: "Local data", bundle: .module)) {
-            if let breakdown {
-                ForEach(MailStoragePresentation.rows(for: breakdown, indexMetrics: indexMetrics), id: \.title) { row in
-                    SettingsValueRow(title: row.title, value: "\(row.value) · \(row.detail)")
+        SettingsListGroup(
+            title: Self.storedTitle,
+            note: model.totalBytes.map(MailStorageInfo.formattedSize) ?? ""
+        ) {
+            ForEach(parts, id: \.part) { item in
+                SettingsValueRow(
+                    title: item.part.title,
+                    subtitle: item.part == .searchIndex ? searchIndexNote : "",
+                    value: item.bytes.map(MailStorageInfo.formattedSize) ?? Self.measuring
+                ) {
+                    if item.part == .attachmentText { attachmentMenu(named: item.part.title) }
                 }
-            } else {
-                SettingsEmptyRow(String(localized: "Calculating...", bundle: .module))
             }
+            if model.supportsAttachmentSearch, hasOwnAttachmentChoice {
+                SettingsToggleRow(
+                    title: StorageSection.attachmentTitle,
+                    subtitle: String(localized: "For this account only.", bundle: .module),
+                    isOn: Binding(get: { model.searchesAttachments }, set: { model.setSearchesAttachments($0) })
+                )
+            }
+            if let status = model.status {
+                BrevInlineStatus(
+                    message: status.message,
+                    tone: status.isProblem ? .danger : .info,
+                    onDismiss: model.activeAction == nil ? { model.dismissNote() } : nil,
+                    lineLimit: nil
+                )
+                .settingsStatusPlacement()
+            }
+        } actions: {
             // An iPhone path is not something anyone can open.
             #if os(macOS)
-            if let storageURL {
-                SettingsButton(String(localized: "Reveal Cache in Finder", bundle: .module)) {
-                    NSWorkspace.shared.activateFileViewerSelecting([storageURL])
+            if let account, let folder = MailStorageInfo.accountDirectory(accountID: account.id) {
+                SettingsButton(String(localized: "Show in Finder", bundle: .module)) {
+                    NSWorkspace.shared.activateFileViewerSelecting([folder])
                 }
             }
             #endif
+            if model.canDownloadAgain {
+                SettingsButton(Self.downloadTitle) { Task { await model.run(.downloadAllMail) } }
+                    .disabled(!model.canRunActions)
+                SettingsButtonSpacer()
+                SettingsButton(Self.resetTitle, style: settingsDestructiveStyle) { isConfirmingReset = true }
+                    .disabled(!model.canRunActions)
+            }
         }
     }
 
+    /// The switch on the page above this one covers every account, so a single account needs none here.
+    private var hasOwnAttachmentChoice: Bool {
+        accounts.count { backendProvider($0.id)?.extendedCapabilities.contains(.localAttachmentIndex) ?? false } > 1
+    }
+
+    private func attachmentMenu(named title: String) -> some View {
+        BrevOverflowMenu(label: String(localized: "Actions for \(title)", bundle: .module)) {
+            Button(String(localized: "Read Again", bundle: .module), systemImage: "arrow.clockwise") {
+                Task { await model.changeAttachmentIndex(rebuilding: true) }
+            }
+            Button(String(localized: "Delete", bundle: .module), systemImage: "trash", role: .destructive) {
+                Task { await model.changeAttachmentIndex(rebuilding: false) }
+            }
+        }
+        .disabled(model.isChangingAttachmentIndex)
+    }
+
+    /// The parts that take up room, or that are still measured.
+    private var parts: [(part: MailStoragePart, bytes: Int64?)] {
+        let breakdown = model.breakdown
+        let index = model.health?.localSearchIndexMetrics
+        var parts: [(MailStoragePart, Int64?)] = [
+            (.messages, breakdown?.cacheBytes),
+            (.drafts, breakdown?.draftStagingBytes),
+            (.waiting, breakdown?.offlineMetadataBytes),
+        ]
+        if let index { parts.append((.searchIndex, index.databaseBytes)) }
+        if model.supportsAttachmentSearch {
+            parts.append((.attachmentText, model.attachmentIndexBytes.map(Int64.init)))
+        }
+        return parts.filter { $0.1 != 0 || $0.0 == .messages }
+    }
+
+    private var searchIndexNote: String {
+        guard let count = model.health?.localSearchIndexMetrics?.indexedHeaderCount else { return "" }
+        return String(localized: "Search finds \(count) messages.", bundle: .module)
+    }
+
+    @ViewBuilder
     private var localFoldersGroup: some View {
-        SettingsGroup(subtitle: String(
-            localized: "Not a cache. Cleared only when you delete a local folder.", bundle: .module
-        )) {
-            SettingsValueRow(
-                title: String(localized: "Local folders", bundle: .module),
-                value: localFolderBytes.map(MailStorageInfo.formattedSize)
-                    ?? String(localized: "Calculating...", bundle: .module)
-            )
-        }
-    }
-
-    private var indexMetrics: LocalSearchIndexMetrics? { syncHealth?.localSearchIndexMetrics }
-
-    // MARK: - Search index
-
-    private var indexGroup: some View {
-        SettingsGroup(title: String(localized: "Search index", bundle: .module)) {
-            SettingsInfoCallout(
-                symbolName: "doc.text.magnifyingglass",
-                message: MailStoragePresentation.indexSummary(for: syncHealth),
-                tone: indexTone
-            )
-            if supportsAttachmentIndex {
+        if let bytes = model.localFoldersBytes, bytes > 0 {
+            SettingsGroup {
                 SettingsValueRow(
-                    title: String(localized: "Attachment index", bundle: .module),
-                    value: attachmentIndexBytes.map { MailStorageInfo.formattedSize(Int64($0)) }
-                        ?? String(localized: "Calculating...", bundle: .module)
+                    title: String(localized: "Local folders", bundle: .module),
+                    subtitle: String(localized: "Only on this device. Brev never removes this mail.", bundle: .module),
+                    value: MailStorageInfo.formattedSize(bytes)
                 )
-                SettingsButtonRow {
-                    SettingsButton(String(localized: "Rebuild", bundle: .module)) {
-                        Task { await changeAttachmentIndex(rebuild: true) }
-                    }
-                    SettingsButton(String(localized: "Remove", bundle: .module), style: .destructive) {
-                        Task { await changeAttachmentIndex(rebuild: false) }
-                    }
-                }
-                .disabled(isChangingAttachmentIndex)
             }
         }
     }
 
-    /// Whether the account's backend can index attachment text on this device (ADR-0078).
-    private var supportsAttachmentIndex: Bool {
-        backend?.extendedCapabilities.contains(.localAttachmentIndex) ?? false
-    }
+    // MARK: - Downloading it again
 
-    private var indexTone: SettingsCalloutTone {
-        switch syncHealth?.indexStatus {
-        case .ready: .success
-        case .failed: .warning
-        case .notBuilt, .rebuilding, .none: .info
-        }
-    }
-
-    /// Removing clears every indexed row; rebuilding reads the cached mail again.
-    private func changeAttachmentIndex(rebuild: Bool) async {
-        guard let backend, !isChangingAttachmentIndex else { return }
-        isChangingAttachmentIndex = true
-        defer { isChangingAttachmentIndex = false }
-        if rebuild {
-            await backend.rebuildAttachmentIndex()
-            statusMessage = String(localized: "Rebuilding the attachment index from cached mail.", bundle: .module)
-        } else {
-            await backend.removeAttachmentIndex()
-            BackgroundIndexingProgressStore(defaults: settingsStore.defaults)
-                .clearAttachmentProgress(accountID: backend.account.id)
-            postAttachmentIndexInvalidation(accountID: backend.account.id)
-            statusMessage = String(localized: "Removed the attachment index.", bundle: .module)
-        }
-        attachmentIndexBytes = await backend.attachmentIndexBytes()
-    }
-
-    private func postAttachmentIndexInvalidation(accountID: BrevAccount.ID) {
-        NotificationCenter.default.post(
-            name: .brevBackgroundAttachmentIndexDidInvalidate, object: nil, userInfo: ["accountID": accountID]
+    private var resetExplanation: String {
+        let size = model.totalBytes.map(MailStorageInfo.formattedSize)
+            ?? String(localized: "All stored mail", bundle: .module)
+        return String(
+            localized: "\(size) is deleted, with drafts and changes that haven't reached the server. Mail on the server, your accounts and your settings stay as they are.",
+            bundle: .module
         )
-    }
-
-    // MARK: - Download and reset
-
-    private var rebuildGroup: some View {
-        SettingsGroup(
-            title: String(localized: "Build again", bundle: .module),
-            subtitle: String(
-                localized: "Rebuild local mail data without changing server mail, accounts, credentials, or settings.",
-                bundle: .module
-            )
-        ) {
-            SettingsButtonRow {
-                SettingsButton(MailStoragePresentation.actionTitle(
-                    for: .downloadAllMail, isRunning: activeAction == .downloadAllMail
-                )) {
-                    Task { await run(.downloadAllMail) }
-                }
-                SettingsButton(
-                    MailStoragePresentation.actionTitle(
-                        for: .resetAndRedownload, isRunning: activeAction == .resetAndRedownload
-                    ),
-                    style: .destructive
-                ) {
-                    isAskingToReset = true
-                }
-            }
-            .disabled(!canRunActions)
-            if let statusMessage {
-                SettingsInfoCallout(symbolName: "info.circle", message: statusMessage, tone: .info)
-            }
-        }
-    }
-
-    private var resetQuestion: MailStorageResetConfirmationPresentation {
-        MailStoragePresentation.resetConfirmation(breakdown: breakdown, indexMetrics: indexMetrics)
-    }
-
-    private var canRunActions: Bool {
-        MailStorageActionAvailability.canRun(
-            hasRepairService: backend?.extensionService(SyncHealthRepairing.self) != nil,
-            hasSourceID: sourceID != nil,
-            isActionRunning: activeAction != nil,
-            syncHealthState: syncHealth?.state,
-            indexStatus: syncHealth?.indexStatus
-        )
-    }
-
-    private func run(_ action: MailStorageRepairAction) async {
-        guard let backend,
-              let sourceID,
-              let repair = backend.extensionService(SyncHealthRepairing.self),
-              activeAction == nil
-        else { return }
-        activeAction = action
-        statusMessage = nil
-        startSyncHealthPolling()
-        defer {
-            stopSyncHealthPolling()
-            activeAction = nil
-        }
-        do {
-            for step in MailStorageRepairPlan.steps(for: action) {
-                switch step {
-                case .resetLocalCacheAndIndex:
-                    try await repair.resetLocalCacheAndIndex(for: sourceID)
-                    BackgroundIndexingProgressStore(defaults: settingsStore.defaults)
-                        .clear(accountID: backend.account.id)
-                    postAttachmentIndexInvalidation(accountID: backend.account.id)
-                case .rebuildSearchIndex:
-                    try await repair.rebuildSearchIndex(for: sourceID)
-                }
-            }
-            // The mail window removes what is older than the person keeps, except pinned messages.
-            NotificationCenter.default.post(name: .brevMailboxSyncSettingsDidChange, object: nil)
-            statusMessage = action == .downloadAllMail
-                ? String(localized: "Downloaded and indexed local mail.", bundle: .module)
-                : String(localized: "Reset and rebuilt local mail data.", bundle: .module)
-            await reload()
-        } catch {
-            statusMessage = String(localized: "Storage action failed: \(error.localizedDescription)", bundle: .module)
-            await loadSyncHealth()
-        }
-    }
-
-    // MARK: - Loading
-
-    private func reload() async {
-        sourceID = nil
-        syncHealth = nil
-        if let localBackend {
-            localFolderBytes = try? await localBackend.size()
-        }
-        attachmentIndexBytes = supportsAttachmentIndex ? await backend?.attachmentIndexBytes() : nil
-        guard let account else {
-            breakdown = nil
-            storageURL = nil
-            return
-        }
-        storageURL = MailStorageInfo.accountDirectory(accountID: account.id)
-        let accountID = account.id
-        breakdown = await Task.detached { MailStorageInfo.storageBreakdown(accountID: accountID) }.value
-        await loadSyncHealth()
-    }
-
-    private func loadSyncHealth() async {
-        guard let backend else {
-            sourceID = nil
-            syncHealth = nil
-            return
-        }
-        do {
-            let sourceID = try await backend.sourceID(for: backend.currentMailbox())
-            self.sourceID = sourceID
-            syncHealth = await backend.extensionService(SyncHealthReporting.self)?.syncHealth(for: sourceID)
-            statusMessage = MailStorageSyncHealthLoadPolicy.statusMessageAfterSuccessfulLoad(current: statusMessage)
-        } catch {
-            let failure = MailStorageSyncHealthLoadPolicy.failure(for: error)
-            sourceID = failure.sourceID
-            syncHealth = failure.syncHealth
-            statusMessage = failure.statusMessage
-        }
-    }
-
-    private func startSyncHealthPolling() {
-        syncHealthPollingTask?.cancel()
-        syncHealthPollingTask = Task {
-            while !Task.isCancelled {
-                await loadSyncHealth()
-                try? await Task.sleep(for: .milliseconds(500))
-            }
-        }
-    }
-
-    private func stopSyncHealthPolling() {
-        syncHealthPollingTask?.cancel()
-        syncHealthPollingTask = nil
     }
 }

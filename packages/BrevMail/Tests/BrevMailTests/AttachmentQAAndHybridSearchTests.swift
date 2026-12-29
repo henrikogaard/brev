@@ -1755,7 +1755,7 @@ struct AttachmentQAAndHybridSearchTests {
         // Immediately — BEFORE `gate1.resume()` — the live streaming placeholder must already be
         // scrubbed and replaced with the revocation notice.
         let clearedLiveText1 = try #require(streamingPlaceholderText(in: controller1.turns))
-        #expect(clearedLiveText1.contains("Local attachment indexing was disabled"))
+        #expect(clearedLiveText1.contains("Reading attachments was turned off"))
         #expect(!clearedLiveText1.contains("950000"))
         #expect(!clearedLiveText1.contains("Compensation.pdf"))
 
@@ -1772,7 +1772,7 @@ struct AttachmentQAAndHybridSearchTests {
             }
             return nil
         }.last)
-        #expect(finalAnswer1.0.contains("Local attachment indexing was disabled"))
+        #expect(finalAnswer1.0.contains("Reading attachments was turned off"))
         #expect(finalAnswer1.1.isEmpty)
         let renderedTurns1 = allTurnText(in: controller1.turns)
         #expect(!renderedTurns1.contains("950000"))
@@ -1843,7 +1843,7 @@ struct AttachmentQAAndHybridSearchTests {
         await gate2.resume()
         await sendTask2.value
         let renderedTurns2 = allTurnText(in: controller2.turns)
-        #expect(renderedTurns2.contains("Local attachment indexing was disabled"))
+        #expect(renderedTurns2.contains("Reading attachments was turned off"))
         #expect(!renderedTurns2.contains("950000"))
         #expect(!renderedTurns2.contains("250000"))
         #expect(!renderedTurns2.contains("Compensation.pdf"))
@@ -1893,11 +1893,11 @@ struct AttachmentQAAndHybridSearchTests {
         )
         #expect(syncOffMainEvents.contains { event in
             if case .resetStream(let replacement) = event {
-                return replacement.contains("Local attachment indexing was disabled")
+                return replacement.contains("Reading attachments was turned off")
             }
             return false
         })
-        #expect(syncOffMainOutcome.assistantText.contains("Local attachment indexing was disabled"))
+        #expect(syncOffMainOutcome.assistantText.contains("Reading attachments was turned off"))
         #expect(syncOffMainOutcome.citations.isEmpty)
         #expect(!syncOffMainOutcome.assistantText.contains("950000"))
         #expect(!syncOffMainOutcome.assistantText.contains("Compensation.pdf"))
@@ -2098,7 +2098,7 @@ struct AttachmentQAAndHybridSearchTests {
         #expect(preStreamProbeState.didFire)
         #expect(preStreamRaceAI.streamTurnCallCount == 1)
         #expect(!preStreamRaceAI.sawCancelledStreamTurnInvocation)
-        #expect(preStreamRaceOutcome.assistantText.contains("Local attachment indexing was disabled"))
+        #expect(preStreamRaceOutcome.assistantText.contains("Reading attachments was turned off"))
         #expect(!preStreamRaceOutcome.assistantText.contains("950000"))
         #expect(preStreamRaceOutcome.citations.isEmpty)
 
@@ -2158,7 +2158,7 @@ struct AttachmentQAAndHybridSearchTests {
             }
         )
         #expect(terminalProbeState.didFire)
-        #expect(terminalRaceOutcome.assistantText.contains("Local attachment indexing was disabled"))
+        #expect(terminalRaceOutcome.assistantText.contains("Reading attachments was turned off"))
         #expect(!terminalRaceOutcome.assistantText.contains("950000"))
         #expect(!terminalRaceOutcome.assistantText.contains("Compensation.pdf"))
         #expect(terminalRaceOutcome.citations.isEmpty)
@@ -2289,7 +2289,7 @@ struct AttachmentQAAndHybridSearchTests {
                 }
             )
             #expect(multiProbeState.didFire)
-            #expect(multiOutcome.assistantText.contains("Local attachment indexing was disabled"))
+            #expect(multiOutcome.assistantText.contains("Reading attachments was turned off"))
             #expect(!multiOutcome.assistantText.contains("911000"))
             #expect(!multiOutcome.assistantText.contains("922000"))
             #expect(!multiOutcome.assistantText.contains("AlphaSalary.pdf"))

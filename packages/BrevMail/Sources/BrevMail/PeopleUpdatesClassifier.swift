@@ -518,27 +518,27 @@ struct UpdatesSenderBundle: Identifiable, Equatable, Sendable {
 
     var latestHeader: MessageHeader { headers[0] }
     var unreadCount: Int { headers.filter { !$0.isRead }.count }
-    var additionalCount: Int { max(0, headers.count - 1) }
 
-    /// Compact summary matching `"Linear 2 · 2 new · 1 more from Linear"`.
-    func summaryLine(locale: Locale = .current) -> String {
-        var parts = ["\(senderName) \(headers.count)"]
-        if unreadCount > 0 {
-            parts.append(String(
-                format: String(localized: "%lld new", bundle: .module, locale: locale),
-                locale: locale,
-                Int64(unreadCount)
-            ))
-        }
-        if additionalCount > 0 {
-            parts.append(String(
-                format: String(localized: "%lld more from %@", bundle: .module, locale: locale),
-                locale: locale,
-                Int64(additionalCount),
-                senderName
-            ))
-        }
-        return parts.joined(separator: " · ")
+    /// "2 new", or nothing when every message is read.
+    func newText(locale: Locale = .current) -> String? {
+        guard unreadCount > 0 else { return nil }
+        return String(
+            format: String(localized: "%lld new", bundle: .module, locale: locale),
+            locale: locale,
+            Int64(unreadCount)
+        )
+    }
+
+    /// The whole row for VoiceOver: "Linear, 2 messages, 2 new, BREV-42 assigned to you".
+    func spokenSummary(locale: Locale = .current) -> String {
+        let count = String(
+            format: String(localized: "%lld messages", bundle: .module, locale: locale),
+            locale: locale,
+            Int64(headers.count)
+        )
+        return [senderName, count, newText(locale: locale), latestHeader.subject]
+            .compactMap { $0 }
+            .joined(separator: ", ")
     }
 }
 

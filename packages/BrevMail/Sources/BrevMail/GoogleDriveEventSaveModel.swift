@@ -406,7 +406,7 @@ final class GoogleDriveEventSaveModel {
         guard canPresentPicker else {
             guard lifetime.isCurrent(token) else { return }
             errorMessage = String(
-                localized: "The Google picker is not configured in this build.",
+                localized: "This version of Brev can't show your Google Drive files.",
                 bundle: .module
             )
             return
@@ -434,7 +434,7 @@ final class GoogleDriveEventSaveModel {
                 return
             }
             errorMessage = String(
-                localized: "Google Drive could not authorize this file.",
+                localized: "Google Drive didn't give Brev access to this file.",
                 bundle: .module
             )
         }
@@ -525,14 +525,14 @@ final class GoogleDriveEventSaveModel {
 
     private static var genericPreparationFailure: String {
         String(
-            localized: "Google Drive could not prepare this file.",
+            localized: "Google Drive couldn't get this file ready. Try again.",
             bundle: .module
         )
     }
 
     private static var genericEnableFailure: String {
         String(
-            localized: "Google Drive could not be enabled for this account.",
+            localized: "Google Drive couldn't be turned on for this account.",
             bundle: .module
         )
     }
@@ -564,22 +564,22 @@ enum GoogleDriveEventSaveError: Error, LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .unsupportedLink:
-            String(localized: "This attachment is not a supported Google Drive link.", bundle: .module)
+            String(localized: "This attachment isn't a file in Google Drive.", bundle: .module)
         case .unsupportedFile:
             String(
-                localized: "Folders, shortcuts, and unsupported Google file types cannot be saved as attachments.",
+                localized: "Folders, shortcuts and some Google files can't be saved this way.",
                 bundle: .module
             )
         case .exportChoiceRequired:
-            String(localized: "Choose an export format before saving this Google document.", bundle: .module)
+            String(localized: "Choose a file format first.", bundle: .module)
         case .mismatchedFile:
-            String(localized: "Choose the same file as the event attachment.", bundle: .module)
+            String(localized: "That is another file. Choose the one that is attached to the event.", bundle: .module)
         case .pickerAuthorizationRequired:
-            String(localized: "Confirm the attachment in Google's picker before saving.", bundle: .module)
+            String(localized: "Choose the attached file in Google's list first.", bundle: .module)
         case .sourceUnavailable:
-            String(localized: "The calendar source changed before saving finished.", bundle: .module)
+            String(localized: "The event changed in the meantime. Open it and try again.", bundle: .module)
         case .serviceUnavailable:
-            String(localized: "Google Drive is unavailable in this session.", bundle: .module)
+            String(localized: "Google Drive isn't available right now. Restart Brev and try again.", bundle: .module)
         }
     }
 }

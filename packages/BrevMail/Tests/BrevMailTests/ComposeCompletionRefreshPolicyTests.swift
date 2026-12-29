@@ -165,7 +165,7 @@ struct ComposeCompletionRefreshPolicyTests {
 
         let status = try #require(ComposeCompletionPresentation.status(for: completion))
 
-        #expect(status.message == "Message queued in Outbox and will retry when the account is online.")
+        #expect(status.message == "The message is in the Outbox. Brev sends it when the account is online.")
         #expect(status.tone == .warning)
     }
 

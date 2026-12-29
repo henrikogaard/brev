@@ -34,10 +34,6 @@ public struct BrevSkeletonBlock: View {
     public var body: some View {
         RoundedRectangle(cornerRadius: cornerRadius)
             .fill(theme.bgSecondary.color)
-            .overlay {
-                RoundedRectangle(cornerRadius: cornerRadius)
-                    .stroke(theme.border.color.opacity(0.55), lineWidth: 0.5)
-            }
             .frame(width: width, height: height)
             .accessibilityHidden(true)
     }

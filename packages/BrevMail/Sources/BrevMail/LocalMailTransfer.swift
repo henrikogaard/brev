@@ -91,7 +91,7 @@ public struct LocalMailTransfer: Sendable {
                 result.failures.append((
                     id,
                     String(
-                        localized: "Copied, but could not be removed from the source account.",
+                        localized: "Copied, but the original couldn't be removed from the other account.",
                         bundle: .module
                     )
                 ))

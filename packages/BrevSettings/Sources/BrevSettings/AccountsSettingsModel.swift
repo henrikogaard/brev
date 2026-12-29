@@ -270,21 +270,30 @@ final class AccountsSettingsModel {
         await loadConflicts(of: account)
     }
 
-    func retryConflict(_ conflict: ReplayConflict, of account: BrevAccount) async {
-        guard let sourceID = primarySourceID(of: account),
-              let repairer = backend(account.id)?.extensionService(SyncHealthRepairing.self) else { return }
-        // A changed draft may no longer be eligible. Only the backend can confirm removal.
-        do {
-            try await repairer.retryConflict(id: conflict.id, sourceID: sourceID)
-            await loadConflicts(of: account)
-        } catch { return }
+    /// Whether Brev can try a refused change of the account again. With some
+    /// providers it can't, and the user has to make the change anew.
+    func canRetryChanges(of account: BrevAccount) -> Bool {
+        backend(account.id)?.extensionService(SyncHealthRepairing.self) != nil
     }
 
-    func retrySync(of account: BrevAccount) async {
+    /// Tries one refused change again, or all of them for `nil`. A change that
+    /// goes through leaves the list; only the backend can confirm that.
+    /// - Returns: Why trying again was not possible.
+    func retry(_ conflict: ReplayConflict?, of account: BrevAccount) async -> String? {
         guard let sourceID = primarySourceID(of: account),
-              let repairer = backend(account.id)?.extensionService(SyncHealthRepairing.self) else { return }
-        try? await repairer.retrySync(for: sourceID)
+              let repairer = backend(account.id)?.extensionService(SyncHealthRepairing.self) else { return nil }
+        var problem: String?
+        do {
+            if let conflict {
+                try await repairer.retryConflict(id: conflict.id, sourceID: sourceID)
+            } else {
+                try await repairer.retrySync(for: sourceID)
+            }
+        } catch {
+            problem = String(localized: "Couldn't try again. \(error.localizedDescription)", bundle: .module)
+        }
         await loadConflicts(of: account)
+        return problem
     }
 
     private func loadConflicts(of account: BrevAccount) async {

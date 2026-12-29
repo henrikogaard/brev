@@ -43,7 +43,7 @@ struct PIMEditingAccess {
     }
 
     private var unavailable: MailBackendError {
-        .backendSpecific(message: String(localized: "Editing is unavailable for this source.", bundle: .module))
+        .backendSpecific(message: String(localized: "Brev can't turn on editing here.", bundle: .module))
     }
 }
 
@@ -69,15 +69,15 @@ struct PIMDetailEditor<Content: View>: View {
     var body: some View {
         content(editAction)
             .alert(title, isPresented: $confirming, presenting: source) { source in
-                Button(String(localized: "Allow editing", bundle: .module)) { requestedSource = source }
+                Button(String(localized: "Allow Editing", bundle: .module)) { requestedSource = source }
                 Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
             } message: { source in
                 Text(String(
-                    localized: "You’ll be able to create, change and delete items in “\(source.displayName)”. You can turn editing off in Settings.",
+                    localized: "You'll be able to create, change and delete items in “\(source.displayName)”. You can turn editing off in Settings.",
                     bundle: .module
                 ))
             }
-            .alert(String(localized: "Couldn’t allow editing", bundle: .module), isPresented: Binding(
+            .alert(String(localized: "Couldn't allow editing", bundle: .module), isPresented: Binding(
                 get: { failure != nil },
                 set: { if !$0 { failure = nil } }
             )) {

@@ -211,14 +211,15 @@ struct AppleIntelligenceAIBackendTests {
             "On this Mac (Apple Intelligence)",
             "On this iPhone (Apple Intelligence)",
             "On this iPad (Apple Intelligence)",
-            "Ready on this device. Text stays local and works offline.",
+            "Ready. Your text stays on this device.",
             "Requires macOS 26 or later.",
             "Requires iOS 26 or later.",
-            "This device does not support Apple Intelligence.",
-            "Turn on Apple Intelligence in System Settings to use on-device AI.",
-            "Apple Intelligence is still preparing its on-device model. Try again shortly.",
-            "Apple Intelligence is currently unavailable on this device.",
-            "This message is too long for the on-device model. Try a shorter selection or thread."
+            "This device doesn't support Apple Intelligence.",
+            "Turn on Apple Intelligence in System Settings first.",
+            "Turn on Apple Intelligence in the Settings app first.",
+            "Apple Intelligence is still getting ready. Try again in a while.",
+            "Apple Intelligence isn't available on this device right now.",
+            "This is too long for the AI on this device. Try with less text."
         ] {
             let entry = try #require(strings[key] as? [String: Any], "Missing BrevAI key: \(key)")
             let nb = (entry["localizations"] as? [String: Any])?["nb"] as? [String: Any]

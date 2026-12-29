@@ -163,7 +163,7 @@ public struct ReplayConflict: Sendable, Hashable, Codable, Identifiable {
     public let id: UUID
     /// The folder the mutation targeted (e.g. "Inbox", "Archive").
     public let folderName: String
-    /// Human-readable description of what was attempted (e.g. "Mark read").
+    /// Human-readable description of what was attempted (e.g. "Mark as read").
     public let operationDescription: String
     /// Why the mutation failed (e.g. "The item no longer exists on the server").
     public let failureReason: String

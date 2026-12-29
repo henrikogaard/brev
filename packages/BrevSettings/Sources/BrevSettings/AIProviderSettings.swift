@@ -506,13 +506,10 @@ enum AIProviderSettingsError: Error, LocalizedError, Sendable {
         case .validation(let issues):
             return issues.map(\.message).joined(separator: " ")
         case .credentialRequiredAfterOriginChange:
-            return String(
-                localized: "Enter a fresh API key or sign in again after changing the provider or endpoint.",
-                bundle: .module
-            )
+            return String(localized: "The address is new. Enter the API key or sign in again.", bundle: .module)
         case .rollbackFailed(let primary, let rollback):
             return String(
-                localized: "Saving provider failed (\(primary)) and restoring previous credentials also failed (\(rollback)). Review provider credentials in Settings.",
+                localized: "Couldn't save the AI service (\(primary)) or put the old key back (\(rollback)). Enter the key again.",
                 bundle: .module
             )
         }

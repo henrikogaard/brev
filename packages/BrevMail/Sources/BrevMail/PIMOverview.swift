@@ -10,14 +10,14 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
-#if os(macOS)
 import BrevCalendar
 import BrevDesign
 import BrevThemes
 import SwiftUI
 
 /// What the detail pane of Calendar, Contacts and Tasks shows before anything
-/// is selected: a short overview at the place where the details will be.
+/// is selected, on the Mac and on a wide iPad: a short overview at the place
+/// where the details will be.
 struct PIMOverview<Content: View>: View {
     @Environment(\.brevTheme) private var theme
 
@@ -320,4 +320,3 @@ extension ContactPresentation {
         year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
     }
 }
-#endif

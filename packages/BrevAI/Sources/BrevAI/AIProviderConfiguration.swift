@@ -164,7 +164,7 @@ public enum AIProviderKind: String, Codable, CaseIterable, Sendable {
         case .lmStudio:
             return "LM Studio"
         case .customOpenAICompatible:
-            return "Custom endpoint"
+            return String(localized: "Custom endpoint", bundle: .module)
         }
     }
 }
@@ -177,11 +177,11 @@ public enum AIProviderConfigurationValidationIssue: Equatable, Sendable {
     public var message: String {
         switch self {
         case .displayNameRequired:
-            return String(localized: "Enter a provider display name.", bundle: .module)
+            return String(localized: "Enter a name.", bundle: .module)
         case .httpEndpointRequired:
-            return String(localized: "Enter an http or https endpoint URL.", bundle: .module)
+            return String(localized: "Enter an address that starts with http:// or https://.", bundle: .module)
         case .modelIDRequired:
-            return String(localized: "Enter a model ID.", bundle: .module)
+            return String(localized: "Choose or enter a model.", bundle: .module)
         }
     }
 }
@@ -289,7 +289,7 @@ public struct AIProviderConfiguration: Codable, Equatable, Identifiable, Sendabl
             return OnDeviceAIPlatformLabel.transparencyLabel
         }
         let host = endpointURL.host(percentEncoded: false) ?? endpointURL.host ?? endpointURL.absoluteString
-        return "Sent to: \(trimmedDisplayName) (\(host))"
+        return String(localized: "Sent to: \(trimmedDisplayName) (\(host))", bundle: .module)
     }
 
     public var validationIssues: [AIProviderConfigurationValidationIssue] {
@@ -311,6 +311,11 @@ public struct AIProviderConfiguration: Codable, Equatable, Identifiable, Sendabl
         displayName.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Whether a host name means this device itself.
+    public static func isLoopbackHost(_ host: String) -> Bool {
+        ["localhost", "127.0.0.1", "::1"].contains(host.lowercased())
+    }
+
     /// Returns `true` when `url` uses HTTPS (for any remote host) or HTTP strictly on loopback
     /// (`localhost`, `127.0.0.1`, `::1`), enforcing the documented transport policy consistently.
     public static func isAllowedEndpointURL(_ url: URL) -> Bool {
@@ -322,7 +327,7 @@ public struct AIProviderConfiguration: Codable, Equatable, Identifiable, Sendabl
             return true
         }
         if scheme == "http" {
-            return host == "localhost" || host == "127.0.0.1" || host == "::1"
+            return isLoopbackHost(host)
         }
         return false
     }
@@ -427,9 +432,10 @@ public enum AIProviderSecretStoreError: Error, LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .keychain:
-            return String(localized: "Couldn't access the provider API key in Keychain.", bundle: .module)
+            // Also comes from saving and deleting a key.
+            return String(localized: "Brev can't use the keychain right now. Try again.", bundle: .module)
         case .invalidData:
-            return String(localized: "The provider API key stored in Keychain is unreadable.", bundle: .module)
+            return String(localized: "Brev couldn't read the API key from the keychain.", bundle: .module)
         }
     }
 }

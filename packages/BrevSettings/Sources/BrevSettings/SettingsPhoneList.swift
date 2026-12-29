@@ -29,11 +29,13 @@ struct SettingsPhoneList: View {
             if isSearching {
                 let results = SettingsSearch.results(
                     for: navigation.searchText,
-                    in: SettingsSearch.entries(availability: navigation.availability, accounts: accounts)
+                    in: SettingsSearch.entries(
+                        availability: navigation.availability,
+                        accounts: accounts,
+                        hasReadingPane: SettingsWindowPolicy.hasRoomForReadingPane
+                    )
                 )
-                if results.isEmpty {
-                    SettingsSearchEmptyState().settingsPhoneListRow(theme: theme)
-                }
+                if results.isEmpty { SettingsSearchEmptyState() }
                 ForEach(results) { result in
                     // Leads through the pages above it, so Back goes up one page at a time.
                     Button { navigation.open(result) } label: {
@@ -86,9 +88,7 @@ struct SettingsPhoneList: View {
                 .settingsPhoneListRow(theme: theme)
             }
         } header: {
-            Text("Extensions", bundle: .module)
-                .brevFont(.footnote)
-                .foregroundStyle(theme.textSecondary.color)
+            Text("Extensions", bundle: .module).brevGroupCaption()
         }
     }
 }
@@ -97,7 +97,6 @@ struct SettingsPhoneList: View {
 /// of the rows that scroll behind it.
 private struct SettingsPhoneSearchField: View {
     @Environment(\.brevTheme) private var theme
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @FocusState private var isFocused: Bool
     @Binding var text: String
 
@@ -120,46 +119,11 @@ private struct SettingsPhoneSearchField: View {
     }
 
     private var field: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            if !isFocused || !dynamicTypeSize.isAccessibilitySize {
-                Image(systemName: "magnifyingglass")
-                    .brevFont(.body)
-                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                    .accessibilityHidden(true)
-            }
-            TextField(
-                String(localized: "Search Settings", bundle: .module),
-                text: $text,
-                prompt: Text("Search Settings", bundle: .module).foregroundColor(theme.textSecondary.color)
-            )
-            .textFieldStyle(.plain)
-            .foregroundStyle(theme.textPrimary.color)
-            .focused($isFocused)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .submitLabel(.search)
-            .onSubmit { isFocused = false }
-            .padding(.vertical, BrevSpacing.xs)
-            if !text.isEmpty {
-                BrevIconButton(systemName: "xmark.circle.fill", accessibilityLabel: "Clear search", bundle: .module) {
-                    text = ""
-                    isFocused = true
-                }
-                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-            }
-        }
-        .foregroundStyle(theme.textSecondary.color)
-        .padding(.leading, BrevSpacing.lg)
-        .padding(.trailing, text.isEmpty ? BrevSpacing.lg : BrevSpacing.xs)
-        .frame(minHeight: BrevHitTarget.minimum)
-        .background(theme.bgPrimary.color, in: Capsule())
-        .contentShape(Rectangle())
-        .onTapGesture { isFocused = true }
-        .overlay {
-            Capsule()
-                .strokeBorder(isFocused ? theme.semanticAccent.color : theme.border.color)
-                .allowsHitTesting(false)
-        }
+        BrevSearchField(
+            text: $text,
+            prompt: String(localized: "Search Settings", bundle: .module),
+            isFocused: $isFocused
+        )
     }
 }
 

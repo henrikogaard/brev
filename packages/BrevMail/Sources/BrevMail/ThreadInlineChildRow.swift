@@ -246,6 +246,7 @@ struct ThreadInlineChildRow: View {
 
     @Environment(\.brevTheme) private var theme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorSchemeContrast) private var contrast
     #if os(iOS)
     @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
     @ScaledMetric(relativeTo: .caption) private var metadataScale: CGFloat = 1
@@ -460,6 +461,14 @@ struct ThreadInlineChildRow: View {
                         displayName: header.from.name,
                         size: ThreadInlineChildRowPresentation.childAvatarSize(density: density)
                     )
+                    #if os(iOS)
+                    // The initials' circle can have the selection's own colour.
+                    .overlay {
+                        if isHighlighted {
+                            Circle().strokeBorder(selectionPalette.detail.color.opacity(0.45), lineWidth: 1)
+                        }
+                    }
+                    #endif
                     .accessibilityHidden(true)
                 }
             }
@@ -510,7 +519,7 @@ struct ThreadInlineChildRow: View {
                     topOpeningSpacing: topOpeningSpacing,
                     bottomClosingSpacing: bottomClosingSpacing,
                     selectionFill: rowSelectionFill,
-                    selectionBorder: theme.border.color.opacity(0.8),
+                    selectionBorder: isHighlighted && contrast == .increased ? theme.controlBorder.color : nil,
                     hoverFill: theme.bgSecondary.color,
                     restingWellFill: theme.bgSecondary.color.opacity(0.55),
                     innerSeparatorColor: theme.separator.color.opacity(0.75)
@@ -645,7 +654,7 @@ private struct ThreadInlineChildRowCardBackground: View {
     let topOpeningSpacing: CGFloat
     let bottomClosingSpacing: CGFloat
     let selectionFill: Color
-    let selectionBorder: Color
+    let selectionBorder: Color?
     let hoverFill: Color
     let restingWellFill: Color
     let innerSeparatorColor: Color
@@ -675,8 +684,8 @@ private struct ThreadInlineChildRowCardBackground: View {
                 tileShape
                     .fill(isSelected ? selectionFill : hoverFill)
                     .overlay {
-                        if isSelected {
-                            tileShape.strokeBorder(selectionBorder, lineWidth: 0.5)
+                        if isSelected, let selectionBorder {
+                            tileShape.strokeBorder(selectionBorder)
                         }
                     }
                     .padding(.vertical, 0.5)

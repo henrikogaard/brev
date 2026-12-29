@@ -112,7 +112,7 @@ struct ThreadAISummaryTests {
             "Alex: send final copy."
         ])
         #expect(presentation.providerLabel == AIWriterDisclosure.defaultProvider.transparencyLabel)
-        #expect(presentation.contextNote == "Summarized a bounded thread window.")
+        #expect(presentation.contextNote == "Covers the latest messages, not the whole conversation.")
     }
 
     @Test("on-device context budget bounds thread summary window below standard cloud cap")

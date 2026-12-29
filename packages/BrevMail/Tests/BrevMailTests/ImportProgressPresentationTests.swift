@@ -79,7 +79,7 @@ struct ImportProgressPresentationTests {
         let presentation = ImportProgressPresentation.resolve(health: health, folderSyncProgress: nil)
 
         #expect(presentation?.phase == .indexCatchingUp)
-        #expect(presentation?.title == "Indexing mail")
+        #expect(presentation?.title == "Getting mail ready for search")
         #expect(presentation?.progressCompleted == 3)
         #expect(presentation?.progressTotal == 10)
     }

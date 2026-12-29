@@ -140,8 +140,8 @@ struct MailboxChatScopeContextTests {
         #expect(blankChips[0].title == "notifications")
     }
 
-    @Test("every disabled chip explains what unlocks it")
-    func everyDisabledChipExplainsWhatUnlocksIt() {
+    @Test("no place can be searched without a sender, folder or account")
+    func nothingCanBeSearchedWithoutAPlace() {
         let context = MailboxChatScopeContext(
             senderEmail: nil,
             folder: nil,
@@ -151,7 +151,6 @@ struct MailboxChatScopeContextTests {
 
         for kind in [MailboxChatScopeChipKind.sender, .folder, .account] {
             #expect(!context.isChipEnabled(kind))
-            #expect(!context.chipDisabledHelp(for: kind).isEmpty)
         }
     }
 

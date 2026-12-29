@@ -25,10 +25,12 @@ public struct LoginView: View {
     @State private var authenticationTask: Task<Void, Never>?
     @State private var nextAuthenticationTaskRequestID = 0
     @State private var activeAuthenticationTaskRequest: AuthenticationTaskRequest?
+    @State private var hasTriedSignIn = false
     private let onAddAccount: (() -> Void)?
 
     private let closePicker: (() -> Void)?
 
+    /// Creates the provider list, the first step of adding one more account.
     init(session: AppSession, otherAccount: @escaping () -> Void, onClose: @escaping () -> Void) {
         self.session = session
         onAddAccount = otherAccount
@@ -51,6 +53,15 @@ public struct LoginView: View {
                 #else
                 landing
                     .interactiveDismissDisabled(isAuthenticationActionBlocked)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        if !isAuthenticationActionBlocked, let closePicker {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button(String(localized: "Cancel", bundle: .module), action: closePicker)
+                                    .brevBarButton()
+                            }
+                        }
+                    }
                 #endif
             } else {
                 landing
@@ -128,56 +139,41 @@ public struct LoginView: View {
         offersEmailSetup && !session.canStartGoogleSignIn && !session.canStartMicrosoftSignIn
     }
 
+    /// What Brev is for a new person, or what to do for one who adds an account.
     @ViewBuilder
-    private var providerSubtitle: some View {
-        if emailOnly {
+    private var subtitle: some View {
+        if closePicker == nil {
+            Text("Your mail, calendar, contacts and tasks in one private app.", bundle: .module)
+        } else if emailOnly {
             Text(verbatim: IMAPAccountSetupPresentation.emailFirstSubtitle)
         } else {
-            Text("Choose your email provider to get started.", bundle: .module)
+            Text("Choose your mail provider.", bundle: .module)
         }
     }
 
     private var providerPicker: some View {
-        #if os(macOS)
-        let singleRoute = emailOnly && closePicker != nil
-        #else
-        // iOS presents a full sheet even when only email setup is available.
-        let singleRoute = false
-        #endif
-        return VStack(spacing: singleRoute ? BrevSpacing.md : BrevSpacing.lg) {
-            if singleRoute {
-                Text("Add mail account", bundle: .module)
-                    .brevFont(.title)
+        VStack(spacing: BrevSpacing.lg) {
+            BrevBrandIcon(size: 72, cornerRadius: BrevRadius.lg)
+            VStack(spacing: BrevSpacing.sm) {
+                Text(closePicker == nil ? "Welcome to Brev" : "Add mail account", bundle: .module)
+                    .brevFont(.largeTitle)
                     .foregroundStyle(theme.textPrimary.color)
                     .accessibilityAddTraits(.isHeader)
-            } else {
-                BrevBrandIcon(size: 72, cornerRadius: BrevRadius.lg)
-                VStack(spacing: BrevSpacing.sm) {
-                    Text(closePicker == nil ? "Welcome to Brev" : "Add mail account", bundle: .module)
-                        .brevFont(.largeTitle)
-                        .foregroundStyle(theme.textPrimary.color)
-                        .accessibilityAddTraits(.isHeader)
-                    Group {
-                        #if os(iOS)
-                        if session.offersOrganizerSetup {
-                            Text(
-                                "Set up mail first. Then choose whether to connect Calendar, Contacts and Tasks.",
-                                bundle: .module
-                            )
-                        } else {
-                            providerSubtitle
-                        }
-                        #else
-                        providerSubtitle
-                        #endif
-                    }
+                subtitle
                     .brevFont(.body)
                     .foregroundStyle(theme.textSecondary.color)
-                }
-                .multilineTextAlignment(.center)
             }
+            .multilineTextAlignment(.center)
             restoreFailureStatus
             if session.canStartGoogleSignIn || session.canStartMicrosoftSignIn || offersOtherAccount {
+                if closePicker == nil {
+                    Text("Start with your mail account", bundle: .module)
+                        .brevFont(.callout)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, BrevSpacing.sm)
+                        .padding(.bottom, -BrevSpacing.sm)
+                }
                 VStack(spacing: 0) {
                     if session.canStartGoogleSignIn {
                         providerRow("Google", icon: Image("GoogleMark", bundle: .module)) {
@@ -197,7 +193,9 @@ public struct LoginView: View {
                             emailOnly ? "Add by email" : "Other mail account",
                             icon: Image(systemName: "envelope")
                         ) {
-                            if session.canUseJMAPAccountSetup && !session.canUseIMAPAccountSetup {
+                            if closePicker != nil, offersEmailSetup || session.canUseJMAPAccountSetup {
+                                onAddAccount?()
+                            } else if session.canUseJMAPAccountSetup && !session.canUseIMAPAccountSetup {
                                 isShowingJMAPSetup = true
                             } else {
                                 startAccountSetup()
@@ -206,18 +204,10 @@ public struct LoginView: View {
                     }
                 }
                 .disabled(isAuthenticationActionBlocked)
-                .background(theme.bgSecondary.color)
-                #if os(iOS)
-                    .clipShape(RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous))
-                #else
-                    .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: BrevRadius.md).strokeBorder(theme.border.color)
-                    }
-                #endif
+                .brevQuietSurface(cornerRadius: BrevRadius.lg)
             } else {
                 Text(
-                    "Mail account setup is not available in this build. Use the demo mailbox for local UI testing.",
+                    "This version of Brev can't add mail accounts. Try the demo mailbox instead.",
                     bundle: .module
                 )
                 .brevFont(supportingFont)
@@ -228,7 +218,7 @@ public struct LoginView: View {
                 hasSignInError: session.signInError != nil
             ) {
                 Text(
-                    "Google sign-in isn't available in this build. You can still add a Gmail account with an app password.",
+                    "This version of Brev can't sign in with Google. You can still add a Gmail account with an app password.",
                     bundle: .module
                 )
                 .brevFont(.callout)
@@ -237,24 +227,29 @@ public struct LoginView: View {
             if isAuthenticationActionBlocked {
                 connectingStatusLabel
                 cancelSignInButton
-            } else if let closePicker {
-                Button(String(localized: "Cancel", bundle: .module), action: closePicker)
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(theme.accent.color)
-                    .keyboardShortcut(.cancelAction)
-                    .loginTouchTarget()
-            } else {
+            } else if closePicker == nil {
                 secondaryActions
                 privacyNote
+            } else {
+                // iOS has Cancel in the navigation bar.
+                #if os(macOS)
+                if let closePicker {
+                    BrevButton("Cancel", style: .secondary, bundle: .module, action: closePicker)
+                        .keyboardShortcut(.cancelAction)
+                }
+                #endif
             }
         }
+        // The page is as tall as the window. Without this the stack shares that
+        // height between its rows and cuts the text at the first line.
+        .fixedSize(horizontal: false, vertical: true)
         #if os(iOS)
-        .padding(BrevSpacing.lg)
+            .padding(BrevSpacing.lg)
         #else
-        .padding(singleRoute ? BrevSpacing.xl : BrevSpacing.xxl)
+            .padding(BrevSpacing.xxl)
         #endif
-        .frame(maxWidth: 440)
-        .background(theme.bgPrimary.color, in: RoundedRectangle(cornerRadius: BrevRadius.lg))
+            .frame(maxWidth: 440)
+            .background(theme.bgPrimary.color, in: RoundedRectangle(cornerRadius: BrevRadius.lg))
     }
 
     private func providerRow(_ title: LocalizedStringKey, icon: Image, action: @escaping () -> Void) -> some View {
@@ -313,7 +308,7 @@ public struct LoginView: View {
     @ViewBuilder
     private var cancelSignInButton: some View {
         if session.isSigningIn {
-            BrevButton("Cancel sign-in", style: .tertiary, bundle: .module) {
+            BrevButton("Cancel Sign-In", style: .secondary, bundle: .module) {
                 cancelAuthentication()
             }
             .loginTouchTarget()
@@ -324,6 +319,7 @@ public struct LoginView: View {
         _ operation: @escaping @MainActor () async -> Void
     ) {
         authenticationTask?.cancel()
+        hasTriedSignIn = true
         nextAuthenticationTaskRequestID += 1
         let request = AuthenticationTaskRequest(id: nextAuthenticationTaskRequestID)
         activeAuthenticationTaskRequest = request
@@ -354,7 +350,8 @@ public struct LoginView: View {
 
     @ViewBuilder
     private var restoreFailureStatus: some View {
-        if let error = session.signInError {
+        // While adding one more account, only a failure from this sheet counts.
+        if let error = session.signInError, closePicker == nil || hasTriedSignIn {
             VStack(alignment: .leading, spacing: BrevSpacing.sm) {
                 BrevInlineStatus(
                     message: error,
@@ -376,7 +373,7 @@ public struct LoginView: View {
                     .loginTouchTarget()
                 }
             }
-            .frame(maxWidth: 400)
+            .brevInlineStatusPlacement(.form)
         }
     }
 
@@ -390,17 +387,17 @@ public struct LoginView: View {
             microsoftReauthentication: session.canStartMicrosoftReauthentication
         ) {
         case .googleIMAPFallback:
-            return String(localized: "Use Google IMAP/SMTP instead", bundle: .module)
+            return String(localized: "Connect with IMAP Instead", bundle: .module)
         case .googleReauthentication:
             return String(localized: "Sign in with Google again", bundle: .module)
         case .microsoftIMAPFallback:
-            return String(localized: "Use Microsoft IMAP/SMTP instead", bundle: .module)
+            return String(localized: "Connect with IMAP Instead", bundle: .module)
         case .microsoftReauthentication:
             return String(localized: "Sign in with Microsoft again", bundle: .module)
         case .updatePassword:
-            return String(localized: "Update password", bundle: .module)
+            return String(localized: "Update Password", bundle: .module)
         case .retry:
-            return String(localized: "Retry", bundle: .module)
+            return String(localized: "Try Again", bundle: .module)
         case nil:
             return nil
         }
@@ -451,7 +448,7 @@ public struct LoginView: View {
     @ViewBuilder
     private var secondaryActions: some View {
         if session.canUseDemoAccount {
-            BrevButton("Preview Brev with sample mail", style: .tertiary, bundle: .module, expands: true) {
+            BrevButton("Preview Brev with Sample Mail", style: .tertiary, bundle: .module, expands: true) {
                 Task { await session.signInWithDemo() }
             }
             .disabled(isAuthenticationActionBlocked)
@@ -465,7 +462,7 @@ public struct LoginView: View {
     private var privacyNote: some View {
         Label {
             Text(
-                "Your credentials stay in the Keychain. Brev connects directly to your mail provider.",
+                "Your sign-in stays in the keychain. Brev connects directly to your mail provider.",
                 bundle: .module
             )
             .brevFont(supportingFont)

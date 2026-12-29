@@ -24,7 +24,6 @@ import SwiftUI
 public struct DetachedReaderWindowView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
-    @Environment(\.brevTheme) private var theme
 
     private let payload: DetachedReaderWindowPayload
     // Snapshot of the backend list captured at window-open time. Will not
@@ -65,9 +64,7 @@ public struct DetachedReaderWindowView: View {
         // In the main window the reader inherits a host from the three-column
         // navigation container; here we wrap it in a `NavigationStack` to give it
         // the same. This closes the "detached reader is missing `.toolbar`
-        // actions" v1 limitation recorded in ADR-0033. The title is shown inline
-        // so the bar stays compact above the in-content `windowActionBar` rather
-        // than reserving space for a large title.
+        // actions" v1 limitation recorded in ADR-0033.
         NavigationStack {
             Group {
                 if let backend = resolvedBackend {
@@ -102,14 +99,17 @@ public struct DetachedReaderWindowView: View {
                     .brevFontSection(.reader)
                     .brevMailPaneSurface(.content)
                 } else if isResolving {
-                    ProgressView()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    BrevLoadingState(String(localized: "Opening the message…", bundle: .module))
                 } else {
                     messageUnavailablePlaceholder
                 }
             }
+            // Names the window in the app switcher. The message shows its own subject.
             .navigationTitle(resolvedHeader?.subject ?? "")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) { Text(verbatim: "").accessibilityHidden(true) }
+            }
             .task(id: payload) {
                 await resolveContent()
             }
@@ -118,17 +118,14 @@ public struct DetachedReaderWindowView: View {
 
     // MARK: Private
 
-    @ViewBuilder
     private var messageUnavailablePlaceholder: some View {
-        VStack(spacing: BrevSpacing.sm) {
-            Image(systemName: "envelope.badge.exclamationmark")
-                .font(.system(size: 36))
-                .foregroundStyle(theme.textTertiary.color)
-            Text("Message unavailable.", bundle: .module)
-                .brevFont(.body)
-                .foregroundStyle(theme.textTertiary.color)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        BrevEmptyState(
+            title: String(localized: "This message isn't here", bundle: .module),
+            message: String(localized: "It may have been moved or deleted.", bundle: .module),
+            systemImage: "envelope",
+            actionTitle: String(localized: "Close Window", bundle: .module),
+            onAction: { dismissWindow(value: payload) }
+        )
     }
 
     /// Resolves the backend and message header from the payload.

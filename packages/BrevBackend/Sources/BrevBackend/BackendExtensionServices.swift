@@ -85,6 +85,8 @@ public struct ServerRuleFeatures: OptionSet, Sendable, Hashable {
     public static let names = ServerRuleFeatures(rawValue: 1 << 0)
     /// Rules can be turned off without being deleted.
     public static let disabling = ServerRuleFeatures(rawValue: 1 << 1)
+    /// Rules can add and remove labels, and look for mail with a search.
+    public static let labels = ServerRuleFeatures(rawValue: 1 << 2)
 }
 
 public protocol ServerRuleManaging: BackendExtensionService {

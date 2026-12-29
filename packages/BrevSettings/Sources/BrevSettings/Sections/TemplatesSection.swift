@@ -15,13 +15,14 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
+/// Texts a person can insert while writing.
 struct TemplatesSection: View {
     @Environment(\.brevTheme) private var theme
+    @State private var settings: MessageTemplateSettings
+    @State private var editing: MessageTemplate?
+
     private let settingsStore: SettingsPersistenceStore
     private let accounts: [BrevAccount]
-    @State private var templateSettings: MessageTemplateSettings
-    @State private var edited: MessageTemplate?
-    @State private var pendingDeleteID: MessageTemplate.ID?
 
     init(
         settingsStore: SettingsPersistenceStore = .standard,
@@ -29,242 +30,171 @@ struct TemplatesSection: View {
     ) {
         self.settingsStore = settingsStore
         self.accounts = accounts
-        _templateSettings = State(initialValue: settingsStore.messageTemplateSettings())
+        _settings = State(initialValue: settingsStore.messageTemplateSettings())
     }
+
+    static let newTitle = String(localized: "newTemplate.action", defaultValue: "New Template…", bundle: .module)
 
     var body: some View {
         SectionScaffold(
             title: SettingsSubpage.templates.title,
-            subtitle: String(localized: "Reusable compose text for repeated replies and common messages.", bundle: .module)
+            subtitle: String(localized: "Texts you can insert while you write.", bundle: .module)
         ) {
-            templateListGroup
-        }
-        .settingsForm(item: $edited) { template, isPushed in
-            TemplateEditorView(
-                template: template, accounts: accounts, isPushed: isPushed, onSave: save, onClose: { edited = nil }
-            )
-        }
-        .alert(String(localized: "Delete template?", bundle: .module), isPresented: isPendingDeletePresented) {
-            Button(String(localized: "Delete", bundle: .module), role: .destructive) { confirmDelete() }
-            Button(String(localized: "Cancel", bundle: .module), role: .cancel) { pendingDeleteID = nil }
-        } message: {
-            if let id = pendingDeleteID,
-               let name = templateSettings.templates.first(where: { $0.id == id })?.name {
-                Text("Delete \"\(name)\"?", bundle: .module)
-            } else {
-                Text("Delete this template?", bundle: .module)
-            }
-        }
-    }
-
-    // MARK: - Template list
-
-    private var templateListGroup: some View {
-        SettingsGroup(
-            title: String(localized: "Saved templates", bundle: .module),
-            subtitle: String(localized: "Templates appear in the compose toolbar for quick insertion.", bundle: .module)
-        ) {
-            if templateSettings.templates.isEmpty {
-                Text("No templates yet. Add one to speed up repetitive replies.", bundle: .module)
-                    .brevFont(.body)
-                    .foregroundStyle(theme.textSecondary.color)
-            } else {
-                SettingsList(templateSettings.templates) { template in
-                    TemplateRow(
-                        template: template,
-                        scopeTitle: scopeTitle(for: template.accountID),
-                        onPin: { togglePin(template.id) },
-                        onMoveUp: { moveTemplate(template.id, direction: .up) },
-                        onMoveDown: { moveTemplate(template.id, direction: .down) },
-                        canMoveUp: templateSettings.canMoveTemplate(id: template.id, direction: .up),
-                        canMoveDown: templateSettings.canMoveTemplate(id: template.id, direction: .down),
-                        onEdit: { edited = template },
-                        onDelete: { pendingDeleteID = template.id }
-                    )
+            SettingsListGroup {
+                if settings.templates.isEmpty {
+                    SettingsEmptyRow(String(localized: "No templates yet.", bundle: .module))
+                } else {
+                    templateList
+                }
+            } actions: {
+                SettingsButton(Self.newTitle, systemImage: SettingsButton.addSymbol) {
+                    editing = MessageTemplate(name: "", body: "")
                 }
             }
+        }
+        .settingsForm(item: $editing) { template, isPushed in
+            TemplateEditor(template: template, isNew: !isStored(template), accounts: accounts, isPushed: isPushed) {
+                editing = nil
+            } onSave: { save($0) }
+        }
+    }
 
-            SettingsButtonRow {
-                SettingsButton(
-                    String(localized: "New template", bundle: .module),
-                    systemImage: SettingsButton.addSymbol,
-                    style: .secondary
-                ) { edited = MessageTemplate(name: "", body: "") }
-            }
-
-            SettingsInfoCallout(
-                symbolName: "info.circle",
-                message: String(
-                    localized: "Templates are saved on this device, and in iCloud if you sync preferences.",
-                    bundle: .module
-                ),
-                tone: .info
+    private var templateList: some View {
+        SettingsList(settings.templates, onMove: { source, destination in
+            change { $0.templates.move(fromOffsets: source, toOffset: destination) }
+        }) { template in
+            SettingsItemRow(
+                title: template.name,
+                detail: detail(of: template),
+                onEdit: { editing = template },
+                deleteQuestion: String(localized: "Delete the template “\(template.name)”?", bundle: .module),
+                onDelete: { change { $0.remove(id: template.id) } },
+                leading: { EmptyView() },
+                trailing: {
+                    if template.isPinned {
+                        Image(systemName: "pin.fill")
+                            .settingsListDetail()
+                            .foregroundStyle(theme.textSecondary.color)
+                            .accessibilityLabel(String(localized: "Pinned", bundle: .module))
+                    }
+                },
+                menuItems: {
+                    Button(
+                        template.isPinned
+                            ? String(localized: "Unpin", bundle: .module)
+                            : String(localized: "Pin", bundle: .module),
+                        systemImage: template.isPinned ? "pin.slash" : "pin"
+                    ) { change { $0.togglePin(id: template.id) } }
+                }
             )
         }
     }
 
-    // MARK: - Private helpers
+    /// The account a template is kept for, then how it starts.
+    private func detail(of template: MessageTemplate) -> String {
+        let start = template.body.split(whereSeparator: \.isNewline).first.map(String.init) ?? template.subject
+        return [template.accountID.map(accountTitle(for:)), start]
+            .compactMap(\.self)
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+    }
 
-    private var isPendingDeletePresented: Binding<Bool> {
-        Binding(
-            get: { pendingDeleteID != nil },
-            set: { if !$0 { pendingDeleteID = nil } }
-        )
+    private func accountTitle(for id: String) -> String {
+        accounts.first { $0.id == id }?.emailAddress ?? String(localized: "Another account", bundle: .module)
+    }
+
+    private func isStored(_ template: MessageTemplate) -> Bool {
+        settings.templates.contains { $0.id == template.id }
     }
 
     private func save(_ template: MessageTemplate) {
-        if templateSettings.templates.contains(where: { $0.id == template.id }) {
-            templateSettings.update(template)
-        } else {
-            templateSettings.add(template)
+        change { settings in
+            if settings.templates.contains(where: { $0.id == template.id }) {
+                settings.update(template)
+            } else {
+                settings.add(template)
+            }
         }
-        settingsStore.save(templateSettings)
+        editing = nil
     }
 
-    private func togglePin(_ id: MessageTemplate.ID) {
-        templateSettings.togglePin(id: id)
-        settingsStore.save(templateSettings)
-    }
-
-    private func moveTemplate(
-        _ id: MessageTemplate.ID,
-        direction: MessageTemplateMoveDirection
-    ) {
-        templateSettings.moveTemplate(id: id, direction: direction)
-        settingsStore.save(templateSettings)
-    }
-
-    private func confirmDelete() {
-        guard let id = pendingDeleteID else { return }
-        templateSettings.remove(id: id)
-        settingsStore.save(templateSettings)
-        pendingDeleteID = nil
-    }
-
-    private func scopeTitle(for accountID: String?) -> String {
-        guard let accountID else { return String(localized: "All accounts", bundle: .module) }
-        guard let account = accounts.first(where: { $0.id == accountID }) else {
-            return String(localized: "Account scoped", bundle: .module)
-        }
-        if account.displayName.isEmpty {
-            return account.emailAddress
-        }
-        return "\(account.displayName) · \(account.emailAddress)"
+    private func change(_ update: (inout MessageTemplateSettings) -> Void) {
+        update(&settings)
+        settingsStore.save(settings)
     }
 }
 
-// MARK: - Row
+/// The dialog or sheet that writes one template.
+struct TemplateEditor: View {
+    @State private var template: MessageTemplate
+    private let isNew: Bool
+    private let accounts: [BrevAccount]
+    private let isPushed: Bool
+    private let onCancel: () -> Void
+    private let onSave: (MessageTemplate) -> Void
 
-struct TemplateRow: View {
-    @Environment(\.brevTheme) private var theme
-    let template: MessageTemplate
-    let scopeTitle: String
-    let onPin: () -> Void
-    let onMoveUp: () -> Void
-    let onMoveDown: () -> Void
-    let canMoveUp: Bool
-    let canMoveDown: Bool
-    let onEdit: () -> Void
-    let onDelete: () -> Void
-
-    #if os(iOS)
-    var body: some View {
-        SettingsListRow(menuLabel: String(localized: "Template actions", bundle: .module), edit: onEdit) {
-            details
-        } control: {
-            pinControl
-        } actions: {
-            Button(String(localized: "Move Template Up", bundle: .module), action: onMoveUp)
-                .disabled(!canMoveUp)
-            Button(String(localized: "Move Template Down", bundle: .module), action: onMoveDown)
-                .disabled(!canMoveDown)
-            Button(String(localized: "Delete", bundle: .module), role: .destructive, action: onDelete)
-        }
+    init(
+        template: MessageTemplate,
+        isNew: Bool,
+        accounts: [BrevAccount],
+        isPushed: Bool = false,
+        onCancel: @escaping () -> Void,
+        onSave: @escaping (MessageTemplate) -> Void
+    ) {
+        _template = State(initialValue: template)
+        self.isNew = isNew
+        self.accounts = accounts
+        self.isPushed = isPushed
+        self.onCancel = onCancel
+        self.onSave = onSave
     }
-    #else
+
     var body: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            pinControl
-            details
-            Spacer(minLength: BrevSpacing.sm)
-            SettingsIconButton(
-                systemName: "chevron.up",
-                label: String(localized: "Move Template Up", bundle: .module)
-            ) {
-                onMoveUp()
-            }
-            .disabled(!canMoveUp)
-
-            SettingsIconButton(
-                systemName: "chevron.down",
-                label: String(localized: "Move Template Down", bundle: .module)
-            ) {
-                onMoveDown()
-            }
-            .disabled(!canMoveDown)
-
-            SettingsButton(String(localized: "Edit", bundle: .module), style: .tertiary) { onEdit() }
-            SettingsDeleteButton(
-                label: String(localized: "Delete template \(template.name)", bundle: .module),
-                action: onDelete
-            )
-        }
-    }
-    #endif
-
-    @ViewBuilder
-    private var pinControl: some View {
-        #if os(macOS)
-        SettingsIconButton(
-            systemName: template.isPinned ? "pin.fill" : "pin",
-            label: template.isPinned
-                ? String(localized: "Unpin template", bundle: .module)
-                : String(localized: "Pin template", bundle: .module),
-            action: onPin
-        )
-        .accessibilityAddTraits(template.isPinned ? .isSelected : [])
-        #else
-        Button(action: onPin) {
-            Image(systemName: template.isPinned ? "pin.fill" : "pin")
-                .foregroundStyle(template.isPinned ? theme.accent.color : theme.textTertiary.color)
-                .imageScale(.medium)
-                .frame(
-                    minWidth: BrevHitTarget.minimum, minHeight: BrevHitTarget.minimum, alignment: .leading
+        SettingsEditorFrame(
+            title: isNew
+                ? String(localized: "New Template", bundle: .module)
+                : String(localized: "Edit Template", bundle: .module),
+            canSave: !template.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            isPushed: isPushed,
+            onCancel: onCancel,
+            onSave: { onSave(template) }
+        ) {
+            SettingsEditorField(String(localized: "Name", bundle: .module)) {
+                SettingsEditorTextField(
+                    label: String(localized: "Template name", bundle: .module),
+                    text: $template.name,
+                    prompt: String(localized: "Weekly report, for example", bundle: .module)
                 )
-                .contentShape(Rectangle())
+            }
+            SettingsEditorField(String(localized: "Subject (optional)", bundle: .module)) {
+                SettingsEditorTextField(
+                    label: String(localized: "Subject", bundle: .module),
+                    text: Binding(get: { template.subject ?? "" }, set: { template.subject = $0.isEmpty ? nil : $0 })
+                )
+            }
+            SettingsEditorField(String(localized: "Text", bundle: .module)) {
+                SettingsEditorTextArea(label: String(localized: "Template text", bundle: .module), text: $template.body)
+            }
+            if accounts.count > 1 || template.accountID != nil {
+                SettingsEditorField(String(localized: "Account", bundle: .module)) { accountPicker }
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(
-            template.isPinned
-                ? String(localized: "Unpin template", bundle: .module)
-                : String(localized: "Pin template", bundle: .module)
-        )
-        .accessibilityAddTraits(template.isPinned ? .isSelected : [])
-        .help(
-            template.isPinned
-                ? String(localized: "Unpin template", bundle: .module)
-                : String(localized: "Pin template", bundle: .module)
-        )
-        #endif
     }
 
-    private var details: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(template.name)
-                .settingsListTitle()
-                .foregroundStyle(theme.textPrimary.color)
-            Text(scopeTitle)
-                .settingsListDetail()
-                .foregroundStyle(theme.textTertiary.color)
-            if let subject = template.subject {
-                Text("Subject: \(subject)", bundle: .module)
-                    .settingsListDetail()
-                    .foregroundStyle(theme.textSecondary.color)
+    private var accountPicker: some View {
+        Picker(String(localized: "Use with", bundle: .module), selection: $template.accountID) {
+            Text("All accounts", bundle: .module).tag(String?.none)
+            ForEach(accounts) { account in
+                Text(verbatim: account.emailAddress).tag(Optional(account.id))
             }
-            Text(template.body.prefix(60).description + (template.body.count > 60 ? "…" : ""))
-                .settingsListDetail()
-                .foregroundStyle(theme.textTertiary.color)
-                .lineLimit(1)
+            if let id = template.accountID, !accounts.contains(where: { $0.id == id }) {
+                Text("Another account", bundle: .module).tag(Optional(id))
+            }
         }
+        .brevMenuPicker()
+        #if os(macOS)
+            .labelsHidden()
+            .fixedSize()
+        #endif
     }
 }

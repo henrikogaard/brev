@@ -124,6 +124,17 @@ public enum SignInCodeSurfacePolicy {
     }
 }
 
+private extension View {
+    /// Turns “Copied” back into the button after a moment.
+    func clearsCopied(_ copied: Binding<Bool>) -> some View {
+        task(id: copied.wrappedValue) {
+            guard copied.wrappedValue else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            copied.wrappedValue = false
+        }
+    }
+}
+
 /// Compact chip shown under the subject in a message-list row (#239).
 struct SignInCodeListChip: View {
     @Environment(\.brevTheme) private var theme
@@ -143,39 +154,92 @@ struct SignInCodeListChip: View {
         Button {
             _ = pasteboard.writeConcealed(code)
             copied = true
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(1.5))
-                copied = false
-            }
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: BrevSpacing.xs) {
                 Text(verbatim: SignInCodePresentationFormat.groupedCode(code))
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .monospacedDigit()
+                    .fontWeight(.semibold)
+                    .monospaced()
                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 10))
+                    .imageScale(.small)
             }
+            #if os(macOS)
+            .brevFont(.caption)
+            #else
+            .brevFont(.subheadline)
+            #endif
             .foregroundStyle(theme.textPrimary.color)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(Capsule().fill(theme.bgTertiary.color))
-            .overlay(Capsule().strokeBorder(theme.border.color, lineWidth: 0.5))
+            .padding(.horizontal, BrevSpacing.sm)
+            .padding(.vertical, BrevSpacing.xxs)
+            .background(theme.textPrimary.color.opacity(0.07), in: Capsule())
+            #if os(iOS)
+                // The chip stays small in the row, and a finger still hits it.
+                .contentShape(Rectangle().inset(by: -10))
+            #endif
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(String(localized: "Copy code", bundle: .module))
+        .clearsCopied($copied)
+        .accessibilityLabel(copied ? Text("Copied", bundle: .module) : Text("Copy Code", bundle: .module))
+    }
+}
+
+/// A sign-in code to read and copy: what it is, the code itself, and one button.
+private struct SignInCodeCard: View {
+    @Environment(\.brevTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    let title: String
+    let code: String
+    var note: String?
+    let pasteboard: any SignInCodePasteboardWriting
+    @State private var copied = false
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: BrevSpacing.sm))
+            : AnyLayout(HStackLayout(spacing: BrevSpacing.md))
+        layout {
+            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                Text(verbatim: title)
+                    .brevFont(.callout)
+                    .foregroundStyle(theme.textSecondary.color)
+                Text(verbatim: SignInCodePresentationFormat.groupedCode(code))
+                    .font(.system(.title2, design: .monospaced, weight: .semibold))
+                    .foregroundStyle(theme.textPrimary.color)
+                    .textSelection(.enabled)
+                if let note {
+                    Text(verbatim: note)
+                        .brevFont(.caption)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            BrevButton(
+                verbatim: copied
+                    ? String(localized: "Copied", bundle: .module)
+                    : String(localized: "Copy Code", bundle: .module),
+                systemImage: copied ? "checkmark" : "doc.on.doc",
+                size: .compact
+            ) {
+                _ = pasteboard.writeConcealed(code)
+                copied = true
+            }
+            .fixedSize()
+            .clearsCopied($copied)
+        }
+        .padding(BrevSpacing.md)
+        .brevQuietSurface(cornerRadius: BrevRadius.lg)
     }
 }
 
 /// Reader banner above the message body showing a detected sign-in code (#239).
 struct SignInCodeReaderCard: View {
-    @Environment(\.brevTheme) private var theme
     @Environment(\.locale) private var locale
     @Environment(\.timeZone) private var timeZone
 
     let match: SignInCodeSurfaceMatch
     let now: Date
     let pasteboard: any SignInCodePasteboardWriting
-    @State private var copied = false
 
     init(
         match: SignInCodeSurfaceMatch,
@@ -187,80 +251,15 @@ struct SignInCodeReaderCard: View {
         self.pasteboard = pasteboard
     }
 
-    private var isExpired: Bool {
-        SignInCodePresentationFormat.isProbablyExpired(sentAt: match.sentAt, now: now)
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            HStack(alignment: .center, spacing: BrevSpacing.sm) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(
-                        isExpired
-                            ? String(localized: "Sign-in code · probably expired", bundle: .module)
-                            : String(localized: "Sign-in code", bundle: .module)
-                    )
-                    .brevFont(.caption)
-                    .fontWeight(.medium)
-                    .foregroundStyle(theme.textSecondary.color)
-
-                    Text(verbatim: SignInCodePresentationFormat.groupedCode(match.code))
-                        .font(.system(size: 24, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(theme.textPrimary.color)
-                        .monospacedDigit()
-                }
-
-                Spacer(minLength: BrevSpacing.sm)
-
-                Button {
-                    _ = pasteboard.writeConcealed(match.code)
-                    copied = true
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .seconds(1.5))
-                        copied = false
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 11, weight: .semibold))
-                        Text(
-                            copied
-                                ? String(localized: "Copied", bundle: .module)
-                                : String(localized: "Copy code", bundle: .module)
-                        )
-                        .brevFont(.caption)
-                        .fontWeight(.semibold)
-                    }
-                    .foregroundStyle(theme.bgPrimary.color)
-                    .padding(.horizontal, BrevSpacing.sm)
-                    .padding(.vertical, 6)
-                    .background(Capsule().fill(theme.accent.color))
-                }
-                .buttonStyle(.plain)
-            }
-
-            let timeText = Self.formattedSentTime(match.sentAt, locale: locale, timeZone: timeZone)
-            Text(
-                verbatim: String(
-                    format: String(
-                        localized: "Sent at %@. Codes usually stop working after a few minutes.",
-                        bundle: .module
-                    ),
-                    timeText
-                )
-            )
-            .brevFont(.caption)
-            .foregroundStyle(theme.textTertiary.color)
-        }
-        .padding(BrevSpacing.md)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: BrevRadius.md)
-                .fill(theme.bgSecondary.color)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: BrevRadius.md)
-                .strokeBorder(theme.border.color, lineWidth: 0.75)
+        let time = Self.formattedSentTime(match.sentAt, locale: locale, timeZone: timeZone)
+        SignInCodeCard(
+            title: SignInCodePresentationFormat.isProbablyExpired(sentAt: match.sentAt, now: now)
+                ? String(localized: "Sign-in code · probably expired", bundle: .module)
+                : String(localized: "Sign-in code", bundle: .module),
+            code: match.code,
+            note: String(localized: "Sent at \(time). Codes usually stop working after a few minutes.", bundle: .module),
+            pasteboard: pasteboard
         )
     }
 
@@ -273,10 +272,8 @@ struct SignInCodeReaderCard: View {
 
 /// Today-page banner for the newest non-expired sign-in code (#239).
 struct TodaySignInCodeCard: View {
-    @Environment(\.brevTheme) private var theme
     let match: SignInCodeSurfaceMatch
     let pasteboard: any SignInCodePasteboardWriting
-    @State private var copied = false
 
     init(
         match: SignInCodeSurfaceMatch,
@@ -287,53 +284,10 @@ struct TodaySignInCodeCard: View {
     }
 
     var body: some View {
-        HStack(spacing: BrevSpacing.md) {
-            Image(systemName: "key.viewfinder")
-                .foregroundStyle(theme.accent.color)
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: match.sender)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
-                Text(verbatim: SignInCodePresentationFormat.groupedCode(match.code))
-                    .font(.system(size: 18, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(theme.textPrimary.color)
-                    .monospacedDigit()
-            }
-
-            Spacer(minLength: BrevSpacing.sm)
-
-            Button {
-                _ = pasteboard.writeConcealed(match.code)
-                copied = true
-                Task { @MainActor in
-                    try? await Task.sleep(for: .seconds(1.5))
-                    copied = false
-                }
-            } label: {
-                Text(
-                    copied
-                        ? String(localized: "Copied", bundle: .module)
-                        : String(localized: "Copy code", bundle: .module)
-                )
-                .brevFont(.caption)
-                .fontWeight(.semibold)
-                .foregroundStyle(theme.bgPrimary.color)
-                .padding(.horizontal, BrevSpacing.sm)
-                .padding(.vertical, 6)
-                .background(Capsule().fill(theme.accent.color))
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(BrevSpacing.md)
-        .background(
-            RoundedRectangle(cornerRadius: BrevRadius.md)
-                .fill(theme.bgSecondary.color)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: BrevRadius.md)
-                .strokeBorder(theme.border.color, lineWidth: 0.75)
+        SignInCodeCard(
+            title: String(localized: "Sign-in code from \(match.sender)", bundle: .module),
+            code: match.code,
+            pasteboard: pasteboard
         )
     }
 }

@@ -82,10 +82,7 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
     ) {
         self.identifier = identifier
         self.displayName = displayName
-        transparencyLabel = String(
-            localized: "Via local agent: \(displayName)",
-            bundle: .module
-        )
+        transparencyLabel = String(localized: "Sent to: \(displayName)", bundle: .module)
         sessions = ACPSessionCoordinator(sessionOptions: sessionOptions, idleTime: idleTime, connect: connect)
     }
 

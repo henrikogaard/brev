@@ -523,7 +523,7 @@ public final class MailboxAgentRunner {
         // Shared live attachment-consent revalidation called on live revocation notifications,
         // before every LLM round, before every streamed event, and before every terminal outcome.
         let revokedResponseNotice = String(
-            localized: "Local attachment indexing was disabled before this response completed.",
+            localized: "Reading attachments was turned off before the answer was ready.",
             bundle: .module
         )
 
@@ -845,7 +845,7 @@ public final class MailboxAgentRunner {
                 func makeRevokedApprovalAbortOutcome() -> MailboxAgentTurnOutcome {
                     revalidateAttachmentConsent()
                     let abortNotice = String(
-                        localized: "Local attachment indexing was disabled before this action could be staged.",
+                        localized: "Reading attachments was turned off before this was ready.",
                         bundle: .module
                     )
                     onProgress?(.resetStream(abortNotice))
@@ -2775,17 +2775,17 @@ public final class MailboxAgentRunner {
 
     private static func statusLabel(forToolName name: String) -> String {
         switch name {
-        case "search_messages": String(localized: "Searching local mail…", bundle: .module)
-        case "read_message", "read_thread": String(localized: "Reading cached conversation…", bundle: .module)
-        case "read_attachment_text": String(localized: "Reading cached attachment text…", bundle: .module)
-        case "find_sender_messages": String(localized: "Checking messages from sender…", bundle: .module)
+        case "search_messages": String(localized: "Looking through your mail…", bundle: .module)
+        case "read_message", "read_thread": String(localized: "Reading the conversation…", bundle: .module)
+        case "read_attachment_text": String(localized: "Reading the attachment…", bundle: .module)
+        case "find_sender_messages": String(localized: "Checking the sender's mail…", bundle: .module)
         case "list_calendar_events", "find_scheduling_conflicts", "find_free_slots":
-            String(localized: "Checking calendar…", bundle: .module)
-        case "list_tasks": String(localized: "Checking tasks…", bundle: .module)
+            String(localized: "Checking your calendar…", bundle: .module)
+        case "list_tasks": String(localized: "Checking your tasks…", bundle: .module)
         case "mark_spam_and_clean", "move_to_trash", "archive_messages", "delete_permanently":
-            String(localized: "Preparing cleanup review…", bundle: .module)
-        case "create_draft": String(localized: "Preparing draft preview…", bundle: .module)
-        default: String(localized: "Checking local data…", bundle: .module)
+            String(localized: "Preparing the cleanup…", bundle: .module)
+        case "create_draft": String(localized: "Preparing the draft…", bundle: .module)
+        default: String(localized: "Working…", bundle: .module)
         }
     }
 

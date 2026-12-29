@@ -32,17 +32,20 @@ struct FolderAppearanceEditor: View {
     @State private var draft: FolderAppearance
 
     let title: String
+    /// Whether the account calls its folders labels.
+    let isLabel: Bool
     let role: FolderRole
     let symbol: String
     let inherited: FolderAppearance
     let save: (FolderAppearance) -> Void
 
     init(
-        title: String, role: FolderRole, symbol: String,
+        title: String, isLabel: Bool = false, role: FolderRole, symbol: String,
         inherited: FolderAppearance, initial: FolderAppearance,
         save: @escaping (FolderAppearance) -> Void
     ) {
         self.title = title
+        self.isLabel = isLabel
         self.role = role
         self.symbol = symbol
         self.inherited = inherited
@@ -51,25 +54,21 @@ struct FolderAppearanceEditor: View {
     }
 
     private var preview: FolderAppearance { draft.inheriting(inherited) }
+    private var sheetTitle: String { FolderSidebarPresentation.customizeFolderTitle(isLabel: isLabel) }
 
     var body: some View {
         #if os(macOS)
-        VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-            Text("Customize Folder", bundle: .module).brevFont(.title)
+        BrevDialog(sheetTitle) {
             controls
-            HStack {
-                Spacer()
-                Button(String(localized: "Cancel", bundle: .module)) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button(String(localized: "Save", bundle: .module), action: commit)
-                    .keyboardShortcut(.defaultAction)
-            }
+        } footer: {
+            BrevDialogActions(
+                cancelTitle: String(localized: "Cancel", bundle: .module),
+                confirmTitle: String(localized: "Save", bundle: .module),
+                onCancel: { dismiss() },
+                onConfirm: commit
+            )
         }
-        .padding(BrevSpacing.xl)
-        .frame(width: 414)
-        .foregroundStyle(theme.textPrimary.color)
-        .background(theme.bgPrimary.color)
-        .tint(theme.semanticAccent.color)
+        .brevDialogSize(width: 420)
         #else
         NavigationStack {
             ScrollView {
@@ -77,13 +76,12 @@ struct FolderAppearanceEditor: View {
             }
             .background(theme.bgPrimary.color)
             .foregroundStyle(theme.textPrimary.color)
-            .navigationTitle(dynamicTypeSize.isAccessibilitySize
-                ? Text("Folder", bundle: .module)
-                : Text("Customize Folder", bundle: .module))
+            .navigationTitle(dynamicTypeSize.isAccessibilitySize ? title : sheetTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "Cancel", bundle: .module)) { dismiss() }
+                        .brevBarButton()
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(String(localized: "Save", bundle: .module), action: commit)
@@ -116,7 +114,7 @@ struct FolderAppearanceEditor: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(BrevSpacing.md)
-            .background(theme.bgSecondary.color, in: RoundedRectangle(cornerRadius: BrevRadius.lg))
+            .brevQuietSurface()
 
             VStack(spacing: BrevSpacing.xs) {
                 settingHeader(
@@ -172,8 +170,8 @@ struct FolderAppearanceEditor: View {
             Text(label).brevFont(.headline)
             Spacer()
             let action = inherited
-                ? String(localized: "Use parent", bundle: .module)
-                : String(localized: "Use default", bundle: .module)
+                ? String(localized: "Use Parent", bundle: .module)
+                : String(localized: "Use Default", bundle: .module)
             Button(action: reset) {
                 HStack(spacing: BrevSpacing.xs) {
                     if automatic { Image(systemName: "checkmark") }

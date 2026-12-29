@@ -35,13 +35,13 @@ struct MailErrorCopyLocalizationTests {
     @Test("a refused mail rules command keeps the server's own words as detail")
     func manageSieveErrors() {
         #expect(ManageSieveClientError.commandRejected(command: "PUTSCRIPT", message: "quota").localizedDescription
-            == "ManageSieve PUTSCRIPT was rejected: quota")
+            == "The server for mail rules turned this down (PUTSCRIPT: quota).")
         #expect(ManageSieveClientError.commandRejected(command: "PUTSCRIPT", message: nil).localizedDescription
-            == "ManageSieve PUTSCRIPT was rejected.")
+            == "The server for mail rules turned this down (PUTSCRIPT).")
         #expect(ManageSieveClientError.authenticationFailed(message: "try later").localizedDescription
-            == "ManageSieve authentication failed: try later")
+            == "The server for mail rules didn't accept your sign-in: try later")
         #expect(ManageSieveClientError.authenticationFailed(message: nil).localizedDescription
-            == "ManageSieve authentication failed.")
+            == "The server for mail rules didn't accept your sign-in.")
     }
 
     @Test("a queued flag color change names the color", arguments: FlagColor.allCases)
@@ -53,29 +53,29 @@ struct MailErrorCopyLocalizationTests {
 
     private static let keys = [
         // One per `MailBackendError` case.
-        "Mail backend is not connected.",
+        "This account isn't connected.",
         "Sign in again to continue.",
-        "This mail backend doesn't support that action.",
-        "Couldn't find %@.",
+        "This account doesn't support that action.",
+        "Brev can't find this any more. It may have been moved or deleted.",
         "The mail server didn't allow this action.",
         "The mail server didn't allow this action. %@",
-        "Mailbox quota exceeded.",
-        "Rate limited. Try again later.",
-        "Network error: %@",
-        "Couldn't read your saved sign-in yet (Keychain is locked). Try again in a moment.",
+        "This mailbox is full.",
+        "The mail server asked Brev to wait. Try again later.",
+        "Brev couldn't reach the mail server.",
+        "The keychain is locked, so Brev can't read your sign-in yet. Try again in a moment.",
         "The mail account couldn't complete this action.",
         // Queued changes that need review.
-        "The item no longer exists on the server (%@).",
-        "The server rejected the change: quota exceeded.",
-        "This account does not support the requested change.",
-        "Mark read",
+        "The message or folder no longer exists on the server.",
+        "The mailbox is full, so the server refused the change.",
+        "This account doesn't support that change.",
+        "Mark as read",
         "Move to %@",
         "Delete",
         // Mail rules on the server.
-        "ManageSieve %@ was rejected.",
-        "ManageSieve %@ was rejected: %@",
-        "ManageSieve authentication failed.",
-        "ManageSieve authentication failed: %@"
+        "The server for mail rules turned this down (%@).",
+        "The server for mail rules turned this down (%@: %@).",
+        "The server for mail rules didn't accept your sign-in.",
+        "The server for mail rules didn't accept your sign-in: %@"
     ]
 
     @Test("error copy has a Norwegian translation", arguments: keys)
@@ -87,19 +87,19 @@ struct MailErrorCopyLocalizationTests {
 
     private static let plurals: [(key: String, one: String, other: String)] = [
         (
-            "Rate limited. Try again in %lld seconds.",
-            "Grensen for forespørsler er nådd. Prøv igjen om %lld sekund.",
-            "Grensen for forespørsler er nådd. Prøv igjen om %lld sekunder."
+            "The mail server asked Brev to wait. Try again in %lld seconds.",
+            "E-postserveren ba Brev om å vente. Prøv igjen om %lld sekund.",
+            "E-postserveren ba Brev om å vente. Prøv igjen om %lld sekunder."
         ),
         (
-            "%lld queued mail changes needs review: %@",
-            "%1$lld e-postendring i kø må gjennomgås: %2$@",
-            "%1$lld e-postendringer i kø må gjennomgås: %2$@"
+            "%lld changes weren't made. %@",
+            "%1$lld endring ble ikke utført. %2$@",
+            "%1$lld endringer ble ikke utført. %2$@"
         ),
         (
-            "%lld message bodies couldn't be cached during the index rebuild.",
-            "%lld meldingstekst kunne ikke bufres da indeksen ble bygget på nytt.",
-            "%lld meldingstekster kunne ikke bufres da indeksen ble bygget på nytt."
+            "%lld messages couldn't be downloaded.",
+            "%lld melding kunne ikke lastes ned.",
+            "%lld meldinger kunne ikke lastes ned."
         )
     ]
 

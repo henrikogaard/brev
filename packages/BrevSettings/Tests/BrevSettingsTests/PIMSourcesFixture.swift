@@ -41,10 +41,17 @@ enum PIMSourcesFixture {
         func markCacheDisconnected(for sourceID: PIMSource.ID) async throws {}
     }
 
+    /// What Settings needs to list and sync the sources.
+    struct Services {
+        let coordinator: PIMSourceCoordinator
+        let collections: PIMCollectionService
+        let events: PIMEventSyncService
+        let contacts: PIMContactSyncService
+        let tasks: PIMTaskSyncService
+    }
+
     /// - Parameter accountID: The mail account the Google sources belong to.
-    static func services(
-        accountID: BrevAccount.ID = "demo", email: String = "henrik@ogard.example"
-    ) -> (coordinator: PIMSourceCoordinator, collections: PIMCollectionService) {
+    static func services(accountID: BrevAccount.ID = "demo", email: String = "henrik@ogard.example") -> Services {
         let sources = [
             PIMSource(id: "g-cal", kind: .calendar, provider: .google, linkedAccountID: accountID,
                       displayName: email, syncEnabled: true, status: .ready),
@@ -71,16 +78,35 @@ enum PIMSourcesFixture {
             credentials: credentials,
             localData: LocalData()
         )
-        return (coordinator, PIMCollectionService(
+        let store = CollectionStore(collections)
+        // Nothing is synced here, so nothing is ever written to this folder.
+        let files = FilePIMSourceLocalDataStore(
+            rootURL: FileManager.default.temporaryDirectory.appendingPathComponent("pim-sources-\(UUID().uuidString)")
+        )
+        return Services(
             coordinator: coordinator,
-            store: CollectionStore(collections),
-            credentials: credentials
-        ))
+            collections: PIMCollectionService(coordinator: coordinator, store: store, credentials: credentials),
+            events: PIMEventSyncService(
+                coordinator: coordinator, collectionStore: store, eventStore: JSONPIMEventStore(localDataStore: files),
+                cursorStore: JSONPIMSyncCursorStore(localDataStore: files), credentials: credentials
+            ),
+            contacts: PIMContactSyncService(
+                coordinator: coordinator, collectionStore: store, contactStore: JSONPIMContactStore(localDataStore: files),
+                cursorStore: JSONPIMContactSyncCursorStore(localDataStore: files), credentials: credentials
+            ),
+            tasks: PIMTaskSyncService(
+                coordinator: coordinator, collectionStore: store, taskStore: JSONPIMTaskStore(localDataStore: files),
+                cursorStore: JSONPIMSyncCursorStore(localDataStore: files), credentials: credentials
+            )
+        )
     }
 
     static func model() async throws -> PIMSourceSettingsModel {
         let sample = services()
-        let model = PIMSourceSettingsModel(coordinator: sample.coordinator, collectionService: sample.collections)
+        let model = PIMSourceSettingsModel(
+            coordinator: sample.coordinator, collectionService: sample.collections, eventSyncService: sample.events,
+            contactSyncService: sample.contacts, taskSyncService: sample.tasks
+        )
         await model.load()
         return model
     }

@@ -18,6 +18,9 @@ struct DeveloperSection: View {
     private let actions: DeveloperSettingsActions
     @State private var settings: DeveloperSettings
 
+    static let demoTitle = String(localized: "Demo mailbox", bundle: .module)
+    static let pluginTitle = String(localized: "Example plugin", bundle: .module)
+
     init(
         settingsStore: SettingsPersistenceStore,
         actions: DeveloperSettingsActions
@@ -29,46 +32,23 @@ struct DeveloperSection: View {
 
     var body: some View {
         SectionScaffold(title: SettingsPage.developer.title) {
-            SettingsGroupStack {
-                SettingsGroup(
-                    title: String(localized: "Runtime", bundle: .module),
-                    subtitle: String(localized: "Debug-build controls for local development.", bundle: .module)
-                ) {
-                    SettingsToggleRow(
-                        title: String(localized: "Demo mailbox mode", bundle: .module),
-                        subtitle: String(
-                            localized: "Restart Brev with the local demo mailbox instead of restored accounts.",
-                            bundle: .module
-                        ),
-                        isOn: demoModeBinding
-                    )
-
-                    SettingsInfoCallout(
-                        symbolName: "arrow.clockwise",
-                        message: String(
-                            localized: "Changing this setting relaunches Brev so startup uses the selected runtime.",
-                            bundle: .module
-                        ),
-                        tone: .info
-                    )
-                }
-
-                SettingsGroup(
-                    title: String(localized: "Extensions", bundle: .module),
+            SettingsGroup(subtitle: settingsPhoneNote(String(
+                localized: "Brev starts again when you turn the demo mailbox on or off. The example plugin shows the next time Brev starts.",
+                bundle: .module
+            ))) {
+                SettingsToggleRow(
+                    title: Self.demoTitle,
                     subtitle: String(
-                        localized: "Optional built-in plugins for local extension development.",
+                        localized: "Shows made-up mail instead of your accounts. Brev starts again.",
                         bundle: .module
-                    )
-                ) {
-                    SettingsToggleRow(
-                        title: String(localized: "Show Example Plugin", bundle: .module),
-                        subtitle: String(
-                            localized: "Include the built-in Example Plugin in Settings and mail surfaces for extension development. Takes effect on the next relaunch of Brev.",
-                            bundle: .module
-                        ),
-                        isOn: showExamplePluginBinding
-                    )
-                }
+                    ),
+                    isOn: demoModeBinding
+                )
+                SettingsToggleRow(
+                    title: Self.pluginTitle,
+                    subtitle: String(localized: "Shows the next time Brev starts.", bundle: .module),
+                    isOn: showExamplePluginBinding
+                )
             }
         }
     }

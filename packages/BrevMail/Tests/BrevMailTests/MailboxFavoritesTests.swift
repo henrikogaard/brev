@@ -78,6 +78,28 @@ struct MailboxFavoritesTests {
         #expect(restored == settings)
     }
 
+    @Test("a shortcut takes the place of the one it is dropped on, in both directions")
+    func moving() {
+        let candidates = MailboxFavorite.candidates(sections: [section("private")])
+        let ids = candidates.map(\.id)
+        var down = MailboxFavorites()
+        down.move(ids[0], to: ids[2], among: ids)
+        #expect(down.ordered(candidates).map(\.id) == [ids[1], ids[2], ids[0], ids[3]])
+        var up = MailboxFavorites()
+        up.move(ids[3], to: ids[1], among: ids)
+        #expect(up.ordered(candidates).map(\.id) == [ids[0], ids[3], ids[1], ids[2]])
+        // Dropped on itself: nothing to save.
+        var same = MailboxFavorites()
+        same.move(ids[1], to: ids[1], among: ids)
+        #expect(same == MailboxFavorites())
+    }
+
+    @Test("the list says what a shortcut with only a mailbox name opens")
+    func editorDetails() {
+        let candidates = MailboxFavorite.candidates(sections: [section("work")])
+        #expect(candidates.map(\.editorDetail) == [nil, "Inbox", "work", "work"])
+    }
+
     @Test("bad storage falls back and unavailable folders never produce destinations")
     func unavailableDestinations() {
         #expect(MailboxFavorite.candidates(sections: []).isEmpty)

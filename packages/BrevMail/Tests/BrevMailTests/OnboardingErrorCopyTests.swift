@@ -15,9 +15,9 @@ import BrevBackend
 import Foundation
 import Testing
 
-/// Platform-correct restore/re-auth copy, the Google-unavailable login state,
-/// the add-account Return policy and the sign-in banner's accessibility
-/// grouping (iOS UX audit findings O1-O3).
+/// Platform-correct restore/re-auth copy, the Google-unavailable login state
+/// and the sign-in banner's accessibility grouping (iOS UX audit findings
+/// O2 and O3).
 @Suite("Onboarding error copy and policy")
 struct OnboardingErrorCopyTests {
     private let sourceID = MailSourceID(accountID: "acct", mailboxID: "mbox")
@@ -98,14 +98,6 @@ struct OnboardingErrorCopyTests {
         #expect(!LoginViewPresentation.showsGoogleUnavailableNotice(googleConfigIsInvalid: false, hasSignInError: false))
     }
 
-    // MARK: O1 - Return in the email field
-
-    @Test("Return in Email runs Find settings until details are visible")
-    func emailReturnRunsFindSettings() {
-        #expect(IMAPAccountSetupPresentation.emailSubmitAction(showsAccountDetails: false) == .findSettings)
-        #expect(IMAPAccountSetupPresentation.emailSubmitAction(showsAccountDetails: true) == .advance)
-    }
-
     // MARK: Catalog
 
     @Test("onboarding strings carry Norwegian translations and the developer copy is gone")
@@ -113,13 +105,13 @@ struct OnboardingErrorCopyTests {
         let strings = try LocalizationCatalogTestSupport.loadCatalogStrings()
         let keys = [
             "Your device is locked, so Brev can't read your saved sign-in yet. Unlock your device, then try again.",
-            "Google sign-in isn't available in this build. You can still add a Gmail account with an app password.",
+            "This version of Brev can't sign in with Google. You can still add a Gmail account with an app password.",
             "Sign-in required",
-            "Reconnect this account to keep syncing mail.",
+            "Brev can't get new mail for this account.",
             "Sign-in required to continue syncing mail.",
             "Connecting",
             "Downloading mail",
-            "Indexing mail",
+            "Getting mail ready for search",
             "Sync paused",
             "Sync interrupted",
             "Sync needs attention"

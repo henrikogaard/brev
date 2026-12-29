@@ -17,12 +17,13 @@ import SwiftUI
 /// The looks most people leave as they are: fonts, transparency and small
 /// things in the lists.
 struct AppearanceDetailsSection: View {
-    @Environment(\.brevTheme) private var theme
     @AppStorage private var unifiedTitlebar: Bool
     @StoredSettings private var mailbox: MailboxViewSettings
     @StoredSettings private var folders: FolderPreferences
     @StoredSettings private var window: WindowAppearancePreferences
     @State private var isResetConfirmationPresented = false
+
+    static let resetTitle = String(localized: "Reset to Defaults…", bundle: .module)
 
     private let settingsStore: SettingsPersistenceStore
 
@@ -39,7 +40,7 @@ struct AppearanceDetailsSection: View {
     var body: some View {
         SectionScaffold(title: SettingsSubpage.appearanceDetails.title) {
             SettingsGroupStack {
-                FontSectionSettings(settingsStore: settingsStore)
+                SettingsGroup { FontSettingsRows(settingsStore: settingsStore) }
                 if AppearanceControlsPolicy.current.showsWindowTranslucencyControls {
                     WindowAppearanceControls(
                         preferences: Binding(get: { window }, set: { choice in $window.update { $0 = choice } }),
@@ -56,7 +57,7 @@ struct AppearanceDetailsSection: View {
         SettingsGroup(title: String(localized: "Lists", bundle: .module)) {
             SettingsToggleRow(
                 title: String(localized: "Show arrival time", bundle: .module),
-                subtitle: String(localized: "Use time for today's mail and date plus time for older mail.", bundle: .module),
+                subtitle: String(localized: "Older mail shows the time as well as the date.", bundle: .module),
                 isOn: $mailbox.showAbsoluteArrivalTime
             )
             SettingsPickerRow(
@@ -92,48 +93,27 @@ struct AppearanceDetailsSection: View {
     // MARK: - Reset
 
     private var resetRow: some View {
-        #if os(iOS)
-        SettingsGroup(subtitle: resetMessage) { resetButton }
-        #else
-        SettingsButtonRow { resetButton }
-        #endif
+        SettingsActionGroup(phoneNote: resetMessage) { resetButton }
     }
 
     private var resetButton: some View {
-        SettingsButton(
-            String(localized: "Reset to Defaults", bundle: .module),
-            style: settingsResetStyle
-        ) {
-            isResetConfirmationPresented = true
-        }
-        .help(resetMessage)
-        .confirmationDialog(
-            String(localized: "Reset appearance to defaults?", bundle: .module),
-            isPresented: $isResetConfirmationPresented,
-            titleVisibility: .visible
-        ) {
-            Button(String(localized: "Reset Appearance", bundle: .module), role: .destructive, action: resetToDefaults)
-            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-        } message: {
-            Text(resetMessage)
-        }
-    }
-
-    private var settingsResetStyle: BrevButtonStyle {
-        #if os(iOS)
-        .destructive
-        #else
-        .secondary
-        #endif
+        SettingsButton(Self.resetTitle, style: settingsDestructiveStyle) { isResetConfirmationPresented = true }
+            .settingsConfirmation(
+                String(localized: "Reset appearance to defaults?", bundle: .module),
+                message: resetMessage,
+                confirm: String(localized: "Reset Appearance", bundle: .module),
+                isPresented: $isResetConfirmationPresented,
+                action: resetToDefaults
+            )
     }
 
     private var resetMessage: String {
         settingsText(
             mac: String(
-                localized: "Restores the default themes, accent, window style, text size, density, and fonts.",
+                localized: "Restores the default themes, accent, window style, text size, density and fonts.",
                 bundle: .module
             ),
-            phone: String(localized: "Restores the default themes, accent, and fonts.", bundle: .module)
+            phone: String(localized: "Restores the default themes, accent and fonts.", bundle: .module)
         )
     }
 

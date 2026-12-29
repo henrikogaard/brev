@@ -175,7 +175,7 @@ struct ACPClientAndBackendTests {
         )
         #expect(!backend.isOnDeviceZeroNetwork)
         #expect(backend.capabilities.contains(.externalAgentSession))
-        #expect(backend.transparencyLabel == "Via local agent: Mistral Vibe")
+        #expect(backend.transparencyLabel == "Sent to: Mistral Vibe")
 
         var collectedText = ""
         var sawThought = false

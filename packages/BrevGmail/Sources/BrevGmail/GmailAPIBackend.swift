@@ -484,40 +484,42 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             let waiterID = UUID()
             return try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<MessageBody, Error>) in
-                    let immediateOutcome: Result<MessageBody, Error>? = lock.withLock {
-                        if let result {
-                            activeWaiterCount = max(0, activeWaiterCount - 1)
-                            return result
-                        }
-                        if Task.isCancelled {
-                            activeWaiterCount = max(0, activeWaiterCount - 1)
-                            return .failure(CancellationError())
-                        }
+                    let (immediateOutcome, wasLast): (Result<MessageBody, Error>?, Bool) = lock.withLock {
+                        if let result { return (result, leave()) }
+                        // It left before it was waiting, so `onCancel` found nobody to take away.
+                        if Task.isCancelled { return (.failure(CancellationError()), leave()) }
                         waiters[waiterID] = continuation
-                        return nil
+                        return (nil, false)
+                    }
+                    if wasLast {
+                        onLastWaiterCancelled()
                     }
                     if let immediateOutcome {
                         continuation.resume(with: immediateOutcome)
                     }
                 }
             } onCancel: {
-                let (continuation, shouldCancelTask): (CheckedContinuation<MessageBody, Error>?, Bool) = lock.withLock {
+                let (continuation, wasLast): (CheckedContinuation<MessageBody, Error>?, Bool) = lock.withLock {
                     guard let continuation = waiters.removeValue(forKey: waiterID) else {
                         return (nil, false)
                     }
-                    activeWaiterCount = max(0, activeWaiterCount - 1)
-                    let cancelTask = activeWaiterCount == 0 && result == nil
-                    if cancelTask {
-                        isStopped = true
-                        task?.cancel()
-                    }
-                    return (continuation, cancelTask)
+                    return (continuation, leave())
                 }
                 continuation?.resume(throwing: CancellationError())
-                if shouldCancelTask {
+                if wasLast {
                     onLastWaiterCancelled()
                 }
             }
+        }
+
+        /// Takes one caller away, with the lock held. True when it was the last one of a download
+        /// that was still running, which then stops.
+        private func leave() -> Bool {
+            activeWaiterCount = max(0, activeWaiterCount - 1)
+            guard activeWaiterCount == 0, result == nil else { return false }
+            isStopped = true
+            task?.cancel()
+            return true
         }
 
         func cancelAll() {
@@ -714,7 +716,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 .rawMessageSource,
                 .rawMessageBytes,
                 .cachedConversations,
-                .cachedMessageHeaders
+                .cachedMessageHeaders,
+                .foldersAreLabels
             ]
             if isConnected, sendAsProbeCompleted, let aliases = sendAsAliases {
                 result.insert(.serverAliases)
@@ -2975,7 +2978,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
 
     private static var incompleteSearchError: MailBackendError {
         .backendSpecific(message: String(
-            localized: "Gmail search stopped before all results could be loaded. Try searching again.",
+            localized: "Gmail stopped before every result was loaded. Search again.",
             bundle: .module
         ))
     }
@@ -3581,7 +3584,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                         } catch {
                             self.recordSyncFailure(error)
                             let message = String(
-                                localized: "Gmail confirmed delivery, but local cleanup failed. Check Sent before removing this schedule.",
+                                localized: "The message is sent, but Brev couldn't remove it from the Outbox. Look in Sent, then remove it here.",
                                 bundle: .module
                             )
                             try await self.draftOperations.withStaging(lease) {
@@ -4426,11 +4429,13 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     public func replayConflicts(for sourceID: MailSourceID) async -> [ReplayConflict] {
         guard sourceID == mailboxSourceID else { return [] }
         let conflicts = await (try? offlineMutationConflictStore?.conflicts()) ?? []
+        guard !conflicts.isEmpty else { return [] }
+        let folders = await (try? cachedFolders()) ?? []
         return conflicts.map {
             ReplayConflict(
                 id: $0.id,
                 folderName: account.emailAddress,
-                operationDescription: $0.mutation.kind.operationDescription,
+                operationDescription: $0.mutation.kind.operationDescription(in: folders),
                 failureReason: $0.message,
                 detectedAt: $0.detectedAt
             )
@@ -6020,12 +6025,24 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         try validateSource(sourceID)
         return ServerSearchSyntaxDescription(
             identifier: "gmail-q",
-            displayName: "Gmail search",
-            summary: "Search Gmail with operators such as from:, label:, has:attachment, and is:unread.",
+            displayName: String(localized: "Gmail Search Words", bundle: .module),
             examples: [
-                ServerSearchSyntaxExample(query: "from:alice@example.com", explanation: "Messages from a sender."),
-                ServerSearchSyntaxExample(query: "has:attachment", explanation: "Messages with attachments."),
-                ServerSearchSyntaxExample(query: "is:unread", explanation: "Unread messages.")
+                ServerSearchSyntaxExample(
+                    query: "from:",
+                    explanation: String(localized: "Mail from someone", bundle: .module)
+                ),
+                ServerSearchSyntaxExample(
+                    query: "label:",
+                    explanation: String(localized: "Mail with a label", bundle: .module)
+                ),
+                ServerSearchSyntaxExample(
+                    query: "has:attachment",
+                    explanation: String(localized: "Mail with attachments", bundle: .module)
+                ),
+                ServerSearchSyntaxExample(
+                    query: "is:unread",
+                    explanation: String(localized: "Unread mail", bundle: .module)
+                )
             ],
             documentationURL: URL(string: "https://support.google.com/mail/answer/7190")
         )

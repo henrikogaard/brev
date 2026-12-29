@@ -12,23 +12,58 @@
 
 import BrevBackend
 @testable import BrevMail
+import BrevSettings
 import Foundation
 import Testing
 
 @Suite("FollowUpReminderPresentation")
 struct FollowUpReminderPresentationTests {
-    @Test("preset due dates advance by the expected interval")
-    func presetDueDatesAdvanceByExpectedInterval() {
+    private static var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        calendar.timeZone = TimeZone(identifier: "UTC") ?? .gmt
+        return calendar
+    }
+
+    private static func reminder(dueAt: Date) -> FollowUpReminder {
+        FollowUpReminder(messageID: "message-1", threadID: "thread-1", dueAt: dueAt)
+    }
+
+    @Test("a date of your own starts at the time already set, or this time tomorrow")
+    func customDateStartsAtTheSetTime() {
+        let now = Date(timeIntervalSince1970: 1_800_000)
+        let day: TimeInterval = 86400
+
+        func start(_ existing: FollowUpReminder?) -> Date {
+            FollowUpReminderPresentation.initialCustomDate(existing: existing, now: now, calendar: Self.calendar)
+        }
+
+        #expect(start(nil) == now.addingTimeInterval(day))
+        #expect(start(Self.reminder(dueAt: now.addingTimeInterval(3 * day))) == now.addingTimeInterval(3 * day))
+        #expect(start(Self.reminder(dueAt: now.addingTimeInterval(-day))) == now.addingTimeInterval(day))
+    }
+
+    @Test("the note says when the reminder is set, and never promises a notification that won't come")
+    func noteFollowsTheReminderAndTheSystem() {
         let now = Date(timeIntervalSince1970: 1_800_000)
 
-        #expect(FollowUpReminderPresentation
-            .dueAt(for: .laterToday, now: now, calendar: calendar) == Date(timeIntervalSince1970: 1_814_400))
-        #expect(FollowUpReminderPresentation
-            .dueAt(for: .tomorrow, now: now, calendar: calendar) == Date(timeIntervalSince1970: 1_886_400))
-        #expect(FollowUpReminderPresentation
-            .dueAt(for: .nextWeek, now: now, calendar: calendar) == Date(timeIntervalSince1970: 2_404_800))
+        func note(_ existing: FollowUpReminder?, off: Bool = false) -> String {
+            FollowUpReminderPresentation.note(
+                existing: existing,
+                notificationsAreOff: off,
+                now: now,
+                calendar: Self.calendar,
+                locale: Locale(identifier: "en_US")
+            )
+        }
+
+        let later = Self.reminder(dueAt: now.addingTimeInterval(3600))
+        let earlier = Self.reminder(dueAt: now.addingTimeInterval(-3600))
+        #expect(note(nil).hasPrefix("You get a notification"))
+        #expect(note(nil, off: true).hasPrefix("Notifications are off for Brev"))
+        #expect(note(later).hasPrefix("The reminder is set for Jan 21, 1970"))
+        #expect(!note(later).contains("notification"))
+        #expect(note(earlier).hasPrefix("The reminder was set for Jan 21, 1970"))
+        #expect(note(later, off: true).hasSuffix("in the message list."))
     }
 
     @Test("reminder factory keeps message and thread scope and clamps due date")

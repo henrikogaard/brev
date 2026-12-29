@@ -77,9 +77,7 @@ struct AIAssistantRow: View {
     var body: some View {
         #if os(iOS)
         HStack(spacing: BrevSpacing.md) {
-            Button {
-                if actionTitle != nil { choose() }
-            } label: {
+            Button { if actionTitle != nil { choose() } } label: {
                 HStack(spacing: BrevSpacing.md) {
                     label
                     Spacer(minLength: 0)
@@ -87,8 +85,8 @@ struct AIAssistantRow: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            // iOS fades a button that is off, and the one in use must not look unavailable.
+            .buttonStyle(AIAssistantRowStyle())
+            // The one in use has nothing to press, but isn't turned off for it.
             .disabled(isBusy || (actionTitle == nil && !isInUse))
             .accessibilityAddTraits(isInUse ? .isSelected : [])
             menu
@@ -96,7 +94,7 @@ struct AIAssistantRow: View {
         #else
         HStack(spacing: BrevSpacing.sm) {
             HStack(spacing: BrevSpacing.md) {
-                AIRadioDot(isOn: isInUse)
+                SettingsRadioMark(isOn: isInUse)
                 label
                 Spacer(minLength: 0)
             }
@@ -113,12 +111,12 @@ struct AIAssistantRow: View {
 
     /// The one thing to do about it, or `nil` when there is nothing to do.
     private var actionTitle: String? {
-        if problem != nil { return String(localized: "Try again", bundle: .module) }
+        if problem != nil { return String(localized: "Try Again", bundle: .module) }
         switch entry.state {
         case .ready where isInUse: return nil
-        case .ready where entry.id == .off: return String(localized: "Turn off", bundle: .module)
+        case .ready where entry.id == .off: return String(localized: "turnOff.action", defaultValue: "Turn Off", bundle: .module)
         case .ready: return String(localized: "Use", bundle: .module)
-        case .needsConnector: return String(localized: "Set up", bundle: .module)
+        case .needsConnector: return String(localized: "Set Up…", bundle: .module)
         case .needsNode: return String(localized: "Get Node.js", bundle: .module)
         case .needsConnection: return String(localized: "Connect", bundle: .module)
         case .unavailable: return nil
@@ -133,7 +131,7 @@ struct AIAssistantRow: View {
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 Text(verbatim: entry.name)
                     .brevFont(.body, desktopSize: SettingsLayout.rowTitleSize)
-                    .foregroundStyle(theme.textPrimary.color)
+                    .foregroundStyle((entry.state == .unavailable ? theme.textSecondary : theme.textPrimary).color)
                 Text(verbatim: problem ?? entry.status)
                     .brevFont(.callout)
                     .foregroundStyle(statusColor)
@@ -190,39 +188,21 @@ struct AIAssistantRow: View {
     @ViewBuilder
     private var menu: some View {
         if !actions.isEmpty {
-            Menu {
+            BrevOverflowMenu(label: String(localized: "Actions for \(entry.name)", bundle: .module)) {
                 ForEach(actions) { action in
                     Button(action.title, role: action.isDestructive ? .destructive : nil, action: action.perform)
                 }
-            } label: {
-                Image(systemName: "ellipsis.circle")
-                    .foregroundStyle(theme.textSecondary.color)
-                #if os(iOS)
-                    .frame(
-                        minWidth: BrevHitTarget.minimum, minHeight: BrevHitTarget.minimum, alignment: .trailing
-                    )
-                #endif
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
             .disabled(isBusy)
-            .accessibilityLabel(String(localized: "Actions for \(entry.name)", bundle: .module))
         }
     }
 }
 
-#if os(macOS)
-/// Shows which one of several rows is chosen.
-private struct AIRadioDot: View {
-    @Environment(\.brevTheme) private var theme
-    let isOn: Bool
-
-    var body: some View {
-        Circle()
-            .strokeBorder((isOn ? theme.semanticAccent : theme.controlBorder).color, lineWidth: isOn ? 5 : 1.5)
-            .frame(width: 16, height: 16)
-            .accessibilityHidden(true)
+#if os(iOS)
+/// Unlike the plain style it doesn't fade a row that can't be pressed, which says why.
+private struct AIAssistantRowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
 #endif

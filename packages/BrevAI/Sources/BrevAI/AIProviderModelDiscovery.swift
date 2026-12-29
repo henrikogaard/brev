@@ -37,20 +37,20 @@ public enum AIProviderModelDiscoveryError: Error, LocalizedError, Equatable, Sen
     public var errorDescription: String? {
         switch self {
         case .unsupportedProvider:
-            return String(localized: "Model discovery is not applicable for on-device providers.", bundle: .module)
+            return String(localized: "AI on this device has no list of models to load.", bundle: .module)
         case .invalidEndpoint:
-            return String(localized: "Enter a valid http or https endpoint URL before loading models.", bundle: .module)
+            return String(localized: "Enter an address that starts with http:// or https://.", bundle: .module)
         case .insecureRemoteEndpoint:
             return String(
-                localized: "Remote model discovery requires an HTTPS endpoint. Plaintext HTTP is only allowed for localhost.",
+                localized: "The address must start with https://. Only a server on this device can use http://.",
                 bundle: .module
             )
         case .missingAPIKey:
-            return String(localized: "Enter or save an API key first to load models from this provider.", bundle: .module)
+            return String(localized: "Enter the API key first, so Brev can get the list of models.", bundle: .module)
         case .httpStatus(let code):
-            return String(localized: "The provider rejected the model list request (HTTP \(code)).", bundle: .module)
+            return String(localized: "The AI service didn't send its list of models (error \(code)).", bundle: .module)
         case .malformedResponse:
-            return String(localized: "The provider returned an unexpected model list format.", bundle: .module)
+            return String(localized: "The AI service sent a list of models Brev can't read.", bundle: .module)
         }
     }
 }

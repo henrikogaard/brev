@@ -18,12 +18,14 @@ import SwiftUI
 
 /// Searchable "Move To…" folder chooser sheet.
 ///
-/// Presents all available folders filtered by a search query. Tapping
-/// a folder invokes `onMove` with the message IDs and selected folder,
-/// then dismisses via `onClose`. The current folder is highlighted and
-/// excluded from the moveable candidates.
+/// Presents all available folders filtered by a search query, those used lately
+/// first. Tapping a folder invokes `onMove` with the message IDs and selected
+/// folder, then dismisses via `onClose`. The current folder is left out.
 public struct MoveToSheet: View {
     @Environment(\.brevTheme) private var theme
+    #if os(iOS)
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    #endif
     @State private var searchText = ""
     @State private var isMoving = false
     @State private var moveFutureMail = false
@@ -88,33 +90,36 @@ public struct MoveToSheet: View {
         #endif
     }
 
+    // MARK: - iOS
+
     #if os(iOS)
     /// iOS: a standard sheet with Cancel in the navigation bar, the system
-    /// search field and an inset-grouped folder list.
+    /// search field and an inset-grouped folder list. The choice for future
+    /// mail stays in view under the list, because picking a folder closes the
+    /// sheet.
     private var nativeBody: some View {
         NavigationStack {
             List {
-                senderRuleToggle
-                Section {
-                    let styles = folderStyles
-                    let candidates = filteredFolders
-                    if candidates.isEmpty {
-                        emptyState
-                            .listRowBackground(Color.clear)
-                    } else {
-                        ForEach(candidates) { folder in
+                if dynamicTypeSize.isAccessibilitySize, offersSenderRule {
+                    // Pinned, it would take most of the sheet at these sizes.
+                    Section { senderRuleToggle.brevSheetRow() }
+                }
+                let styles = folderStyles
+                let groups = folderGroups
+                if groups.isEmpty {
+                    emptyState
+                        .listRowBackground(Color.clear)
+                }
+                ForEach(groups) { group in
+                    Section {
+                        ForEach(group.folders) { folder in
                             nativeFolderRow(folder, appearance: styles[folder.id])
                         }
-                    }
-                } footer: {
-                    if let moveError {
-                        Label {
-                            Text(verbatim: moveError)
-                        } icon: {
-                            Image(systemName: "exclamationmark.triangle")
+                    } header: {
+                        if let title = group.title {
+                            Text(verbatim: title)
+                                .brevGroupCaption()
                         }
-                        .brevFont(.footnote)
-                        .foregroundStyle(theme.danger.color)
                     }
                 }
 
@@ -130,6 +135,7 @@ public struct MoveToSheet: View {
                 placement: .navigationBarDrawer(displayMode: .always),
                 prompt: Text("Search folders", bundle: .module)
             )
+            .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
             .navigationTitle(Text(verbatim: title))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -139,6 +145,7 @@ public struct MoveToSheet: View {
                     } label: {
                         Text("Cancel", bundle: .module)
                     }
+                    .brevBarButton()
                 }
             }
         }
@@ -146,240 +153,186 @@ public struct MoveToSheet: View {
         .presentationDragIndicator(.visible)
     }
 
+    @ViewBuilder
+    private var bottomBar: some View {
+        let showsRule = offersSenderRule && !dynamicTypeSize.isAccessibilitySize
+        if showsRule || moveError != nil {
+            VStack(spacing: BrevSpacing.md) {
+                if let moveError {
+                    BrevInlineStatus(message: moveError, tone: .danger, lineLimit: nil)
+                        .brevInlineStatusPlacement(.form)
+                }
+                if showsRule { senderRuleToggle }
+            }
+            .padding(.horizontal, BrevSpacing.lg)
+            .padding(.vertical, BrevSpacing.md)
+            .background(theme.bgPrimary.color.ignoresSafeArea())
+            .overlay(alignment: .top) { BrevDivider() }
+        }
+    }
+
     private func nativeFolderRow(_ folder: Folder, appearance: FolderAppearance?) -> some View {
-        let isCurrent = folder.id == currentFolderID
-        let name = displayName(for: folder)
-        return Button {
-            guard !isCurrent, !isMoving else { return }
+        Button {
+            guard !isMoving else { return }
             Task { await performMove(to: folder) }
         } label: {
             HStack(spacing: BrevSpacing.md) {
-                Image(systemName: appearance?.icon?.rawValue ?? systemImage(for: folder.role))
+                Image(systemName: appearance?.icon?.rawValue ?? folder.role.symbolName)
                     .foregroundStyle(appearance?.tint(in: theme) ?? theme.accent.color)
                     .frame(width: 24, alignment: .center)
                     .accessibilityHidden(true)
-                Text(verbatim: name)
-                    .brevFont(.body)
-                    .foregroundStyle(theme.textPrimary.color)
-                Spacer(minLength: BrevSpacing.xs)
-                if isCurrent {
-                    Text("Current", bundle: .module)
-                        .brevFont(.subheadline)
-                        .foregroundStyle(theme.textSecondary.color)
-                    Image(systemName: "checkmark")
-                        .foregroundStyle(theme.accent.color)
-                        .accessibilityHidden(true)
-                } else if folder.unreadCount > 0 {
-                    Text(verbatim: "\(folder.unreadCount)")
-                        .brevFont(.subheadline)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .monospacedDigit()
+                VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                    Text(verbatim: displayName(for: folder))
+                        .brevFont(.body)
+                        .foregroundStyle(theme.textPrimary.color)
+                    if let location = location(of: folder) {
+                        Text(verbatim: location)
+                            .brevFont(.footnote)
+                            .foregroundStyle(theme.textSecondary.color)
+                    }
                 }
+                Spacer(minLength: 0)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(isMoving)
         .brevSheetRow()
-        .accessibilityAddTraits(isCurrent ? .isSelected : [])
     }
 
     private var nativeNewFolderRow: some View {
-        let trimmed = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return HStack(spacing: BrevSpacing.md) {
+        HStack(spacing: BrevSpacing.md) {
             Image(systemName: "folder.badge.plus")
                 .foregroundStyle(theme.accent.color)
                 .frame(width: 24, alignment: .center)
                 .accessibilityHidden(true)
             TextField(
                 String(localized: "New folder name", bundle: .module),
-                text: $newFolderName
-            ) {
-                if !trimmed.isEmpty {
-                    Task { await createAndMove(named: trimmed) }
-                }
-            }
+                text: $newFolderName,
+                prompt: Text("New folder name", bundle: .module).foregroundStyle(theme.textSecondary.color)
+            )
+            .accessibilityLabel(Text("New folder name", bundle: .module))
+            .onSubmit(submitNewFolder)
             .brevFont(.body)
-            Button {
-                Task { await createAndMove(named: trimmed) }
-            } label: {
+            Button(action: submitNewFolder) {
                 Text("Create", bundle: .module)
                     .brevFont(.body)
             }
             .buttonStyle(.borderless)
-            .disabled(trimmed.isEmpty || isMoving)
+            .disabled(trimmedNewFolderName.isEmpty || isMoving)
         }
         .brevSheetRow()
     }
     #endif
 
+    // MARK: - macOS
+
     #if os(macOS)
     private var desktopBody: some View {
-        BrevDialog(
-            title,
-            systemImage: "folder",
-            scrolls: false,
-            onClose: { onClose?() },
-            content: {
-                VStack(spacing: 0) {
-                    searchField
-                    senderRuleToggle
-                        .padding(.horizontal, BrevSpacing.lg)
-                        .padding(.bottom, BrevSpacing.sm)
+        BrevDialog(title, scrolls: false, onClose: { onClose?() }) {
+            VStack(spacing: 0) {
+                BrevSearchField(
+                    text: $searchText,
+                    prompt: String(localized: "Search folders", bundle: .module),
+                    onCommand: { command in
+                        guard command == #selector(NSResponder.insertNewline(_:)), let bestMatch else { return false }
+                        Task { await performMove(to: bestMatch) }
+                        return true
+                    }
+                )
+                .padding(.horizontal, BrevSpacing.lg)
+                .padding(.vertical, BrevSpacing.md)
+                folderList
+                if offersSenderRule || onCreateFolder != nil || moveError != nil {
                     BrevDivider()
-                    folderList
-                    if onCreateFolder != nil {
-                        newFolderFooter
-                            .fixedSize(horizontal: false, vertical: true)
-                            .layoutPriority(1)
+                    VStack(alignment: .leading, spacing: BrevSpacing.md) {
+                        if let moveError {
+                            BrevInlineStatus(message: moveError, tone: .danger, lineLimit: nil)
+                        }
+                        if onCreateFolder != nil { newFolderRow }
+                        if offersSenderRule { senderRuleToggle }
                     }
-                    if let moveError {
-                        errorFooter(moveError)
-                    }
+                    .padding(.horizontal, BrevSpacing.lg)
+                    .padding(.vertical, BrevSpacing.md)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
                 }
             }
-        )
-        .frame(minWidth: 320, idealWidth: 380)
-    }
-
-    // MARK: - Sub-views
-
-    private var searchField: some View {
-        BrevSearchField(text: $searchText, prompt: String(localized: "Search folders", bundle: .module))
-            .padding(.horizontal, BrevSpacing.lg)
-            .padding(.vertical, BrevSpacing.sm)
+        }
+        .frame(minWidth: 320, idealWidth: 400, minHeight: 320, idealHeight: 460)
     }
 
     private var folderList: some View {
         ScrollView {
-            LazyVStack(spacing: 0) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 let styles = folderStyles
-                let candidates = filteredFolders
-                if candidates.isEmpty {
-                    emptyState
-                } else {
-                    ForEach(candidates) { folder in
-                        folderRow(folder, appearance: styles[folder.id])
-                        if folder.id != candidates.last?.id {
-                            BrevDivider()
-                                .padding(.horizontal, BrevSpacing.lg)
+                let groups = folderGroups
+                let returnPick = bestMatch?.id
+                if groups.isEmpty { emptyState }
+                ForEach(groups) { group in
+                    if let title = group.title {
+                        Text(verbatim: title)
+                            .brevFont(.caption)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(theme.textSecondary.color)
+                            .accessibilityAddTraits(.isHeader)
+                            .padding(.horizontal, BrevSpacing.sm)
+                            .padding(.top, group.id == groups.first?.id ? 0 : BrevSpacing.md)
+                            .padding(.bottom, BrevSpacing.xs)
+                    }
+                    ForEach(group.folders) { folder in
+                        let location = location(of: folder)
+                        let appearance = styles[folder.id]
+                        BrevChoiceRow(
+                            title: displayName(for: folder),
+                            systemImage: appearance?.icon?.rawValue ?? folder.role.symbolName,
+                            iconColor: appearance?.tint(in: theme) ?? theme.textSecondary.color,
+                            detail: location,
+                            isHighlighted: folder.id == returnPick
+                        ) {
+                            Task { await performMove(to: folder) }
                         }
+                        .accessibilityValue(location ?? "")
                     }
                 }
             }
+            .padding(.horizontal, BrevSpacing.sm)
+            .padding(.bottom, BrevSpacing.sm)
         }
         .frame(maxHeight: .infinity)
+        .disabled(isMoving)
     }
 
+    private var newFolderRow: some View {
+        HStack(spacing: BrevSpacing.sm) {
+            BrevTextField(String(localized: "New folder name", bundle: .module), text: $newFolderName)
+                .onSubmit(submitNewFolder)
+            BrevButton("Create", style: .secondary, bundle: .module, action: submitNewFolder)
+                .disabled(trimmedNewFolderName.isEmpty || isMoving)
+        }
+    }
     #endif
 
-    @ViewBuilder
+    // MARK: - Shared
+
     private var emptyState: some View {
-        VStack(spacing: BrevSpacing.xs) {
-            Image(systemName: "folder.badge.questionmark")
-                .font(.system(size: 28))
-                .foregroundStyle(theme.textTertiary.color)
-            Text(
-                searchText.isEmpty
-                    ? String(localized: "No folders available", bundle: .module)
-                    : String(localized: "No matching folders", bundle: .module)
-            )
-            .brevFont(.subheadline)
-            .foregroundStyle(theme.textSecondary.color)
-        }
-        .padding(.vertical, BrevSpacing.lg)
-        .frame(maxWidth: .infinity)
+        BrevEmptyState(
+            title: searchText.isEmpty
+                ? String(localized: "No folders available", bundle: .module)
+                : String(localized: "No matching folders", bundle: .module),
+            systemImage: searchText.isEmpty ? "folder" : "magnifyingglass"
+        )
     }
 
-    #if os(macOS)
-    private func folderRow(_ folder: Folder, appearance: FolderAppearance?) -> some View {
-        let isCurrent = folder.id == currentFolderID
-        let title = displayName(for: folder)
-        return Button {
-            guard !isCurrent, !isMoving else { return }
-            Task { await performMove(to: folder) }
-        } label: {
-            HStack(spacing: BrevSpacing.sm) {
-                Image(systemName: appearance?.icon?.rawValue ?? systemImage(for: folder.role))
-                    .foregroundStyle(appearance?.tint(in: theme) ?? (isCurrent ? theme.accent.color : theme.textSecondary.color))
-                    .frame(width: 20, alignment: .center)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: title)
-                        .brevFont(.subheadline)
-                        .foregroundStyle(isCurrent ? theme.accent.color : theme.textPrimary.color)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: BrevSpacing.xs)
-                if isCurrent {
-                    Text("Current", bundle: .module)
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.textTertiary.color)
-                } else if folder.unreadCount > 0 {
-                    Text(verbatim: "\(folder.unreadCount)")
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .monospacedDigit()
-                }
-            }
-            .padding(.horizontal, BrevSpacing.lg)
-            .padding(.vertical, BrevSpacing.sm)
-            .contentShape(Rectangle())
-        }
-        .brevPlainButtonStyle(disabledOpacity: isCurrent ? 0.5 : 1)
-        .disabled(isCurrent || isMoving)
-        .accessibilityAddTraits(isCurrent ? .isSelected : [])
+    private var trimmedNewFolderName: String {
+        newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    @ViewBuilder
-    private func errorFooter(_ message: String) -> some View {
-        BrevDivider()
-        HStack(spacing: BrevSpacing.xs) {
-            Image(systemName: "exclamationmark.triangle")
-                .foregroundStyle(theme.danger.color)
-                .font(.system(size: 13))
-            Text(verbatim: message)
-                .brevFont(.caption)
-                .foregroundStyle(theme.danger.color)
-                .lineLimit(2)
-        }
-        .padding(.horizontal, BrevSpacing.lg)
-        .padding(.vertical, BrevSpacing.sm)
+    private func submitNewFolder() {
+        let name = trimmedNewFolderName
+        guard !name.isEmpty else { return }
+        Task { await createAndMove(named: name) }
     }
-
-    private var newFolderFooter: some View {
-        let trimmed = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return VStack(spacing: 0) {
-            BrevDivider()
-            HStack(spacing: BrevSpacing.sm) {
-                Image(systemName: "folder.badge.plus")
-                    .foregroundStyle(theme.textSecondary.color)
-                    .frame(width: 20, alignment: .center)
-                TextField(
-                    String(localized: "New folder name", bundle: .module),
-                    text: $newFolderName
-                ) {
-                    if !trimmed.isEmpty {
-                        Task { await createAndMove(named: trimmed) }
-                    }
-                }
-                .brevFont(.subheadline)
-                .textFieldStyle(.plain)
-                Button {
-                    Task { await createAndMove(named: trimmed) }
-                } label: {
-                    Text("Create", bundle: .module)
-                        .brevFont(.subheadline)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(trimmed.isEmpty ? theme.textTertiary.color : theme.accent.color)
-                .disabled(trimmed.isEmpty || isMoving)
-            }
-            .padding(.horizontal, BrevSpacing.lg)
-            .padding(.vertical, BrevSpacing.sm)
-        }
-    }
-
-    #endif
 
     private func createAndMove(named name: String) async {
         guard let onCreateFolder, !isMoving else { return }
@@ -391,32 +344,41 @@ public struct MoveToSheet: View {
             isMoving = false
             await performMove(to: folder)
         } catch {
-            moveError = error.localizedDescription
+            moveError = String(localized: "Couldn't create the folder.", bundle: .module).explained(by: error)
             isMoving = false
         }
     }
 
     // MARK: - Helpers
 
-    @ViewBuilder
+    private var offersSenderRule: Bool {
+        guard let ruleSender, sourceID != nil, messageIDs.count == 1 else { return false }
+        return ruleSender.contains("@") && !ruleSender.contains(where: \.isWhitespace)
+            && allFolders.contains(where: { $0.id != currentFolderID && SenderMoveRule.isFilingDestination($0) })
+    }
+
     private var senderRuleToggle: some View {
-        if let ruleSender, sourceID != nil, messageIDs.count == 1,
-           ruleSender.contains("@"), !ruleSender.contains(where: \.isWhitespace),
-           allFolders.contains(where: { $0.id != currentFolderID && SenderMoveRule.isFilingDestination($0) }) {
-            Toggle(isOn: $moveFutureMail) {
-                Text("Also move future mail from \(ruleSender)", bundle: .module)
-                    .brevFont(.subheadline)
-                    .fixedSize(horizontal: false, vertical: true)
+        Toggle(isOn: $moveFutureMail) {
+            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                Text("Also move future mail from \(ruleSender ?? "")", bundle: .module)
+                    .brevFont(.callout)
+                    .foregroundStyle(theme.textPrimary.color)
                 Text("On this device, when this inbox refreshes.", bundle: .module)
                     .brevFont(.caption)
                     .foregroundStyle(theme.textSecondary.color)
             }
-            .disabled(isMoving)
+            .fixedSize(horizontal: false, vertical: true)
         }
+        .brevFormToggleStyle()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .disabled(isMoving)
+    }
+
+    private var query: String {
+        searchText.trimmingCharacters(in: .whitespaces)
     }
 
     private var filteredFolders: [Folder] {
-        let query = searchText.trimmingCharacters(in: .whitespaces).lowercased()
         let candidates = MoveToRecentFolderStore.sortedMoveCandidates(
             from: allFolders,
             currentFolderID: currentFolderID,
@@ -425,9 +387,23 @@ public struct MoveToSheet: View {
         .filter { !moveFutureMail || SenderMoveRule.isFilingDestination($0) }
         guard !query.isEmpty else { return candidates }
         return candidates.filter { folder in
-            displayName(for: folder).lowercased().contains(query)
-                || folder.name.lowercased().contains(query)
+            displayName(for: folder).localizedCaseInsensitiveContains(query)
+                || folder.name.localizedCaseInsensitiveContains(query)
         }
+    }
+
+    private var folderGroups: [MoveFolderGroup] {
+        MoveFolderGroup.groups(filteredFolders, recentFolderIDs: query.isEmpty ? recentFolderIDs : [])
+    }
+
+    /// What Return picks while searching: the first folder in the list.
+    private var bestMatch: Folder? {
+        query.isEmpty ? nil : filteredFolders.first
+    }
+
+    /// The folders a folder is inside, so two with the same name can be told apart.
+    private func location(of folder: Folder) -> String? {
+        MoveFolderGroup.location(of: folder, in: allFolders, name: displayName)
     }
 
     private func displayName(for folder: Folder) -> String {
@@ -460,25 +436,42 @@ public struct MoveToSheet: View {
             }
             onClose?()
         } catch {
-            moveError = error.localizedDescription
+            moveError = String(localized: "Couldn't move \(messageIDs.count) messages.", bundle: .module).explained(by: error)
         }
         isMoving = false
     }
+}
 
-    private func systemImage(for role: FolderRole) -> String {
-        switch role {
-        case .inbox: return "tray"
-        case .sent: return "paperplane"
-        case .drafts: return "doc.text"
-        case .trash: return "trash"
-        case .spam: return "exclamationmark.octagon"
-        case .archive: return "archivebox"
-        case .snoozed: return "clock"
-        case .scheduled: return "calendar.badge.clock"
-        case .starred: return "flag"
-        case .allMail: return "tray.full"
-        case .custom: return "folder"
+/// Some of the folders to choose from, with a heading when there is more than one group.
+struct MoveFolderGroup: Identifiable, Equatable {
+    let title: String?
+    let folders: [Folder]
+
+    var id: String { title ?? "" }
+
+    /// Splits folders into those used lately and the rest, in the order given.
+    static func groups(_ folders: [Folder], recentFolderIDs: [Folder.ID]) -> [Self] {
+        let recent = folders.filter { recentFolderIDs.contains($0.id) }
+        let others = folders.filter { !recentFolderIDs.contains($0.id) }
+        guard !recent.isEmpty, !others.isEmpty else {
+            return folders.isEmpty ? [] : [Self(title: nil, folders: folders)]
         }
+        return [
+            Self(title: String(localized: "Recent", bundle: .module), folders: recent),
+            Self(title: String(localized: "Folders", bundle: .module), folders: others)
+        ]
+    }
+
+    /// The names of the folders around a folder, outermost first.
+    static func location(of folder: Folder, in folders: [Folder], name: (Folder) -> String) -> String? {
+        var names: [String] = []
+        var seen: Set<Folder.ID> = [folder.id]
+        var parentID = folder.parentID
+        while let id = parentID, seen.insert(id).inserted, let parent = folders.first(where: { $0.id == id }) {
+            names.insert(name(parent), at: 0)
+            parentID = parent.parentID
+        }
+        return names.isEmpty ? nil : names.joined(separator: " › ")
     }
 }
 

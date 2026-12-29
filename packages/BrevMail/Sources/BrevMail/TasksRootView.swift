@@ -48,8 +48,6 @@ public struct TasksRootView: View {
         .sidebar
     /// The sheet request: a new task, or an edit of the cached one.
     @State private var editorRequest: EditorRequest?
-    /// Keep the original target while confirming a deletion on either platform.
-    @State private var taskPendingDeletion: PIMTask?
     @State private var changingCompletion = false
     @State private var lastCompletion: (before: PIMTask, after: PIMTask, fromDetail: Bool)?
 
@@ -110,9 +108,7 @@ public struct TasksRootView: View {
             #endif
         } list: {
             listColumn
-                .navigationTitle(
-                    String(localized: "Tasks", bundle: .module)
-                )
+                .navigationTitle(navigationTitle)
         } detail: {
             detailColumn
         }
@@ -146,36 +142,13 @@ public struct TasksRootView: View {
                     .pimEditorSheetAppearance(theme)
             }
         }
-        .alert(
-            String(localized: "Delete this task?", bundle: .module),
-            isPresented: Binding(
-                get: { taskPendingDeletion != nil },
-                set: { if !$0 { taskPendingDeletion = nil } }
-            )
-        ) {
-            Button(String(localized: "Delete", bundle: .module), role: .destructive) {
-                if let task = taskPendingDeletion {
-                    Task { await delete(task) }
-                }
-                taskPendingDeletion = nil
-            }
-            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
-                taskPendingDeletion = nil
-            }
-        } message: {
-            if let message = taskPendingDeletion.flatMap(TaskRowPresentation.deletionMessage) {
-                Text(message)
-            }
-        }
     }
 
     // MARK: - List column
 
     private var listColumn: some View {
         VStack(spacing: 0) {
-            if !model.staleSources.isEmpty || model.hasRetainedCache {
-                staleBanner
-            }
+            notices
             if let editing {
                 PIMOfflineQueueBanner(
                     pendingCount: editing.pendingWriteCount,
@@ -199,15 +172,6 @@ public struct TasksRootView: View {
                         }
                     }
                 )
-            }
-            if let lastError = model.lastError {
-                errorBanner(lastError)
-            }
-            if let lastError = editing?.lastError {
-                errorBanner(lastError)
-            }
-            if let deepLinkNotice = model.deepLinkNotice {
-                errorBanner(deepLinkNotice)
             }
             #if os(macOS)
             if model.hasSources {
@@ -235,11 +199,7 @@ public struct TasksRootView: View {
     private func content(at now: Date) -> some View {
         let sections = model.sections(at: now, calendar: calendar)
         if model.isLoading, model.tasks.isEmpty {
-            ProgressView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityLabel(
-                    String(localized: "Loading tasks", bundle: .module)
-                )
+            PIMLoadingState(title: String(localized: "loading.tasks", defaultValue: "Loading tasks…", bundle: .module))
         } else if !model.hasSources {
             PIMNoSourcesView(
                 kind: .tasks,
@@ -247,22 +207,15 @@ public struct TasksRootView: View {
                 onOpenSettings: onOpenSettings
             )
         } else if sections.isEmpty {
-            emptyState(
+            PIMEmptyState(
                 symbol: "checklist",
-                title: String(
-                    localized: "No tasks",
-                    bundle: .module
-                ),
-                message: model.searchText.isEmpty
-                    ? String(
-                        localized:
-                        "Synced tasks will appear here. Use Sync Now to refresh the cache.",
-                        bundle: .module
-                    )
-                    : String(
-                        localized: "No tasks match your search.",
-                        bundle: .module
-                    )
+                title: String(localized: "No open tasks", bundle: .module),
+                message: model.selectedCollectionID == nil
+                    ? nil : String(localized: "This list is empty.", bundle: .module),
+                searchText: model.searchText,
+                newTitle: canAddTask ? String(localized: "New Task", bundle: .module) : nil,
+                onNew: { Task { await presentNewTask() } },
+                onSync: model.canSyncAny ? { Task { await syncNowWithReplay() } } : nil
             )
         } else {
             TasksListView(
@@ -270,10 +223,21 @@ public struct TasksRootView: View {
                 selectedTaskID: Bindable(model).selectedTaskID.showingPIMDetail(in: $preferredCompactColumn),
                 onToggleCompleted: { task in Task { await changeCompletion(task) } },
                 canEdit: { editing?.canEdit($0) == true },
-                listTitle: { model.groupsByList ? model.source(for: $0)?.displayName : model.listTitle(for: $0) },
+                listTitle: { origin(of: $0) },
                 now: now
             )
+            #if os(iOS)
+            .refreshable { await syncNowWithReplay() }
+            #endif
         }
+    }
+
+    /// Where a task is saved, when that is not the same for every row.
+    private func origin(of task: PIMTask) -> String? {
+        if model.groupsByList {
+            return Set(model.allCollections.map(\.sourceID)).count > 1 ? model.source(for: task)?.displayName : nil
+        }
+        return model.selectedCollectionID == nil && model.allCollections.count > 1 ? model.listTitle(for: task) : nil
     }
 
     @ViewBuilder
@@ -344,7 +308,6 @@ public struct TasksRootView: View {
             }
             .id(task.rowID)
         } else {
-            #if os(macOS)
             TimelineView(.everyMinute) { context in
                 TasksOverview(
                     title: listTitle,
@@ -352,19 +315,6 @@ public struct TasksRootView: View {
                     onNewTask: canAddTask ? { _ = Task { await presentNewTask() } } : nil
                 )
             }
-            #else
-            ContentUnavailableView(
-                String(localized: "No task selected", bundle: .module),
-                systemImage: "checklist",
-                description: Text(String(
-                    localized: "Pick a task from the list.",
-                    bundle: .module
-                ))
-            )
-            .foregroundStyle(theme.textSecondary.color)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
-            #endif
         }
     }
 
@@ -373,13 +323,24 @@ public struct TasksRootView: View {
         return editing.canAuthor && editing.defaultTarget != nil
     }
 
-    #if os(macOS)
     /// The chosen list, or all of them.
     private var listTitle: String {
-        model.allCollections.first { $0.id == model.selectedCollectionID }?.displayName
-            ?? String(localized: "All tasks", bundle: .module)
+        selectedListName ?? String(localized: "All tasks", bundle: .module)
     }
 
+    private var selectedListName: String? {
+        model.allCollections.first { $0.id == model.selectedCollectionID }?.displayName
+    }
+
+    /// The bar on iPhone and iPad names the chosen list, so it is clear why some tasks are missing.
+    private var navigationTitle: String {
+        #if os(iOS)
+        if let selectedListName { return selectedListName }
+        #endif
+        return String(localized: "Tasks", bundle: .module)
+    }
+
+    #if os(macOS)
     private var viewOptions: some View {
         Menu {
             Picker(String(localized: "Group by", bundle: .module), selection: Bindable(model).groupsByList) {
@@ -404,7 +365,7 @@ public struct TasksRootView: View {
     private func deleteAction(for task: PIMTask) -> (() -> Void)? {
         guard let editing, editing.canEdit(task) else { return nil }
         return {
-            taskPendingDeletion = task
+            Task { await delete(task) }
         }
     }
 
@@ -460,67 +421,24 @@ public struct TasksRootView: View {
 
     // MARK: - Banners
 
-    /// Kept-cache warning: a failed/disconnected/auth-required source
-    /// still renders its last snapshot, flagged so the data's age is
-    /// never ambiguous (ADR-0072 staleness contract).
-    private var staleBanner: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            Image(systemName: "exclamationmark.triangle")
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                Text(String(
-                    localized: "Showing cached data",
-                    bundle: .module
-                ))
-                .brevFont(.subheadline)
-                if let lastSyncAt = model.lastSyncAt {
-                    Text(String(
-                        localized:
-                        "Last updated \(lastSyncAt.formatted(.relative(presentation: .named)))",
-                        bundle: .module
-                    ))
-                    .brevFont(.caption)
-                }
-            }
-            Spacer(minLength: BrevSpacing.sm)
-        }
-        .foregroundStyle(theme.warning.color)
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.sm)
-        .background(theme.bgSecondary.color)
-        .accessibilityElement(children: .combine)
+    private func syncNowWithReplay() async {
+        await editing?.replayPendingWrites()
+        await model.syncAll()
     }
 
-    private func errorBanner(_ message: String) -> some View {
-        HStack(spacing: BrevSpacing.sm) {
-            Image(systemName: "exclamationmark.circle")
-                .accessibilityHidden(true)
-            Text(message)
-                .brevFont(.caption)
-            Spacer(minLength: BrevSpacing.sm)
-        }
-        .foregroundStyle(theme.danger.color)
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.sm)
-        .background(theme.bgSecondary.color)
-        .accessibilityElement(children: .combine)
-    }
-
-    // MARK: - Empty state + toolbar
-
-    private func emptyState(
-        symbol: String,
-        title: String,
-        message: String
-    ) -> some View {
-        ContentUnavailableView(
-            title,
-            systemImage: symbol,
-            description: Text(message)
+    private var notices: some View {
+        PIMNotices(
+            isOutOfDate: !model.staleSources.isEmpty || model.hasRetainedCache,
+            lastSyncAt: model.lastSyncAt,
+            syncFailures: PIMProblem.syncFailures(of: model.sources, lastSyncAt: model.lastSyncAt),
+            onSync: model.canSyncAny ? { Task { await syncNowWithReplay() } } : nil,
+            errors: [model.lastError, editing?.lastError],
+            linkNotice: model.deepLinkNotice,
+            onDismissLinkNotice: model.dismissDeepLinkNotice
         )
-        .foregroundStyle(theme.textSecondary.color)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+
+    // MARK: - Toolbar
 
     #if os(iOS)
     private var completedToggle: some View {
@@ -610,12 +528,10 @@ public struct TasksRootView: View {
         }
         PIMSyncItem {
             PIMSyncButton(
-                label: String(localized: "Sync tasks now", bundle: .module),
-                canSync: model.canSyncAny, syncing: !model.syncingSourceIDs.isEmpty
-            ) {
-                await editing?.replayPendingWrites()
-                await model.syncAll()
-            }
+                label: String(localized: "Sync Tasks Now", bundle: .module),
+                canSync: model.canSyncAny, syncing: !model.syncingSourceIDs.isEmpty,
+                action: syncNowWithReplay
+            )
         }
     }
 }

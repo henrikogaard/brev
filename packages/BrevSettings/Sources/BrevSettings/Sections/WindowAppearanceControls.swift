@@ -40,7 +40,7 @@ enum WindowTransparencySelection: CaseIterable, Identifiable {
                    bundle: .module)
         case .fullWindows:
             String(
-                localized: "Applies to Mail, Settings, compose windows, and messages opened in separate windows.",
+                localized: "Applies to Mail, Settings, compose windows and messages opened in separate windows.",
                 bundle: .module
             )
         }
@@ -67,14 +67,13 @@ struct WindowAppearanceControls: View {
     private var selection: WindowTransparencySelection { WindowTransparencySelection(preferences) }
 
     var body: some View {
-        SettingsGroup(title: String(localized: "Window transparency", bundle: .module)) {
+        SettingsGroup(title: String(localized: "Window", bundle: .module)) {
             SettingsSegmentedRow(
                 title: String(localized: "Transparency", bundle: .module),
                 subtitle: selection.detail,
-                selection: Binding(get: { selection }, set: { $0.apply(to: &preferences) })
-            ) {
-                ForEach(WindowTransparencySelection.allCases) { Text($0.title).tag($0) }
-            }
+                selection: Binding(get: { selection }, set: { $0.apply(to: &preferences) }),
+                segments: WindowTransparencySelection.allCases.map { BrevSegment($0.title, value: $0) }
+            )
 
             if selection != .off {
                 opacityRow(
@@ -100,22 +99,19 @@ struct WindowAppearanceControls: View {
 
             SettingsToggleRow(
                 title: String(localized: "Unified title bar", bundle: .module),
-                subtitle: String(
-                    localized: "Extend content behind the title bar. This does not change transparency.",
-                    bundle: .module
-                ),
+                subtitle: String(localized: "Content reaches behind the title bar.", bundle: .module),
                 isOn: $unifiedTitlebar
             )
 
             if reduceTransparency {
-                SettingsInfoCallout(
-                    symbolName: "accessibility",
+                BrevInlineStatus(
                     message: String(
-                        localized: "macOS Reduce Transparency is enabled. Backgrounds stay solid until it is turned off in System Settings.",
+                        localized: "Reduce transparency is on in System Settings, so backgrounds stay solid.",
                         bundle: .module
                     ),
-                    tone: .warning
+                    tone: .info
                 )
+                .settingsStatusPlacement()
             }
         }
     }

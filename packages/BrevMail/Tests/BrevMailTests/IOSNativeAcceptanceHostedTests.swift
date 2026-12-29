@@ -162,7 +162,7 @@ struct IOSNativeAcceptanceHostedTests {
 
     @available(iOS 18, *)
     @Test(
-        "The native reader shows its text, blocked-content banner and attachment in every font and size",
+        "The native reader shows its text, blocked images notice and attachment in every font and size",
         arguments: MailboxFontFamily.allCases, MailboxTextSize.allCases
     )
     func nativeReader(family: MailboxFontFamily, size: MailboxTextSize) throws {
@@ -189,10 +189,10 @@ struct IOSNativeAcceptanceHostedTests {
                 #expect(!second.matches(first), "Variants \(index) and \(other) both show \(first)")
             }
         }
-        // The banner belongs to blocked content only.
-        let banner = try #require(try Self.prints(of: ReaderFixture.chrome).first)
+        // The notice belongs to blocked images only.
+        let notice = try #require(try Self.prints(of: ReaderFixture.chrome).first)
         let unblocked = try Self.readerPrints(family: .system, size: .medium, viewport: Self.viewports[0], blocked: false)
-        #expect(!unblocked.contains { $0.matches(banner) })
+        #expect(!unblocked.contains { $0.matches(notice) })
     }
 
     @available(iOS 18, *)
@@ -291,12 +291,12 @@ struct IOSNativeAcceptanceHostedTests {
             Text(plainText).font(family.font(size: size.bodyPointSize))
         }
 
-        /// The blocked-content title and the attachment name.
+        /// The title of the blocked images notice and the attachment name.
         @MainActor
         static var chrome: some View {
             VStack {
-                Text(verbatim: "Remote content blocked").brevFont(.caption)
-                Text(verbatim: attachmentName).brevFont(.footnote)
+                Text(verbatim: "Images aren't loaded").brevFont(.callout)
+                Text(verbatim: attachmentName).brevFont(.callout)
             }
         }
 

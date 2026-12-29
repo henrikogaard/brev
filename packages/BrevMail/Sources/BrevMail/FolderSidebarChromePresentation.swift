@@ -151,8 +151,7 @@ enum FolderSidebarIconTint: Equatable, Sendable {
 
 /// Presentation rules for the calm, borderless iOS/iPadOS folder sidebar
 /// (#394, #398): native `.sidebar` list with visible primary-account folders,
-/// compact bottom PIM utility dock, inline Favorites edit, and soft rounded
-/// selection pills.
+/// inline Favorites edit, and soft rounded selection pills.
 enum FolderSidebarIOSPresentation {
     enum ListStyle: Equatable, Sendable {
         case sidebar
@@ -163,7 +162,6 @@ enum FolderSidebarIOSPresentation {
     static let showsRowSeparators = false
     static let showsRowCardBackground = false
     static let showsSelectionAccentBar = false
-    static let usesCompactUtilityDock = true
     static let startsPrimaryAccountExpanded = true
     static let startsSubfoldersCollapsed = true
     static let showsTopBarEditButton = false

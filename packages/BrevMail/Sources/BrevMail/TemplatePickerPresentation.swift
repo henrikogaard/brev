@@ -28,4 +28,27 @@ enum TemplatePickerPresentation {
                 || ($0.subject?.localizedCaseInsensitiveContains(query) ?? false)
         }
     }
+
+    /// The subject and the start of the text on one line.
+    static func preview(of template: MessageTemplate) -> String {
+        [template.subject ?? "", template.body.split(whereSeparator: \.isWhitespace).joined(separator: " ")]
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+    }
+
+    /// The open message as a new template: only what the person wrote. A reply
+    /// or a forward keeps no subject, because that belongs to the other message.
+    static func template(
+        named name: String,
+        writtenText: String,
+        subject: String,
+        answersMessage: Bool
+    ) -> MessageTemplate {
+        let subject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        return MessageTemplate(
+            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+            body: writtenText.trimmingCharacters(in: .whitespacesAndNewlines),
+            subject: subject.isEmpty || answersMessage ? nil : subject
+        )
+    }
 }

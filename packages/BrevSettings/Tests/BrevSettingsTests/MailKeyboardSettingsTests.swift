@@ -18,7 +18,7 @@ import Testing
 @MainActor
 struct MailKeyboardSettingsTests {
     private static let title = "Single-key shortcuts"
-    private static let subtitle = "Use single-key shortcuts in the message list and reader. Shortcuts pause while you type."
+    private static let subtitle = "Press R to reply or E to archive, for example. The Help menu lists them all."
 
     @Test("defaults on and persists the device-local choice")
     func storedPreference() throws {

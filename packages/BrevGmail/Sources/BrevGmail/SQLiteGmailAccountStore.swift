@@ -2472,7 +2472,7 @@ public extension SQLiteGmailAccountStore {
     /// Interrupted attempts stay held for review after restart; they are never lease-expired into another send.
     func recoverInterruptedScheduledSends(accountID: String, activeOwnerIDs: @Sendable () -> Set<String> = { [] }) async throws {
         let message = String(
-            localized: "A previous delivery attempt was interrupted. Check Sent before trying again.",
+            localized: "Sending was interrupted. Look in Sent before you send it again.",
             bundle: .module
         )
         try lock.withLock {

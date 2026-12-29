@@ -56,9 +56,9 @@ public enum GmailScheduledSendError: Error, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .invalidSchedule: String(localized: "Choose a valid send date and complete message content.", bundle: .module)
-        case .inFlight: String(localized: "This scheduled message is being delivered or needs review in Outbox.", bundle: .module)
-        case .notFound: String(localized: "This scheduled message is no longer in Outbox.", bundle: .module)
+        case .invalidSchedule: String(localized: "Choose a time to send, and write something first.", bundle: .module)
+        case .inFlight: String(localized: "This message is being sent, or waits for you in the Outbox.", bundle: .module)
+        case .notFound: String(localized: "This message is no longer in the Outbox.", bundle: .module)
         }
     }
 }

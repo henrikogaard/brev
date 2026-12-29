@@ -20,9 +20,11 @@ struct IMAPWarmRestoreKeychainTests {
         private var credentials: [String: MailAccountCredential]
         private let delayNanoseconds: UInt64
         private let temporarilyUnavailable: Bool
-        private var gate: CheckedContinuation<Void, Never>?
+        private var gates: [CheckedContinuation<Void, Never>] = []
         private var blockUntilReleased: Bool
         private(set) var readCount = 0
+        /// The reads that got an answer. Nobody can have waited for the others.
+        private(set) var answeredCount = 0
 
         init(
             credentials: [String: MailAccountCredential] = [:],
@@ -38,19 +40,18 @@ struct IMAPWarmRestoreKeychainTests {
 
         func release() {
             blockUntilReleased = false
-            gate?.resume()
-            gate = nil
+            gates.forEach { $0.resume() }
+            gates = []
         }
 
         func credential(for credentialID: String) async -> MailAccountCredential? {
             readCount += 1
             if blockUntilReleased {
-                await withCheckedContinuation { continuation in
-                    gate = continuation
-                }
+                await withCheckedContinuation { gates.append($0) }
             } else if delayNanoseconds > 0 {
                 try? await Task.sleep(nanoseconds: delayNanoseconds)
             }
+            answeredCount += 1
             return credentials[credentialID]
         }
 
@@ -193,7 +194,7 @@ struct IMAPWarmRestoreKeychainTests {
         }
     }
 
-    @Test("alternating benchmark: cold blocking restore vs warm cache-first IMAP restore")
+    @Test("alternating benchmark: cold blocking restore vs warm cache-first IMAP restore", .timeLimit(.minutes(1)))
     func alternatingWarmVsBlockingIMAPRestoreBenchmark() async throws {
         let account = Self.makeAccount()
         let configuration = Self.makeConfiguration(for: account)
@@ -207,9 +208,12 @@ struct IMAPWarmRestoreKeychainTests {
             let accountStore = InMemoryAccountStore(accounts: [account], current: account)
             let configurationStore = InMemoryIMAPAccountConfigurationStore()
             await configurationStore.setConfiguration(configuration)
+            // The background reconnect can begin its own Keychain read at any moment. The warm restore gets
+            // no answer until it has been measured, so coming back at all proves that it did not wait for one.
             let credentialStore = DelayedCountingCredentialStore(
                 credentials: [configuration.credentialID: credential],
-                delayNanoseconds: 10_000_000
+                delayNanoseconds: 10_000_000,
+                blockUntilReleased: warm
             )
             let folderCache = InMemoryIMAPFolderSnapshotCache()
             let headerCache = InMemoryIMAPMailboxHeaderCache()
@@ -233,7 +237,7 @@ struct IMAPWarmRestoreKeychainTests {
 
             let start = clock.now
             let backend = try #require(try await connector.restore(account))
-            let keyReadsAtMount = await credentialStore.readCount
+            let keyReadsAtMount = await credentialStore.answeredCount
             let listCallsAtMount = await counter.calls
             if warm {
                 let page = try await backend.messages(in: inbox, pageToken: nil)
@@ -242,6 +246,7 @@ struct IMAPWarmRestoreKeychainTests {
                 #expect(try await !backend.folders().isEmpty)
             }
             let elapsed = clock.now - start
+            await credentialStore.release()
             await backend.disconnect()
             let (sec, atto) = elapsed.components
             let ms = Double(sec) * 1000.0 + Double(atto) / 1e15

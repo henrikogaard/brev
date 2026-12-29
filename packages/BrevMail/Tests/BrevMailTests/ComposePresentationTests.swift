@@ -83,7 +83,7 @@ struct ComposePresentationTests {
     func sendErrorsKeepReadableBackendMessages() {
         #expect(ComposePresentation.sendErrorMessage(
             for: MailBackendError.network(underlying: "offline")
-        ) == "Couldn't send: Network error: offline")
+        ) == "Couldn't send your message. offline")
     }
 
     @Test("send errors fall back when localized message is blank")
@@ -97,7 +97,7 @@ struct ComposePresentationTests {
     func saveDraftErrorsKeepReadableBackendMessages() {
         #expect(ComposePresentation.saveDraftErrorMessage(
             for: MailBackendError.quotaExceeded
-        ) == "Couldn't save draft: Mailbox quota exceeded.")
+        ) == "Couldn't save your draft. This mailbox is full.")
     }
 
     @Test("save draft errors fall back when localized message is blank")
@@ -120,25 +120,22 @@ struct ComposePresentationTests {
     func aiShortcutErrorsKeepReadableBackendMessages() {
         #expect(ComposePresentation.aiShortcutErrorMessage(
             for: MailBackendError.rateLimited(retryAfter: 12)
-        ) == "Couldn't update with AI Writer: Rate limited. Try again in 12 seconds.")
+        ) == "AI Writer couldn't change the text. The mail server asked Brev to wait. Try again in 12 seconds.")
     }
 
     @Test("AI shortcut errors fall back when localized message is blank")
     func aiShortcutErrorsFallBackWhenLocalizedMessageIsBlank() {
         let error = NSError(domain: "BrevTests", code: 1, userInfo: [NSLocalizedDescriptionKey: " "])
 
-        #expect(ComposePresentation.aiShortcutErrorMessage(for: error) == String(
-            localized: "couldntUpdateAiWriter.period",
-            bundle: .module
-        ))
+        #expect(ComposePresentation.aiShortcutErrorMessage(for: error) == "AI Writer couldn't change the text.")
     }
 
     @Test("compose errors render as dismissible danger inline status")
     func composeErrorsRenderAsDismissibleDangerInlineStatus() {
-        let status = ComposePresentation.errorStatus("Couldn't send: offline")
+        let status = ComposePresentation.errorStatus("Couldn't send your message. The connection was lost.")
 
         #expect(status == ComposeErrorStatus(
-            message: "Couldn't send: offline",
+            message: "Couldn't send your message. The connection was lost.",
             tone: .danger,
             isDismissible: true,
             lineLimit: nil
@@ -198,66 +195,11 @@ struct ComposePresentationTests {
         #expect(ComposePresentation.windowTitle(subject: "  Release plan  ") == "Release plan")
     }
 
-    @Test("compact compose separates primary and utility actions")
-    func compactComposeSeparatesPrimaryAndUtilityActions() {
-        let layout = ComposePresentation.toolbarActionLayout(for: .compactIOSAccessibility)
-
-        #expect(layout.primaryActions == [.close, .scheduleSend, .send])
-        #expect(layout.utilityActions == [.attach, .format, .moreActions])
-        #expect(layout.overflowActions == [
-            .templates,
-            .signature,
-            .messageOptions,
-            .format,
-            .security,
-            .aiWriter,
-            .saveDraft,
-            .scheduleSend,
-            .discardDraft
-        ])
-        #expect(layout.moreActionsAccessibilityLabel == "Compose actions")
-        #expect(layout.moreActionsAccessibilityValue == [
-            "Templates",
-            "Signature",
-            "Message Options",
-            "Format",
-            "Message Security",
-            "AI Writer",
-            "Save Draft",
-            "Schedule send",
-            "Discard Draft"
-        ].joined(separator: ", "))
-    }
-
-    @Test("regular iPad uses the same primary and utility action split")
-    func regularToolbarFitsNarrowIPadScene() {
-        let layout = ComposePresentation.toolbarActionLayout(for: .regularIOS)
-        #expect(layout.primaryActions == [.close, .scheduleSend, .send])
-        #expect(layout.utilityActions == [.attach, .format, .moreActions])
-        #expect(layout.overflowActions.contains(.signature))
-        #expect(layout.overflowActions.contains(.security))
-        #expect(layout.overflowActions.contains(.scheduleSend))
-        #expect(!layout.overflowActions.contains(.attach))
-    }
-
-    @Test("macOS keeps common editing tools and Send direct with one secondary menu")
-    func macOSToolbarKeepsOnlyCommonActionsDirect() {
-        let layout = ComposePresentation.toolbarActionLayout(for: .macOS)
-
-        #expect(layout.primaryActions == [.attach, .format, .send, .scheduleSend, .moreActions])
-        #expect(layout.utilityActions.isEmpty)
-        #expect(layout.overflowActions == [
-            .templates,
-            .signature,
-            .messageOptions,
-            .security,
-            .aiWriter,
-            .editorAppearance,
-            .preview,
-            .saveDraft,
-            .scheduleSend,
-            .discardDraft
-        ])
+    @Test("menu items that open or ask something first end in an ellipsis")
+    func menuTitles() {
+        #expect(ComposeToolbarAction.templates.menuTitle == "Templates…")
+        #expect(ComposeToolbarAction.discardDraft.menuTitle == "Delete Draft…")
+        #expect(ComposeToolbarAction.saveDraft.menuTitle == "Save Draft")
     }
 
     @Test("compose title describes new reply and forward modes")
@@ -299,11 +241,11 @@ struct ComposePresentationTests {
     func composeToolbarActionsExposeReadableAccessibilityLabels() {
         #expect(ComposeToolbarAction.aiWriter.accessibilityLabel == "AI Writer")
         #expect(ComposeToolbarAction.format.accessibilityLabel == "Format")
-        #expect(ComposeToolbarAction.messageOptions.accessibilityLabel == "Message Options")
+        #expect(ComposeToolbarAction.security.accessibilityLabel == "Encryption")
         #expect(ComposeToolbarAction.editorAppearance.accessibilityLabel == "Editor Appearance")
         #expect(ComposeToolbarAction.preview.accessibilityLabel == "Preview")
         #expect(ComposeToolbarAction.moreActions.accessibilityLabel == "Compose actions")
-        #expect(ComposeToolbarAction.scheduleSend.accessibilityLabel == "Schedule send")
+        #expect(ComposeToolbarAction.scheduleSend.accessibilityLabel == "Schedule Send")
     }
 
     @Test("iOS landscape compose scrolls headers with body and compacts vertical bars (#362)")

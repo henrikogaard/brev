@@ -94,9 +94,9 @@ public struct MailPaletteWorkspaceDestination {
         var destinations: [Self] = []
         if canOpenAssistant {
             destinations.append(Self(
-                title: String(localized: "Assistant", bundle: .module),
+                title: String(localized: "Ask Brev", bundle: .module),
                 detail: detail,
-                keywords: "ai chat ask",
+                keywords: "ai chat assistant",
                 emptyQueryPriority: 10,
                 run: openAssistant
             ))

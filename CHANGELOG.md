@@ -19,7 +19,7 @@ All notable changes to Brev are documented here.
 - **More of your mail is encrypted on this device.** Brev encrypts messages, drafts and attachments in its mail databases with a key in your Keychain. Downloaded message text and drafts for IMAP accounts are still plain files that rely on FileVault or iPhone data protection. See [PRIVACY.md](PRIVACY.md).
 - **Gmail works like Gmail.** Create, rename and nest labels, edit filters and auto-replies, block senders, empty Trash and Spam, send with S/MIME, and get new mail within seconds.
 - **Microsoft 365 and Exchange Online** accounts can sign in directly, with search, categories and shared mailboxes.
-- **A redesigned Mac, iPhone and iPad app** with 45 themes, colored accounts and mailboxes, folder icons you can choose, and layouts for unfolded iPhone Duo.
+- **A redesigned Mac, iPhone and iPad app** with 45 themes, colored accounts and mailboxes, folder icons you can choose, and layouts for unfolded iPhone Duo. Every window, sheet, dialog and list has been gone through, so the same thing looks and works the same everywhere.
 - **A more capable assistant.** Ask about a mailbox, prepare for a meeting or clean up after a sender. It asks before it changes anything. You choose the AI provider, and AI features stay off until you turn them on.
 - **Use the AI apps you already have on your Mac.** Brev finds opencode, Claude Code, Codex, Mistral Vibe and others. Choose one, and Brev uses the sign-in it already has.
 - **Simpler Settings, inside the mail window.** Ten pages in everyday language, with what most people change first.
@@ -29,9 +29,11 @@ All notable changes to Brev are documented here.
 - Quick Reply shows the sending address and its account color. Choose the address to review or change it in the composer.
 - Choose **Copy Message Link** to put a link to one email in your notes or task manager. Open it on a device with that mailbox in Brev.
 - On Mac, check unread counts and upcoming appointments, open an inbox or start a message from a specific account in the menu bar. Home and the Mac menu offer **Join** from five minutes before a supported meeting until it ends.
-- Move a message to a folder and choose whether to move future mail from the same sender. Stop these moves under **Move by sender** in Settings → Rules → Rules.
+- Move a message to a folder and choose whether to move future mail from the same sender. Stop these moves under **Move by sender** in Settings → Rules → Mail rules.
+- Move To shows the folders you used last, and Return moves the message to the marked one.
+- The Keyboard Shortcuts window also lists the shortcuts with a single key.
 - **Translate Message** shows a translated subject and message on your device. Choose **Show Original** to switch back. Requires macOS 15 or iOS 18 or later and a supported language pair.
-- In Snooze, Send Later or a new event, type a time such as “Friday 3pm” or “i morgen kl 10”. Check the preview and choose **Use time** before confirming.
+- In Snooze, Send Later or a new event, type a time such as “Friday 3pm” or “i morgen kl 10”. Check the preview and choose **Use Time** before confirming.
 
 ### Drafts and sending
 
@@ -40,7 +42,7 @@ All notable changes to Brev are documented here.
 - On iPhone and iPad, Brev saves what you are writing when you leave the app. Leaving during the Undo Send countdown stops the send and keeps the message as a draft.
 - IMAP, Gmail and Microsoft 365 drafts are stored on this device before they are uploaded. If the upload fails, the draft stays in Drafts, also after a restart, and you can close the compose window. On JMAP accounts it stays only until you quit Brev. These drafts stay visible when the server can't list Drafts.
 - A draft can be open in only one window at a time. If you open it again, Brev says so and, on Mac, brings that window forward.
-- Deleting a draft that exists only on this device asks first, because it can't go to Trash. You can't move, archive or report such a draft until it has been saved to the server, and rules and the assistant leave it alone.
+- Deleting a draft that exists only on this device asks first, because it can't go to Trash. On Mac, **Delete Draft** in a compose window asks too. You can't move, archive or report such a draft until it has been saved to the server, and rules and the assistant leave it alone.
 - A quick reply that Brev saved to Drafts stays there until the full composer has saved, sent or deleted its own copy. The quick reply bar doesn't touch that draft while it is in Outbox, scheduled or open in another window.
 - If you change a Gmail, JMAP or Microsoft 365 draft in another app, Brev opens the newest version. If you have also changed it in Brev, your text becomes a separate draft and nothing is overwritten.
 - If Brev can't show everything in a Gmail draft from another app, it says so and leaves the draft unchanged. Drafts with large files no longer stop you from attaching files to a new message.
@@ -58,21 +60,36 @@ All notable changes to Brev are documented here.
 - Text typed right after a picture, or a signature added there, is no longer lost when the message is saved or sent.
 - A recipient name with a comma or other special characters, such as "Doe, John", is sent as one recipient.
 - An edit to an IMAP draft that couldn't be uploaded stays in Drafts, even if another device sent or deleted the server's copy.
-- Outbox shows who a scheduled message goes to.
+- Outbox shows who a scheduled message goes to and names the folder that a message moves to. **Move to Drafts** takes a scheduled message back, and Brev asks once before it sends a message again that may already have gone out. On iPhone, it also asks before it discards all waiting changes.
 - Send Later holds a message for review if its draft changed or can't be verified. Canceling a schedule keeps newer edits, and the message is always back in Drafts. A Gmail message that is due while you are offline is tried again later. On IMAP accounts, Brev tells you at once if an attachment is missing.
 - Opening Brev without a network no longer leaves a Gmail account half working until the next start. Outbox lists your scheduled messages, they go out when the network is back, and your other sender addresses and signatures appear after the next sync.
 - The attachment reminder, the external recipient warning and S/MIME errors appear when you press Send, before the Undo Send countdown. The reminder also works in Norwegian.
-- Preview attachments before sending, insert images into the text, and pick recipients from contacts and recent mail.
+- Preview attachments before sending, insert images into the text, and pick recipients from contacts and recent mail. The menus for attaching and formatting are shorter, attached pictures show a thumbnail, and one choice moves them into the text.
+- On iPhone and iPad, attach files from Google Drive while you write. Brev waits to send until the file has arrived. Before, a message could go out without it.
+- A template you save from a message leaves out your signature and the quoted message.
+- The reply field under a message has no white glow in dark themes.
 - Bulleted and numbered lists show their markers, and Return on an empty item ends the list.
 - On Mac, Escape dismisses an error in the compose window. Quotes, code blocks and tables have room around them, and replies have a labeled Send button.
 - Opening a new message or reply on iPhone and iPad waits for the compose sheet to finish appearing before showing the keyboard, preventing a rare freeze on iOS 27.
-- Print opens the macOS print dialog, without an extra blank page for short messages.
+- Print opens the macOS print dialog, without an extra blank page for short messages. Printed messages and PDFs keep their paragraphs, have white pages also in dark mode, use A4 where that is the usual paper, and have a line between the messages of a conversation.
 
 ### Mail
 
 - Search results stay visible while you type. On iPhone, use the filters above the list to narrow a search.
+- What Brev has to say about a message has one place and one look: blocked images, read receipts, mailing lists, signatures and warnings. On iPhone and iPad, a lost connection or a stopped sync looks the same above the message list.
+- An invitation shows the date, place and organizer, takes your answer and opens in Calendar, also in a conversation. If your answer couldn't be sent, you can try again from there.
+- A note that you add to a message shows above it. Before, you had to open the note to see it.
+- When something fails, Brev says what didn't happen and why, in plain words. This also goes for AI and for calendars, contacts and tasks that didn't sync.
+- **Follow Up** offers the same times as Snooze and shows when a reminder is set. In the message list, a reminder is now a bell, so you can't mistake it for a flag. If Brev has never asked to send notifications, it asks when you set your first reminder. Before, the reminder could pass without a word.
+- The times in Snooze, Follow Up and Schedule Send stand in the order they come. “Later today” is only offered before “This evening”, and never when it would be after midnight.
+- The menu of a mailbox shows only what you can do with it. On Gmail, it says label everywhere. Before you delete a folder, Brev says what happens to the mail in it.
+- Brev asks the same question wherever you delete a message, block a sender or unsubscribe, and says when mail is deleted for good.
+- In a conversation, you can choose to always load images from a sender. Before, only single messages offered it.
+- Copy the source of a message from **View Source**. On iPhone and iPad, you can share it too.
+- The Filters menu shows the search words that Gmail and Microsoft 365 understand. The inbox tabs are larger, and on iPhone the marks for priority follow the text size.
+- Choose one font for the mailboxes, the message list and the messages.
 - On IMAP accounts, a search for a phrase in quotation marks finds messages with exactly those words together. Before, it found almost nothing.
-- On Mac, lines in plain-text mail and conversations are as wide as in other messages, and all category tabs stay visible in a narrow list. All Attachments shows the file type, size and date.
+- On Mac, lines in plain-text mail and conversations are as wide as in other messages, and all category tabs stay visible in a narrow list. All Attachments groups files by month and shows the type, size, date and folder.
 - On Mac, Brev no longer stops responding when you return to Mail after resizing the window in Calendar, Contacts or Tasks, or open Subscriptions in a narrow window with the AI Sidebar open. In a narrow window, the sender's name is shown before the address.
 - On Mac, one click confirms when the assistant archives messages, and Undo brings them back. For other bulk changes you still type a phrase.
 - On Mac, point at a message to archive, delete, flag or mark it. Arrow keys open and close conversations and step through replies.
@@ -81,26 +98,37 @@ All notable changes to Brev are documented here.
 - Newsletters with many pictures, long lists and Settings take less work to show. Preparing cached mail for Spotlight waits until Brev has started.
 - Brev asks Gmail about new mail with about half as many requests. A label that you rename or delete in another app can take up to five minutes to change in Brev.
 - On Mac, the lines between rows, the cards and the color swatches show again in windows with transparency.
-- On iPhone, an open message has one bar with Archive, Delete, Move and Reply, and the text gets the rest of the screen. Tap Reply to write under the message, or hold it for Reply All and Forward. The field folds away when it is empty and stays when you have written something. Start new messages from the list.
+- On iPhone, an open message has one bar with Archive, Delete, Move and Reply, and the text gets the rest of the screen. Tap Reply to write under the message, or hold it for Reply All and Forward. The field folds away when it is empty and stays when you have written something.
+- On iPhone and iPad, the button for a new message has a fixed place beside Mail, Calendar, Contacts and Tasks. It is there in every mailbox, in Mailboxes and on Home.
+- On iPhone and iPad, choose **Select Messages** in the sort and filter menu to select several messages. Mark, Move, Archive and Delete have names and sit at the bottom, within reach of your thumb. The time stays on the sender's line, however long the name is.
+- On iPhone, you can select messages in search results and then choose Select All or Cancel. Before, both were hidden during a search.
+- On iPhone and iPad, **More** in a message's swipe actions opens at that message.
+- On iPhone and iPad, a search says how many results it found above the first one. On iPhone, the choice between one mailbox and all mailboxes sits right above the search field.
+- On iPhone and iPad, the accent marks the main button of a page, such as New Message, Save, Done or a filter that is on. The other buttons at the top and bottom have the color of the text. Today, Flagged and VIP no longer make the filter button look switched on.
+- An empty folder says what belongs in it.
+- On iPad, the buttons for Mail, Calendar, Contacts and Tasks stay behind the keyboard while you write. With the iPad on its side, they stand under the left column. A message in a window of its own has one toolbar and one title. The sidebar closes when you choose a mailbox with the iPad upright. Undo appears in the message column instead of over the list, and the menu of an open message is as short as on iPhone.
+- On iPhone and iPad, an empty message shows where to write, and the buttons at the top of the compose window are larger and clearer.
 - On iPhone, the menu at the top of an open message is shorter. It leaves out what the bar already shows and keeps rarely used actions under **More**.
-- On iPhone and iPad, a single message starts with its subject, as a conversation does.
+- On iPhone and iPad, a single message starts with its subject, as a conversation does. Both stand in the same place, so the text no longer moves when you step from one to the other.
 - On iPhone and iPad, the gray lines in a message that is opening stay until the text is there, instead of leaving an empty space first.
 - Opening a conversation on iPhone no longer freezes Brev when the phone is very busy.
 - Opening another message or conversation after going back on iPhone always loads its text, and expanding an earlier reply in a conversation keeps the newer replies visible below it.
-- Formatted messages open faster on iPhone and iPad by reusing warm WebKit views across back-navigation transitions, and if WebKit takes too long to display a message, Brev shows the plain text with a Retry button instead of leaving placeholder lines on screen.
+- Formatted messages open faster on iPhone and iPad by reusing warm WebKit views across back-navigation transitions, and if WebKit takes too long to display a message, Brev shows the plain text with a Try Again button instead of leaving placeholder lines on screen.
 - Faster responsiveness across Mac, iPhone and iPad: stepping between single messages and conversations reuses warm WebKit readers instead of rebuilding them, 50+ message conversations fold intermediate runs and bound concurrent WebKit cards while preserving measured heights, link-safety scanning runs off the main thread, typing and moving the cursor in Compose skip unnecessary draft/Handoff rescans, opening sparse Gmail labels, searching 100k+ cached Gmail and IMAP headers and bodies via in-memory trigram and concurrent WAL SQLite FTS5, and reading cached mail or conversations during background sync no longer stall behind full-account scans, actor queues or single-lane IMAP queues, unchanged IMAP page refreshes skip redundant re-encryption and WAL writes, scrolling through large folders appends pages incrementally, and Calendar, Contacts and Tasks cache filtered projections across selections.
 - New-mail notifications are on by default after you add an account. Choose all Inbox mail, people and VIPs, or VIPs only. They appear only for unread Inbox mail and can play one of three new tones.
-- Home on iPhone and iPad and Today on Mac gather replies, events and tasks.
+- Home on iPhone and iPad and Today on Mac gather replies, events and tasks. Before, Today left out events after the fourth one. Cleaning up shows who the mail is from first, and Triage on iPhone has four large buttons.
+- The Inbox widget uses your theme and account colors, shows clock times and opens the message you tap. It also comes in Lock Screen sizes. With previews off, it says how many messages are unread. Before, it said that you were all caught up.
+- An expanded notification shows which account the message came to, and the share sheet shows thumbnails and sizes.
 - All Attachments, Subscriptions, Smart Views and saved searches show cached results at once and say when a list is incomplete.
 - A Gmail account no longer gets stuck when very many changes are waiting, for example after a big cleanup in another app. Before, it stopped with "Gmail history exceeded the page limit (100)" and got no new mail. Now Brev starts over from the newest messages. Older mail that you archived, read, starred or deleted in another app meanwhile is corrected too.
 - Gmail sync, folder scrolling, and search pace batched requests below Gmail's per-second quota ceiling, retry brief rate limits cleanly instead of immediately locking out the account for 30 seconds, and pause background live-sync loops on iOS to prevent resume bursts.
 - Subscriptions, saved searches and the assistant stay open when Brev reloads your mailboxes. Before, Brev could jump back to Inbox.
 - Changing an IMAP password or signing in again keeps cached mail, drafts and queued changes. The offer to update a password goes away when you remove that account or sign in again.
 - If the connection drops while IMAP messages are being copied, Brev asks you to check the destination folder instead of copying them again.
-- Brev recognizes Norwegian, Swedish, Danish and German names for Trash and Junk when the mail server doesn't identify those folders. It uses one folder for each, and a folder that the server identifies always wins.
-- On JMAP accounts, Brev checks where a message is before it deletes it for good. It keeps a message that is also in another mailbox, that another device moved out of Trash, or that you already sent from another app. Emptying Trash or Junk removes everything that was there when you confirmed and keeps mail that arrives meanwhile.
+- Brev recognizes Norwegian, Swedish, Danish and German names for Trash and Spam when the mail server doesn't identify those folders. It uses one folder for each, and a folder that the server identifies always wins.
+- On JMAP accounts, Brev checks where a message is before it deletes it for good. It keeps a message that is also in another mailbox, that another device moved out of Trash, or that you already sent from another app. Emptying Trash or Spam removes everything that was there when you confirmed and keeps mail that arrives meanwhile.
 - When a server renumbers a folder, Brev loads it again and shows queued changes as conflicts, so an action can't reach the wrong message.
-- Report Junk, Block Sender, Archive and label menus work on Gmail. Blocking the same sender again no longer adds a second filter. Gmail attachments open again, and a message with another message attached shows its own text.
+- Report Spam, Block Sender, Archive and label menus work on Gmail. Blocking the same sender again no longer adds a second filter. Gmail attachments open again, and a message with another message attached shows its own text.
 - Gmail accounts connected over IMAP and SMTP no longer get two copies of each sent message in Sent.
 - Deleting messages for good, emptying folders and saving a draft again work on IMAP servers that say only after sign-in that they support it, such as Gmail. Before, Brev refused to delete there, and old copies of a draft stayed in Drafts.
 - The warning about an unverified sender always shows its full advice.
@@ -110,14 +138,15 @@ All notable changes to Brev are documented here.
 - If an address you chose under From has been removed from a Gmail or JMAP account, Brev says so and doesn't send. Before, the message went out from your main address. A Gmail draft written from another of your addresses in another app keeps that address.
 - If a JMAP account can't send from its own address, From shows the address that Brev sends from instead. Before, From showed your own address, but the message went out from another one.
 - Brev tells you when an attachment can't be saved to the place you chose.
-- Opt in to index cached mail in Spotlight. Continue reading or writing on another device with Handoff. Share attachments from iPhone.
+- Turn on **Show mail in Spotlight** to find your mail from the system's own search. Continue reading or writing on another device with Handoff. Share attachments from iPhone.
 
 ### Calendar, Contacts and Tasks
 
 - Changes made offline wait in a queue and show **Pending sync**. If the item changed on the server, Brev asks what to keep. Changes to the same event are sent in the order you made them, and later ones wait while you decide about an earlier one. You can still delete the event meanwhile.
 - Moving or editing an event, contact or task removes the original only after the server confirms the new copy.
-- Editing all dates of a repeating event keeps dates you changed or removed earlier, alarms, time zones and details that Brev doesn't show. The exception is a new time in Google Calendar, which resets those dates. **This and Future** keeps the total number of repeats, but later changes to single dates can be lost, and details that Brev doesn't show stay with the earlier dates. Brev asks first when a save can undo earlier changes to single dates.
+- Editing all dates of a repeating event keeps dates you changed or removed earlier, alarms, time zones and details that Brev doesn't show. The exception is a new time in Google Calendar, which resets those dates. **This and Future Events** keeps the total number of repeats, but later changes to single dates can be lost, and details that Brev doesn't show stay with the earlier dates. Brev asks first when a save can undo earlier changes to single dates.
 - Checking off or editing a CalDAV task keeps its repeat rule, alarms and other fields. Editing, moving or deleting one date of a repeating task changes only that date, and the delete dialog says what will be deleted.
+- A new task is due on a day, and you add a time only when you need one. Google Tasks keeps only the day, so Brev no longer offers a time there. Before, it dropped the time you had chosen.
 - Moving a repeating event to another calendar keeps its changed dates, deleted dates and other details. If it can't be moved to another account without losing something, Brev leaves it where it is and says why.
 - You can change or delete single dates of a repeating event offline, also before the event itself has been sent. Changing one date and then the whole series no longer gives duplicate, missing or leftover dates.
 - Tasks without a time zone keep their time of day when you travel. An invitation to only some dates of an event keeps the other dates, and in Google Calendar you can edit or delete the date you were invited to.
@@ -131,12 +160,23 @@ All notable changes to Brev are documented here.
 - Editing a Google contact keeps its groups and no longer translates its labels.
 - Attach from Google Drive only offers choices that work for the file you picked.
 - All-day events stay on the same dates across time zones.
-- Pick a 12-hour or 24-hour clock. Week, Month and Agenda have new layouts on every device.
+- Find a time zone by its city and choose it with Return. Phone numbers, addresses and places open in the system's own apps.
+- Pick a 12-hour or 24-hour clock for every time in Brev, from the message list to the calendar. Week, Month and Agenda have new layouts on every device.
 - On Mac, a sidebar lists your calendars, contact groups and task lists. Tick the calendars you want to see. The chosen day, open tasks and upcoming birthdays show until you select something.
 - Contact edits stay in the original account and address book and keep custom fields.
 - Repeating CalDAV events with moved dates sync without a crash. An incomplete server answer no longer hides events you already have.
 
+### Ask Brev and AI Writer
+
+- The assistant is called **Ask Brev** on every device. It starts with examples, shows the messages behind an answer, and has **Try Again** and **Start Over**.
+- AI Writer keeps your signature and the message you reply to. Before, **Replace Draft** removed both, and your own text was improved together with the quoted message.
+- A suggestion from AI Writer shows who wrote it and what it replaces. Describe a message in your own words to have it written. Suggested replies are no longer cut off.
+- The summary of a conversation lists the next steps.
+- When only the connection is gone, Brev no longer says that your ChatGPT sign-in has expired.
+
 ### Settings and accounts
+
+- Adding an account is redesigned. Enter your address, and Brev finds the servers and shows only what it needs from you. The last step offers Calendar, Contacts and Tasks for the same account.
 
 - Removing an account or a connected source, or signing out, tells you how many drafts, scheduled messages and unsynced changes will be lost. On Mac, signing out now asks first.
 - Removing one account no longer signs you out of another or deletes its drafts. When a sign-in expires, the account stays in Settings, and signing in again keeps its mail and drafts on this device.
@@ -145,7 +185,7 @@ All notable changes to Brev are documented here.
 - Settings has ten pages on Mac, iPhone and iPad: Accounts, Appearance, Mailboxes, Writing, Notifications, Rules, AI, Privacy, Storage and General. Each starts with what most people change, and the rest is one click away.
 - Everything about one account, such as its signature, auto-reply, folders and calendars, is on that account's page. VIP, trusted and blocked senders are with the rules. Import, export and backup are in Storage.
 - Search in Settings finds each setting by its name or by other words for it, such as “do not disturb” for quiet hours, and opens the page at that row.
-- The AI page lists the AI apps on your Mac first. Claude Code and Codex also need a connector. Brev shows where it comes from and how big it is, and downloads it only when you say yes. Apple Intelligence, downloaded models, Ollama, LM Studio and services with your own key are under **Add another**.
+- The AI page lists the AI apps on your Mac first. Claude Code and Codex also need a connector. Brev shows where it comes from and how big it is, and downloads it only when you say yes. Apple Intelligence, downloaded models, Ollama, LM Studio and services with your own key are under **Add Another…**.
 - Choose what AI may read: which accounts, your calendar, your writing style and its memory. Each account can have its own assistant or none.
 - AI in the compose window works with your own accounts. Before, it only worked in the demo.
 - AI apps outside Brev can reach your mail when you turn on **Let other AI apps read mail**. In 0.3.0 the switch had no effect in the downloaded app.
@@ -153,19 +193,25 @@ All notable changes to Brev are documented here.
 - When you add Anthropic, OpenAI or Google Gemini with your own key, Brev suggests a model that the service still has. If a service has shut down the model you chose, Brev says so and asks you to choose another.
 - Google Gemini no longer stops with an error when an answer needs your mail.
 - Messages that you chose to keep offline stay on your device when you change how much mail Brev keeps or download all mail.
-- On Mac, all dialogs share one layout, with Cancel and the main button in the same place. Profiles moved from a separate window to Settings → Mailboxes.
+- Buttons, menus, switches, view selectors and text fields look like the ones in Apple's own apps, in the colors of your theme. Notices and warnings stand on a quiet gray surface, and only the symbol has a color. Before, buttons and fields had heavy outlines, a warning colored its whole box, and a long error above the message list was cut short.
+- The selected row has the same soft, rounded fill in Mail, Calendar, Contacts and Tasks, and **Pinned** is a heading like the dates in the message list. On iPhone, the button that sends a quick reply is as tall as the field, the mail behind the field no longer shows through, and a long choice in Settings starts right under its title.
+- On Mac, all dialogs share one layout, with Cancel and the main button in the same place. Smart Views and Profiles have their own pages under Settings → Mailboxes on every device.
 - Settings shows the same folder names as the sidebar.
-- Norwegian now covers AI and agent settings, the mailbox assistant, automation, import and sign-in. Counts read correctly, and when a mail server refuses an action, Brev explains it in your language first.
+- On iPhone and iPad, the form for a Smart View has the same layout as the one for a rule, and the examples in empty fields are easier to read.
+- On iPhone and iPad, a button in Settings that you can't use yet is gray, and **Reading pane** shows only where there is room for one.
+- **Try Again** for a change that didn't go through, and **Download All Mail Now** under Storage, show only for accounts where they work. On Gmail, the first did nothing and the second was always gray.
+- Mail that you import from Settings goes to On My Mac, and **Import** in the File menu offers only accounts that can take it. Local mail from a backup shows at once.
+- Settings says when the system has blocked Contacts and takes you to the right place. Before, the switch did nothing.
+- To pause a calendar, contacts or task service, turn off **Sync automatically**. You can also remove it and keep a copy on this device. The separate **Disconnect** is gone.
+- Norwegian now covers AI and agent settings, the mailbox assistant, automation, import, sign-in, notifications, undo messages and quiet hours. Counts read correctly, and when a mail server refuses an action, Brev explains it in your language first.
 - Setup recognizes work addresses hosted by Microsoft 365 and explains why sign-in is unavailable when it is.
 - Automatic is the new default mail fetch schedule.
 - About shows third-party licenses on Mac and links to a form for reporting a problem.
 - VoiceOver, Dynamic Type, keyboard and high-contrast support improved across mail, compose and Settings. The shortcut list on Mac now matches the menus.
-- You can add and edit rules on iPhone and iPad, and connect calendar, contact and task services on iPad. Before, Settings closed as soon as the form opened.
-- Rules on your device and on the server look the same and use the same form, and the list names the folder a rule moves mail to. On iPhone and iPad, a local rule can have several conditions and actions, and you choose its folder from a menu.
-- On iPhone and iPad, buttons in Settings that you can't use right now are faded. Before, they looked like the others and did nothing.
-- Templates open in a form of their own. On the auto-reply page, the rest of the choices show when you turn it on.
+- You can add and edit rules on iPhone and iPad, and connect calendar, contact and task services on iPad. Before, Settings closed as soon as the form opened. Your first rule turns rules on, and Gmail rules add and remove labels by name.
+- Automatic replies on Gmail no longer have **Reset counter**. Gmail doesn't offer it, so it always failed.
+- Rules in Brev and on the server use the same form, with several conditions and actions and a menu with your folders. The list names the folder a rule moves mail to.
 - Turning a Gmail auto-reply off, or changing only its dates or subject, keeps the formatting of its text.
-- On iPhone and iPad, buttons and text boxes in Settings follow your theme.
 
 ### Security and privacy
 
@@ -179,7 +225,7 @@ All notable changes to Brev are documented here.
 - Signing in to a Microsoft account over IMAP always uses Microsoft's mail servers. If the account's address was at another provider, such as Gmail, Brev sent the sign-in token to that provider's server.
 - Removing a native Gmail API or Google XOAUTH2 IMAP account sends a best-effort token revocation request (`https://oauth2.googleapis.com/revoke`) after local data and Keychain credentials are cleared.
 - Before you remove or sign out of a Google account, Brev now says that you may need to sign in again on your other devices.
-- Photos from Contacts now follow the "Use Contacts photos" setting. If you never turned it on, Brev could still show them when it had access to Contacts. Turn it on in Settings to keep them.
+- Photos from Contacts now follow their setting, **Photos from Contacts**. If you never turned it on, Brev could still show them when it had access to Contacts. Turn it on in Settings to keep them.
 - Rendered HTML messages use a non-persistent WebKit data store (`no-referrer`, reset across reused readers) and keep unencrypted `http://` subresources blocked even when remote images are allowed (HTTPS-only remote assets).
 - Updated `PRIVACY.md`, `docs/design/privacy-and-security.md`, `docs/security-posture.md`, and added `docs/google-oauth-casa-prep.md` with Google API Services User Data Policy (Limited Use) disclosures, exact Google scopes, cryptography inventory, and ADA-CASA AL1 submission readiness documentation.
 - Mail works again after you restore a backup to a new device or reset the Keychain. Brev downloads it again and tells you which drafts and scheduled messages could not be restored.
@@ -188,7 +234,9 @@ All notable changes to Brev are documented here.
 - Sign-in codes and links expire while a panel, notification or confirmation is open, also after your Mac wakes up. Choose per account what happens to the email after you use one.
 - A connection to a server whose certificate Brev doesn't trust fails with a clear error within 30 seconds.
 - On macOS 27, connections offer post-quantum key exchange when the server supports it. S/MIME does not.
-- Brev detects incoming S/MIME mail but doesn't decrypt it or check signatures yet.
+- Brev detects incoming S/MIME mail but doesn't decrypt it or check signatures yet. It says so in plain words above the message.
+- Add a certificate from a file on every device. Brev no longer signs or encrypts with a certificate that has expired.
+- Welcome says what Brev is before it asks about your privacy.
 
 ## [0.3.0] - 2026-11-26
 
@@ -223,7 +271,7 @@ All notable changes to Brev are documented here.
   - Polished macOS Subscriptions and the People/Updates inbox split (#295): moved `Unsubscribe` and `Archive all` onto a non-truncating secondary action row in `SubscriptionsView` so full labels never ellipsize at default 3-pane list widths, classified automated CI/deployment/infra notifications (such as Vercel `"Production deployment succeeded"`) under **Updates** instead of **People** without misclassifying human local parts, and kept subtle date section headers (`Today`, `Yesterday`, `This week`) visible under the `People` filter.
 
 - Native Liquid Glass Wave 2 — shared `BrevDesign` Liquid Glass primitives and floating glass reader/HUD chrome:
-  - Added reusable, `#if compiler(>=6.2)` + OS 26+ availability-guarded Liquid Glass primitives in `BrevDesign` (`BrevLiquidGlassPolicy`, `BrevGlassContainer`, `View.brevGlassCapsule`, `View.brevGlassSurface(cornerRadius:interactive:tint:)`, and `View.brevGlassButtonStyle`) with automatic Reduce Transparency opaque fallbacks and `.regularMaterial` OS < 26 fallbacks.
+  - Added reusable, `#if compiler(>=6.2)` + OS 26+ availability-guarded Liquid Glass primitives in `BrevDesign` (`BrevLiquidGlassPolicy`, `BrevGlassContainer`, `View.brevGlassCapsule`, and `View.brevGlassSurface(cornerRadius:interactive:tint:)`) with automatic Reduce Transparency opaque fallbacks and `.regularMaterial` OS < 26 fallbacks.
   - Upgraded `ReaderQuickReplyBar` into a floating `BrevGlassContainer` dock with an expanding continuous-corner glass reply capsule (housing the borderless field and inline trailing Open in Composer action), a separate circular glass Send button (`34 pt` macOS / `44 pt` iOS), floating glass status/Undo Send countdown pills, and a subtle non-hit-testing bottom scroll fade (`ReaderQuickReplyBottomFade`) behind the bottom `safeAreaInset` dock in `MessageDetailView` and `ThreadConversationView`.
   - Upgraded the macOS `⌘K` Command Palette (`MailCommandPalette`) to a Spotlight-style continuous-corner (`18 pt`) Liquid Glass surface while preserving theme tinting, text contrast, and selection row highlights.
   - Upgraded `MailUndoToast` undo, retry, and progress feedback to floating Liquid Glass HUD capsules (`brevGlassCapsule`) while retaining 44 pt iOS touch targets and VoiceOver announcements.

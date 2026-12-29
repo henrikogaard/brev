@@ -137,11 +137,12 @@ public struct JMAPAccountConnector: Sendable {
             throw JMAPError.authenticationRequired
         }
         let discoveryURL = try JMAPURLValidator.discoveryURL(from: request.sessionURLString)
-        let trimmedDisplayName = request.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let displayName = trimmedDisplayName.isEmpty ? email : trimmedDisplayName
         let accountID = BrevAccount.jmapAccountID(forEmailAddress: email)
 
         let previousConfiguration = await configurationStore.configuration(for: accountID)
+        // An account that signs in again without a name keeps the one it has.
+        let trimmedDisplayName = request.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayName = trimmedDisplayName.isEmpty ? previousConfiguration?.displayName ?? email : trimmedDisplayName
         // Allocate a fresh credential slot per provisioned session so an already-connected
         // backend bound to a prior origin can never read the replacement token.
         let credentialID = "\(accountID)::\(UUID().uuidString)"

@@ -190,8 +190,8 @@ struct JMAPSendOutcomeTests {
             Issue.record("Expected unknown delivery, got \(String(describing: error))")
             return
         }
-        #expect(message.contains("may have been delivered"))
-        #expect(message.contains("Check Sent before trying again"))
+        #expect(message.contains("may already be sent"))
+        #expect(message.contains("Look in Sent before you try again"))
         #expect(await server.submissions.count == 1)
         // The delivered copy, the saved draft and its attachment all stay available.
         #expect(await server.destroyedIDs.isEmpty)

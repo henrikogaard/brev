@@ -34,7 +34,7 @@ struct MailCommandPaletteSnapshotTests {
             MailPaletteEntry("Reply", detail: "Message", shortcutKeycaps: ["⌘", "R"]) {},
             MailPaletteEntry("Archive", detail: "Message", shortcutKeycaps: ["⌘", "E"]) {},
             MailPaletteEntry("Get New Mail", detail: "File", shortcutKeycaps: ["⌥", "⌘", "R"]) {},
-            MailPaletteEntry("Assistant", detail: "Mailbox", category: .jumpTo, emptyQueryPriority: 10) {},
+            MailPaletteEntry("Ask Brev", detail: "Mailbox", category: .jumpTo, emptyQueryPriority: 10) {},
             MailPaletteEntry("Today", detail: "Mailbox", category: .jumpTo, emptyQueryPriority: 20) {},
             MailPaletteEntry("Inbox", detail: "Mailbox · Work · primary@example.org", category: .jumpTo,
                              emptyQueryPriority: 50) {},

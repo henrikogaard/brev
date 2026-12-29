@@ -17,16 +17,12 @@ import Testing
 struct AboutSectionPresentationTests {
     @Test("About metadata names the author, the provider and the Brev repository")
     func aboutMetadataNamesAuthorProviderAndRepository() {
-        let rows = AboutSectionPresentation.infoRows(version: "1.2.3 (45)")
-
-        #expect(rows == [
-            AboutSectionInfoRow(label: "Version", value: "1.2.3 (45)"),
-            AboutSectionInfoRow(label: "License", value: "MIT"),
+        #expect(AboutSectionPresentation.infoRows == [
             AboutSectionInfoRow(label: "Author", value: "Henrik Øgård"),
-            AboutSectionInfoRow(label: "Provided by", value: "Ogard Labs AS")
+            AboutSectionInfoRow(label: "Provided by", value: "Ogard Labs AS"),
+            AboutSectionInfoRow(label: "License", value: "MIT"),
         ])
         #expect(AboutSectionPresentation.authorName == "Henrik Øgård")
-        #expect(AboutSectionPresentation.repositoryDisplayName == "henrikogaard/brev")
         #expect(AboutSectionPresentation.repositoryURL.absoluteString == "https://github.com/henrikogaard/brev")
     }
 
@@ -57,5 +53,31 @@ struct AboutSectionPresentationTests {
             ]
         )
         #expect(appVersion == "1.2.3 (45)")
+    }
+
+    @Test("the licence has no line breaks inside its paragraphs")
+    func unwrappedLicense() {
+        #expect(AboutSectionPresentation.unwrapped("""
+        Copyright (c) 2014 C.W. Betts.
+        All rights reserved.
+
+        Permission is hereby granted, free of charge, to any person
+        obtaining a copy.
+
+        Redistribution is permitted provided that the following conditions
+        are met:
+        1. Redistributions of source code must retain the above copyright
+           notice, this list of conditions and the following disclaimer.
+        2. Redistributions in binary form are fine.
+        """) == """
+        Copyright (c) 2014 C.W. Betts.
+        All rights reserved.
+
+        Permission is hereby granted, free of charge, to any person obtaining a copy.
+
+        Redistribution is permitted provided that the following conditions are met:
+        1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+        2. Redistributions in binary form are fine.
+        """)
     }
 }

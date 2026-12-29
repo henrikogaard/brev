@@ -45,37 +45,37 @@ public enum PureSwiftCMSError: Error, Sendable, Equatable, LocalizedError {
         switch self {
         case .missingSigningCertificate, .missingSigningPrivateKey:
             String(
-                localized: "The selected S/MIME signing identity is incomplete, so the message was not sent.",
+                localized: "The key that belongs to your certificate is missing.",
                 bundle: .module
             )
         case .unsupportedSigningKeyAlgorithm:
             String(
-                localized: "The S/MIME signing key uses an unsupported algorithm, so the message was not sent.",
+                localized: "Brev can't sign with this kind of certificate.",
                 bundle: .module
             )
         case .signingFailed:
             String(
-                localized: "Signing the message failed, so it was not sent.",
+                localized: "The message couldn't be signed.",
                 bundle: .module
             )
         case .emptyRecipients, .missingRecipientPublicKey:
             String(
-                localized: "A recipient encryption certificate is missing a usable public key, so the message was not sent.",
+                localized: "A recipient's certificate can't be used for encryption.",
                 bundle: .module
             )
         case .unsupportedEncryptionKeyAlgorithm:
             String(
-                localized: "A recipient certificate does not support RSA S/MIME encryption, so the message was not sent.",
+                localized: "A recipient has a kind of certificate Brev can't encrypt with.",
                 bundle: .module
             )
         case .keyEncryptionFailed, .randomGenerationFailed, .symmetricEncryptionFailed:
             String(
-                localized: "Encrypting the message failed, so it was not sent.",
+                localized: "The message couldn't be encrypted.",
                 bundle: .module
             )
         case .malformedCertificate:
             String(
-                localized: "An S/MIME certificate could not be parsed, so the message was not sent.",
+                localized: "Brev couldn't read one of the certificates.",
                 bundle: .module
             )
         }

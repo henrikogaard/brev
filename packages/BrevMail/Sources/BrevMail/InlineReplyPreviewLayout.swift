@@ -16,9 +16,9 @@ import CoreGraphics
 /// (#302). The dock has a fixed height, so with the fields, starters and body
 /// all shown the preview text was squeezed to nothing.
 enum InlineReplyPreviewLayout {
-    /// While a preview is open in the dock, the From/To/Subject fields and
-    /// the starters step aside; they come back on apply or cancel. The reply
-    /// window has room for both and keeps its fields.
+    /// While a preview is open in the dock, the From/To/Subject fields, the
+    /// starters and the message itself step aside; they come back on apply or
+    /// cancel. The reply window has room for both and keeps them.
     static func showsFieldsAndStarters(isInline: Bool, isPreviewing: Bool) -> Bool {
         !(isInline && isPreviewing)
     }
@@ -27,5 +27,11 @@ enum InlineReplyPreviewLayout {
     /// nil in the reply window, where the text sizes to its content.
     static func previewTextMinHeight(isInline: Bool) -> CGFloat? {
         isInline ? 80 : nil
+    }
+
+    /// The most height the preview text gets. It has the dock to itself; in
+    /// the reply window the message above keeps its room.
+    static func previewTextMaxHeight(isInline: Bool) -> CGFloat {
+        isInline ? .infinity : 180
     }
 }

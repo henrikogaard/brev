@@ -130,42 +130,42 @@ public enum PIMDAVConnectError: Error, Sendable, Hashable, LocalizedError {
         switch self {
         case .invalidEndpoint:
             return String(
-                localized: "Enter a valid email address or server URL.",
+                localized: "Enter an email address or a server address.",
                 bundle: .module
             )
         case .httpsRequired:
             return String(
-                localized: "This server requires a secure HTTPS connection.",
+                localized: "The address must start with https://.",
                 bundle: .module
             )
         case .crossOriginRedirect:
             return String(
-                localized: "The server redirects to a different host. Enter that server address manually.",
+                localized: "The server sends Brev on to another address. Enter that address yourself.",
                 bundle: .module
             )
         case .authenticationRequired:
             return String(
-                localized: "The server rejected these credentials. Check the username and password or token.",
+                localized: "The server didn't accept the sign-in. Check the username and the password or token.",
                 bundle: .module
             )
         case .discoveryFailed:
             return String(
-                localized: "No calendar or contacts service was found at this address. Enter the server URL manually.",
+                localized: "Brev found no calendars or contacts at this address. Enter the server's own address.",
                 bundle: .module
             )
         case .unsupportedServer:
             return String(
-                localized: "This server does not support CalDAV or CardDAV.",
+                localized: "This server has no calendars or contacts that Brev can use.",
                 bundle: .module
             )
         case .tlsValidationFailed:
             return String(
-                localized: "The server's certificate could not be verified. The connection was not made.",
+                localized: "The server's certificate can't be trusted, so Brev didn't connect.",
                 bundle: .module
             )
         case .transportFailed:
             return String(
-                localized: "The server could not be reached. Check the connection and try again.",
+                localized: "Brev couldn't reach the server. Check the connection and try again.",
                 bundle: .module
             )
         }

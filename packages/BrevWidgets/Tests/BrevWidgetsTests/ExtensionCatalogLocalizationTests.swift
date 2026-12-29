@@ -25,20 +25,20 @@ struct ExtensionCatalogLocalizationTests {
     /// Keys the share extension requests through `String(localized:)`, exactly
     /// as the runtime builds them (interpolations become `%lld`).
     private static let shareExtensionKeys = [
-        "Compose in Brev",
-        "Loading shared content...",
+        "New Message in Brev",
+        "In the message",
+        "Attachments",
+        "In Brev you choose who gets it and add your own words.",
+        "Getting what you shared…",
         "Open Brev",
         "Cancel",
         "Try Again",
-        "Brev could not prepare shared storage for attachments.",
-        "Shared text is too large to include and was left out.",
-        "%lld URL(s)",
-        "1 attachment",
-        "%lld attachments",
-        "%lld unsupported",
-        "This content type is not supported yet.",
-        "No content to share",
-        "Brev could not open this shared draft. Please try again."
+        "Brev couldn't read the files, so only text and links are included.",
+        "The text was too long and is left out.",
+        "%lld items can't be attached and are left out.",
+        "Brev can't attach what you shared.",
+        "There is nothing to share here.",
+        "Brev didn't open. Try again."
     ]
 
     @Test("every widget catalog entry has a translated nb value")
@@ -54,10 +54,12 @@ struct ExtensionCatalogLocalizationTests {
     func widgetCatalogCoversRuntimeKeys() throws {
         let strings = try Self.loadStrings(Self.widgetCatalog)
         for key in [
-            "Mail",
-            "Unread count and latest messages from your unified inbox.",
+            "Inbox",
+            "Your newest messages and how many you haven't read.",
             "%lld unread",
+            "Yesterday",
             "Open Brev to see your mail.",
+            "Message previews are off in Brev's settings.",
             "You're all caught up."
         ] {
             #expect(strings[key] != nil, "widget catalog is missing key: \(key)")

@@ -24,11 +24,11 @@ enum LocalMessageWorkflowConversationCacheError: LocalizedError {
         case .sourceUnavailable:
             String(localized: "The mailbox is no longer available.", bundle: .module)
         case .noKnownFolders:
-            String(localized: "No cached folders are available to verify this conversation.", bundle: .module)
+            String(localized: "Brev hasn't downloaded any folders yet, so it can't check this conversation.", bundle: .module)
         case .incompleteCache:
-            String(localized: "The cached conversation could not be verified. Try again when mail is available.", bundle: .module)
+            String(localized: "Brev couldn't check this conversation. Try again when you're online.", bundle: .module)
         case .workflowChanged:
-            String(localized: "Snooze state changed in another window. Try again.", bundle: .module)
+            String(localized: "Another window has just changed this conversation. Try again.", bundle: .module)
         }
     }
 }

@@ -318,123 +318,77 @@ struct SignInCodePanelView: View {
             case .link(let destination, let host):
                 linkContent(destination: destination, host: host)
             }
-
-            Button {
-                onDismiss()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(theme.textTertiary.color)
-                    .frame(width: 22, height: 22)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(String(localized: "Dismiss", bundle: .module))
+            BrevIconButton(
+                systemName: "xmark", verbatimLabel: String(localized: "Dismiss", bundle: .module), action: onDismiss
+            )
         }
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.sm)
-        // Shares `BrevToast`'s floating-pill surface tokens (`bgTertiary`, `BrevRadius.lg`,
-        // 1 pt `border`) while hosting the ADR-0088 grouped monospace code / destination host
-        // layout that `BrevToast`'s single-string API does not carry.
-        .background(theme.bgTertiary.color)
-        .overlay {
-            RoundedRectangle(cornerRadius: BrevRadius.lg)
-                .stroke(theme.border.color, lineWidth: 1)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: BrevRadius.lg))
+        .padding(.leading, BrevSpacing.md)
+        .padding(.trailing, BrevSpacing.sm)
+        .padding(.vertical, BrevSpacing.md)
+        .brevFloatingSurface(castsShadow: false)
     }
 
     @ViewBuilder
     private func codeContent(code: String) -> some View {
-        Image(systemName: "key.viewfinder")
-            .font(.system(size: 18, weight: .medium))
-            .foregroundStyle(theme.accent.color)
-            .accessibilityHidden(true)
-
-        VStack(alignment: .leading, spacing: 2) {
-            Text(verbatim: SignInCodePresentationFormat.groupedCode(code))
-                .font(.system(size: 20, weight: .semibold, design: .monospaced))
-                .foregroundStyle(theme.textPrimary.color)
-                .monospacedDigit()
-            Text(verbatim: presentation.sender.isEmpty ? String(localized: "Sign-in code", bundle: .module) : presentation.sender)
-                .brevFont(.caption)
+        symbol("key.viewfinder")
+        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+            Text(verbatim: presentation.sender.isEmpty
+                ? String(localized: "Sign-in code", bundle: .module)
+                : String(localized: "Sign-in code from \(presentation.sender)", bundle: .module))
+                .brevFont(.callout)
                 .foregroundStyle(theme.textSecondary.color)
                 .lineLimit(1)
+            Text(verbatim: SignInCodePresentationFormat.groupedCode(code))
+                .font(.system(.title2, design: .monospaced, weight: .semibold))
+                .foregroundStyle(theme.textPrimary.color)
         }
-
-        Spacer(minLength: BrevSpacing.sm)
-
-        Button {
-            onCopy()
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 11, weight: .semibold))
-                Text(
-                    didCopy
-                        ? String(localized: "Copied", bundle: .module)
-                        : String(localized: "Copy", bundle: .module)
-                )
-                .brevFont(.caption)
-                .fontWeight(.semibold)
-            }
-            .foregroundStyle(theme.bgPrimary.color)
-            .padding(.horizontal, BrevSpacing.sm)
-            .padding(.vertical, 6)
-            .background(Capsule().fill(theme.accent.color))
-        }
-        .buttonStyle(.plain)
+        Spacer(minLength: 0)
+        BrevButton(
+            verbatim: didCopy
+                ? String(localized: "Copied", bundle: .module)
+                : String(localized: "Copy", bundle: .module),
+            systemImage: didCopy ? "checkmark" : "doc.on.doc",
+            size: .compact,
+            action: onCopy
+        )
+        .fixedSize()
     }
 
     @ViewBuilder
     private func linkContent(destination: String, host: String) -> some View {
-        Image(systemName: "link")
-            .font(.system(size: 16, weight: .medium))
-            .foregroundStyle(theme.accent.color)
-            .accessibilityHidden(true)
-
-        VStack(alignment: .leading, spacing: 2) {
-            Text(
-                verbatim: String(
-                    format: String(localized: "%@ sent a sign-in link", bundle: .module),
-                    presentation.sender.isEmpty ? host : presentation.sender
-                )
-            )
-            .brevFont(.callout)
-            .fontWeight(.semibold)
-            .foregroundStyle(theme.textPrimary.color)
-            .lineLimit(1)
-
-            HStack(spacing: BrevSpacing.xs) {
-                Text("Click to open it in your browser", bundle: .module)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .lineLimit(1)
-                Text(verbatim: host)
-                    .brevFont(.caption)
-                    .fontWeight(.medium)
-                    .foregroundStyle(theme.textPrimary.color)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .background(Capsule().fill(theme.bgTertiary.color))
-            }
+        symbol("link")
+        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+            Text(verbatim: presentation.sender.isEmpty
+                ? String(localized: "Sign-in link", bundle: .module)
+                : String(localized: "Sign-in link from \(presentation.sender)", bundle: .module))
+                .brevFont(.callout)
+                .foregroundStyle(theme.textSecondary.color)
+                .lineLimit(1)
+            // The end of an address says whose it is, so that part always shows.
+            Text(verbatim: host)
+                .brevFont(.body)
+                .fontWeight(.semibold)
+                .foregroundStyle(theme.textPrimary.color)
+                .lineLimit(1)
+                .truncationMode(.head)
         }
-
-        Spacer(minLength: BrevSpacing.sm)
-
-        Button {
+        Spacer(minLength: 0)
+        BrevButton("Open", size: .compact, bundle: .module) {
             if let url = URL(string: destination), url.scheme?.lowercased() == "https" {
                 onOpenLink(url)
             }
-        } label: {
-            Text("Open", bundle: .module)
-                .brevFont(.caption)
-                .fontWeight(.semibold)
-                .foregroundStyle(theme.bgPrimary.color)
-                .padding(.horizontal, BrevSpacing.sm)
-                .padding(.vertical, 6)
-                .background(Capsule().fill(theme.accent.color))
         }
-        .buttonStyle(.plain)
+        .fixedSize()
+        .help(Text("Opens in your browser", bundle: .module))
+    }
+
+    private func symbol(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(theme.semanticAccent.color)
+            .frame(width: 36, height: 36)
+            .background(theme.semanticAccent.color.opacity(0.16), in: Circle())
+            .accessibilityHidden(true)
     }
 }
 

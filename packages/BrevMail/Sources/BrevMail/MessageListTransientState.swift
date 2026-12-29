@@ -128,16 +128,34 @@ struct MessageListMutationErrorBanner: View {
     }
 }
 
+/// The list behind a row's "More" swipe button. It belongs to the row, because the
+/// system points the list at the view that presents it. It reads the presented row in
+/// its own body, so opening the list never redraws the rows.
+struct MessageRowMoreDialog<Actions: View>: View {
+    let subject: String
+    /// Whether this row's list is open. Set to false when it closes.
+    let isPresented: Binding<Bool>
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        Color.clear
+            .confirmationDialog(subject, isPresented: isPresented, titleVisibility: .visible, actions: actions)
+            // A row that leaves the list must not reopen its actions when it returns.
+            .onDisappear {
+                if isPresented.wrappedValue { isPresented.wrappedValue = false }
+            }
+    }
+}
+
 /// Background host view owning transient confirmation dialogs, alerts, and the
 /// snooze-picker sheet for `MessageListView` so dialog state changes only
 /// re-evaluate this lightweight transparent host rather than the message list.
-struct MessageListDialogsHost<SwipeMoreContent: View>: View {
+struct MessageListDialogsHost: View {
     @Environment(\.brevTheme) private var theme
     let dialogState: MessageListDialogState
     let allFolders: [Folder]
     let workflowSourceID: MailSourceID?
     let resolveHeader: (MessageHeader.ID) -> MessageHeader?
-    let isPermanentDelete: (MessageHeader) -> Bool
     let bulkDeleteConfirmation: () -> MailDeleteConfirmation
     let onConfirmDelete: (MessageHeader) -> Void
     let onConfirmBulkPermanentDelete: () -> Void
@@ -145,61 +163,27 @@ struct MessageListDialogsHost<SwipeMoreContent: View>: View {
     let onConfirmBlockSender: (MessageHeader) -> Void
     let onConfirmSnooze: (Date) -> Void
     let onConfirmNewLabel: (MessageHeader, String) -> Void
-    @ViewBuilder let swipeMoreActions: (MessageHeader) -> SwipeMoreContent
 
     var body: some View {
         Color.clear
-            .confirmationDialog(
-                dialogState.swipeMoreHeader?.subject ?? "",
-                isPresented: isSwipeMorePresented,
-                titleVisibility: .visible,
-                presenting: dialogState.swipeMoreHeader
-            ) { header in
-                swipeMoreActions(header)
-            }
-            .alert(String(localized: "Delete Message?", bundle: .module), isPresented: isDeleteMessageAlertPresented,
-                   presenting: dialogState.pendingDeleteHeaderID.flatMap(resolveHeader)) { header in
-                Button(String(localized: "Delete", bundle: .module), role: .destructive) {
-                    onConfirmDelete(header)
-                }
-                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
-                    dialogState.clearPendingDelete()
-                }
-            } message: { header in
-                if isPermanentDelete(header) {
-                    Text(MailDeleteConfirmation(headers: [header], folders: allFolders).message)
-                } else {
-                    Text("Delete \"\(header.subject)\"?", bundle: .module)
-                }
-            }
-            .alert(
-                String(localized: "Permanently Delete?", bundle: .module),
-                isPresented: isBulkPermanentDeletePresented
-            ) {
-                Button(String(localized: "Delete", bundle: .module), role: .destructive) {
-                    onConfirmBulkPermanentDelete()
-                }
-                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-            } message: {
-                Text(bulkDeleteConfirmation().message)
-            }
-            .alert(
-                String(localized: "Block Sender?", bundle: .module),
+            .deleteMailAlert(
+                isPresented: isDeleteMessageAlertPresented,
+                item: dialogState.pendingDeleteHeaderID.flatMap(resolveHeader),
+                confirmation: { MailDeleteConfirmation(headers: [$0], folders: allFolders) },
+                onDelete: onConfirmDelete
+            )
+            .deleteMailAlert(
+                isPresented: isBulkPermanentDeletePresented,
+                item: dialogState.isBulkPermanentDeletePresented ? bulkDeleteConfirmation() : nil,
+                confirmation: { $0 },
+                onDelete: { _ in onConfirmBulkPermanentDelete() }
+            )
+            .blockSenderAlert(
                 isPresented: isBlockSenderAlertPresented,
-                presenting: dialogState.pendingBlockSenderHeader
-            ) { header in
-                Button(String(localized: "Block", bundle: .module), role: .destructive) {
-                    onConfirmBlockSender(header)
-                }
-                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
-                    dialogState.clearPendingBlockSender()
-                }
-            } message: { header in
-                Text(
-                    "Block \"\(header.from.email)\"? Future messages from this address won't reach your inbox.",
-                    bundle: .module
-                )
-            }
+                item: dialogState.pendingBlockSenderHeader,
+                address: \.from.email,
+                onBlock: onConfirmBlockSender
+            )
             .alert(
                 String(localized: "newLabel.action", bundle: .module),
                 isPresented: isNewLabelAlertPresented,
@@ -230,15 +214,6 @@ struct MessageListDialogsHost<SwipeMoreContent: View>: View {
                     .brevSheetAppearance(theme)
                 }
             }
-    }
-
-    private var isSwipeMorePresented: Binding<Bool> {
-        Binding(
-            get: { dialogState.swipeMoreHeader != nil },
-            set: { isPresented in
-                if !isPresented { dialogState.clearSwipeMore() }
-            }
-        )
     }
 
     private var isDeleteMessageAlertPresented: Binding<Bool> {

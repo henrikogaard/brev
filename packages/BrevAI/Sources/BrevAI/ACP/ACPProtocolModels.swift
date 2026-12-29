@@ -85,18 +85,20 @@ public enum ACPError: Error, LocalizedError, Equatable, Sendable {
             String(localized: "The assistant app stopped: \(detail)", bundle: .module)
         case .invalidJSONRPC(let detail):
             String(localized: "The assistant app sent an answer Brev can't read: \(detail)", bundle: .module)
+        case .remoteError(let code, ""):
+            String(localized: "The assistant app reported a problem (error \(String(code))).", bundle: .module)
         case .remoteError(_, let message):
             String(localized: "The assistant app reported a problem: \(message)", bundle: .module)
         case .sessionNotInitialized:
             String(localized: "The conversation was reset. Try again.", bundle: .module)
         case .signInRequired:
             String(
-                localized: "The assistant app is not signed in. Open it in Terminal, sign in there, and try again.",
+                localized: "The assistant app isn't signed in. Open it in Terminal, sign in there and try again.",
                 bundle: .module
             )
         case .noAnswer:
             String(
-                localized: "The assistant app did not answer. Check in Terminal that it works and that you are signed in, and try again.",
+                localized: "The assistant app didn't answer. Check in Terminal that it works and that you're signed in, then try again.",
                 bundle: .module
             )
         }

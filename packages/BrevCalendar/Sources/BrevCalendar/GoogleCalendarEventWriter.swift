@@ -40,7 +40,7 @@ public struct GoogleCalendarEventWriter: Sendable {
             case .authenticationRequired:
                 String(
                     localized:
-                    "Editing needs a fresh Google grant. Reconnect the calendar in Settings.",
+                    "Brev no longer has permission to change your Google calendar. Connect the account again in Settings → Accounts.",
                     bundle: .module
                 )
             case .conflict:
@@ -52,13 +52,13 @@ public struct GoogleCalendarEventWriter: Sendable {
             case .invalidResponse:
                 String(
                     localized:
-                    "Google Calendar returned a response Brev could not use.",
+                    "Google Calendar sent an answer Brev couldn't use.",
                     bundle: .module
                 )
             case .transportFailed:
                 String(
                     localized:
-                    "Google Calendar could not be reached. Check the connection and try again.",
+                    "Brev couldn't reach Google Calendar. Check the connection and try again.",
                     bundle: .module
                 )
             }

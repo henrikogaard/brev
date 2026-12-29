@@ -195,6 +195,8 @@ public struct MessageDetailView: View {
     @State private var isRecipientsExpanded = false
     @State private var parsedInvite: ICSParser.ParsedEvent?
     @State private var calendarInviteEvent: CalendarEvent?
+    /// Opens the copy of the invitation in Brev's own calendar.
+    @State private var inviteEventLink: URL?
     @State private var inviteLoadStatus: MessageDetailStatus?
     @State private var showRemoteContent = false
     @State private var remoteContentPolicy = RemoteContentPolicy.load()
@@ -203,8 +205,7 @@ public struct MessageDetailView: View {
     @State private var inviteResponseStatus: MessageDetailStatus?
     @State private var failedInviteResponse: AttendeeState?
     @State private var isRespondingToInvite = false
-    @State private var pendingListUnsubscribeAction: MessageListUnsubscribeActionPresentation?
-    @State private var isShowingListUnsubscribeConfirmation = false
+    @State private var pendingUnsubscribeQuestion: UnsubscribeQuestion?
     @State private var receiptResponses = MessageReadReceiptResponses()
     @State private var pendingSuspiciousLink: MessageSecurityLinkWarning?
     @State private var htmlRenderingModeOverride: HTMLBodyRenderingMode?
@@ -252,7 +253,7 @@ public struct MessageDetailView: View {
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.isSideBySideMailReader) private var isSideBySideMailReader
-    @Environment(\.isPushedPhoneReader) private var isPushedPhoneReader
+    @Environment(\.readerBarActions) private var readerBarActions
     #endif
 
     /// Creates a source-owned message reader with capability-driven actions.
@@ -262,7 +263,7 @@ public struct MessageDetailView: View {
     ///   - isWorkBlocked: Whether the owner currently blocks general message work.
     ///   - isMutationWorkBlocked: Whether the owner currently blocks mutations.
     ///   - canFileLocally: Whether local-folder filing is available in the owning workspace.
-    ///   - closeWindow: Standalone-window close action; enables the in-content action bar.
+    ///   - closeWindow: Closes a window that holds only this message; the reader then brings its own actions.
     public init(
         backend: any MailBackend,
         sourceID: MailSourceID? = nil,
@@ -372,27 +373,13 @@ public struct MessageDetailView: View {
                     )
                 }
             }
-            .confirmationDialog(
-                pendingListUnsubscribeAction?.confirmationTitle
-                    ?? String(localized: "Confirm unsubscribe", bundle: .module),
-                isPresented: $isShowingListUnsubscribeConfirmation,
-                titleVisibility: .visible
-            ) {
-                if let action = pendingListUnsubscribeAction {
-                    Button(action.confirmButtonTitle) {
-                        confirmListUnsubscribeAction()
-                    }
-                }
-                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
-                    clearPendingListUnsubscribeAction()
-                }
-            } message: {
-                if let action = pendingListUnsubscribeAction {
-                    Text(action.confirmationMessage)
+            .unsubscribeAlert(for: $pendingUnsubscribeQuestion, question: { $0 }) { _, method in
+                switch method {
+                case .https(let url, _), .mailto(let url): openExternalURL(url)
                 }
             }
             .alert(
-                pendingSuspiciousLink?.confirmationTitle ?? String(localized: "Open suspicious link?", bundle: .module),
+                pendingSuspiciousLink?.confirmationTitle ?? "",
                 isPresented: suspiciousLinkAlertBinding,
                 presenting: pendingSuspiciousLink
             ) { warning in
@@ -425,17 +412,19 @@ public struct MessageDetailView: View {
     @ViewBuilder
     private var readerStageBody: some View {
         if let header {
-            if showsWindowActionBar {
+            #if os(macOS)
+            if closeWindow != nil {
                 VStack(spacing: 0) {
                     windowActionBar(for: header)
                     messageContent(for: header)
-                    #if os(macOS)
                     detachedReplyButton(for: header)
-                    #endif
                 }
             } else {
                 messageContent(for: header)
             }
+            #else
+            messageContent(for: header)
+            #endif
         } else {
             placeholder
         }
@@ -594,16 +583,10 @@ public struct MessageDetailView: View {
                     .foregroundStyle(theme.textSecondary.color)
             }
             if let composeFromPlaceholder {
-                Button(action: composeFromPlaceholder) {
-                    Label {
-                        Text("New Message", bundle: .module)
-                    } icon: {
-                        Image(systemName: "square.and.pencil")
-                    }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                .tint(theme.semanticAccent.color)
+                BrevButton(
+                    "New Message", systemImage: "square.and.pencil", style: .secondary, bundle: .module,
+                    action: composeFromPlaceholder
+                )
             }
         }
         .multilineTextAlignment(.center)
@@ -682,10 +665,13 @@ public struct MessageDetailView: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try MessagePrintExportRenderer.exportPDF(header: header, body: messageBody, to: url)
-            attachmentController.saveToast = "Exported PDF"
+            attachmentController.saveToast = String(localized: "PDF saved", bundle: .module)
         } catch {
             attachmentController.error = MessageDetailInlineStatus(
-                message: "PDF export failed: \(error.localizedDescription)",
+                message: String(
+                    localized: "Couldn't create the PDF. \(error.localizedDescription)",
+                    bundle: .module
+                ),
                 tone: .danger,
                 isDismissible: true,
                 lineLimit: nil
@@ -701,7 +687,10 @@ public struct MessageDetailView: View {
             exportShareURL = url
         } catch {
             attachmentController.error = MessageDetailInlineStatus(
-                message: "PDF export failed: \(error.localizedDescription)",
+                message: String(
+                    localized: "Couldn't create the PDF. \(error.localizedDescription)",
+                    bundle: .module
+                ),
                 tone: .danger,
                 isDismissible: true,
                 lineLimit: nil
@@ -731,7 +720,7 @@ public struct MessageDetailView: View {
                 )
             } catch {
                 attachmentController.error = MessageDetailInlineStatus(
-                    message: String(localized: "EML export failed: \(error.localizedDescription)", bundle: .module),
+                    message: String(localized: "Couldn't export the message. \(error.localizedDescription)", bundle: .module),
                     tone: .danger,
                     isDismissible: true,
                     lineLimit: nil
@@ -822,7 +811,7 @@ public struct MessageDetailView: View {
                         if let openReaderSender {
                             Button(header.from.displayName, action: openReaderSender.perform)
                                 .buttonStyle(.plain)
-                                .help(Text("Show sender details", bundle: .module))
+                                .help(Text("Show Sender Details", bundle: .module))
                         } else {
                             Text(header.from.displayName)
                         }
@@ -919,9 +908,7 @@ public struct MessageDetailView: View {
                             .foregroundStyle(theme.textPrimary.color)
                         // With little room the date gets shorter first, then the
                         // address. The sender's name is the last to give way.
-                        let shortDate = MessageReaderHeaderPresentation.shortDate(
-                            for: header.date, now: referenceDate ?? Date()
-                        )
+                        let shortDate = compactDate(of: header)
                         ViewThatFits(in: .horizontal) {
                             desktopSenderRow(header, address: .whole, date: dateLabel)
                             desktopSenderRow(header, address: .shortened, date: shortDate)
@@ -952,15 +939,10 @@ public struct MessageDetailView: View {
                     // hairlines that almost line up. Spacing and the subject's own
                     // weight already separate the header.
 
-                    if !messageSecurityState.summary.isEmpty {
-                        securityStatusRow
-                        BrevDivider()
-                    }
+                    MessageSecurityNotice(state: messageSecurityState)
 
-                    if securityAnalysis.hasWarnings {
-                        messageSecurityWarningSection(securityAnalysis)
-                        BrevDivider()
-                    }
+                    messageWarnings(securityAnalysis)
+                    SenderWarningBanner(header: header, authenticationResults: messageBody?.authenticationResults)
 
                     if let readStatus {
                         MessageDetailStatusView(
@@ -968,35 +950,41 @@ public struct MessageDetailView: View {
                         ) {
                             applyOpenReadPolicy(to: header)
                         }
-                        BrevDivider()
-                    }
-
-                    readReceiptSections(for: header)
-
-                    if let listUnsubscribe = MessageListUnsubscribePresentation.resolve(
-                        options: messageBody?.listUnsubscribe
-                    ) {
-                        listUnsubscribeSection(listUnsubscribe)
-                        BrevDivider()
                     }
 
                     if let event = calendarInviteEvent {
-                        inviteSection(event, header: header)
-                        BrevDivider()
+                        inviteCard(event, header: header)
                     } else if let inviteLoadStatus {
                         MessageDetailStatusView(
                             status: inviteLoadStatus
                         ) {
                             Task { await retryInviteLoad(for: header) }
                         }
-                        BrevDivider()
                     }
-
-                    SenderWarningBanner(header: header, authenticationResults: messageBody?.authenticationResults)
 
                     if let signInCodeMatch = memoizedSignInCodeMatch(for: header) {
                         SignInCodeReaderCard(match: signInCodeMatch)
-                        BrevDivider()
+                    }
+
+                    if let note = note(on: header) {
+                        MessageNoteCard(note: note) { performReaderMenuAction(.addNote, for: header) }
+                    }
+
+                    readReceiptNotices(for: header)
+
+                    if let question = unsubscribeQuestion(for: header) {
+                        BrevNotice(
+                            String(localized: "This is from a mailing list.", bundle: .module),
+                            systemImage: "newspaper"
+                        ) {
+                            BrevButton(
+                                verbatim: String(localized: "Unsubscribe", bundle: .module).askingFirst,
+                                style: .secondary,
+                                size: .compact
+                            ) {
+                                pendingUnsubscribeQuestion = question
+                            }
+                        }
                     }
 
                     bodyLoadFallbackNoticeBanner
@@ -1055,20 +1043,22 @@ public struct MessageDetailView: View {
                 #if os(iOS)
                 // The single unified reader overflow menu on iOS (both compact
                 // and regular widths, #385) — the shared capability-gated
-                // inventory (`MessageCommandPresentation.readerMenu`) plus
-                // related mail, the Original toggle, and Ask AI, in the order
+                // inventory (`MessageCommandPresentation.readerOverflowMenu`) plus
+                // related mail and the Original toggle, in the order
                 // `CompactReaderChromePolicy.overflowSections` defines.
                 // `BrevMailRootView.toolbarDetail` delegates the iOS overflow
                 // menu here so iPad and unfolded iPhone Duo never stack two
                 // "More message actions" buttons.
+                if closeWindow != nil {
+                    detachedToolbar(for: header)
+                }
                 if CompactReaderChromePolicy.showsReaderOverflowMenu(platform: .iOS) {
                     ToolbarItem(placement: .primaryAction) {
                         Menu {
                             ForEach(
                                 CompactReaderChromePolicy.overflowSections(
                                     hasRelatedMail: relatedConversation != nil,
-                                    showsRenderingToggle: showsHTMLRenderingToggle(for: header),
-                                    canAskAI: askAIAction != nil && !isPushedPhoneReader
+                                    showsRenderingToggle: showsHTMLRenderingToggle(for: header)
                                 ),
                                 id: \.self
                             ) { section in
@@ -1081,24 +1071,16 @@ public struct MessageDetailView: View {
                                     htmlRenderingModeMenuButton(for: header)
                                     Divider()
                                 case .messageActions:
-                                    if isPushedPhoneReader {
-                                        pushedReaderMenu(for: header)
-                                    } else {
-                                        readerMenuButtons(for: header)
-                                    }
-                                case .askAI:
-                                    if let askAIAction {
-                                        Divider()
-                                        ReaderAskAIMenuButton(action: askAIAction)
-                                    }
+                                    readerOverflowMenu(for: header)
                                 }
                             }
                         } label: {
                             Label(
                                 String(localized: "More message actions", bundle: .module),
-                                systemImage: "ellipsis.circle"
+                                systemImage: BrevSymbol.more
                             )
                         }
+                        .brevBarButton()
                         .accessibilityLabel(String(localized: "More message actions", bundle: .module))
                     }
                 }
@@ -1144,7 +1126,8 @@ public struct MessageDetailView: View {
                 .frame(maxWidth: .infinity, alignment: .top)
         } else {
             content()
-                .padding(layout.contentPadding)
+                .padding([.horizontal, .bottom], layout.contentPadding)
+                .padding(.top, layout.contentTopPadding)
                 .frame(maxWidth: layout.maximumContentWidth, alignment: .leading)
                 .padding(.horizontal, layout.outerHorizontalPadding)
                 .padding(.vertical, layout.outerVerticalPadding)
@@ -1213,6 +1196,11 @@ public struct MessageDetailView: View {
             extendedCapabilities: backend.extendedCapabilities,
             canExportEML: true
         )
+    }
+
+    private func note(on header: MessageHeader) -> LocalMessageNote? {
+        (injectedWorkflowState ?? memoizedLocalWorkflowState())
+            .note(for: SourceMessageID(sourceID: readerWorkflowSourceID, messageID: header.id))
     }
 
     private func memoizedLocalWorkflowState() -> LocalMessageWorkflowState {
@@ -1321,8 +1309,10 @@ public struct MessageDetailView: View {
     }
 
     #if os(iOS)
-    private func pushedReaderMenu(for header: MessageHeader) -> some View {
-        PushedReaderMenu(menu: MessageCommandPresentation.pushedReaderMenu(readerMenuPresentation(for: header))) { action in
+    private func readerOverflowMenu(for header: MessageHeader) -> some View {
+        ReaderOverflowMenu(menu: MessageCommandPresentation.readerOverflowMenu(
+            readerMenuPresentation(for: header), barActions: readerBarActions
+        )) { action in
             readerMenuButton(action, for: header)
         } assist: {
             if let askAIAction {
@@ -1409,11 +1399,59 @@ public struct MessageDetailView: View {
         }
     }
 
-    /// Whether to render the in-content action bar — true only for the standalone
-    /// (detached) message window, which has no surrounding navigation toolbar.
-    private var showsWindowActionBar: Bool { closeWindow != nil }
+    #if os(iOS)
+    /// The buttons that the main window shows over its reader. The menu beside them has the rest.
+    @ToolbarContentBuilder
+    private func detachedToolbar(for header: MessageHeader) -> some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Menu {
+                windowActionButton(
+                    String(localized: "Reply All", bundle: .module),
+                    systemImage: "arrowshape.turn.up.left.2", command: .replyAll, header: header
+                )
+                windowActionButton(
+                    String(localized: "Forward", bundle: .module),
+                    systemImage: "arrowshape.turn.up.right", command: .forward, header: header
+                )
+            } label: {
+                Label(String(localized: "Reply", bundle: .module), systemImage: "arrowshape.turn.up.left")
+                    .labelStyle(.iconOnly)
+            } primaryAction: {
+                readerCommandAction?(.init(command: .reply, header: header, sourceID: sourceID))
+            }
+            .disabled(areActionsBlocked)
+            .brevBarButton()
+        }
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+        }
+        #endif
+        ToolbarItemGroup(placement: .primaryAction) {
+            windowActionButton(
+                String(localized: "Archive", bundle: .module),
+                systemImage: "archivebox", command: .archive, header: header
+            )
+            windowActionButton(
+                String(localized: "Delete", bundle: .module),
+                systemImage: "trash", command: .delete, header: header
+            )
+        }
+    }
 
-    @ViewBuilder
+    private func windowActionButton(
+        _ title: String, systemImage: String, command: DetachedMessageCommand, header: MessageHeader
+    ) -> some View {
+        Button {
+            readerCommandAction?(.init(command: command, header: header, sourceID: sourceID))
+        } label: {
+            Label(title, systemImage: systemImage)
+        }
+        .disabled(areActionsBlocked)
+        .brevBarButton()
+    }
+    #else
+    /// The actions of a message in its own window, which has no toolbar.
     private func windowActionBar(for header: MessageHeader) -> some View {
         HStack(spacing: BrevSpacing.xs) {
             windowActionButton(
@@ -1488,17 +1526,15 @@ public struct MessageDetailView: View {
             Menu {
                 readerMenuButtons(for: header)
             } label: {
-                Image(systemName: "ellipsis.circle")
+                Image(systemName: "ellipsis")
                     .font(.system(size: 14))
                     .foregroundStyle(theme.textSecondary.color)
-                #if os(iOS)
-                    .frame(minWidth: 44, minHeight: 44)
-                #else
                     .frame(width: 30, height: 24)
-                #endif
                     .contentShape(Rectangle())
             }
             .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
             .tint(theme.textSecondary.color)
             .accessibilityLabel(String(localized: "More message actions", bundle: .module))
             .help(String(localized: "More message actions", bundle: .module))
@@ -1508,7 +1544,6 @@ public struct MessageDetailView: View {
         .overlay(alignment: .bottom) { BrevDivider() }
     }
 
-    #if os(macOS)
     /// Use the detached command owner so a reply cannot accidentally follow the main window selection.
     @ViewBuilder
     private func detachedReplyButton(for header: MessageHeader) -> some View {
@@ -1534,7 +1569,9 @@ public struct MessageDetailView: View {
                 .padding(.horizontal, BrevSpacing.md)
                 .frame(minHeight: ReaderQuickReplyLayoutPolicy.sendButtonSize(isTouchPlatform: false))
                 .contentShape(Rectangle())
-                .brevGlassSurface(cornerRadius: BrevRadius.lg, interactive: true)
+                .brevGlassSurface(
+                    cornerRadius: ReaderQuickReplyLayoutPolicy.inputCornerRadius(isTouchPlatform: false), interactive: true
+                )
             }
             .buttonStyle(.plain)
             .disabled(areActionsBlocked || readerCommandAction == nil)
@@ -1542,7 +1579,6 @@ public struct MessageDetailView: View {
             .padding(.vertical, BrevSpacing.sm)
         }
     }
-    #endif
 
     private func windowActionButton(
         _ title: String,
@@ -1556,11 +1592,7 @@ public struct MessageDetailView: View {
             Image(systemName: systemImage)
                 .font(.system(size: 14))
                 .foregroundStyle(theme.textSecondary.color)
-            #if os(iOS)
-                .frame(minWidth: 44, minHeight: 44)
-            #else
                 .frame(width: 30, height: 24)
-            #endif
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1568,6 +1600,7 @@ public struct MessageDetailView: View {
         .accessibilityLabel(title)
         .disabled(areActionsBlocked)
     }
+    #endif
 
     private func messageSecurityAnalysis(for header: MessageHeader) -> MessageSecurityAnalysis {
         let key = MessageDetailRenderMemo.SecurityKey(
@@ -1589,46 +1622,11 @@ public struct MessageDetailView: View {
         return analysis
     }
 
-    private var securityStatusRow: some View {
-        HStack(spacing: BrevSpacing.xs) {
-            Image(systemName: messageSecurityState.hasWarning ? "exclamationmark.shield" : "checkmark.shield")
-                .foregroundStyle(
-                    messageSecurityState.hasWarning
-                        ? theme.warning.color
-                        : theme.success.color
-                )
-            Text(messageSecurityState.summary)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
-            Spacer(minLength: BrevSpacing.sm)
+    /// What is odd about the message, worst first: each says what is wrong and what to look at.
+    private func messageWarnings(_ analysis: MessageSecurityAnalysis) -> some View {
+        ForEach(analysis.warnings, id: \.kind) { warning in
+            BrevNotice(warning.title, detail: warning.message, tone: .warning)
         }
-        .padding(.horizontal, BrevSpacing.sm)
-        .padding(.vertical, BrevSpacing.xs)
-        .background(
-            RoundedRectangle(cornerRadius: 6)
-                .fill(theme.bgSecondary.color)
-        )
-    }
-
-    @ViewBuilder
-    private func messageSecurityWarningSection(_ analysis: MessageSecurityAnalysis) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            ForEach(analysis.warnings, id: \.kind) { warning in
-                HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
-                    Image(systemName: "exclamationmark.triangle")
-                        .foregroundStyle(theme.warning.color)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                        Text(warning.title).brevFont(.headline)
-                        Text(warning.message)
-                            .brevFont(.footnote)
-                            .foregroundStyle(theme.textSecondary.color)
-                            .textSelection(.enabled)
-                    }
-                }
-            }
-        }
-        .accessibilityElement(children: .contain)
     }
 
     private func recipientLine(_ recipients: [Correspondent]) -> String {
@@ -1642,7 +1640,7 @@ public struct MessageDetailView: View {
     private func phoneHeader(for header: MessageHeader) -> some View {
         let scale = scaledBodyMetric / 100
         let isLargeText = dynamicTypeSize.isAccessibilitySize
-        let shortDate = MessageReaderHeaderPresentation.shortDate(for: header.date, now: referenceDate ?? Date())
+        let shortDate = compactDate(of: header)
         let hasRecipients = !header.to.isEmpty || !header.cc.isEmpty
         let recipientSummary = recipientLine(header.to.isEmpty ? header.cc : header.to)
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
@@ -1852,11 +1850,10 @@ public struct MessageDetailView: View {
                     ForEach(labels, id: \.self) { label in
                         Text(label)
                             .brevFont(.caption)
-                            .foregroundStyle(theme.textSecondary.color)
+                            .foregroundStyle(theme.secondaryTextOnNeutralFill.color)
                             .padding(.horizontal, BrevSpacing.sm)
                             .padding(.vertical, 2)
-                            .background(Capsule().fill(theme.bgSecondary.color))
-                            .overlay(Capsule().stroke(theme.border.color, lineWidth: 0.5))
+                            .background(theme.neutralFill(), in: Capsule())
                     }
                 }
             }
@@ -1870,19 +1867,16 @@ public struct MessageDetailView: View {
         let chip = HStack(spacing: 4) {
             Text(recipient.displayName)
                 .brevFont(.caption)
-                .foregroundStyle(theme.textPrimary.color)
+                .foregroundStyle(theme.textOnNeutralFill.color)
             if !(recipient.name?.isEmpty ?? true) {
                 Text(recipient.email)
                     .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
+                    .foregroundStyle(theme.secondaryTextOnNeutralFill.color)
             }
         }
         .padding(.horizontal, BrevSpacing.xs)
         .padding(.vertical, 2)
-        .background(
-            RoundedRectangle(cornerRadius: 4)
-                .fill(theme.bgSecondary.color)
-        )
+        .background(theme.neutralFill(), in: RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous))
         // Chips become buttons only when the shared contacts
         // infrastructure exists; without it they stay static (#10).
         if let contactActions, contactActions.isAvailable {
@@ -1968,118 +1962,29 @@ public struct MessageDetailView: View {
     }
 
     @ViewBuilder
-    private func readReceiptSections(for header: MessageHeader) -> some View {
+    private func readReceiptNotices(for header: MessageHeader) -> some View {
         let body = activeMessageBody(for: header)
         let id = SourceMessageID(sourceID: readerWorkflowSourceID, messageID: header.id)
-        let response = receiptResponses[id]
-        if let message = response.message {
-            BrevInlineStatus(message: message, tone: response == .failed ? .danger : .success, lineLimit: nil)
-            BrevDivider()
-        }
-        if response.canRespond || response == .sending, let request = body?.readReceiptRequest {
-            readReceiptSection(request: request, header: header, id: id)
-            BrevDivider()
-        }
-        if let notification = body?.readReceiptNotification {
-            readReceiptNotificationSection(notification)
-            BrevDivider()
-        } else {
-            let notifications = sentReadReceiptNotifications(for: header)
-            if !notifications.isEmpty {
-                sentReadReceiptNotificationSection(notifications)
-                BrevDivider()
+        if let request = body?.readReceiptRequest {
+            ReadReceiptRequestNotice(status: receiptResponses[id], isBlocked: areActionsBlocked) {
+                guard receiptResponses.beginSending(for: id) else { return }
+                Task { await sendReadReceipt(request, for: header, id: id) }
+            } onDecline: {
+                receiptResponses.decline(for: id)
             }
+        }
+        let received = sentReadReceiptNotifications(for: header)
+        if let receipt = body?.readReceiptNotification {
+            readReceiptNotice(MessageDetailPresentation.readReceiptSentence(
+                recipient: receipt.finalRecipient, disposition: receipt.disposition
+            ))
+        } else if !received.isEmpty {
+            readReceiptNotice(MessageDetailPresentation.readReceiptsSentence(received))
         }
     }
 
-    @ViewBuilder
-    private func readReceiptSection(request: ReadReceiptRequest, header: MessageHeader, id: SourceMessageID) -> some View {
-        let isSendingReadReceipt = receiptResponses[id] == .sending
-        let prompt = MessageDetailPresentation.readReceiptPrompt(for: request)
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            HStack(spacing: BrevSpacing.xs) {
-                Image(systemName: "envelope.badge")
-                    .foregroundStyle(theme.accent.color)
-                Text(prompt.title)
-                    .brevFont(.headline)
-                    .foregroundStyle(theme.textPrimary.color)
-                Spacer()
-            }
-            Text(prompt.subtitle)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
-            HStack(spacing: BrevSpacing.sm) {
-                BrevButton(
-                    isSendingReadReceipt ? String(localized: "Sending", bundle: .module) : prompt.sendTitle,
-                    style: .primary
-                ) {
-                    guard receiptResponses.beginSending(for: id) else { return }
-                    Task { await sendReadReceipt(request, for: header, id: id) }
-                }
-                .disabled(isSendingReadReceipt || areActionsBlocked)
-
-                BrevButton(prompt.declineTitle, style: .secondary) {
-                    receiptResponses.decline(for: id)
-                }
-                .disabled(isSendingReadReceipt)
-            }
-        }
-        .padding(BrevSpacing.sm)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 8)
-                .fill(theme.bgSecondary.color)
-        )
-    }
-
-    @ViewBuilder
-    private func readReceiptNotificationSection(_ notification: ReadReceiptNotification) -> some View {
-        let presentation = MessageDetailPresentation.readReceiptNotification(notification)
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            HStack(spacing: BrevSpacing.xs) {
-                Image(systemName: presentation.icon)
-                    .foregroundStyle(theme.success.color)
-                Text(presentation.title)
-                    .brevFont(.headline)
-                    .foregroundStyle(theme.textPrimary.color)
-                Spacer()
-            }
-            Text(presentation.subtitle)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
-        }
-        .padding(BrevSpacing.sm)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 8)
-                .fill(theme.bgSecondary.color)
-        )
-    }
-
-    @ViewBuilder
-    private func sentReadReceiptNotificationSection(
-        _ records: [MessageReadReceiptNotificationRecord]
-    ) -> some View {
-        let presentation = MessageDetailPresentation.sentReadReceiptNotification(records)
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            HStack(spacing: BrevSpacing.xs) {
-                Image(systemName: presentation.icon)
-                    .foregroundStyle(theme.success.color)
-                Text(presentation.title)
-                    .brevFont(.headline)
-                    .foregroundStyle(theme.textPrimary.color)
-                Spacer()
-            }
-            Text(presentation.subtitle)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
-        }
-        .padding(BrevSpacing.sm)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 8)
-                .fill(theme.bgSecondary.color)
-        )
+    private func readReceiptNotice(_ sentence: String) -> some View {
+        BrevNotice(sentence, systemImage: "envelope.open")
     }
 
     private func sentReadReceiptNotifications(
@@ -2111,164 +2016,29 @@ public struct MessageDetailView: View {
         }
     }
 
-    @ViewBuilder
-    private func listUnsubscribeSection(_ presentation: MessageListUnsubscribePresentation) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            HStack(spacing: BrevSpacing.xs) {
-                Image(systemName: "envelope.badge.shield.half.filled")
-                    .foregroundStyle(theme.accent.color)
-                Text(presentation.title)
-                    .brevFont(.headline)
-                    .foregroundStyle(theme.textPrimary.color)
-                Spacer()
-            }
-            Text(presentation.subtitle)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
-            if let warning = presentation.warning {
-                BrevInlineStatus(message: warning, tone: .info)
-            }
-            HStack(spacing: BrevSpacing.sm) {
-                ForEach(Array(presentation.actions.enumerated()), id: \.offset) { _, action in
-                    BrevButton(action.title, style: .secondary) {
-                        presentListUnsubscribeConfirmation(action)
-                    }
-                }
-            }
-        }
-        .padding(BrevSpacing.sm)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 8)
-                .fill(theme.bgSecondary.color)
-        )
+    private func unsubscribeQuestion(for header: MessageHeader) -> UnsubscribeQuestion? {
+        UnsubscribeQuestion(senderName: header.from.displayName, options: messageBody?.listUnsubscribe)
     }
 
-    private func presentListUnsubscribeConfirmation(_ action: MessageListUnsubscribeActionPresentation) {
-        pendingListUnsubscribeAction = action
-        isShowingListUnsubscribeConfirmation = true
-    }
-
-    private func confirmListUnsubscribeAction() {
-        guard let action = pendingListUnsubscribeAction else { return }
-        clearPendingListUnsubscribeAction()
-        openListUnsubscribeMethod(action.method)
-    }
-
-    private func clearPendingListUnsubscribeAction() {
-        pendingListUnsubscribeAction = nil
-        isShowingListUnsubscribeConfirmation = false
-    }
-
-    private func openListUnsubscribeMethod(_ method: ListUnsubscribeMethod) {
-        switch method {
-        case .https(let url, _), .mailto(let url):
-            openExternalURL(url)
-        }
-    }
-
-    @ViewBuilder
-    private func inviteSection(_ event: CalendarEvent, header: MessageHeader) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            inviteBanner(event, header: header)
-
-            if let inviteResponseConfirmation {
-                BrevInlineStatus(
-                    message: inviteResponseConfirmation.message,
-                    tone: Self.inlineStatusTone(for: inviteResponseConfirmation.tone)
-                ) {
-                    self.inviteResponseConfirmation = nil
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func inviteBanner(_ event: CalendarEvent, header: MessageHeader) -> some View {
-        let responsePresentation = CalendarInviteResponsePresentation.resolve(
-            header: header,
-            localResponse: calendarResponse
-        )
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            HStack(spacing: BrevSpacing.xs) {
-                Image(systemName: "calendar")
-                    .foregroundStyle(theme.accent.color)
-                Text("Calendar invite", bundle: .module)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-                    .textCase(.uppercase)
-                Spacer()
-                if let responseLabel = responsePresentation?.label {
-                    Text(responseLabel)
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.success.color)
-                }
-            }
-            if !event.title.isEmpty {
-                Text(event.title)
-                    .brevFont(.headline)
-                    .foregroundStyle(theme.textPrimary.color)
-            }
-            HStack(spacing: BrevSpacing.xxs) {
-                Image(systemName: "clock")
-                    .font(.system(size: 11))
-                Text(formatEventRange(start: event.start, end: event.end, isAllDay: event.isAllDay))
-            }
-            .brevFont(.footnote)
-            .foregroundStyle(theme.textSecondary.color)
-            if let location = event.location, !location.isEmpty {
-                HStack(spacing: BrevSpacing.xxs) {
-                    Image(systemName: "mappin.and.ellipse")
-                        .font(.system(size: 11))
-                    Text(location)
-                }
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
-            }
-            if let organizer = event.organizer {
-                Text("Organizer: \(organizer.name ?? organizer.email)", bundle: .module)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-            }
-
-            if let inviteResponseStatus {
-                BrevDivider()
-                MessageDetailStatusView(
-                    status: inviteResponseStatus
-                ) {
-                    guard let failedInviteResponse else { return }
-                    Task { await respondToInvite(failedInviteResponse) }
-                }
-            }
-
-            if CalendarInviteReplyRouting.supportsActions(capabilities: backend.capabilities),
-               responsePresentation?.showsActions == true {
-                BrevDivider()
-                HStack(spacing: BrevSpacing.sm) {
-                    BrevButton("Accept", style: .primary, bundle: .module) {
-                        Task { await respondToInvite(.accepted) }
-                    }
-                    .disabled(isInviteResponseActionBlocked)
-                    BrevButton("Maybe", style: .secondary, bundle: .module) {
-                        Task { await respondToInvite(.tentative) }
-                    }
-                    .disabled(isInviteResponseActionBlocked)
-                    BrevButton("Decline", style: .tertiary, bundle: .module) {
-                        Task { await respondToInvite(.declined) }
-                    }
-                    .disabled(isInviteResponseActionBlocked)
-                    if isRespondingToInvite {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-                }
-            }
-        }
-        .padding(BrevSpacing.sm)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 8)
-                .fill(theme.bgSecondary.color)
+    private func inviteCard(_ event: CalendarEvent, header: MessageHeader) -> some View {
+        let response = CalendarInviteResponsePresentation.resolve(header: header, localResponse: calendarResponse)
+        let canAnswer = CalendarInviteReplyRouting.supportsActions(capabilities: backend.capabilities)
+        return CalendarInviteCard(
+            event: event,
+            calendar: calendarClock.displayCalendar,
+            answer: response?.label ?? (canAnswer ? nil : CalendarInviteResponsePresentation.cannotAnswerText),
+            showsAnswerButtons: canAnswer && response?.showsActions == true,
+            confirmation: inviteResponseConfirmation,
+            problem: inviteResponseStatus?.notice,
+            isSending: isRespondingToInvite,
+            isBlocked: areActionsBlocked,
+            eventLink: inviteEventLink,
+            onAnswer: { answer in Task { await respondToInvite(answer) } },
+            onRetry: {
+                guard let failedInviteResponse else { return }
+                Task { await respondToInvite(failedInviteResponse) }
+            },
+            onDismissConfirmation: { inviteResponseConfirmation = nil }
         )
     }
 
@@ -2329,17 +2099,21 @@ public struct MessageDetailView: View {
         )
     }
 
-    private var isInviteResponseActionBlocked: Bool {
-        isRespondingToInvite || areActionsBlocked
-    }
-
     private var dateLabel: String {
         guard let header,
               MessageListDatePresentation.isKnown(header.date)
         else {
             return MessageListDatePresentation.unknownDateLabel
         }
-        return header.date.formatted(date: .abbreviated, time: .shortened)
+        return header.date.formatted(
+            Date.FormatStyle(date: .abbreviated, time: .shortened, locale: calendarClock.displayLocale)
+        )
+    }
+
+    private func compactDate(of header: MessageHeader) -> String {
+        MessageReaderHeaderPresentation.shortDate(
+            for: header.date, now: referenceDate ?? Date(), locale: calendarClock.displayLocale
+        )
     }
 
     private func canApplyInviteResponse(_ request: CalendarInviteResponseRequest) -> Bool {
@@ -2357,39 +2131,19 @@ public struct MessageDetailView: View {
         isRespondingToInvite = false
     }
 
-    private func formatEventRange(start: Date, end: Date?, isAllDay: Bool) -> String {
-        CalendarEventRangeFormatter.string(
-            start: start, end: end, isAllDay: isAllDay, separator: "–", calendar: calendarClock.displayCalendar
-        )
-    }
-
-    private static func inlineStatusTone(for tone: MailRootStatus.Tone) -> BrevInlineStatusTone {
-        switch tone {
-        case .info:
-            return .info
-        case .success:
-            return .success
-        case .warning:
-            return .warning
-        case .danger:
-            return .danger
-        }
-    }
-
     /// Warns that only the cached snippet is on screen after the full body
     /// load failed. Without this the reader is indistinguishable from a
     /// genuinely short message; the underlying error goes to `bodyLoadLogger`.
     @ViewBuilder
     private var bodyLoadFallbackNoticeBanner: some View {
         if bodyLoadFallbackNotice != nil {
-            HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
-                Label(String(localized: "Showing a preview only", bundle: .module), systemImage: "doc.text")
-                    .foregroundStyle(theme.textSecondary.color)
-                Button(String(localized: "Try Again", bundle: .module)) { reloadAttempt &+= 1 }
-                    .buttonStyle(.borderless)
-            }
-            .brevFont(.footnote)
-            .accessibilityElement(children: .contain)
+            BrevInlineStatus(
+                message: String(localized: "This is only the start of the message.", bundle: .module),
+                actionTitle: String(localized: "Try Again", bundle: .module),
+                onAction: { reloadAttempt &+= 1 },
+                lineLimit: nil
+            )
+            .brevInlineStatusPlacement(.form)
         }
     }
 
@@ -2471,21 +2225,17 @@ public struct MessageDetailView: View {
         Group {
             switch presentation {
             case .error(let errorMessage):
-                MessageDetailStatusView(
-                    status: MessageDetailPresentation.bodyLoadErrorStatus(errorMessage)
-                ) {
-                    reloadAttempt &+= 1
-                }
+                MessageBodyErrorView(message: errorMessage) { reloadAttempt &+= 1 }
             case .loading:
                 BrevSkeletonText(lineCount: MessageBodyPlaceholderMetrics.lineCount)
                     .padding(.vertical, BrevSpacing.sm)
             case .richHTML(let html):
                 richHTMLBody(html, header: header)
             case .remoteBlocked(let html, let plainText):
-                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                    remoteContentControls(
-                        senderEmail: header.from.email,
-                        state: remoteContentState ?? messageRemoteContentState(for: html, header: header)
+                VStack(alignment: .leading, spacing: BrevSpacing.md) {
+                    blockedImagesNotice(
+                        remoteContentState ?? messageRemoteContentState(for: html, header: header),
+                        senderEmail: header.from.email
                     )
                     if let plainText {
                         quotedPlainBody(plainText)
@@ -2534,7 +2284,7 @@ public struct MessageDetailView: View {
                     BrevSkeletonText(lineCount: MessageBodyPlaceholderMetrics.lineCount)
                         .padding(.vertical, BrevSpacing.sm)
                 } else {
-                    Text("No body content.", bundle: .module)
+                    Text("This message has no text.", bundle: .module)
                         .font(messageBodyFont)
                         .foregroundStyle(theme.textTertiary.color)
                 }
@@ -2559,12 +2309,9 @@ public struct MessageDetailView: View {
     private func richHTMLBody(_ html: String, header: MessageHeader) -> some View {
         let senderEmail = header.from.email
         let remoteContentState = messageRemoteContentState(for: html, header: header)
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+        VStack(alignment: .leading, spacing: BrevSpacing.md) {
             if remoteContentState.isBlocked {
-                remoteContentControls(
-                    senderEmail: senderEmail,
-                    state: remoteContentState
-                )
+                blockedImagesNotice(remoteContentState, senderEmail: senderEmail)
             } else if remoteContentState.allowsRemoteContent {
                 MessageTrackerNote(trackerCount: bodyHTMLAnalysis.trackerCount, strippingEnabled: stripTrackingPixels)
             }
@@ -2688,112 +2435,15 @@ public struct MessageDetailView: View {
         pendingSuspiciousLink = nil
     }
 
-    @ViewBuilder
-    private func remoteContentControls(
-        senderEmail: String,
-        state: MessageRemoteContentRenderState
-    ) -> some View {
-        let presentation = MessageRemoteContentPrivacyPresentation.resolve(state)
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: BrevSpacing.sm) {
-                remoteContentLabel(presentation: presentation)
-                Spacer(minLength: BrevSpacing.sm)
-                remoteContentActionButtons(
-                    primaryActionTitle: presentation.primaryActionTitle,
-                    senderEmail: senderEmail,
-                    senderDomain: state.senderDomain
-                )
-            }
-            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                remoteContentLabel(presentation: presentation)
-                HStack(spacing: BrevSpacing.xs) {
-                    remoteContentActionButtons(
-                        primaryActionTitle: presentation.primaryActionTitle,
-                        senderEmail: senderEmail,
-                        senderDomain: state.senderDomain
-                    )
-                }
-            }
-        }
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.sm)
-        .background(
-            RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                .fill(theme.bgSecondary.color.opacity(0.6))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                .strokeBorder(theme.border.color.opacity(0.6), lineWidth: 0.5)
-        )
-        .help(presentation.explanation)
-    }
-
-    private func remoteContentLabel(
-        presentation: MessageRemoteContentPrivacyCopy
-    ) -> some View {
-        HStack(alignment: .center, spacing: BrevSpacing.xs) {
-            Image(systemName: "eye.slash")
-                .font(.system(size: 12))
-                .foregroundStyle(theme.textTertiary.color)
-            Text(presentation.title)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
-                .lineLimit(1)
-        }
-    }
-
-    @ViewBuilder
-    private func remoteContentActionButtons(
-        primaryActionTitle: String,
-        senderEmail: String,
-        senderDomain: String?
-    ) -> some View {
-        Button(primaryActionTitle) {
+    private func blockedImagesNotice(_ state: MessageRemoteContentRenderState, senderEmail: String) -> some View {
+        BlockedImagesNotice(report: state.report, senderEmail: senderEmail, onLoad: loadRemoteContentOnce) { allow in
+            allow(&remoteContentPolicy)
+            remoteContentPolicy.save()
             loadRemoteContentOnce()
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-        .tint(theme.textPrimary.color)
-
-        Menu {
-            Button(String(localized: "Always allow sender", bundle: .module)) {
-                allowRemoteContentSender(senderEmail)
-            }
-            if let senderDomain {
-                Button(String(localized: "Always allow \(senderDomain)", bundle: .module)) {
-                    allowRemoteContentDomain(senderDomain)
-                }
-            }
-        } label: {
-            Text("Always allow", bundle: .module)
-        }
-        #if os(macOS)
-        .menuStyle(.borderlessButton)
-        #endif
-        .controlSize(.small)
-        .fixedSize()
     }
 
     private func loadRemoteContentOnce() {
-        showRemoteContent = true
-        refreshRenderedHTMLForCurrentRemoteContentDecision()
-    }
-
-    private func allowRemoteContentSender(_ senderEmail: String) {
-        var policy = remoteContentPolicy
-        policy.allow(senderEmail: senderEmail)
-        persistRemoteContentPolicy(policy)
-    }
-
-    private func allowRemoteContentDomain(_ domain: String) {
-        var policy = remoteContentPolicy
-        policy.allow(domain: domain)
-        persistRemoteContentPolicy(policy)
-    }
-
-    private func persistRemoteContentPolicy(_ policy: RemoteContentPolicy) {
-        remoteContentPolicy = policy
-        policy.save()
         showRemoteContent = true
         refreshRenderedHTMLForCurrentRemoteContentDecision()
     }
@@ -3143,6 +2793,7 @@ public struct MessageDetailView: View {
             case .parsedInvite:
                 if parsedInvite != nil { parsedInvite = nil }
                 if calendarInviteEvent != nil { calendarInviteEvent = nil }
+                if inviteEventLink != nil { inviteEventLink = nil }
             case .inviteLoadStatus:
                 if inviteLoadStatus != nil { inviteLoadStatus = nil }
             case .remoteContentOverride:
@@ -3158,9 +2809,7 @@ public struct MessageDetailView: View {
             case .inviteResponseProgress:
                 if isRespondingToInvite { isRespondingToInvite = false }
             case .listUnsubscribeConfirmation:
-                if pendingListUnsubscribeAction != nil || isShowingListUnsubscribeConfirmation {
-                    clearPendingListUnsubscribeAction()
-                }
+                if pendingUnsubscribeQuestion != nil { pendingUnsubscribeQuestion = nil }
             case .quickLookPreview:
                 if attachmentController.quickLookURL != nil {
                     attachmentController.quickLookURL = nil
@@ -3306,6 +2955,9 @@ public struct MessageDetailView: View {
                 calendarInviteEvent = displayEvent
                 inviteLoadStatus = nil
             }
+            if let uid = parsed.uid, let link = await inviteReconciler?.eventLink(forUID: uid), canApplyInviteResponse() {
+                inviteEventLink = link
+            }
         } catch is CancellationError {
             guard canApplyInviteResponse() else { return }
         } catch {
@@ -3400,7 +3052,7 @@ public struct MessageDetailView: View {
         case .clientSideIMIP:
             guard let parsedInvite else {
                 throw MailBackendError.backendSpecific(
-                    message: String(localized: "Calendar invite is not loaded.", bundle: .module)
+                    message: String(localized: "The invitation hasn't loaded yet.", bundle: .module)
                 )
             }
             let payload = try CalendarInviteClientReplyComposer.compose(
@@ -3503,32 +3155,38 @@ private struct MessageDetailBodyLoadTimeoutError: LocalizedError {
     }
 }
 
-struct MessageDetailStatusView: View {
-    @Environment(\.brevTheme) private var theme
-    let status: MessageDetailStatus
-    let onAction: (() -> Void)?
+/// Takes the message's place when it can't be loaded.
+struct MessageBodyErrorView: View {
+    let message: String
+    let onRetry: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            Image(systemName: status.icon)
-                .font(.system(size: 24, weight: .light))
-                .foregroundStyle(theme.danger.color)
-            Text(status.title)
-                .brevFont(.headline)
-                .foregroundStyle(theme.textPrimary.color)
-            Text(status.subtitle)
-                .brevFont(.body)
-                .foregroundStyle(theme.textTertiary.color)
-                .fixedSize(horizontal: false, vertical: true)
-            if let actionTitle = status.actionTitle,
-               let onAction {
-                Button(actionTitle, action: onAction)
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(theme.accent.color)
-            }
-        }
-        .padding(.vertical, BrevSpacing.md)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        let status = MessageDetailPresentation.bodyLoadErrorStatus(message)
+        BrevEmptyState(
+            title: status.title,
+            message: status.subtitle,
+            systemImage: status.icon,
+            actionTitle: status.actionTitle,
+            onAction: onRetry
+        )
+        .frame(minHeight: 260)
+    }
+}
+
+/// A problem with one part of the message, between the parts that work.
+struct MessageDetailStatusView: View {
+    let status: MessageDetailStatus
+    let onAction: () -> Void
+
+    var body: some View {
+        BrevInlineStatus(
+            message: status.notice,
+            tone: .danger,
+            actionTitle: status.actionTitle,
+            onAction: onAction,
+            lineLimit: nil
+        )
+        .brevInlineStatusPlacement(.form)
     }
 }
 

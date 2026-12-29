@@ -45,69 +45,54 @@ struct MessageDetailPresentationTests {
         #expect(started && !duplicate)
         responses.decline(for: first)
         #expect(responses[first] == .sending)
-        #expect(responses[first].message == nil)
         responses.decline(for: second)
         responses.finishSending(for: first, succeeded: false)
-        #expect(responses[first].message == "Couldn't send read receipt. Try again.")
-        #expect(responses[second].message == "Read receipt declined.")
+        #expect(responses[first] == .failed)
+        #expect(responses[second] == .declined)
         #expect(!responses[second].canRespond)
         #expect(responses[other] == .pending)
         let retry = responses.beginSending(for: first)
         #expect(retry)
         responses.finishSending(for: first, succeeded: true)
-        #expect(responses[first].message == "Read receipt sent.")
+        #expect(responses[first] == .sent)
         #expect(!responses[first].canRespond)
-        #expect(responses[other].message == nil)
+        #expect(responses[other] == .pending)
     }
 
-    @Test("read receipt prompt asks before sending")
-    func readReceiptPromptAsksBeforeSending() {
-        let prompt = MessageDetailPresentation.readReceiptPrompt(
-            for: ReadReceiptRequest(notificationTo: "sender@example.org")
-        )
-
-        #expect(prompt == MessageReadReceiptPrompt(
-            title: "Read receipt requested",
-            subtitle: "The sender asked to be notified that you opened this message. Brev will only send a receipt if you choose to.",
-            sendTitle: "Send Receipt",
-            declineTitle: "Decline"
-        ))
+    @Test("a received read receipt says in one sentence what happened", arguments: [
+        ("manual-action/MDN-sent-manually; displayed", "reader@example.com opened your message."),
+        ("automatic-action/MDN-sent-automatically; deleted", "reader@example.com deleted your message without opening it."),
+        ("manual-action/MDN-sent-manually; dispatched", "reader@example.com passed your message on."),
+        ("automatic-action/MDN-sent-automatically; processed", "Your message to reader@example.com was handled automatically."),
+        ("manual-action/MDN-sent-manually; denied", "reader@example.com chose not to say whether your message was opened."),
+        ("something else", "reader@example.com sent a read receipt for your message."),
+    ])
+    func readReceiptSentence(disposition: String, sentence: String) {
+        #expect(MessageDetailPresentation
+            .readReceiptSentence(recipient: "reader@example.com", disposition: disposition) == sentence)
     }
 
-    @Test("received read receipt explains the original message")
-    func receivedReadReceiptExplainsOriginalMessage() {
-        let presentation = MessageDetailPresentation.readReceiptNotification(
-            ReadReceiptNotification(
-                finalRecipient: "reader@example.com",
-                originalMessageID: "<original@example.org>",
-                disposition: "manual-action/MDN-sent-manually; displayed"
-            )
-        )
-
-        #expect(presentation == MessageReadReceiptNotificationPresentation(
-            title: "Read receipt received",
-            subtitle: "reader@example.com displayed <original@example.org>.",
-            icon: "checkmark.seal"
-        ))
+    @Test("a receipt without an address still reads as a sentence")
+    func readReceiptWithoutRecipient() {
+        #expect(MessageDetailPresentation.readReceiptSentence(recipient: " ", disposition: "manual-action; displayed")
+            == "The recipient opened your message.")
     }
 
-    @Test("sent message read receipt explains who displayed it")
-    func sentMessageReadReceiptExplainsWhoDisplayedIt() {
-        let presentation = MessageDetailPresentation.sentReadReceiptNotification([
+    @Test("a sent message says who opened it, or how many sent a receipt")
+    func receiptsForSentMessage() {
+        func record(_ recipient: String) -> MessageReadReceiptNotificationRecord {
             MessageReadReceiptNotificationRecord(
                 originalMessageID: "<original@example.org>",
-                finalRecipient: "reader@example.com",
+                finalRecipient: recipient,
                 disposition: "manual-action/MDN-sent-manually; displayed",
                 receiptMessageID: "INBOX:42",
                 receivedAt: Date(timeIntervalSince1970: 1800)
             )
-        ])
-
-        #expect(presentation == MessageReadReceiptNotificationPresentation(
-            title: "Read receipt received",
-            subtitle: "reader@example.com displayed this message.",
-            icon: "checkmark.seal"
-        ))
+        }
+        #expect(MessageDetailPresentation.readReceiptsSentence([record("reader@example.com")])
+            == "reader@example.com opened your message.")
+        #expect(MessageDetailPresentation.readReceiptsSentence([record("a@example.com"), record("b@example.com")])
+            == "2 recipients sent read receipts for this message.")
     }
 
     @Test("display body preserves read receipt metadata from loaded message")
@@ -159,23 +144,23 @@ struct MessageDetailPresentationTests {
     func bodyLoadErrorsKeepLocalizedBackendMessages() {
         #expect(MessageDetailPresentation.bodyLoadErrorMessage(
             for: MailBackendError.network(underlying: "offline")
-        ) == "Network error: offline")
+        ) == "offline")
     }
 
     @Test("body load failure without a displayed body surfaces the error state")
     func bodyLoadFailureWithoutDisplayedBodySurfacesErrorState() {
         #expect(MessageDetailPresentation.bodyLoadFailureOutcome(
-            error: MailBackendError.network(underlying: "offline"),
+            error: MailBackendError.network(underlying: "The connection was lost."),
             hasDisplayedFallbackBody: false
-        ) == .surfaceError("Network error: offline"))
+        ) == .surfaceError("The connection was lost."))
     }
 
     @Test("body load failure over a shown snippet surfaces a visible fallback notice")
     func bodyLoadFailureOverShownSnippetSurfacesVisibleFallbackNotice() {
         #expect(MessageDetailPresentation.bodyLoadFailureOutcome(
-            error: MailBackendError.network(underlying: "offline"),
+            error: MailBackendError.network(underlying: "The connection was lost."),
             hasDisplayedFallbackBody: true
-        ) == .surfaceFallbackNotice("Network error: offline"))
+        ) == .surfaceFallbackNotice("The connection was lost."))
     }
 
     @Test("collapsed recipient line matches reader and thread-card summary")
@@ -259,23 +244,23 @@ struct MessageDetailPresentationTests {
         #expect(MessageDetailPresentation.attachmentDownloadErrorMessage(
             filename: "invoice.pdf",
             error: MailBackendError.rateLimited(retryAfter: 4)
-        ) == "Couldn't download \"invoice.pdf\": Rate limited. Try again in 4 seconds.")
+        ) == "Couldn't download “invoice.pdf”. The mail server asked Brev to wait. Try again in 4 seconds.")
     }
 
     @Test("attachment download errors use safe display filenames")
     func attachmentDownloadErrorsUseSafeDisplayFilenames() {
         #expect(MessageDetailPresentation.attachmentDownloadErrorMessage(
             filename: "reports/May:final\ncopy.pdf",
-            error: MailBackendError.network(underlying: "offline")
-        ) == "Couldn't download \"reports_May_final_copy.pdf\": Network error: offline")
+            error: MailBackendError.network(underlying: "The connection was lost.")
+        ) == "Couldn't download “reports_May_final_copy.pdf”. The connection was lost.")
     }
 
     @Test("attachment download errors fall back for blank display filenames")
     func attachmentDownloadErrorsFallbackForBlankDisplayFilenames() {
         #expect(MessageDetailPresentation.attachmentDownloadErrorMessage(
             filename: "   ",
-            error: MailBackendError.network(underlying: "offline")
-        ) == "Couldn't download \"attachment\": Network error: offline")
+            error: MailBackendError.network(underlying: "The connection was lost.")
+        ) == "Couldn't download “attachment”. The connection was lost.")
     }
 
     @Test("attachment rows use safe display filenames")
@@ -290,11 +275,11 @@ struct MessageDetailPresentationTests {
     func attachmentDownloadErrorsRenderAsDismissibleDangerInlineStatus() {
         let status = MessageDetailPresentation.attachmentDownloadErrorStatus(
             filename: "invoice.pdf",
-            error: MailBackendError.network(underlying: "offline")
+            error: MailBackendError.network(underlying: "The connection was lost.")
         )
 
         #expect(status == MessageDetailInlineStatus(
-            message: "Couldn't download \"invoice.pdf\": Network error: offline",
+            message: "Couldn't download “invoice.pdf”. The connection was lost.",
             tone: .danger,
             isDismissible: true,
             lineLimit: nil
@@ -308,16 +293,16 @@ struct MessageDetailPresentationTests {
         ) == MessageDetailStatus(
             title: "Couldn't mark as read",
             icon: "exclamationmark.triangle",
-            subtitle: "Network error: offline",
+            subtitle: "offline",
             actionTitle: "Try Again"
         ))
     }
 
-    @Test("mark-read errors fall back to a specific message")
-    func markReadErrorsFallBackToSpecificMessage() {
+    @Test("mark-read errors say no more than the title when there is no reason")
+    func markReadErrorsWithoutReason() {
         #expect(MessageDetailPresentation.markReadErrorStatus(
             for: NSError(domain: "BrevTests", code: 1, userInfo: [NSLocalizedDescriptionKey: " "])
-        ).subtitle == "Couldn't mark this message as read.")
+        ).subtitle.isEmpty)
     }
 
     @Test("invite response errors include a retry action and localized backend message")
@@ -325,18 +310,18 @@ struct MessageDetailPresentationTests {
         #expect(MessageDetailPresentation.inviteResponseErrorStatus(
             for: MailBackendError.network(underlying: "offline")
         ) == MessageDetailStatus(
-            title: "Couldn't respond to invite",
+            title: "Couldn't send your answer",
             icon: "exclamationmark.triangle",
-            subtitle: "Network error: offline",
+            subtitle: "offline",
             actionTitle: "Try Again"
         ))
     }
 
-    @Test("invite response errors fall back to a specific message")
-    func inviteResponseErrorsFallBackToSpecificMessage() {
+    @Test("invite response errors say no more than the title when there is no reason")
+    func inviteResponseErrorsWithoutReason() {
         #expect(MessageDetailPresentation.inviteResponseErrorStatus(
             for: NSError(domain: "BrevTests", code: 1, userInfo: [NSLocalizedDescriptionKey: " "])
-        ).subtitle == "Couldn't send your invite response.")
+        ).subtitle.isEmpty)
     }
 
     @Test("invite load errors include retry action and localized backend message")
@@ -344,9 +329,9 @@ struct MessageDetailPresentationTests {
         #expect(MessageDetailPresentation.inviteLoadErrorStatus(
             for: MailBackendError.network(underlying: "offline")
         ) == MessageDetailStatus(
-            title: "Couldn't load calendar invite",
+            title: "Couldn't load the invitation",
             icon: "exclamationmark.triangle",
-            subtitle: "Network error: offline",
+            subtitle: "offline",
             actionTitle: "Try Again"
         ))
     }
@@ -356,9 +341,9 @@ struct MessageDetailPresentationTests {
         #expect(MessageDetailPresentation.inviteParseErrorStatus(
             filename: "meeting.ics"
         ) == MessageDetailStatus(
-            title: "Couldn't read calendar invite",
+            title: "Couldn't read the invitation",
             icon: "exclamationmark.triangle",
-            subtitle: "Brev couldn't parse \"meeting.ics\" as a calendar invite.",
+            subtitle: "Brev doesn't understand “meeting.ics”.",
             actionTitle: "Try Again"
         ))
     }
@@ -368,9 +353,9 @@ struct MessageDetailPresentationTests {
         #expect(MessageDetailPresentation.inviteParseErrorStatus(
             filename: "calendar:reply\nmaybe.ics"
         ) == MessageDetailStatus(
-            title: "Couldn't read calendar invite",
+            title: "Couldn't read the invitation",
             icon: "exclamationmark.triangle",
-            subtitle: "Brev couldn't parse \"calendar_reply_maybe.ics\" as a calendar invite.",
+            subtitle: "Brev doesn't understand “calendar_reply_maybe.ics”.",
             actionTitle: "Try Again"
         ))
     }

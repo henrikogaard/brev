@@ -12,6 +12,7 @@
 
 @testable import BrevMail
 import Foundation
+import ImageIO
 import Testing
 
 @Suite("ComposeAttachmentRowPresentation")
@@ -44,19 +45,19 @@ struct ComposeAttachmentRowPresentationTests {
                 mimeType: "application/pdf",
                 data: Data("pdf".utf8)
             ),
-            message: "Network error: offline"
+            message: "The internet is off."
         )
 
         let presentation = ComposeAttachmentRowPresentation.presentation(for: attachment)
 
         #expect(presentation.filename == "brief.pdf")
-        #expect(presentation.statusText == "Upload failed: Network error: offline")
-        #expect(presentation.retryButtonTitle == "Retry on Send")
+        #expect(presentation.statusText == "Couldn't upload the file. The internet is off.")
+        #expect(presentation.retryButtonTitle == "Try Again")
         #expect(presentation.removeAccessibilityLabel == "Remove brief.pdf")
     }
 
-    @Test("uploaded attachment rows show ready copy without retry")
-    func uploadedRowsShowReadyWithoutRetry() {
+    @Test("uploaded attachment rows say nothing and offer no retry")
+    func uploadedRowsSayNothing() {
         let attachment = ComposeAttachmentUploadState.markUploaded(
             PendingAttachment(
                 filename: "sent.pdf",
@@ -68,8 +69,29 @@ struct ComposeAttachmentRowPresentationTests {
 
         let presentation = ComposeAttachmentRowPresentation.presentation(for: attachment)
 
-        #expect(presentation.statusText == "Ready to send")
+        #expect(presentation.statusText == nil)
         #expect(presentation.retryButtonTitle == nil)
         #expect(presentation.removeAccessibilityLabel == "Remove sent.pdf")
+    }
+
+    @Test("a picture has a small preview, another file has none")
+    func thumbnail() async throws {
+        let context = try #require(CGContext(
+            data: nil, width: 400, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        let data = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil))
+        try CGImageDestinationAddImage(destination, #require(context.makeImage()), nil)
+        #expect(CGImageDestinationFinalize(destination))
+
+        let picture = PendingAttachment(filename: "Cabin.png", mimeType: "image/png", data: data as Data)
+        let small = try #require(await picture.thumbnail(pixels: 80))
+        #expect(small.width == 80)
+        #expect(small.height == 40)
+
+        let file = PendingAttachment(filename: "Brief.pdf", mimeType: "application/pdf", data: Data("pdf".utf8))
+        #expect(!file.isImage)
+        #expect(await file.thumbnail(pixels: 80) == nil)
     }
 }

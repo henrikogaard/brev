@@ -19,9 +19,9 @@ struct MailRefreshPresentationTests {
     @Test("refresh errors include retry action and localized message")
     func refreshErrorsIncludeRetryActionAndLocalizedMessage() {
         #expect(MailRefreshPresentation.refreshErrorStatus(
-            for: MailBackendError.network(underlying: "offline")
+            for: MailBackendError.network(underlying: "The connection was lost.")
         ) == MailRootStatus(
-            message: "Network error: offline",
+            message: "Couldn't refresh mail. The connection was lost.",
             actionTitle: "Try Again"
         ))
     }

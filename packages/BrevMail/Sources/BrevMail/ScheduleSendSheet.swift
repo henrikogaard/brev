@@ -10,359 +10,106 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
-import BrevDesign
-import BrevThemes
+import Foundation
 import SwiftUI
 
-/// Sheet that lets the composer pick a future send time.
+/// Lets the user pick when a message is sent.
 ///
-/// The sheet emits the chosen `Date` (or `nil` for "Send now") via
-/// `onConfirm`. The host view is responsible for setting the
-/// composer state and dismissing the sheet; the sheet itself is
-/// purely a picker.
+/// Choosing a time finishes the sheet. `onConfirm` gets `nil` for the last row,
+/// which is only there when the message already has a time.
 struct ScheduleSendSheet: View {
-    @Environment(\.brevTheme) private var theme
+    /// What taking the time away means where the sheet is opened.
+    enum Unscheduled {
+        /// Compose keeps the message open without a time.
+        case removesSchedule
+        /// The Outbox delivers the message at once.
+        case sendsNow
+    }
+
     @Environment(\.dismiss) private var dismiss
 
-    @State private var selectedOption: ScheduleSendDateResolver.Option
-    @State private var customDate: Date
-    @State private var phrase = SchedulePhrase()
-
-    let initiallyScheduledDate: Date?
+    let scheduledDate: Date?
+    let unscheduled: Unscheduled
+    let showsCustomDate: Bool
     let now: () -> Date
-    /// Calendar and locale used to resolve and label the quick picks;
-    /// injectable so snapshots do not depend on the machine's zone or 24-hour
-    /// setting.
+    /// Calendar and locale used to resolve and label the times; injectable so
+    /// snapshots do not depend on the machine's zone or 24-hour setting.
     let calendar: Calendar
     let locale: Locale
     let onConfirm: (Date?) -> Void
 
+    /// Creates the sheet.
+    /// - Parameters:
+    ///   - scheduledDate: The time the message has now, if any.
+    ///   - unscheduled: What the row without a time does.
+    ///   - showsCustomDate: Opens with the date and time of your own.
+    ///   - now: The current time.
+    ///   - calendar: Calendar and time zone for the ready-made times.
+    ///   - locale: Language and hour format of the times.
+    ///   - onConfirm: Called with the chosen time, or `nil` for none.
     init(
-        initiallyScheduledDate: Date?,
+        scheduledDate: Date?,
+        unscheduled: Unscheduled,
+        showsCustomDate: Bool = false,
         now: @escaping () -> Date = { Date() },
         calendar: Calendar = .current,
         locale: Locale = .current,
         onConfirm: @escaping (Date?) -> Void
     ) {
-        self.initiallyScheduledDate = initiallyScheduledDate
+        self.scheduledDate = scheduledDate
+        self.unscheduled = unscheduled
+        self.showsCustomDate = showsCustomDate
         self.now = now
         self.calendar = calendar
         self.locale = locale
         self.onConfirm = onConfirm
-        let resolved = ScheduleSendSheet.resolveInitialOption(
-            scheduled: initiallyScheduledDate,
-            now: now(),
-            calendar: calendar
-        )
-        _selectedOption = State(initialValue: resolved.option)
-        _customDate = State(initialValue: resolved.customDate)
     }
 
     var body: some View {
-        #if os(iOS)
-        nativeBody
-        #else
-        desktopBody
-        #endif
+        TimeChoiceSheet(
+            wording: .init(
+                title: String(localized: "Schedule Send", bundle: .module),
+                context: scheduledDate.map { date in
+                    let time = ScheduleSendDateResolver.formattedScheduleDate(date, calendar: calendar, locale: locale)
+                    return String(localized: "Scheduled for \(time)", bundle: .module)
+                },
+                confirm: String(localized: "Schedule", bundle: .module),
+                note: ScheduleSendReliabilityPresentation.localDeliveryNotice
+            ),
+            choices: { ScheduleSendDateResolver.choices(now: $0, calendar: calendar) },
+            customDate: ScheduleSendDateResolver.initialCustomDate(
+                scheduled: scheduledDate, now: now(), calendar: calendar
+            ),
+            showsCustomDate: showsCustomDate,
+            extraAction: extraAction,
+            now: now,
+            calendar: calendar,
+            onConfirm: finish,
+            onCancel: { dismiss() }
+        )
+        .environment(\.locale, locale)
     }
 
-    #if os(iOS)
-    /// iOS: a standard form sheet. Cancel and Schedule live in the navigation
-    /// bar, the content scrolls, and the custom date picker only appears when
-    /// "Pick Date & Time" is chosen.
-    private var nativeBody: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    ForEach(ScheduleSendDateResolver.options(now: now(), calendar: calendar)) { option in
-                        nativeOptionRow(option)
-                    }
-                }
-                .listRowBackground(theme.bgSecondary.color)
-
-                if selectedOption == .custom {
-                    Section {
-                        timeField
-                        customDatePicker
-                    }
-                    .listRowBackground(theme.bgSecondary.color)
-                }
-
-                Section {
-                    Label {
-                        Text(ScheduleSendReliabilityPresentation.localDeliveryNotice)
-                            .brevFont(.footnote)
-                            .foregroundStyle(theme.textSecondary.color)
-                    } icon: {
-                        Image(systemName: "info.circle")
-                            .foregroundStyle(theme.accent.color)
-                    }
-                }
-                .listRowBackground(theme.bgSecondary.color)
-            }
-            .scrollContentBackground(.hidden)
-            .background(theme.bgPrimary.color)
-            .navigationTitle(Text("Schedule send", bundle: .module))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Text("Cancel", bundle: .module)
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(action: confirm) {
-                        Text(confirmTitle, bundle: .module)
-                    }
-                    .disabled(!canConfirm)
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-    }
-
-    private func nativeOptionRow(_ option: ScheduleSendDateResolver.Option) -> some View {
-        Button {
-            selectOption(option)
-        } label: {
-            HStack(spacing: BrevSpacing.sm) {
-                Image(systemName: option.symbolName)
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .frame(width: 24)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(option.title(now: now(), calendar: calendar))
-                        .brevFont(.body)
-                        .foregroundStyle(theme.textPrimary.color)
-                    if let resolved = optionSubtitle(option) {
-                        Text(resolved)
-                            .brevFont(.footnote)
-                            .foregroundStyle(theme.textSecondary.color)
-                    }
-                }
-                Spacer(minLength: BrevSpacing.sm)
-                if selectedOption == option {
-                    Image(systemName: "checkmark")
-                        .fontWeight(.semibold)
-                        .foregroundStyle(theme.accent.color)
-                        .accessibilityHidden(true)
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(selectedOption == option ? .isSelected : [])
-    }
-    #endif
-
-    #if os(macOS)
-    private var desktopBody: some View {
-        BrevDialog(
-            String(localized: "Schedule send", bundle: .module),
-            systemImage: "calendar.badge.clock",
-            scrolls: false
-        ) {
-            VStack(spacing: 0) {
-                optionsList
-                if selectedOption == .custom {
-                    BrevDivider()
-                    timeField
-                        .padding(.horizontal, BrevSpacing.lg)
-                        .padding(.top, BrevSpacing.md)
-                    customDatePicker
-                }
-                deliveryNotice
-            }
-        } footer: {
-            BrevDialogActions(
-                cancelTitle: String(localized: "Cancel", bundle: .module),
-                confirmTitle: selectedOption == .sendNow
-                    ? String(localized: "Send now", bundle: .module)
-                    : String(localized: "Schedule", bundle: .module),
-                canConfirm: canConfirm,
-                onCancel: { dismiss() },
-                onConfirm: confirm
+    private var extraAction: TimeChoiceSheet.ExtraAction? {
+        guard scheduledDate != nil else { return nil }
+        switch unscheduled {
+        case .removesSchedule:
+            return .init(
+                title: String(localized: "Remove Schedule", bundle: .module),
+                systemImage: "calendar.badge.minus",
+                perform: { finish(nil) }
+            )
+        case .sendsNow:
+            return .init(
+                title: String(localized: "Send Now", bundle: .module),
+                systemImage: "paperplane",
+                perform: { finish(nil) }
             )
         }
-        .frame(minWidth: 380, idealWidth: 420)
-        .fixedSize(horizontal: false, vertical: true)
-        .brevWindowTranslucency(windowRole: .utility)
     }
 
-    private var optionsList: some View {
-        VStack(spacing: 0) {
-            ForEach(ScheduleSendDateResolver.options(now: now(), calendar: calendar)) { option in
-                optionRow(option)
-                if option != .custom {
-                    BrevDivider()
-                        .padding(.leading, BrevSpacing.xl)
-                }
-            }
-        }
-    }
-
-    private func optionRow(_ option: ScheduleSendDateResolver.Option) -> some View {
-        Button {
-            selectOption(option)
-        } label: {
-            HStack(spacing: BrevSpacing.sm) {
-                Image(systemName: option.symbolName)
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .frame(width: 22)
-                    .accessibilityHidden(true)
-                Text(option.title(now: now(), calendar: calendar))
-                    .brevFont(.body)
-                    .foregroundStyle(theme.textPrimary.color)
-                Spacer(minLength: BrevSpacing.sm)
-                if let resolved = optionSubtitle(option) {
-                    Text(resolved)
-                        .brevFont(.footnote)
-                        .foregroundStyle(theme.textTertiary.color)
-                }
-                Image(systemName: selectedOption == option ? "largecircle.fill.circle" : "circle")
-                    .foregroundStyle(
-                        selectedOption == option
-                            ? theme.accent.color
-                            : theme.textTertiary.color
-                    )
-                    .accessibilityHidden(true)
-            }
-            .padding(.horizontal, BrevSpacing.lg)
-            .padding(.vertical, BrevSpacing.md)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(option.title(now: now(), calendar: calendar))
-        .accessibilityAddTraits(selectedOption == option ? .isSelected : [])
-    }
-
-    #endif
-
-    private func selectOption(_ option: ScheduleSendDateResolver.Option) {
-        phrase = SchedulePhrase()
-        selectedOption = option
-        if option == .custom, customDate < now() {
-            customDate = ScheduleSendDateResolver.date(
-                for: .tomorrowNine,
-                now: now(),
-                calendar: calendar
-            ) ?? now().addingTimeInterval(60 * 60)
-        }
-    }
-
-    private func optionSubtitle(_ option: ScheduleSendDateResolver.Option) -> String? {
-        guard option != .sendNow, option != .custom,
-              let date = ScheduleSendDateResolver.date(for: option, now: now(), calendar: calendar)
-        else {
-            return nil
-        }
-        #if os(iOS)
-        var style = Date.FormatStyle(date: .abbreviated, time: .shortened)
-        style.locale = locale
-        style.timeZone = calendar.timeZone
-        return date.formatted(style)
-        #else
-        return ScheduleSendDateResolver.formattedScheduleDate(date, calendar: calendar, locale: locale)
-        #endif
-    }
-
-    private var timeField: some View {
-        SchedulePhraseField(phrase: $phrase, now: now) { customDate = $0 }
-            .environment(\.calendar, calendar)
-            .environment(\.timeZone, calendar.timeZone)
-            .environment(\.locale, locale)
-    }
-
-    private var customDatePicker: some View {
-        DatePicker(
-            String(localized: "Send at", bundle: .module),
-            selection: $customDate,
-            in: now()...,
-            displayedComponents: [.date, .hourAndMinute]
-        )
-        #if os(macOS)
-        .datePickerStyle(.compact)
-        #else
-        .datePickerStyle(.graphical)
-        #endif
-        .onChange(of: customDate) { phrase = SchedulePhrase() }
-        .environment(\.calendar, calendar)
-        .environment(\.timeZone, calendar.timeZone)
-        .environment(\.locale, locale)
-        .labelsHidden()
-        .padding(.horizontal, BrevSpacing.lg)
-        .padding(.vertical, BrevSpacing.md)
-        .tint(theme.accent.color)
-    }
-
-    #if os(macOS)
-    private var deliveryNotice: some View {
-        BrevInlineStatus(
-            message: ScheduleSendReliabilityPresentation.localDeliveryNotice,
-            tone: .info,
-            lineLimit: nil
-        )
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.horizontal, BrevSpacing.lg)
-        .padding(.vertical, BrevSpacing.md)
-    }
-    #endif
-
-    #if os(iOS)
-    private var confirmTitle: LocalizedStringKey {
-        selectedOption == .sendNow ? "Send now" : "Schedule"
-    }
-    #endif
-
-    private var canConfirm: Bool {
-        selectedOption != .custom || (!phrase.isPending && customDate > now())
-    }
-
-    private func confirm() {
-        // Outbox treats nil as Send Now. Never map a stale custom date to now.
-        guard canConfirm else { return }
-        switch selectedOption {
-        case .sendNow: onConfirm(nil)
-        case .custom: onConfirm(customDate)
-        case let option:
-            guard let date = ScheduleSendDateResolver.date(for: option, now: now(), calendar: calendar) else { return }
-            onConfirm(date)
-        }
+    private func finish(_ date: Date?) {
+        onConfirm(date)
         dismiss()
-    }
-
-    private struct ResolvedInitialOption {
-        let option: ScheduleSendDateResolver.Option
-        let customDate: Date
-    }
-
-    /// Snap an existing `scheduledFor` value to the most likely
-    /// quick-pick, falling back to `.custom` when nothing matches.
-    private static func resolveInitialOption(
-        scheduled: Date?,
-        now: Date,
-        calendar: Calendar
-    ) -> ResolvedInitialOption {
-        let oneHour = now.addingTimeInterval(60 * 60)
-        let initialCustom = max(scheduled ?? oneHour, now)
-
-        guard let scheduled else {
-            return ResolvedInitialOption(option: .tomorrowNine, customDate: initialCustom)
-        }
-
-        for option in ScheduleSendDateResolver.options(now: now, calendar: calendar) where option != .custom {
-            guard let resolved = ScheduleSendDateResolver.date(for: option, now: now, calendar: calendar) else {
-                continue
-            }
-            if calendar.isDate(resolved, equalTo: scheduled, toGranularity: .minute) {
-                return ResolvedInitialOption(option: option, customDate: initialCustom)
-            }
-        }
-        return ResolvedInitialOption(option: .custom, customDate: initialCustom)
     }
 }

@@ -118,8 +118,8 @@ struct MessageContextMenuPresentation: Equatable, Sendable {
 public enum MessageCommandPresentation {
     static func archiveTitle(count: Int) -> String {
         String(
-            localized: "Archive %lld messages",
-            defaultValue: count == 1 ? "Archive \(count) message" : "Archive \(count) messages",
+            localized: "Archive %lld Messages",
+            defaultValue: count == 1 ? "Archive \(count) Message" : "Archive \(count) Messages",
             bundle: .module
         )
     }
@@ -294,7 +294,7 @@ public enum MessageCommandPresentation {
         ),
         .init(
             action: .setJunk,
-            title: "Report Junk / Not Junk",
+            title: "Report Spam / Not Spam",
             enabledCondition: "junk API or spam/inbox fallback folder exists",
             wiring: .visible(
                 handler: "setJunk",
@@ -338,7 +338,7 @@ public enum MessageCommandPresentation {
         ),
         .init(
             action: .createMeeting,
-            title: "Create Meeting from Message",
+            title: "Create Meeting",
             enabledCondition: "no other sheet is presented",
             wiring: .visible(
                 handler: "MessageCreateEventSheet",
@@ -354,7 +354,7 @@ public enum MessageCommandPresentation {
         ),
         .init(
             action: .createRule,
-            title: "Create Rule from Message",
+            title: "Create Rule",
             enabledCondition: "no other sheet is presented",
             wiring: .visible(
                 handler: "LocalRuleEditorSheet",
@@ -374,7 +374,7 @@ public enum MessageCommandPresentation {
         ),
         .init(
             action: .followUp,
-            title: String(localized: "Set Follow-Up Reminder", bundle: .module),
+            title: "Follow Up / Change Follow-Up",
             enabledCondition: "no other sheet is presented",
             wiring: .visible(
                 handler: "FollowUpDatePickerView",
@@ -427,8 +427,8 @@ public enum MessageCommandPresentation {
     ) -> String? {
         let isInSpam = currentFolder?.role == .spam
         let title = isInSpam
-            ? String(localized: "Not Junk", bundle: .module)
-            : String(localized: "Report Junk", bundle: .module)
+            ? String(localized: "Not Spam", bundle: .module)
+            : String(localized: "Report Spam", bundle: .module)
         if capabilities.contains(.junkAPI) {
             return title
         }
@@ -532,7 +532,7 @@ public enum MessageCommandPresentation {
         var placed = omitted
         var sections: [MessageContextMenuSection] = []
         for group in primaryGroups {
-            let actions = group.compactMap { full.action($0) }
+            let actions = group.filter { !omitted.contains($0) }.compactMap { full.action($0) }
             placed.formUnion(actions.map(\.action))
             appendSection(&sections, actions: actions)
         }
@@ -610,21 +610,26 @@ public enum MessageCommandPresentation {
         )
     }
 
-    /// Actions the pushed iPhone reader's bottom bar offers, and its ••• menu therefore leaves out.
+    /// Actions the pushed iPhone reader's bottom bar offers.
     static let pushedReaderBarActions: Set<MessageContextMenuAction> = [.reply, .archive, .move, .delete]
+    /// Actions the toolbar over the iPad's reader column offers.
+    static let columnReaderBarActions: Set<MessageContextMenuAction> = [.reply, .archive, .delete]
 
-    /// The pushed iPhone reader's ••• menu, made from the full reader inventory:
-    /// everyday actions first, the rest under More, and nothing the bottom bar already shows.
+    /// The ••• menu of every iPhone and iPad reader, made from the full reader inventory:
+    /// everyday actions first, the rest under More, and nothing `barActions` already shows.
     /// With Ask AI, Translate and More it fits on the screen without scrolling.
-    static func pushedReaderMenu(_ full: MessageContextMenuPresentation) -> MessageContextMenuPresentation {
+    static func readerOverflowMenu(
+        _ full: MessageContextMenuPresentation,
+        barActions: Set<MessageContextMenuAction>
+    ) -> MessageContextMenuPresentation {
         folded(
             full,
             primaryGroups: [
-                [.replyAll, .forward],
+                [.reply, .replyAll, .forward],
                 [.toggleRead, .toggleFlag, .toggleSnooze, .toggleDone],
-                [.setJunk]
+                [.archive, .move, .setJunk, .delete]
             ],
-            omitting: pushedReaderBarActions,
+            omitting: barActions,
             overflowFirst: [.followUp, .createTask, .createMeeting, .addNote, .createRule]
         )
     }
@@ -855,13 +860,13 @@ public enum MessageCommandPresentation {
                 ),
                 .init(
                     action: .createRule,
-                    title: String(localized: "Create Rule from Message…", bundle: .module),
+                    title: String(localized: "createRule.menu", bundle: .module),
                     symbolName: "line.3.horizontal.decrease.circle",
                     isEnabled: canCreateRule
                 ),
                 .init(
                     action: .createMeeting,
-                    title: String(localized: "Create Meeting from Message…", bundle: .module),
+                    title: String(localized: "createMeeting.menu", bundle: .module),
                     symbolName: "calendar.badge.plus",
                     isEnabled: canCreateMeeting
                 ),
@@ -876,9 +881,9 @@ public enum MessageCommandPresentation {
                 .init(
                     action: .followUp,
                     title: hasFollowUp
-                        ? String(localized: "Change Follow-Up Reminder…", bundle: .module)
-                        : String(localized: "setFollowUpReminder.menu", bundle: .module),
-                    symbolName: "flag",
+                        ? String(localized: "Change Follow-Up…", bundle: .module)
+                        : String(localized: "followUp.menu", bundle: .module),
+                    symbolName: FollowUpReminderPresentation.symbolName,
                     isEnabled: canFollowUp
                 ),
             ]
@@ -986,7 +991,7 @@ public enum MessageCommandPresentation {
     static func mutationTimeoutStatus() -> MailRootStatus {
         MailRootStatus(
             message: String(
-                localized: "That action is taking too long. The view has been unblocked — refresh to confirm the result.",
+                localized: "This is taking longer than it should. Refresh to see what happened.",
                 bundle: .module
             ),
             tone: .warning,

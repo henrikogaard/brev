@@ -49,7 +49,7 @@ struct OutlookOAuthFlowTests {
     func missingClientIDErrorDescription() {
         #expect(
             OutlookOAuthFlowError.missingClientID.errorDescription
-                == "Microsoft sign-in is not configured in this build."
+                == "This version of Brev can't sign in with Microsoft."
         )
     }
 

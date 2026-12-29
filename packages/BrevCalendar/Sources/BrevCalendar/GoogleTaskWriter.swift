@@ -47,7 +47,7 @@ public struct GoogleTaskWriter: Sendable {
             case .authenticationRequired:
                 String(
                     localized:
-                    "Editing needs a fresh Google grant. Reconnect the task source in Settings.",
+                    "Brev no longer has permission to change your Google tasks. Connect the account again in Settings → Accounts.",
                     bundle: .module
                 )
             case .conflict:
@@ -59,13 +59,13 @@ public struct GoogleTaskWriter: Sendable {
             case .invalidResponse:
                 String(
                     localized:
-                    "Google Tasks returned a response Brev could not use.",
+                    "Google Tasks sent an answer Brev couldn't use.",
                     bundle: .module
                 )
             case .transportFailed:
                 String(
                     localized:
-                    "Google Tasks could not be reached. Check the connection and try again.",
+                    "Brev couldn't reach Google Tasks. Check the connection and try again.",
                     bundle: .module
                 )
             }

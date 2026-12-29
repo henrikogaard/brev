@@ -81,6 +81,6 @@ enum GmailDraftOperationError: Error, LocalizedError {
     case busy
 
     var errorDescription: String? {
-        String(localized: "This draft is already being updated. Try again when that operation finishes.", bundle: .module)
+        String(localized: "This draft is being saved. Try again in a moment.", bundle: .module)
     }
 }

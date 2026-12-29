@@ -46,7 +46,8 @@ struct GoogleDriveEventSaveSheet: View {
 
     var body: some View {
         GoogleDriveSheetChrome(title: String(localized: "Save to Google Drive", bundle: .module)) {
-            content
+            // The last steps show their own problems.
+            GoogleDriveStep(problem: model.phase == .saving ? nil : model.errorMessage) { content }
         }
         .onDisappear { model.cancel() }
     }
@@ -55,29 +56,20 @@ struct GoogleDriveEventSaveSheet: View {
     private var content: some View {
         switch model.phase {
         case .intent:
-            VStack(spacing: BrevSpacing.md) {
-                Text(
-                    "Save this event attachment to a Drive folder.",
+            BrevEmptyState(
+                title: String(localized: "Save this file to your Drive", bundle: .module),
+                message: String(
+                    localized: "Google asks you to choose the same file once more, then the folder to save it in.",
                     bundle: .module
-                )
-                .brevFont(.body)
-                .foregroundStyle(theme.textSecondary.color)
-                Button(String(localized: "Continue", bundle: .module)) {
-                    model.start()
-                }
-                .buttonStyle(.borderedProminent)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ),
+                systemImage: "externaldrive",
+                actionTitle: String(localized: "Continue", bundle: .module),
+                onAction: { model.start() }
+            )
         case .optIn:
-            GoogleDriveOptInPrompt(
-                accountID: model.accountID,
-                feature: model.feature,
-                operationOwned: true
-            ) {
-                model.enable()
-            }
+            GoogleDriveOptInPrompt(isEnabling: model.feature.isEnabling) { model.enable() }
         case .working:
-            ProgressView()
+            BrevLoadingState(String(localized: "Opening Google Drive…", bundle: .module))
         case .picking(let accessToken):
             let pickerToken = model.pickerOperationToken
             GoogleDrivePickerView(
@@ -97,17 +89,20 @@ struct GoogleDriveEventSaveSheet: View {
             )
             .id(pickerToken)
         case .exportChoice(let formats):
-            VStack(spacing: BrevSpacing.sm) {
-                Text("Choose an export format.", bundle: .module)
-                    .brevFont(.body)
-                ForEach(formats) { format in
-                    Button(format.label) { model.chooseExport(format) }
-                        .buttonStyle(.bordered)
+            ScrollView {
+                VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                    Text("Save the file as", bundle: .module)
+                        .brevFont(.headline)
+                        .foregroundStyle(theme.textPrimary.color)
+                        .accessibilityAddTraits(.isHeader)
+                    GoogleDriveChoiceList(choices: formats.map { format in
+                        .init(title: format.label, systemImage: "doc") { model.chooseExport(format) }
+                    })
                 }
+                .padding(BrevSpacing.lg)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .saving:
-            GoogleDriveSaveSheet(
+            GoogleDriveSaveSteps(
                 accountID: model.accountID,
                 feature: model.feature,
                 payload: model.payload,
@@ -122,19 +117,8 @@ struct GoogleDriveEventSaveSheet: View {
                 isValid: model.isValid
             )
         case .finished:
-            ProgressView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            BrevLoadingState(String(localized: "Opening Google Drive…", bundle: .module))
         }
-        if let error = model.errorMessage {
-            errorText(error)
-        }
-    }
-
-    private func errorText(_ message: String) -> some View {
-        Text(message)
-            .brevFont(.caption)
-            .foregroundStyle(theme.danger.color)
-            .padding(BrevSpacing.sm)
     }
 
     private func cancelAndDismiss() {

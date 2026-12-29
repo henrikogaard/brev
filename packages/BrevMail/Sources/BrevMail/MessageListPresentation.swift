@@ -26,17 +26,6 @@ struct MessageListFooterStatus: Equatable, Sendable {
     let actionTitle: String
 }
 
-struct MessageListSectionHeaderPresentation: Equatable, Sendable {
-    enum Style: Equatable, Sendable {
-        case date
-        case pinned
-    }
-
-    let title: String
-    let icon: String?
-    let style: Style
-}
-
 struct MessageListChromePresentation: Equatable, Sendable {
     let clearsSystemRowBackgrounds: Bool
     let rendersDateHeadersAsRows: Bool
@@ -47,6 +36,15 @@ struct MessageListRowSelectionChrome: Equatable, Sendable {
     let cornerRadius: CGFloat
     let horizontalInset: CGFloat
     let verticalInset: CGFloat
+
+    /// The geometry on this platform.
+    static var current: MessageListRowSelectionChrome {
+        #if os(macOS)
+        resolve(platform: .macOS)
+        #else
+        resolve(platform: .iPad)
+        #endif
+    }
 
     static func resolve(platform: MailPanePlatform) -> MessageListRowSelectionChrome {
         switch platform {
@@ -134,10 +132,6 @@ struct PhoneMailRowMetrics {
 enum MessageListPresentation {
     private static let maximumPreviewLength = 240
 
-    /// Bottom scroll-margin the iOS list reserves for the floating bottom
-    /// bar so the last row clears the pill when scrolled to the end.
-    static let bottomBarScrollInset: CGFloat = 76
-
     /// Subtle row divider opacity on iOS/iPadOS so rows separate cleanly
     /// without visual grid noise (#398).
     static let iOSRowSeparatorOpacity = 0.45
@@ -146,21 +140,6 @@ enum MessageListPresentation {
         clearsSystemRowBackgrounds: true,
         rendersDateHeadersAsRows: true
     )
-
-    static func sectionHeader(title: String) -> MessageListSectionHeaderPresentation {
-        if title == "Pinned" {
-            return MessageListSectionHeaderPresentation(
-                title: "PINNED",
-                icon: "pin.fill",
-                style: .pinned
-            )
-        }
-        return MessageListSectionHeaderPresentation(
-            title: title,
-            icon: nil,
-            style: .date
-        )
-    }
 
     /// Accessibility hint for toggling a collapsible date section (#363).
     ///
@@ -346,36 +325,29 @@ enum MessageListPresentation {
         return remainder.isEmpty ? text : remainder
     }
 
-    static func loadErrorMessage(for error: any Error) -> String {
-        localizedMessage(
-            for: error,
-            fallback: String(localized: "Couldn't load messages.", bundle: .module)
-        )
+    /// Why loading or searching failed. What failed is said by the text around it.
+    static func errorReason(for error: any Error) -> String {
+        localizedMessage(for: error, fallback: String(localized: "Try again in a moment.", bundle: .module))
     }
 
-    static func searchErrorMessage(for error: any Error) -> String {
-        localizedMessage(
-            for: error,
-            fallback: String(localized: "Couldn't run search.", bundle: .module)
+    /// Loading failed while the rows from before are still shown.
+    static func refreshErrorStatus(for error: any Error) -> MessageListFooterStatus {
+        MessageListFooterStatus(
+            message: String(localized: "Couldn't load new messages.", bundle: .module).explained(by: error),
+            actionTitle: String(localized: "Try Again", bundle: .module)
         )
     }
 
     static func loadMoreErrorStatus(for error: any Error) -> MessageListFooterStatus {
         MessageListFooterStatus(
-            message: localizedMessage(
-                for: error,
-                fallback: String(localized: "Couldn't load more messages.", bundle: .module)
-            ),
+            message: String(localized: "Couldn't load more messages.", bundle: .module).explained(by: error),
             actionTitle: String(localized: "Try Again", bundle: .module)
         )
     }
 
     static func partialLoadErrorStatus(for error: any Error) -> MessageListFooterStatus {
         MessageListFooterStatus(
-            message: String(
-                localized: "Some mailboxes couldn't load. \(loadErrorMessage(for: error))",
-                bundle: .module
-            ),
+            message: String(localized: "Some mailboxes couldn't load.", bundle: .module).explained(by: error),
             actionTitle: String(localized: "Try Again", bundle: .module)
         )
     }
@@ -399,11 +371,14 @@ enum MessageListPresentation {
         )
     }
 
-    static func errorStatus(_ message: String) -> MessageListStatus {
+    /// Nothing can be shown: what failed, then the reason.
+    static func errorStatus(_ reason: String, isSearching: Bool = false) -> MessageListStatus {
         MessageListStatus(
-            title: String(localized: "Something went wrong", bundle: .module),
+            title: isSearching
+                ? String(localized: "Couldn't search your mail", bundle: .module)
+                : String(localized: "couldntLoadMessages.title", defaultValue: "Couldn't load messages", bundle: .module),
             icon: "exclamationmark.triangle",
-            subtitle: message,
+            subtitle: reason,
             actionTitle: String(localized: "Try Again", bundle: .module)
         )
     }
@@ -412,7 +387,7 @@ enum MessageListPresentation {
     static func unavailableStatus(isOnline: Bool, incomplete: Bool, paused: Bool) -> MessageListStatus? {
         guard isOnline else {
             return MessageListStatus(
-                title: String(localized: "You’re offline", bundle: .module),
+                title: String(localized: "You're offline", bundle: .module),
                 icon: "wifi.slash",
                 subtitle: String(localized: "No messages are available here offline. Reconnect to refresh.", bundle: .module),
                 actionTitle: nil
@@ -420,12 +395,12 @@ enum MessageListPresentation {
         }
         guard incomplete else { return nil }
         return MessageListStatus(
-            title: String(localized: "No cached messages", bundle: .module),
+            title: String(localized: "No mail on this device yet", bundle: .module),
             icon: paused ? "clock" : "arrow.triangle.2.circlepath",
             subtitle: paused
                 ? String(localized: "This folder will refresh when syncing resumes.", bundle: .module)
-                : String(localized: "Refresh to check for mail that hasn’t downloaded yet.", bundle: .module),
-            actionTitle: paused ? nil : String(localized: "Retry", bundle: .module)
+                : String(localized: "Refresh to check for mail that hasn't downloaded yet.", bundle: .module),
+            actionTitle: paused ? nil : String(localized: "Try Again", bundle: .module)
         )
     }
 
@@ -441,8 +416,8 @@ enum MessageListPresentation {
             return MessageListStatus(
                 title: String(localized: "No messages", bundle: .module),
                 icon: "magnifyingglass",
-                subtitle: String(localized: "No results for \"\(query)\".", bundle: .module),
-                actionTitle: String(localized: "Clear search", bundle: .module)
+                subtitle: String(localized: "No results for “\(query)”.", bundle: .module),
+                actionTitle: String(localized: "Clear Search", bundle: .module)
             )
         }
         if filtersActive {
@@ -468,14 +443,40 @@ enum MessageListPresentation {
             return MessageListStatus(
                 title: String(localized: "No matches", bundle: .module),
                 icon: "magnifyingglass",
-                subtitle: String(localized: "No messages match this saved search.", bundle: .module),
+                subtitle: String(localized: "No messages match this Smart View.", bundle: .module),
                 actionTitle: nil
             )
         }
+        return folderEmptyStatus(for: folderRole ?? .inbox)
+    }
+
+    /// An empty folder says what belongs in it, with its own symbol.
+    private static func folderEmptyStatus(for role: FolderRole) -> MessageListStatus {
+        let subtitle: String
+        switch role {
+        case .sent:
+            subtitle = String(localized: "Messages you send will appear here.", bundle: .module)
+        case .drafts:
+            subtitle = String(localized: "Messages you haven't finished will appear here.", bundle: .module)
+        case .trash:
+            subtitle = String(localized: "Messages you delete will appear here.", bundle: .module)
+        case .spam:
+            subtitle = String(localized: "Messages marked as spam will appear here.", bundle: .module)
+        case .archive:
+            subtitle = String(localized: "Messages you archive will appear here.", bundle: .module)
+        case .snoozed:
+            subtitle = String(localized: "Snooze a message to keep it here until the time you choose.", bundle: .module)
+        case .scheduled:
+            subtitle = String(localized: "Messages you schedule wait here until they are sent.", bundle: .module)
+        case .custom:
+            subtitle = String(localized: "Move a message here to find it again.", bundle: .module)
+        case .inbox, .starred, .allMail:
+            subtitle = String(localized: "Messages you receive will appear here.", bundle: .module)
+        }
         return MessageListStatus(
             title: String(localized: "No messages", bundle: .module),
-            icon: "tray",
-            subtitle: String(localized: "Messages you receive will appear here.", bundle: .module),
+            icon: role.symbolName,
+            subtitle: subtitle,
             actionTitle: nil
         )
     }
@@ -495,7 +496,10 @@ enum MessageListPresentation {
         case MailboxSmartView.vip.id:
             subtitle = String(localized: "Add a sender to VIP to see their messages here.", bundle: .module)
         case MailboxSmartView.waiting.id:
-            subtitle = String(localized: "Set a no-reply reminder when you send a message to track it here.", bundle: .module)
+            subtitle = String(
+                localized: "When you send a message, you can ask to be reminded if nobody replies. Those messages wait here.",
+                bundle: .module
+            )
         default:
             subtitle = String(localized: "Messages you receive will appear here.", bundle: .module)
         }
@@ -562,8 +566,8 @@ enum MessageListPresentation {
     private static func shownPhrase(_ stats: MessageListFolderStats) -> String {
         if stats.isThreaded {
             return stats.visibleCount == 1
-                ? String(localized: "\(stats.visibleCount) thread shown", bundle: .module)
-                : String(localized: "\(stats.visibleCount) threads shown", bundle: .module)
+                ? String(localized: "\(stats.visibleCount) conversation shown", bundle: .module)
+                : String(localized: "\(stats.visibleCount) conversations shown", bundle: .module)
         }
         return stats.visibleCount == 1
             ? String(localized: "\(stats.visibleCount) message shown", bundle: .module)

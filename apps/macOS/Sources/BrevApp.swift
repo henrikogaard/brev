@@ -159,6 +159,7 @@ struct BrevApp: App {
                         onOpenAISettings: { openSettings(.aiWriter) },
                         onOpenAccountSettings: { openSettings(.accounts) },
                         onOpenProfileSettings: { openSettings(.profiles) },
+                        onOpenSmartViewSettings: { openSettings(.smartViews) },
                         onRequestReauthentication: { account in
                             guard session.reauthenticate(account: account) == .credentialsRequired else {
                                 return
@@ -229,7 +230,7 @@ struct BrevApp: App {
                     isRestoringSession: session.isRestoringSession,
                     sessionRestoreAttempted: launch.sessionRestoreAttempted
                 ) {
-                    BrevProgressSurface(label: "Restoring mailbox...")
+                    BrevProgressSurface(label: "Restoring mailbox…")
                         .frame(minWidth: 960, minHeight: 600)
                 } else {
                     LoginView(session: session)
@@ -243,7 +244,7 @@ struct BrevApp: App {
             .brevTransparentWindowToolbarBackground(theme: session.theme)
             .brevHiddenWindowTitle()
             .alert(
-                String(localized: "Account error"),
+                String(localized: "Couldn't connect all your accounts"),
                 isPresented: $showRestoreErrorAlert
             ) {
                 Button(String(localized: "Open Settings")) {
@@ -256,7 +257,7 @@ struct BrevApp: App {
             } message: {
                 Text(
                     String(
-                        localized: "One or more accounts couldn't be restored. Open Settings → Accounts to update credentials or remove the affected account."
+                        localized: "Sign in to them again or remove them in Settings → Accounts."
                     )
                 )
             }
@@ -597,7 +598,8 @@ struct BrevApp: App {
             onSignInCodeConsentChanged: { accountID in
                 session.cancelSignInCodeArrival(accountID: accountID)
             },
-            backgroundIndexingModel: session.backgroundIndexing.statusModel
+            backgroundIndexingModel: session.backgroundIndexing.statusModel,
+            onLocalFoldersChanged: { session.refreshLocalFolders() }
         )
         .localAssistant(session.localAssistantActions)
     }
@@ -932,18 +934,17 @@ final class BrevMacOSAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    // Scheduled ("send later") drafts are delivered by an in-process poller, so
-    // quitting with pending entries silently defers them until the next launch.
-    // Ask before quitting instead of losing the send window unnoticed.
+    // Brev sends scheduled mail while it runs, so quitting puts it off until the
+    // next launch. Mail that needs a decision in the Outbox waits either way.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let session = Self.currentSession else { return .terminateNow }
-        let pendingCount = MainActor.assumeIsolated {
+        let waitingCount = MainActor.assumeIsolated {
             let backends: [any MailBackend] = Array(session.backends.values)
             return backends
                 .compactMap { $0.extensionService(ScheduledSendManaging.self) }
-                .reduce(0) { $0 + $1.pendingScheduledSends().count }
+                .reduce(0) { $0 + $1.pendingScheduledSends().count { $0.state != .needsReview } }
         }
-        guard let message = ScheduleSendReliabilityPresentation.quitWarningMessage(pendingCount: pendingCount) else {
+        guard let message = ScheduleSendReliabilityPresentation.quitWarningMessage(waitingCount: waitingCount) else {
             flushLocalCachesThenTerminate(session)
             return .terminateLater
         }
@@ -951,7 +952,7 @@ final class BrevMacOSAppDelegate: NSObject, NSApplicationDelegate {
         alert.messageText = String(localized: "Quit Brev?")
         alert.informativeText = message
         alert.alertStyle = .warning
-        alert.addButton(withTitle: String(localized: "Quit Anyway"))
+        alert.addButton(withTitle: String(localized: "Quit"))
         alert.addButton(withTitle: String(localized: "Cancel"))
         guard alert.runModal() == .alertFirstButtonReturn else {
             return .terminateCancel
@@ -1242,7 +1243,7 @@ extension AppSession {
     @MainActor
     private static func oauthPresentationAnchor() throws -> ASPresentationAnchor {
         guard let window = NSApplication.shared.keyWindow ?? NSApplication.shared.windows.first else {
-            throw MailBackendError.backendSpecific(message: String(localized: "OAuth sign-in needs an active window."))
+            throw MailBackendError.backendSpecific(message: String(localized: "Open a Brev window before you sign in."))
         }
         return window
     }

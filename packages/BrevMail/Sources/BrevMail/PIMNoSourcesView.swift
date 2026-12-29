@@ -31,6 +31,20 @@ struct WorkspacePlaceholderIcon: View {
     }
 }
 
+/// The shared page while Calendar, Contacts or Tasks opens.
+struct PIMLoadingState: View {
+    /// What is loading, already localized.
+    let title: String
+
+    var body: some View {
+        BrevLoadingState(title)
+        #if os(iOS)
+            // A column without a list has the system's own background, not the theme's.
+            .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
+        #endif
+    }
+}
+
 /// The shared empty state for Calendar, Contacts and Tasks without sources.
 struct PIMNoSourcesView: View {
     @Environment(\.brevTheme) private var theme
@@ -65,7 +79,6 @@ struct PIMNoSourcesView: View {
                     onOpenSettings(PIMNoSourcesPresentation.settingsSection)
                 }
                 .frame(maxWidth: 220)
-                .environment(\.brevTheme, theme.withAccent(theme.semanticAccent))
             }
         }
         .multilineTextAlignment(.center)
@@ -90,18 +103,10 @@ struct PIMNoSourcesView: View {
                 .frame(maxWidth: 340)
         } actions: {
             if let onOpenSettings {
-                Button {
+                BrevButton(verbatim: copy.actionTitle, expands: true) {
                     onOpenSettings(PIMNoSourcesPresentation.settingsSection)
-                } label: {
-                    Text(copy.actionTitle)
-                        .frame(minWidth: 180, maxWidth: 200)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .frame(minHeight: 44)
-                .tint(theme.semanticAccent.color)
-                .foregroundStyle(theme.semanticAccent.contrastingForeground.color)
+                .frame(maxWidth: 260)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

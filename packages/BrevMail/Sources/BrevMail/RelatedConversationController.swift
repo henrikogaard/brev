@@ -34,7 +34,7 @@ final class RelatedConversationController {
     private(set) var snapshot: ConversationSnapshot?
     /// Whether a remote related-header request is in flight.
     private(set) var isLoadingRemote = false
-    /// Whether the last remote attempt failed; drives the Retry affordance.
+    /// Whether the last remote attempt failed, so the reader offers another.
     private(set) var remoteLoadDidFail = false
     /// Whether the selected backend offers remote related-header loading.
     private(set) var canLoadRelated = false
@@ -190,18 +190,12 @@ final class RelatedConversationController {
         }
     }
 
-    /// The explicit reader action: records a session-scoped consent grant and
+    /// The explicit reader action, also behind Try Again after a lookup that
+    /// failed or missed folders: records a session-scoped consent grant and
     /// runs remote discovery once. Never persists a preference by itself.
     func loadRelatedMail() {
         guard let anchor else { return }
         consentStore.grantForSession(accountID: anchor.sourceID.accountID)
-        startRemoteLoad()
-    }
-
-    /// Retries a failed or partial remote lookup. If no consent surface
-    /// remains, the backend rejects with `.consentRequired` and the bar keeps
-    /// showing the explicit action.
-    func retry() {
         startRemoteLoad()
     }
 

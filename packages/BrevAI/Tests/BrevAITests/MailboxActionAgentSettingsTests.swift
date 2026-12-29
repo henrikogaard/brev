@@ -53,15 +53,6 @@ struct MailboxActionAgentSettingsTests {
         #expect(restored == .defaults)
     }
 
-    @Test("disclosure copy separates mailbox actions from compose writing")
-    func disclosureCopySeparatesMailboxActionsFromComposeWriting() {
-        #expect(MailboxActionAgentDisclosure.defaultProvider.displayName == "Provider-hosted mailbox assistant")
-        #expect(MailboxActionAgentDisclosure.defaultProvider.transparencyLabel == "Sent to: Provider-hosted AI")
-        #expect(MailboxActionAgentDisclosure.defaultProvider.consentMessage.contains("configured account AI endpoint"))
-        #expect(MailboxActionAgentDisclosure.defaultProvider.consentMessage.contains("does not receive message bodies"))
-        #expect(MailboxActionAgentDisclosure.unsupportedAccountMessage.contains("available AI provider"))
-    }
-
     @available(*, deprecated, message: "Exercises deprecated compatibility alias")
     private static func makeDefaults() throws -> UserDefaults {
         let suiteName = "MailboxActionAgentSettingsTests-\(UUID().uuidString)"

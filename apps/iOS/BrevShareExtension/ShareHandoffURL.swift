@@ -109,14 +109,29 @@ enum ShareHandoffURL {
 /// whether "Open Brev" may run. Pure Foundation so the unit-test target can
 /// compile it directly (the extension itself cannot be linked by tests).
 struct ShareSheetContent: Equatable {
+    /// A file copied into the App Group for the new message.
+    struct Attachment: Equatable, Identifiable {
+        let url: URL
+        /// The file's size, when it could be read.
+        let byteCount: Int?
+
+        var id: URL { url }
+        var name: String { url.lastPathComponent }
+
+        init(url: URL) {
+            self.url = url
+            byteCount = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+        }
+    }
+
     /// Still reading the shared items.
     var isLoading = true
     /// Shared plain text, if any fits the handoff URL.
     var text: String?
     /// Absolute strings of the shared web URLs.
     var urls: [String] = []
-    /// File names of the attachments copied into the App Group.
-    var attachmentNames: [String] = []
+    /// The files that were copied into the App Group.
+    var attachments: [Attachment] = []
     /// Footer lines: skipped items and oversize text.
     var notes: [String] = []
     /// Why nothing can be opened, or what went wrong while reading.
@@ -153,16 +168,16 @@ struct ShareSheetContent: Equatable {
         var overflowNote: String?
         if let candidate = keptText, !canHandoffText(candidate) {
             keptText = nil
-            overflowNote = String(localized: "Shared text is too large to include and was left out.")
+            overflowNote = String(localized: "The text was too long and is left out.")
         }
         if keptText?.isEmpty == true { keptText = nil }
 
         content.text = keptText
         content.urls = urls.map(\.absoluteString)
-        content.attachmentNames = attachmentURLs.map(\.lastPathComponent)
+        content.attachments = attachmentURLs.map(Attachment.init(url:))
 
         if unsupportedCount > 0 {
-            content.notes.append(String(localized: "\(unsupportedCount) unsupported"))
+            content.notes.append(String(localized: "\(unsupportedCount) items can't be attached and are left out."))
         }
         if let overflowNote {
             content.notes.append(overflowNote)
@@ -175,8 +190,8 @@ struct ShareSheetContent: Equatable {
         } else if !hasContent {
             content.message = overflowNote
                 ?? (unsupportedCount > 0
-                    ? String(localized: "This content type is not supported yet.")
-                    : String(localized: "No content to share"))
+                    ? String(localized: "Brev can't attach what you shared.")
+                    : String(localized: "There is nothing to share here."))
             content.notes = []
             content.canOpen = false
         } else {

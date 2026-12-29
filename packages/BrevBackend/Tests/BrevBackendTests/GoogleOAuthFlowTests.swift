@@ -53,7 +53,7 @@ struct GoogleOAuthFlowTests {
     func missingClientIDErrorDescription() {
         #expect(
             GoogleOAuthFlowError.missingClientID.errorDescription
-                == "Google sign-in is not configured in this build."
+                == "This version of Brev can't sign in with Google."
         )
     }
 

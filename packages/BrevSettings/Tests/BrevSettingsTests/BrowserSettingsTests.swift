@@ -62,6 +62,19 @@ struct BrowserSettingsTests {
         #expect(BrowserSettings.load(from: defaults).preferredBrowser == .systemDefault)
     }
 
+    @Test("only web pages follow the browser choice", arguments: [
+        ("https://brev.example", true),
+        ("HTTP://brev.example", true),
+        ("tel:+4722000000", false),
+        ("maps://?q=Oslo", false),
+        ("mailto:kari@example.com", false),
+        ("webcal://calendar.example/team.ics", false),
+    ])
+    func onlyWebPagesFollowTheBrowserChoice(link: String, opensInBrowser: Bool) throws {
+        let url = try #require(URL(string: link))
+        #expect(BrowserLinkOpener.opensInBrowser(url) == opensInBrowser)
+    }
+
     private static func makeDefaults() throws -> UserDefaults {
         let suiteName = "BrowserSettingsTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))

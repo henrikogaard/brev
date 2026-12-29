@@ -97,45 +97,50 @@ struct MessageListPresentationTests {
         #expect(offline?.icon == "wifi.slash")
         #expect(offline?.actionTitle == nil)
         let partial = MessageListPresentation.unavailableStatus(isOnline: true, incomplete: true, paused: false)
-        #expect(partial?.actionTitle == "Retry")
+        #expect(partial?.actionTitle == "Try Again")
         let paused = MessageListPresentation.unavailableStatus(isOnline: true, incomplete: true, paused: true)
         #expect(paused?.icon == "clock")
         #expect(paused?.actionTitle == nil)
         #expect(MessageListPresentation.unavailableStatus(isOnline: true, incomplete: false, paused: false) == nil)
     }
 
-    @Test("load errors include a retry action")
+    @Test("load errors say what failed, why, and offer another try")
     func loadErrorsIncludeRetryAction() {
-        #expect(MessageListPresentation.errorStatus(
-            "Couldn't load messages."
-        ) == MessageListStatus(
-            title: "Something went wrong",
+        #expect(MessageListPresentation.errorStatus("The connection was lost.") == MessageListStatus(
+            title: String(localized: "couldntLoadMessages.title", defaultValue: "Couldn't load messages", bundle: .module),
             icon: "exclamationmark.triangle",
-            subtitle: "Couldn't load messages.",
+            subtitle: "The connection was lost.",
             actionTitle: "Try Again"
         ))
+        #expect(MessageListPresentation.errorStatus("The connection was lost.", isSearching: true).title
+            == "Couldn't search your mail")
     }
 
-    @Test("load errors keep localized backend messages")
+    @Test("the reason is the one the mail service gave")
     func loadErrorsKeepLocalizedBackendMessages() {
-        #expect(MessageListPresentation.loadErrorMessage(
+        #expect(MessageListPresentation.errorReason(
             for: MailBackendError.rateLimited(retryAfter: 12)
-        ) == "Rate limited. Try again in 12 seconds.")
+        ) == "The mail server asked Brev to wait. Try again in 12 seconds.")
+        let silent = NSError(domain: "BrevTests", code: 1, userInfo: [NSLocalizedDescriptionKey: " "])
+        #expect(MessageListPresentation.errorReason(for: silent) == "Try again in a moment.")
     }
 
-    @Test("search errors keep localized backend messages")
-    func searchErrorsKeepLocalizedBackendMessages() {
-        #expect(MessageListPresentation.searchErrorMessage(
-            for: MailBackendError.network(underlying: "offline")
-        ) == "Network error: offline")
+    @Test("a failed refresh keeps the list and says so below it")
+    func refreshErrorsKeepTheList() {
+        #expect(MessageListPresentation.refreshErrorStatus(
+            for: MailBackendError.network(underlying: "The connection was lost.")
+        ) == MessageListFooterStatus(
+            message: "Couldn't load new messages. The connection was lost.",
+            actionTitle: "Try Again"
+        ))
     }
 
     @Test("load more errors include a retry action and localized message")
     func loadMoreErrorsIncludeRetryActionAndLocalizedMessage() {
         #expect(MessageListPresentation.loadMoreErrorStatus(
-            for: MailBackendError.network(underlying: "connection lost")
+            for: MailBackendError.network(underlying: "The connection was lost.")
         ) == MessageListFooterStatus(
-            message: "Network error: connection lost",
+            message: "Couldn't load more messages. The connection was lost.",
             actionTitle: "Try Again"
         ))
     }
@@ -143,9 +148,9 @@ struct MessageListPresentationTests {
     @Test("partial unified inbox errors keep loaded messages visible with retry")
     func partialUnifiedInboxErrorsKeepLoadedMessagesVisibleWithRetry() {
         #expect(MessageListPresentation.partialLoadErrorStatus(
-            for: MailBackendError.network(underlying: "one account offline")
+            for: MailBackendError.network(underlying: "The connection was lost.")
         ) == MessageListFooterStatus(
-            message: "Some mailboxes couldn't load. Network error: one account offline",
+            message: "Some mailboxes couldn't load. The connection was lost.",
             actionTitle: "Try Again"
         ))
     }
@@ -153,9 +158,9 @@ struct MessageListPresentationTests {
     @Test("mutation errors include a refresh action and localized message")
     func mutationErrorsIncludeRefreshActionAndLocalizedMessage() {
         #expect(MessageListPresentation.mutationErrorStatus(
-            for: MailBackendError.network(underlying: "offline")
+            for: MailBackendError.network(underlying: "The connection was lost.")
         ) == MessageListFooterStatus(
-            message: "Network error: offline",
+            message: "The connection was lost.",
             actionTitle: "Refresh"
         ))
     }
@@ -189,8 +194,8 @@ struct MessageListPresentationTests {
         ) == MessageListStatus(
             title: "No messages",
             icon: "magnifyingglass",
-            subtitle: "No results for \"budget\".",
-            actionTitle: "Clear search"
+            subtitle: "No results for “budget”.",
+            actionTitle: "Clear Search"
         ))
     }
 
@@ -215,8 +220,8 @@ struct MessageListPresentationTests {
         ) == MessageListStatus(
             title: "No messages",
             icon: "magnifyingglass",
-            subtitle: "No results for \"budget\".",
-            actionTitle: "Clear search"
+            subtitle: "No results for “budget”.",
+            actionTitle: "Clear Search"
         ))
     }
 
@@ -249,7 +254,7 @@ struct MessageListPresentationTests {
         #expect(MessageListPresentation.emptyStatus(searchText: "", smartView: .done).subtitle
             == "Mark a message as done to find it here.")
         #expect(MessageListPresentation.emptyStatus(searchText: "", smartView: .waiting).subtitle
-            == "Set a no-reply reminder when you send a message to track it here.")
+            == "When you send a message, you can ask to be reminded if nobody replies. Those messages wait here.")
     }
 
     @Test("the account Flagged folder uses the same empty state as the smart view")
@@ -260,6 +265,24 @@ struct MessageListPresentationTests {
             == MessageListPresentation.emptyStatus(searchText: "train"))
     }
 
+    @Test("an empty folder says what belongs in it, with its own symbol", arguments: [
+        (FolderRole.inbox, "tray", "Messages you receive will appear here."),
+        (.sent, "paperplane", "Messages you send will appear here."),
+        (.drafts, "doc.text", "Messages you haven't finished will appear here."),
+        (.trash, "trash", "Messages you delete will appear here."),
+        (.spam, "exclamationmark.octagon", "Messages marked as spam will appear here."),
+        (.archive, "archivebox", "Messages you archive will appear here."),
+        (.scheduled, "calendar.badge.clock", "Messages you schedule wait here until they are sent."),
+        (.custom, "folder", "Move a message here to find it again.")
+    ])
+    func emptyFolderNamesItsPurpose(role: FolderRole, symbol: String, text: String) {
+        let status = MessageListPresentation.emptyStatus(searchText: "", folderRole: role)
+        #expect(status.title == "No messages")
+        #expect(status.icon == symbol)
+        #expect(status.subtitle == text)
+        #expect(status.actionTitle == nil)
+    }
+
     @Test("saved searches get their own empty-state copy")
     func savedSearchEmptyStatusUsesSearchCopy() {
         #expect(MessageListPresentation.emptyStatus(
@@ -268,7 +291,7 @@ struct MessageListPresentationTests {
         ) == MessageListStatus(
             title: "No matches",
             icon: "magnifyingglass",
-            subtitle: "No messages match this saved search.",
+            subtitle: "No messages match this Smart View.",
             actionTitle: nil
         ))
     }
@@ -284,28 +307,6 @@ struct MessageListPresentationTests {
             icon: "line.3.horizontal.decrease.circle",
             subtitle: "No messages match the current filters.",
             actionTitle: "Clear Filters"
-        ))
-    }
-
-    @Test("pinned section header uses standout presentation")
-    func pinnedSectionHeaderUsesStandoutPresentation() {
-        #expect(MessageListPresentation.sectionHeader(
-            title: "Pinned"
-        ) == MessageListSectionHeaderPresentation(
-            title: "PINNED",
-            icon: "pin.fill",
-            style: .pinned
-        ))
-    }
-
-    @Test("date section headers stay quiet")
-    func dateSectionHeadersStayQuiet() {
-        #expect(MessageListPresentation.sectionHeader(
-            title: "Today"
-        ) == MessageListSectionHeaderPresentation(
-            title: "Today",
-            icon: nil,
-            style: .date
         ))
     }
 
@@ -484,13 +485,8 @@ struct MessageListPresentationTests {
             detail: .detailed
         )
 
-        #expect(presentation.text == "Inbox · 18 threads shown · 229 total · 15 unread · 2 pinned · 64 loaded")
-        #expect(presentation.accessibilityLabel == "Inbox, 18 threads shown, 229 total, 15 unread, 2 pinned, 64 loaded")
-    }
-
-    @Test("bottom bar scroll inset reserves the floating pill height")
-    func bottomBarScrollInsetReservesPillHeight() {
-        #expect(MessageListPresentation.bottomBarScrollInset == 76)
+        #expect(presentation.text == "Inbox · 18 conversations shown · 229 total · 15 unread · 2 pinned · 64 loaded")
+        #expect(presentation.accessibilityLabel == "Inbox, 18 conversations shown, 229 total, 15 unread, 2 pinned, 64 loaded")
     }
 
     @Test("section header toggle hints use complete localized sentences with Norwegian nb copy (#363)")

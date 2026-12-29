@@ -43,8 +43,7 @@ struct AttachmentSearchPresentationTests {
                     header: header,
                     folderName: "Inbox",
                     attachment: attachment,
-                    bodyCacheState: .cached,
-                    contentIndexState: .indexed
+                    bodyCacheState: .cached
                 )
             ],
             filter: .allAttachments
@@ -64,6 +63,15 @@ struct AttachmentSearchPresentationTests {
             messageID: "message-1",
             attachmentID: "attachment-1"
         ))
+    }
+
+    @Test("a row names its folder, but not the inbox, and cuts a long name")
+    @MainActor
+    func folderNames() {
+        #expect(AttachmentSearchRowView.folder("Archive") == "Archive")
+        #expect(AttachmentSearchRowView.folder("Inbox") == nil)
+        #expect(AttachmentSearchRowView.folder("") == nil)
+        #expect(AttachmentSearchRowView.folder("Receipts and invoices 2026") == "Receipts and invoic…")
     }
 
     @Test("attachment filters apply filename mime sender folder and query")
@@ -87,8 +95,7 @@ struct AttachmentSearchPresentationTests {
                 sizeBytes: 1200,
                 resource: "cached://contract"
             ),
-            bodyCacheState: .cached,
-            contentIndexState: .indexed
+            bodyCacheState: .cached
         )
         let wrongType = AttachmentSearchRecord(
             sourceID: source,
@@ -108,8 +115,7 @@ struct AttachmentSearchPresentationTests {
                 sizeBytes: 1200,
                 resource: "cached://contract-docx"
             ),
-            bodyCacheState: .cached,
-            contentIndexState: .indexed
+            bodyCacheState: .cached
         )
 
         let rows = AttachmentSearchPresentation.rows(
@@ -148,8 +154,7 @@ struct AttachmentSearchPresentationTests {
                 sizeBytes: 1200,
                 resource: "cached://ledger"
             ),
-            bodyCacheState: .cached,
-            contentIndexState: .indexed
+            bodyCacheState: .cached
         )
         let miss = AttachmentSearchRecord(
             sourceID: source,
@@ -169,8 +174,7 @@ struct AttachmentSearchPresentationTests {
                 sizeBytes: 1200,
                 resource: "cached://photo"
             ),
-            bodyCacheState: .cached,
-            contentIndexState: .notIndexed
+            bodyCacheState: .cached
         )
 
         var otherAccount = contentHit
@@ -207,8 +211,7 @@ struct AttachmentSearchPresentationTests {
                 sizeBytes: 2048,
                 resource: "cached://packet"
             ),
-            bodyCacheState: .cached,
-            contentIndexState: .unsupported
+            bodyCacheState: .cached
         )
         let tooOld = AttachmentSearchRecord(
             sourceID: source,
@@ -228,8 +231,7 @@ struct AttachmentSearchPresentationTests {
                 sizeBytes: 2048,
                 resource: "cached://old-packet"
             ),
-            bodyCacheState: .cached,
-            contentIndexState: .unsupported
+            bodyCacheState: .cached
         )
 
         let rows = AttachmentSearchPresentation.rows(
@@ -244,8 +246,8 @@ struct AttachmentSearchPresentationTests {
         #expect(rows.map(\.attachmentID) == ["packet"])
     }
 
-    @Test("degraded states explain body cache and content index limits")
-    func degradedStatesExplainBodyCacheAndContentIndexLimits() throws {
+    @Test("a file whose message is not on this device has to be downloaded")
+    func fileOutsideTheCache() throws {
         let missingBody = AttachmentSearchRecord(
             sourceID: MailSourceID(accountID: "a", mailboxID: "m"),
             sourceName: "Personal",
@@ -264,8 +266,7 @@ struct AttachmentSearchPresentationTests {
                 sizeBytes: 100,
                 resource: nil
             ),
-            bodyCacheState: .headerOnly,
-            contentIndexState: .notIndexed
+            bodyCacheState: .headerOnly
         )
 
         let row = try #require(AttachmentSearchPresentation.rows(
@@ -274,8 +275,37 @@ struct AttachmentSearchPresentationTests {
         ).first)
 
         #expect(row.availability == .downloadRequired)
-        #expect(row.degradedStateMessages.contains("Download required before preview or content indexing."))
-        #expect(row.degradedStateMessages.contains("Attachment contents are not indexed."))
+    }
+
+    @Test("rows are split into the months they came in, newest first")
+    func months() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        func record(_ id: String, _ date: Date) -> AttachmentSearchRecord {
+            AttachmentSearchRecord(
+                sourceID: MailSourceID(accountID: "a", mailboxID: "m"),
+                sourceName: "Personal",
+                header: Self.header(id: id, folderID: "inbox", subject: "Plans", from: "ada@example.com", date: date),
+                folderName: "Inbox",
+                attachment: Attachment(id: id, name: "\(id).pdf", mimeType: "application/pdf", sizeBytes: 100, resource: nil),
+                bodyCacheState: .cached
+            )
+        }
+        let june = try #require(calendar.date(from: DateComponents(year: 2026, month: 6, day: 1)))
+        let months = AttachmentSearchPresentation.months(
+            AttachmentSearchPresentation.rows(records: [
+                record("may-last", june.addingTimeInterval(-1)),
+                record("june-late", june.addingTimeInterval(86400 * 20)),
+                record("june-first", june),
+                record("may-early", june.addingTimeInterval(-86400 * 20)),
+            ], filter: .allAttachments),
+            calendar: calendar
+        )
+
+        #expect(months.map { $0.rows.map(\.attachmentID) } == [["june-late", "june-first"], ["may-last", "may-early"]])
+        #expect(months.first?.id == june)
+        #expect(months.first?.title(locale: Locale(identifier: "en_US"), calendar: calendar, timeZone: .gmt) == "June 2026")
+        #expect(months.last?.title(locale: Locale(identifier: "nb_NO"), calendar: calendar, timeZone: .gmt) == "Mai 2026")
     }
 
     private static func header(

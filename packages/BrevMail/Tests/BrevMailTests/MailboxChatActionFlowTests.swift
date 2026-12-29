@@ -109,6 +109,40 @@ struct MailboxChatActionFlowTests {
         ))
     }
 
+    @Test("what finishes after Start Over adds nothing to the new conversation")
+    @MainActor
+    func lateResultAfterStartOver() async throws {
+        let recorder = SearchRecorder(results: [
+            Self.header(id: "message-1", from: "ada@example.com", folderID: "inbox", subject: "Invoice")
+        ])
+        let current = CurrentController()
+        let controller = MailboxChatController(
+            scope: .sender(email: "ada@example.com"),
+            sourceID: sourceID,
+            aiBackend: nil,
+            actionFolders: [inbox],
+            focusedFolder: nil,
+            actionSourceScope: sourceScope,
+            executeAction: { _ in
+                await current.controller?.startOver()
+                return "Deleted 1 message."
+            },
+            search: makeSearch(recorder)
+        )
+        current.controller = controller
+
+        await controller.send(userText: "delete all mail from ada@example.com")
+        let plan = try #require(actionReviewPlan(in: controller.turns))
+        await controller.confirmAction(planID: plan.id, phrase: plan.confirmationChallenge.requiredPhrase)
+        #expect(controller.turns.isEmpty)
+    }
+
+    /// Lets an action reach the conversation it runs in.
+    @MainActor
+    private final class CurrentController {
+        weak var controller: MailboxChatController?
+    }
+
     @Test("cancelling a review takes the card away without running the action")
     @MainActor
     func cancellingAReviewRemovesTheCard() async throws {

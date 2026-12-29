@@ -73,26 +73,29 @@ public enum SMTPClientError: Error, Equatable, LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .invalidServerKind:
-            String(localized: "SMTP client received non-SMTP server settings.", bundle: .module)
-        case .unsupportedTLSMode(let mode):
-            String(localized: "SMTP transport does not support \(mode.rawValue) yet.", bundle: .module)
-        case .unsupportedAuthentication(let authentication):
-            String(localized: "SMTP client does not support \(authentication.rawValue) authentication yet.", bundle: .module)
+            String(localized: "These settings aren't for an outgoing mail server (SMTP).", bundle: .module)
+        case .unsupportedTLSMode:
+            String(localized: "Brev can't use the connection security chosen for this mail server.", bundle: .module)
+        case .unsupportedAuthentication:
+            String(localized: "Brev can't sign in the way this server asks for yet.", bundle: .module)
         case .authenticationUnavailable(let mechanism):
-            String(localized: "SMTP server did not advertise \(mechanism) authentication.", bundle: .module)
+            String(localized: "The outgoing mail server doesn't offer this way of signing in. (\(mechanism))", bundle: .module)
         case .connectionRejected(let response):
-            String(localized: "SMTP server rejected the connection: \(response)", bundle: .module)
+            String(localized: "The outgoing mail server turned down the connection. (\(response))", bundle: .module)
         case .authenticationFailed:
-            String(localized: "SMTP authentication failed.", bundle: .module)
+            String(localized: "The outgoing mail server didn't accept your sign-in.", bundle: .module)
         case .commandFailed(let command, let response):
-            String(localized: "SMTP command \(command) failed: \(response)", bundle: .module)
+            String(localized: "The outgoing mail server answered with an error. (\(command): \(response))", bundle: .module)
         case .malformedResponse(let response):
-            String(localized: "SMTP server returned an unreadable response: \(response)", bundle: .module)
+            String(localized: "Brev couldn't read the outgoing mail server's answer. (\(response))", bundle: .module)
         case .transport(let message):
-            String(localized: "SMTP transport failed: \(message)", bundle: .module)
+            String(
+                localized: "Couldn't reach the outgoing mail server. Check your internet connection and try again. (\(message))",
+                bundle: .module
+            )
         case .deliveryOutcomeUnknown(let underlying):
             String(
-                localized: "The message may have been delivered, but SMTP confirmation was unavailable (\(underlying)). Check Sent before trying again.",
+                localized: "The message may already be sent, but the server never confirmed it (\(underlying)). Look in Sent before you try again.",
                 bundle: .module
             )
         }
@@ -484,8 +487,7 @@ public struct SMTPSessionClient: Sendable {
         case SMTPClientError.transport(let message):
             return message.hasPrefix("Timed out waiting for SMTP")
         case SMTPClientError.deliveryOutcomeUnknown(let underlying):
-            return underlying.hasPrefix("SMTP transport failed: Timed out waiting for SMTP")
-                || underlying.hasPrefix("Timed out waiting for SMTP")
+            return underlying.hasPrefix("Timed out waiting for SMTP")
         default:
             return false
         }

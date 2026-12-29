@@ -75,15 +75,42 @@ struct SnoozeScheduleTests {
         ])
     }
 
-    @Test("Excluding extended options keeps the original three")
-    func originalThreeOptions() {
-        let suggestions = SnoozeSchedule.suggestions(
-            now: Self.date(5, 10),
-            calendar: Self.calendar,
-            includeExtended: false
-        )
+    @Test("Later today is only offered while it is still today")
+    func laterTodayStaysToday() {
+        #expect(wake(.laterToday, now: Self.date(5, 20, 59)) == Self.date(5, 23, 59))
+        #expect(wake(.laterToday, now: Self.date(5, 21)) == nil)
+        let suggestions = SnoozeSchedule.suggestions(now: Self.date(5, 23), calendar: Self.calendar)
+        #expect(suggestions.map(\.option) == [.tomorrowMorning, .thisWeekend, .nextWeek])
+    }
 
-        #expect(suggestions.map(\.option) == [.laterToday, .tomorrowMorning, .nextWeek])
+    @Test("Later today gives way when This evening comes first")
+    func laterTodayComesBeforeThisEvening() {
+        #expect(wake(.laterToday, now: Self.date(5, 14, 59)) == Self.date(5, 17, 59))
+        #expect(wake(.laterToday, now: Self.date(5, 15)) == nil)
+        #expect(wake(.laterToday, now: Self.date(5, 16, 59)) == nil)
+        #expect(wake(.laterToday, now: Self.date(5, 17)) == Self.date(5, 20))
+    }
+
+    @Test("the times are listed in the order they come, whenever the sheet opens")
+    func soonestFirst() {
+        for hour in 0 ..< 24 * 7 {
+            let now = Self.date(5, 0).addingTimeInterval(Double(hour) * 3600 + 1800)
+            let dates = SnoozeSchedule.suggestions(now: now, calendar: Self.calendar).map(\.wakeDate)
+            #expect(dates == dates.sorted(), "at \(now)")
+        }
+    }
+
+    @Test("the times are made again once one of them has passed")
+    @MainActor
+    func passedTimesLeave() {
+        let opened = Self.date(5, 16, 58)
+        let choices = { SnoozeSchedule.choices(now: $0, calendar: Self.calendar) }
+        #expect(TimeChoiceSheet.moment(after: opened, now: Self.date(5, 17, 30), choices: choices) == opened)
+
+        let evening = Self.date(5, 18)
+        #expect(TimeChoiceSheet.moment(after: opened, now: evening, choices: choices) == evening)
+        #expect(choices(opened).contains { $0.date == evening })
+        #expect(choices(evening).allSatisfy { $0.date > evening })
     }
 
     @Test("A custom wake must lie in the future")

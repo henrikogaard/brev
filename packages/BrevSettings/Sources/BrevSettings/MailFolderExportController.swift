@@ -71,8 +71,10 @@ public final class MailFolderExportController {
                       sessionToken: MailFolderExportSessionToken? = nil) -> Task<Void, Never>? {
         guard !isRunning else { return nil }
         if let sessionToken, sessionToken.id != sessionID {
-            reportSelectionFailure(String(localized: "The mailbox session changed. Start the export again.", bundle: .module),
-                                   sourceTitle: sourceTitle)
+            reportSelectionFailure(
+                String(localized: "The account was signed in again in the meantime. Start the export again.", bundle: .module),
+                sourceTitle: sourceTitle
+            )
             return nil
         }
         let id = UUID()

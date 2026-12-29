@@ -15,102 +15,135 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
+/// A message that goes out later: what it is, who gets it and when. When Brev
+/// isn't sure that it was sent, the row says why and offers to send it again.
 struct ScheduledOutboxRow: View {
     @Environment(\.brevTheme) private var theme
-    let entry: PendingScheduledSend
-    let isBusy: Bool
-    let canEdit: Bool
-    let onChange: () -> Void
-    let onCancel: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(entry.subject.isEmpty ? String(localized: "Scheduled message", bundle: .module) : entry.subject)
-                    .brevFont(.subheadline).fontWeight(.medium).foregroundStyle(theme.textPrimary.color).lineLimit(2)
-                Spacer(minLength: BrevSpacing.sm)
-                #if os(macOS)
-                Text(status).brevFont(.caption).brevChip(selected: entry.state == .needsReview)
-                #else
-                Text(status).brevFont(.caption).foregroundStyle(theme.textSecondary.color)
-                #endif
-            }
-            #if os(macOS)
-            if !entry.recipients.isEmpty {
-                Text("to \(entry.recipients.formatted(.list(type: .and)))", bundle: .module)
-                    .brevFont(.footnote).foregroundStyle(theme.textSecondary.color).lineLimit(1)
-            }
-            Text("Sends \(entry.scheduledFor.formatted(dateStyle))", bundle: .module)
-                .brevFont(.footnote).foregroundStyle(theme.textSecondary.color)
-            #else
-            Text(entry.scheduledFor, format: .dateTime.month(.abbreviated).day().hour().minute())
-                .brevFont(.caption).foregroundStyle(theme.textSecondary.color)
-            #endif
-            if let error = entry.lastError {
-                Text(error).brevFont(.caption).foregroundStyle(theme.textSecondary.color).lineLimit(3).help(error)
-            }
-            if let retry = entry.nextAttemptAt, entry.state == .waiting {
-                Text("Next attempt: \(retry.formatted(date: .abbreviated, time: .shortened))", bundle: .module)
-                    .brevFont(.caption).foregroundStyle(theme.textSecondary.color)
-            }
-            if canEdit {
-                #if os(macOS)
-                HStack(spacing: BrevSpacing.sm) {
-                    BrevButton(
-                        entry.state == .needsReview ? "Review and retry…" : "Change time…",
-                        style: .secondary,
-                        size: .compact,
-                        bundle: .module,
-                        action: onChange
-                    )
-                    BrevButton("Cancel schedule", style: .tertiary, size: .compact, bundle: .module, action: onCancel)
-                }
-                .disabled(isBusy || entry.state == .delivering)
-                #else
-                HStack(spacing: BrevSpacing.md) {
-                    Button(action: onChange) {
-                        Text(entry.state == .needsReview ? String(localized: "Review and retry…", bundle: .module)
-                            : String(localized: "Change time…", bundle: .module))
-                            .modifier(ScheduledActionTarget())
-                    }
-                    Button(action: onCancel) {
-                        Text("Cancel schedule", bundle: .module).modifier(ScheduledActionTarget())
-                    }
-                }
-                .controlSize(.small)
-                .disabled(isBusy || entry.state == .delivering)
-                #endif
-            }
-        }
-        .padding(.vertical, BrevSpacing.xs)
-    }
-
-    #if os(macOS)
     @Environment(\.locale) private var locale
     @Environment(\.timeZone) private var timeZone
 
-    private var dateStyle: Date.FormatStyle {
-        var style = Date.FormatStyle(locale: locale, timeZone: timeZone)
-        style = style.weekday(.abbreviated).month(.abbreviated).day().hour().minute()
-        return style
+    let entry: PendingScheduledSend
+    let isBusy: Bool
+    let canEdit: Bool
+    /// Chooses another time, or for a message to look at, sends it again.
+    let onChange: () -> Void
+    /// Takes the message off the schedule. It stays as a draft.
+    let onMoveToDrafts: () -> Void
+
+    private var canAct: Bool { canEdit && !isBusy && entry.state != .delivering }
+
+    #if os(macOS)
+    var body: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            summary
+            if canEdit, entry.state != .delivering {
+                HStack(spacing: BrevSpacing.sm) {
+                    BrevButton(verbatim: changeTitle, style: .secondary, size: .compact, action: onChange)
+                    BrevButton(verbatim: draftsTitle, style: .secondary, size: .compact, action: onMoveToDrafts)
+                }
+                .disabled(!canAct)
+            }
+        }
+        .padding(.vertical, BrevSpacing.xxs)
+    }
+    #else
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                Button(action: onChange) {
+                    summary
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(canAct ? changeTitle : "")
+                if canEdit, entry.state == .needsReview {
+                    BrevButton(verbatim: changeTitle, style: .secondary, size: .compact, action: onChange)
+                }
+            }
+            if canEdit, entry.state != .delivering {
+                BrevOverflowMenu(label: String(localized: "Actions for \(title)", bundle: .module)) {
+                    Button(changeTitle, systemImage: "clock", action: onChange)
+                    Button(draftsTitle, systemImage: "doc.text", action: onMoveToDrafts)
+                }
+                .padding(.trailing, -BrevSpacing.md)
+            }
+        }
+        .disabled(!canAct)
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if canAct {
+                Button(draftsTitle, systemImage: "doc.text", action: onMoveToDrafts)
+                    .tint(theme.semanticAccent.color)
+            }
+        }
     }
     #endif
 
-    private var status: String {
+    private var summary: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+            Text(verbatim: title)
+                .brevFont(.body)
+                .fontWeight(.medium)
+                .foregroundStyle(theme.textPrimary.color)
+                .lineLimit(2)
+            if !entry.recipients.isEmpty {
+                Text("to \(entry.recipients.formatted(.list(type: .and).locale(locale)))", bundle: .module)
+                    .outboxDetail()
+                    .lineLimit(1)
+            }
+            state
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var state: some View {
         switch entry.state {
-        case .waiting: String(localized: "Waiting", bundle: .module)
-        case .delivering: String(localized: "Delivering", bundle: .module)
-        case .needsReview: String(localized: "Needs review", bundle: .module)
+        case .waiting:
+            Text("Sends \(formatted(entry.scheduledFor))", bundle: .module).outboxDetail()
+            if let problem = entry.lastError {
+                Text(verbatim: problem).outboxDetail()
+            }
+            if let retry = entry.nextAttemptAt {
+                Text("Next try: \(formatted(retry))", bundle: .module).outboxDetail()
+            }
+        case .delivering:
+            HStack(spacing: BrevSpacing.sm) {
+                ProgressView().controlSize(.small)
+                Text(verbatim: String(localized: "sendingNow.status", defaultValue: "Sending…", bundle: .module))
+                    .outboxDetail()
+            }
+        case .needsReview:
+            HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
+                BrevStatusSymbol(.danger)
+                Text(verbatim: entry.lastError ?? Self.uncertain)
+                    .outboxDetail()
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .imageScale(.small)
         }
     }
-}
 
-private struct ScheduledActionTarget: ViewModifier {
-    func body(content: Content) -> some View {
-        #if os(iOS)
-        content.frame(minHeight: 44)
-        #else
-        content
-        #endif
+    private var title: String {
+        entry.subject.isEmpty ? String(localized: "Scheduled message", bundle: .module) : entry.subject
+    }
+
+    private var changeTitle: String {
+        entry.state == .needsReview
+            ? String(localized: "Send Again…", bundle: .module)
+            : String(localized: "Change Time…", bundle: .module)
+    }
+
+    private var draftsTitle: String { String(localized: "Move to Drafts", bundle: .module) }
+
+    private static var uncertain: String {
+        String(localized: "Look in Sent before you send this message again.", bundle: .module)
+    }
+
+    private func formatted(_ date: Date) -> String {
+        date.formatted(
+            Date.FormatStyle(locale: locale, timeZone: timeZone)
+                .weekday(.abbreviated).month(.abbreviated).day().hour().minute()
+        )
     }
 }

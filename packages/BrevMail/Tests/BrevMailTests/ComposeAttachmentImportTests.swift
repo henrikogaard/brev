@@ -159,7 +159,7 @@ struct ComposeAttachmentImportTests {
         let result = await ComposeAttachmentImport.importFiles(from: [url])
 
         #expect(result.attachments.isEmpty)
-        #expect(result.errorMessage?.hasPrefix("Couldn't attach \"\(url.lastPathComponent)\":") == true)
+        #expect(result.errorMessage?.hasPrefix("Couldn't attach “\(url.lastPathComponent)”. ") == true)
     }
 
     @Test("unreadable files use safe names in visible errors")
@@ -172,7 +172,7 @@ struct ComposeAttachmentImportTests {
         let result = await ComposeAttachmentImport.importFiles(from: [url])
 
         #expect(result.attachments.isEmpty)
-        #expect(result.errorMessage?.hasPrefix("Couldn't attach \"Budget_May.pdf\":") == true)
+        #expect(result.errorMessage?.hasPrefix("Couldn't attach “Budget_May.pdf”. ") == true)
     }
 
     @Test("unreadable files with blank names use attachment fallback in errors")
@@ -184,7 +184,7 @@ struct ComposeAttachmentImportTests {
         let result = await ComposeAttachmentImport.importFiles(from: [url])
 
         #expect(result.attachments.isEmpty)
-        #expect(result.errorMessage?.hasPrefix("Couldn't attach \"attachment\":") == true)
+        #expect(result.errorMessage?.hasPrefix("Couldn't attach “attachment”. ") == true)
     }
 
     @Test("file picker failures report a visible error")
@@ -195,6 +195,6 @@ struct ComposeAttachmentImportTests {
             userInfo: [NSLocalizedDescriptionKey: "Picker denied access."]
         )
 
-        #expect(ComposeAttachmentImport.filePickerErrorMessage(for: error) == "Couldn't choose attachment: Picker denied access.")
+        #expect(ComposeAttachmentImport.filePickerErrorMessage(for: error) == "Couldn't open the file. Picker denied access.")
     }
 }

@@ -80,7 +80,7 @@ public struct GitHubReleaseChecker: Sendable {
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse else {
-                return .failed(message: String(localized: "Unexpected response type from GitHub.", bundle: .module))
+                return .failed(message: String(localized: "GitHub didn't answer as expected.", bundle: .module))
             }
             if http.statusCode == 404 {
                 // No releases published yet.
@@ -89,7 +89,10 @@ public struct GitHubReleaseChecker: Sendable {
                 return .upToDate(installedVersion: installedVersion)
             }
             guard (200 ..< 300).contains(http.statusCode) else {
-                return .failed(message: String(localized: "GitHub API returned HTTP \(http.statusCode).", bundle: .module))
+                return .failed(message: String(
+                    localized: "GitHub didn't answer as expected (error \(http.statusCode)).",
+                    bundle: .module
+                ))
             }
             let release = try JSONDecoder().decode(GitHubReleaseDTO.self, from: data)
             defaults.set(Date(), forKey: Key.lastCheckDate)

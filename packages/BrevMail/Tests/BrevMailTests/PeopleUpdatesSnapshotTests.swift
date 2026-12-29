@@ -332,7 +332,7 @@ struct PeopleUpdatesSnapshotTests {
         )
     }
 
-    @Test("People filter retains subtle date section headers above message rows", arguments: ["light", "dark"])
+    @Test("People filter keeps quiet headings, Pinned and dates alike, above message rows", arguments: ["light", "dark"])
     func peopleTabDateHeaders(_ mode: String) {
         let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
         var calendar = Calendar(identifier: .gregorian)
@@ -365,7 +365,7 @@ struct PeopleUpdatesSnapshotTests {
                 counts: PeopleUpdatesCounts(peopleCount: 4, updatesCount: 5, allCount: 9)
             )
             MessageListDateSectionHeader(
-                title: "Today",
+                title: "Pinned",
                 count: 1,
                 isCollapsed: false,
                 isCollapsible: true,
@@ -378,7 +378,7 @@ struct PeopleUpdatesSnapshotTests {
                 isSelected: true,
                 isChecked: false,
                 isInSelectionMode: false,
-                isPinned: false,
+                isPinned: true,
                 isThreadExpanded: false,
                 showAvatar: true,
                 previewLineCount: 1,

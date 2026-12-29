@@ -23,7 +23,6 @@ struct RelatedConversationReaderPresentation: Equatable {
     /// Actions offered in the overflow menu, in display order.
     enum MenuItem: Hashable {
         case loadRelatedMail
-        case retry
         case includeSpamAndTrash
     }
 
@@ -51,13 +50,12 @@ struct RelatedConversationReaderPresentation: Equatable {
             status = .loading
             return
         }
-        var items: [MenuItem] = []
-        if canLoadRelated, !remoteLoadAttempted || remoteLoadDidFail {
-            items.append(.loadRelatedMail)
-        }
         let isPartial = coverage == .partial
-        if remoteLoadDidFail || isPartial {
-            items.append(.retry)
+        var items: [MenuItem] = []
+        // The same action again after a lookup that failed or missed folders:
+        // "Try Again" wouldn't say in a menu what is tried.
+        if canLoadRelated, !remoteLoadAttempted || remoteLoadDidFail || isPartial {
+            items.append(.loadRelatedMail)
         }
         if hasExcludedFolders, !includesSpamAndTrash {
             items.append(.includeSpamAndTrash)
@@ -118,23 +116,14 @@ struct RelatedConversationReaderMenuSection: View {
                         controller.loadRelatedMail()
                     } label: {
                         Label(
-                            String(localized: "Load related mail", bundle: .module),
+                            String(localized: "Load Related Mail", bundle: .module),
                             systemImage: "arrow.triangle.branch"
                         )
                     }
                     .accessibilityHint(String(
-                        localized: "Searches every eligible folder in this account, including folders that are not synced, for related message headers.",
+                        localized: "Looks for messages in this conversation in every folder of the account, also folders that aren't synced.",
                         bundle: .module
                     ))
-                case .retry:
-                    Button {
-                        controller.retry()
-                    } label: {
-                        Label(
-                            String(localized: "Retry", bundle: .module),
-                            systemImage: "arrow.clockwise"
-                        )
-                    }
                 case .includeSpamAndTrash:
                     Button {
                         controller.includeSpamAndTrash()
@@ -203,7 +192,7 @@ struct RelatedConversationFootnote: View {
         case .failed:
             String(localized: "Couldn't load related mail.", bundle: .module)
         case .partial:
-            String(localized: "Partial — some folders couldn't be searched.", bundle: .module)
+            String(localized: "Some folders couldn't be searched.", bundle: .module)
         }
     }
 }

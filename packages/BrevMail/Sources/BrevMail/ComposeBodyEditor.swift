@@ -1656,8 +1656,8 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
 
         private func insertDefaultTable() {
             let headers = [
-                String(localized: "Header 1", bundle: .module),
-                String(localized: "Header 2", bundle: .module)
+                String(localized: "Heading 1", bundle: .module),
+                String(localized: "Heading 2", bundle: .module)
             ]
             let rows = [[
                 String(localized: "Cell 1", bundle: .module),
@@ -1954,7 +1954,7 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
             panel.canChooseFiles = true
             panel.canChooseDirectories = false
             panel.prompt = String(localized: "Insert", bundle: .module)
-            panel.message = String(localized: "Choose an image to insert inline.", bundle: .module)
+            panel.message = String(localized: "Choose an image for the text.", bundle: .module)
 
             guard panel.runModal() == .OK, let url = panel.url else { return }
 
@@ -1970,10 +1970,7 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
                           registry.pendingImport == request, inlineImageRegistry === registry else { return }
                     // A slow cloud file must never replace a newer selection.
                     guard editor.selectedRange() == originalSelection, editor.string == originalText else {
-                        onInlineImageRejected?(String(
-                            localized: "The selection changed. Insert the image again.",
-                            bundle: .module
-                        ))
+                        onInlineImageRejected?(ComposeInlineImagePolicy.textChangedMessage)
                         return
                     }
                     insertInlineImage(data: image.data, mimeType: image.mimeType, preview: image.preview)
@@ -1981,7 +1978,7 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
                     return
                 } catch {
                     guard registry.pendingImport == request else { return }
-                    self?.onInlineImageRejected?(error.localizedDescription)
+                    self?.onInlineImageRejected?((error as? ComposeImageImport.Failure ?? .unreadable).localizedDescription)
                 }
             }
         }
@@ -2845,8 +2842,8 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
             )
             let tableAttr = ComposeRichHTMLAttributedBuilder.makeTableAttributedString(
                 headers: [
-                    String(localized: "Header 1", bundle: .module),
-                    String(localized: "Header 2", bundle: .module)
+                    String(localized: "Heading 1", bundle: .module),
+                    String(localized: "Heading 2", bundle: .module)
                 ],
                 rows: [[
                     String(localized: "Cell 1", bundle: .module),

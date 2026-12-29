@@ -45,7 +45,7 @@ struct MessageTaskPayloadTests {
         #expect(MessageTaskDeepLinkBuilder.url(for: makeHeader(), accountID: "other", sourceID: source) == nil)
     }
 
-    @Test("default task draft includes subject sender deep link and optional due date")
+    @Test("a task keeps the subject, the sender, the link and an optional due date")
     func defaultTaskDraftIncludesMailContext() throws {
         let header = makeHeader()
         let dueDate = Date(timeIntervalSince1970: 1_780_222_400)
@@ -56,14 +56,15 @@ struct MessageTaskPayloadTests {
         ))
 
         #expect(draft.title == "Review launch checklist")
-        #expect(draft.notes.contains("From: Alex <alex@example.com>"))
-        #expect(draft.notes.contains("Subject: Review launch checklist"))
-        #expect(draft.notes.contains("Please review before Friday."))
-        // People see a date they can read and no raw link; the link is saved with the task.
-        #expect(draft.notes.contains(header.date.formatted(date: .abbreviated, time: .shortened)))
-        #expect(!draft.notes.contains("2026-05-28T"))
-        #expect(!draft.notes.contains("brev://"))
-        #expect(draft.savedNotes.hasPrefix(draft.notes))
+        // The form shows the message as one row and leaves the notes to the person.
+        #expect(draft.notes.isEmpty)
+        #expect(draft.source.sender == "Alex <alex@example.com>")
+        #expect(draft.source.subject == "Review launch checklist")
+        #expect(draft.savedNotes.contains("From: Alex <alex@example.com>"))
+        // People see a date they can read.
+        #expect(draft.savedNotes.contains(header.date.formatted(date: .abbreviated, time: .shortened)))
+        #expect(!draft.savedNotes.contains("2026-05-28T"))
+        #expect(draft.savedNotes.contains("\n\nPlease review before Friday.\n\n"))
         #expect(draft.savedNotes.contains("brev://message?"))
         #expect(MessageTaskSharePayload.text(for: draft).contains("brev://message?"))
         #expect(draft.dueDate == dueDate)
@@ -87,6 +88,7 @@ struct MessageTaskPayloadTests {
 
         #expect(draft.title == "Follow up with Alex")
         #expect(draft.notes == "Edited notes")
+        #expect(draft.savedNotes.hasPrefix("Edited notes\n\nFrom: Alex"))
         #expect(draft.dueDate == Date(timeIntervalSince1970: 1_780_308_800))
         #expect(draft.isCreateEnabled)
 

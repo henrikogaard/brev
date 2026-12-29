@@ -24,8 +24,8 @@ struct SettingsNavigationStateTests {
 
     /// Every page below a sidebar page.
     private static let subpages: [SettingsSubpage] = [
-        .account("a"), .autoReply("a"), .autoReply(nil), .folders("a"), .folders(nil), .otherSources,
-        .appearanceDetails, .sidebarFolders, .smartViews, .profiles, .signatures, .templates, .writingDetails,
+        .account("a"), .service("s"), .failedChanges("a"), .autoReply, .folders("a"), .folders(nil),
+        .appearanceDetails, .sidebarFolders, .smartViews, .profiles, .signatures, .templates, .writingDetails, .recentRecipients,
         .notificationAccounts, .signInCodes, .mailRules, .followUps, .vipSenders, .trustedSenders, .blockedSenders,
         .aiAccounts, .aiMemory, .agentAccess, .aiDetails, .senderImages, .encryption,
         .importMail, .exportMail, .backup, .storageDetails, .about,
@@ -107,8 +107,8 @@ struct SettingsNavigationStateTests {
     func subpages() {
         let nav = SettingsNavigationState()
         nav.open(SettingsSubpage.account("a"))
-        nav.open(SettingsSubpage.autoReply("a"))
-        #expect(nav.place == SettingsPlace(.accounts, path: [.account("a"), .autoReply("a")]))
+        nav.open(SettingsSubpage.service("s"))
+        #expect(nav.place == SettingsPlace(.accounts, path: [.account("a"), .service("s")]))
         nav.back()
         #expect(nav.place == SettingsPlace(.account("a")))
         nav.back()
@@ -128,13 +128,12 @@ struct SettingsNavigationStateTests {
         nav.open(SettingsSubpage.aiMemory)
         #expect(nav.place == SettingsPlace(.aiMemory))
         #if os(iOS)
-        // Commands and downloaded models only run on a Mac, and profiles open from the mailbox list.
+        // Commands and downloaded models only run on a Mac.
         #expect(!SettingsSectionAvailability.v1Default.contains(SettingsSubpage.aiDetails))
-        #expect(!SettingsSectionAvailability.v1Default.contains(SettingsSubpage.profiles))
         #else
         #expect(SettingsSectionAvailability.v1Default.contains(SettingsSubpage.aiDetails))
-        #expect(SettingsSectionAvailability.v1Default.contains(SettingsSubpage.profiles))
         #endif
+        #expect(SettingsSectionAvailability.v1Default.contains(SettingsSubpage.profiles))
     }
 
     @Test("an account's pages close when the account is removed")
@@ -240,11 +239,7 @@ struct SettingsNavigationStateTests {
         #expect(direct.contains(SettingsSection.updates) && direct.contains(SettingsSection.agentAccess))
         #expect(!direct.contains(SettingsSection.developer))
         #expect(SettingsSectionAvailability.macOSDeveloperDirectDownload.contains(.developer))
-        #if os(macOS)
         #expect(standard.contains(SettingsSection.profiles))
-        #else
-        #expect(!standard.contains(SettingsSection.profiles))
-        #endif
     }
 
     @Test("a build never lists a page twice, and never none")

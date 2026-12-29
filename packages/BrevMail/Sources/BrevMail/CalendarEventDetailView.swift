@@ -15,16 +15,13 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
-/// Read-only detail pane for one cached calendar event (ADR-0072).
+/// The page for one cached calendar event (ADR-0072).
 ///
-/// Shows every field the shared model carries: title, status, time range
-/// with the provider's time zone, recurrence, location, conference join
-/// link, organizer, attendees with RSVP state, reminders, and the
-/// provider's description. Source and collection provenance close the
-/// pane so ownership stays visible. When the parent supplies edit or
-/// delete actions (writable source, issue #7) an action row appears
-/// under the header; repeating deletes ask for the scope here so the
-/// editor sheet stays create/save only.
+/// Leads with the title and the time, and with Join when the event has a video call. The place,
+/// repeats and reminders follow, then the people with their answers, the files and the notes.
+/// The calendar it is saved in is one of the facts. Edit and Delete come from the parent when
+/// the source can be changed (issue #7). Deleting a repeating event asks how much of it here,
+/// so the editor sheet only creates and saves.
 public struct CalendarEventDetailView: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.calendar) private var calendar
@@ -62,7 +59,9 @@ public struct CalendarEventDetailView: View {
     /// Valid delete scopes when `isRecurring` is true.
     let recurringDeleteScopes: [CalendarRecurringEditScope]
 
-    @State private var showsDeleteConfirmation = false
+    /// A long guest list starts with the first ones.
+    @State private var showsEveryone = false
+    private static let peopleShownFirst = 8
 
     public init(
         event: PIMEvent,
@@ -95,554 +94,323 @@ public struct CalendarEventDetailView: View {
     }
 
     public var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-                header.pimDetailMenu(link: deepLinkURL, hint: linkHint)
-                if showsActionRow {
-                    actionRow
-                }
-                if laterOccurrenceReadOnly {
-                    BrevInlineStatus(
-                        message: CalendarEventPresentation
-                            .laterOccurrenceNote(),
-                        tone: .info,
-                        lineLimit: nil
-                    )
-                }
-                if seriesCoverageLimited {
-                    BrevInlineStatus(
-                        message: CalendarEventPresentation
-                            .incompleteSeriesNote(),
-                        tone: .info,
-                        lineLimit: nil
-                    )
-                }
-                if let hint = PIMDetailEditabilityHint.text(
-                    source: source,
-                    collection: collection,
-                    editActionsAvailable: onEdit != nil || onDelete != nil
-                ) {
-                    BrevInlineStatus(
-                        message: hint,
-                        tone: .info,
-                        lineLimit: nil
-                    )
-                }
-                if let conference = event.conference {
-                    conferenceSection(conference)
-                } else if let conferenceURL = event.conferenceURL,
-                          let url = URL(string: conferenceURL) {
-                    joinButton(url)
-                }
-                if !event.attendees.isEmpty || event.organizer != nil {
-                    peopleSection
-                }
-                if !event.reminders.isEmpty {
-                    remindersSection
-                }
-                if !event.attachments.isEmpty {
-                    attachmentsSection
-                }
-                if let description = event.eventDescription,
-                   !description.isEmpty {
-                    descriptionSection(description)
-                }
-                provenanceFooter
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            #if os(macOS)
-                .frame(maxWidth: 720)
-                .frame(maxWidth: .infinity)
-            #endif
-                .padding(BrevSpacing.xl)
-        }
-        .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(
-            String(localized: "Event details", bundle: .module)
-        )
-        .confirmationDialog(
-            String(localized: "Delete this event?", bundle: .module),
-            isPresented: $showsDeleteConfirmation,
-            titleVisibility: .visible
-        ) {
-            if isRecurring, recurringDeleteScopes.count > 1 {
-                ForEach(
-                    recurringDeleteScopes,
-                    id: \.self
-                ) { scope in
-                    Button(scope.title, role: .destructive) {
-                        onDelete?(scope)
-                    }
-                }
-            } else if isRecurring, let onlyScope = recurringDeleteScopes.first {
-                Button(
-                    String(localized: "Delete Event", bundle: .module),
-                    role: .destructive
-                ) {
-                    onDelete?(onlyScope)
-                }
-            } else {
-                Button(
-                    String(localized: "Delete Event", bundle: .module),
-                    role: .destructive
-                ) {
-                    onDelete?(nil)
-                }
-            }
-            Button(
-                String(localized: "Cancel", bundle: .module),
-                role: .cancel
-            ) {}
-        } message: {
-            if isRecurring, recurringDeleteScopes.count > 1 {
-                Text(String(
-                    localized:
-                    "This is a repeating event. Choose whether to delete only this occurrence, this and future events, or all events.",
-                    bundle: .module
-                ))
-            }
-        }
-    }
-
-    // MARK: - Actions
-
-    private var actionRow: some View {
-        PIMDetailActions(
+        PIMDetailPage(
+            label: String(localized: "Event details", bundle: .module),
             onEdit: onEdit,
-            onDelete: onDelete == nil ? nil : { showsDeleteConfirmation = true },
-            link: deepLinkURL,
-            linkHint: linkHint
+            deletion: deletion,
+            link: PIMDeepLinkPolicy.url(forEventID: event.id),
+            linkHint: String(localized: "Copies a link that reopens this event in Brev", bundle: .module)
+        ) {
+            header
+        } facts: {
+            ForEach(notices, id: \.self) { PIMDetailNotice(message: $0) }
+            PIMDetailSection { summary }
+            if !people.isEmpty {
+                PIMDetailSection(peopleTitle) { peopleRows }
+            }
+            if !event.attachments.isEmpty {
+                PIMDetailSection(String(localized: "Attachments", bundle: .module)) { attachmentRows }
+            }
+            if let description = event.eventDescription, !description.allSatisfy(\.isWhitespace) {
+                PIMDetailSection(String(localized: "Notes", bundle: .module)) { PIMDetailNotes(text: description) }
+            }
+        }
+    }
+
+    private var notices: [String] {
+        [
+            laterOccurrenceReadOnly ? CalendarEventPresentation.laterOccurrenceNote() : nil,
+            seriesCoverageLimited ? CalendarEventPresentation.incompleteSeriesNote() : nil,
+            PIMDetailEditabilityHint.text(
+                source: source, collection: collection, editActionsAvailable: onEdit != nil || onDelete != nil
+            )
+        ].compactMap { $0 }
+    }
+
+    private var deletion: PIMDeletion? {
+        guard let onDelete else { return nil }
+        let asksForScope = isRecurring && recurringDeleteScopes.count > 1
+        let onlyScope = isRecurring ? recurringDeleteScopes.first : nil
+        return PIMDeletion(
+            question: String(localized: "Delete this event?", bundle: .module),
+            message: asksForScope ? String(
+                localized: "This is a repeating event. Choose whether to delete only this occurrence, this and future events, or all events.",
+                bundle: .module
+            ) : nil,
+            choices: asksForScope
+                ? recurringDeleteScopes.map { scope in .init(title: scope.title) { onDelete(scope) } }
+                : [.init(title: String(localized: "Delete Event", bundle: .module)) { onDelete(onlyScope) }]
         )
-    }
-
-    private var linkHint: String {
-        String(localized: "Copies a link that reopens this event in Brev", bundle: .module)
-    }
-
-    /// The Mac has Copy Link in a menu beside the title, so the row needs a button of its own.
-    private var showsActionRow: Bool {
-        #if os(macOS)
-        onEdit != nil || onDelete != nil
-        #else
-        onEdit != nil || onDelete != nil || deepLinkURL != nil
-        #endif
-    }
-
-    /// The brev:// link that reopens this cached event (#10).
-    private var deepLinkURL: URL? {
-        PIMDeepLinkPolicy.url(forEventID: event.id)
     }
 
     // MARK: - Header
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            HStack(spacing: BrevSpacing.sm) {
-                RoundedRectangle(cornerRadius: BrevRadius.sm)
+        VStack(alignment: .leading, spacing: BrevSpacing.lg) {
+            HStack(spacing: BrevSpacing.md) {
+                Capsule()
                     .fill(collectionColor)
-                    .frame(width: 4, height: 28)
+                    .frame(width: 4)
                     .accessibilityHidden(true)
-                Text(event.summary
-                    ?? CalendarEventPresentation.untitledTitle())
-                    .brevFont(.title)
-                    .foregroundStyle(theme.textPrimary.color)
-                    .strikethrough(event.status == .cancelled)
-                if let statusText = CalendarEventPresentation.statusText(
-                    for: event.status
-                ) {
-                    Text(statusText)
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.warning.color)
-                        .padding(.horizontal, BrevSpacing.xs)
-                        .padding(.vertical, BrevSpacing.xxs)
-                        .background(
-                            Capsule().fill(theme.bgSecondary.color)
-                        )
-                }
-                if isPendingSync {
-                    PIMPendingSyncBadge()
-                }
-            }
-
-            detailRow(
-                symbol: "clock",
-                label: String(localized: "When", bundle: .module)
-            ) {
-                VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                    Text(
-                        occurrence.map {
-                            CalendarEventPresentation
-                                .detailRangeText(for: $0, calendar: calendar)
-                        } ?? CalendarEventPresentation
-                            .detailRangeText(for: event, calendar: calendar)
-                    )
-                    if let timeZoneIdentifier = event.timeZoneIdentifier,
-                       !event.isAllDay {
-                        Text(timeZoneIdentifier)
-                            .brevFont(.caption)
-                            .foregroundStyle(theme.textTertiary.color)
+                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                    Text(event.summary ?? CalendarEventPresentation.untitledTitle())
+                        .brevFont(.title)
+                        .foregroundStyle(theme.textPrimary.color)
+                        .strikethrough(event.status == .cancelled)
+                        .accessibilityAddTraits(.isHeader)
+                    time
+                    if event.status != .confirmed || isPendingSync {
+                        HStack(spacing: BrevSpacing.sm) {
+                            if let status = CalendarEventPresentation.statusText(for: event.status) {
+                                Text(status)
+                                    .brevFont(.callout)
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(theme.warning.color)
+                            }
+                            if isPendingSync { PIMPendingSyncBadge() }
+                        }
                     }
                 }
+                .fixedSize(horizontal: false, vertical: true)
             }
-
-            if let rule = event.recurrenceRule {
-                detailRow(
-                    symbol: "repeat",
-                    label: String(localized: "Repeats", bundle: .module)
-                ) {
-                    Text(CalendarEventPresentation.recurrenceSummary(
-                        for: rule,
-                        calendar: calendar
-                    ))
-                }
-            }
-
-            if let location = event.location, !location.isEmpty {
-                detailRow(
-                    symbol: "mappin",
-                    label: String(localized: "Location", bundle: .module)
-                ) {
-                    Text(location)
-                }
-            }
+            .fixedSize(horizontal: false, vertical: true)
+            if let joinURL { joinButton(joinURL) }
         }
     }
 
-    // MARK: - Join link
-
-    /// The conference block (#13): provider name and status, the join
-    /// button when a link exists, and phone entry points as tappable
-    /// tel: rows. Unknown providers render the same chrome — no
-    /// provider-specific controls appear here.
-    private func conferenceSection(_ conference: PIMConference) -> some View {
-        detailSection(
-            title: conference.name
-                ?? String(localized: "Video call", bundle: .module),
-            symbol: "video"
-        ) {
-            if conference.status == .pending {
-                Text(
-                    String(
-                        localized:
-                        "The video call is being created and appears after the next sync.",
-                        bundle: .module
-                    )
-                )
-                .brevFont(.caption)
-                .foregroundStyle(theme.warning.color)
-            } else if conference.status == .failure {
-                Text(
-                    String(
-                        localized:
-                        "The provider could not create the video call. The event itself is saved.",
-                        bundle: .module
-                    )
-                )
-                .brevFont(.caption)
-                .foregroundStyle(theme.danger.color)
-            }
-            if let joinURL = conference.joinURL,
-               let url = URL(string: joinURL) {
-                joinButton(url)
-            }
-            ForEach(Array(conference.dialIns.enumerated()), id: \.offset) { _, dialIn in
-                dialInRow(dialIn)
-            }
-        }
-    }
-
-    private func dialInRow(_ dialIn: PIMConference.DialIn) -> some View {
-        HStack(spacing: BrevSpacing.sm) {
-            Image(systemName: "phone")
-                .foregroundStyle(theme.textTertiary.color)
-                .accessibilityHidden(true)
-            if let url = URL(string: dialIn.uri) {
-                Button {
-                    openURL(url)
-                } label: {
-                    Text(dialIn.label ?? dialIn.uri)
-                        .brevFont(.body)
-                        .foregroundStyle(theme.accent.color)
-                }
-                .buttonStyle(.plain)
-            } else {
-                Text(dialIn.label ?? dialIn.uri)
+    private var time: some View {
+        let times = CalendarEventPresentation.detailTimes(
+            start: occurrence.map(\.start) ?? event.start, end: occurrence.map(\.end) ?? event.end,
+            isAllDay: event.isAllDay, calendar: calendar
+        )
+        return VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+            Text(verbatim: times.day)
+                .brevFont(.body)
+                .foregroundStyle(theme.textPrimary.color)
+            if let hours = times.hours {
+                Text(verbatim: hours)
                     .brevFont(.body)
-                    .foregroundStyle(theme.textPrimary.color)
-            }
-            if let pin = dialIn.pin, !pin.isEmpty {
-                Text(
-                    String(
-                        localized: "PIN \(pin)",
-                        bundle: .module
-                    )
-                )
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
+                    .foregroundStyle(theme.textSecondary.color)
             }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            occurrence.map { CalendarEventPresentation.detailRangeText(for: $0, calendar: calendar) }
+                ?? CalendarEventPresentation.detailRangeText(for: event, calendar: calendar)
+        )
+    }
+
+    private var joinURL: URL? {
+        let link = event.conference == nil ? event.conferenceURL : event.conference?.joinURL
+        return link.flatMap { URL(string: $0) }
     }
 
     private func joinButton(_ url: URL) -> some View {
-        Button {
-            openURL(url)
-        } label: {
-            Label(
-                String(localized: "Join meeting", bundle: .module),
-                systemImage: "video"
-            )
-            .brevFont(.headline)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, BrevSpacing.sm)
-            .background(
-                RoundedRectangle(cornerRadius: BrevRadius.md)
-                    .fill(theme.accent.color)
-            )
-            .foregroundStyle(theme.onAccent.color)
+        BrevButton(
+            verbatim: String(localized: "Join Meeting", bundle: .module), systemImage: "video", expands: expandsJoin
+        ) { openURL(url) }
+            .accessibilityHint(String(localized: "Opens the conference link", bundle: .module))
+    }
+
+    private var expandsJoin: Bool {
+        #if os(iOS)
+        true
+        #else
+        false
+        #endif
+    }
+
+    // MARK: - Facts
+
+    @ViewBuilder
+    private var summary: some View {
+        if let location = event.location, !location.allSatisfy(\.isWhitespace) {
+            PIMDetailRow(String(localized: "Location", bundle: .module), copies: location) {
+                PIMDetailLink(text: location, url: PIMDetailText.webURL(location))
+            } accessory: {
+                PIMMapsButton(place: location)
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityHint(
-            String(
-                localized: "Opens the conference link",
-                bundle: .module
-            )
+        if let conference = event.conference { call(conference) }
+        if let rule = event.recurrenceRule {
+            PIMDetailRow(String(localized: "Repeats", bundle: .module)) {
+                Text(CalendarEventPresentation.recurrenceSummary(for: rule, calendar: calendar))
+            }
+        }
+        if !event.reminders.isEmpty {
+            PIMDetailRow(String(localized: "Reminders", bundle: .module)) {
+                Text(verbatim: event.reminders.map(CalendarEventPresentation.reminderText).formatted(.list(type: .and)))
+            }
+        }
+        if let zone = CalendarEventPresentation.elsewhere(event: event, occurrence: occurrence, calendar: calendar) {
+            PIMDetailRow(String(localized: "Time zone", bundle: .module)) { Text(verbatim: zone) }
+        }
+        PIMDetailOrigin(
+            label: String(localized: "Calendar", bundle: .module), collection: collection, source: source,
+            color: collectionColor
         )
+    }
+
+    /// The call's name, its phone numbers, and what went wrong when it has no link (#13).
+    @ViewBuilder
+    private func call(_ conference: PIMConference) -> some View {
+        PIMDetailRow(String(localized: "Video call", bundle: .module)) {
+            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                if let name = conference.name { Text(verbatim: name) }
+                switch conference.status {
+                case .pending:
+                    Text("The video call is being created and appears after the next sync.", bundle: .module)
+                        .foregroundStyle(theme.textSecondary.color)
+                case .failure:
+                    Text("The video call couldn't be created. The event itself is saved.", bundle: .module)
+                        .foregroundStyle(theme.danger.color)
+                case .success, nil:
+                    if conference.name == nil { Text("Ready to join", bundle: .module) }
+                }
+            }
+        }
+        ForEach(Array(conference.dialIns.enumerated()), id: \.offset) { _, dialIn in
+            PIMDetailRow(String(localized: "Phone", bundle: .module), copies: dialIn.label ?? dialIn.uri) {
+                VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                    PIMDetailLink(text: dialIn.label ?? dialIn.uri, url: URL(string: dialIn.uri))
+                    if let pin = dialIn.pin, !pin.isEmpty {
+                        Text("PIN \(pin)", bundle: .module)
+                            .brevFont(.caption)
+                            .foregroundStyle(theme.textSecondary.color)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+        }
     }
 
     // MARK: - People
 
-    private var peopleSection: some View {
-        detailSection(
-            title: String(localized: "People", bundle: .module),
-            symbol: "person.2"
-        ) {
-            if let organizer = event.organizer {
-                personRow(
-                    name: organizer.name,
-                    email: organizer.email,
-                    role: String(localized: "Organizer", bundle: .module),
-                    rsvp: nil
-                )
+    /// The organizer first, and once, even when the calendar lists them as a guest too.
+    private var people: [PIMEventPerson] {
+        guard let organizer = event.organizer else { return event.attendees }
+        let guest = event.attendees.first { $0.email.caseInsensitiveCompare(organizer.email) == .orderedSame }
+        return [guest ?? organizer] + event.attendees.filter { $0 != guest }
+    }
+
+    private var peopleTitle: String {
+        people.count == 1
+            ? String(localized: "People", bundle: .module)
+            : String(localized: "People (\(people.count))", bundle: .module)
+    }
+
+    @ViewBuilder
+    private var peopleRows: some View {
+        let people = people
+        let short = !showsEveryone && people.count > Self.peopleShownFirst + 1
+        ForEach(Array((short ? people.prefix(Self.peopleShownFirst) : people[...]).enumerated()), id: \.offset) { _, person in
+            personRow(person)
+        }
+        if short {
+            Button { showsEveryone = true } label: {
+                Text("Show All \(people.count)", bundle: .module)
+                    .brevFont(.body)
+                    .foregroundStyle(theme.semanticAccent.color)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
             }
-            ForEach(event.attendees, id: \.email) { attendee in
-                personRow(
-                    name: attendee.name,
-                    email: attendee.email,
-                    role: nil,
-                    rsvp: attendee.rsvp
-                )
-            }
+            .buttonStyle(.plain)
         }
     }
 
-    private func personRow(
-        name: String?,
-        email: String,
-        role: String?,
-        rsvp: PIMEventPerson.RSVP?
-    ) -> some View {
-        HStack(spacing: BrevSpacing.sm) {
+    private func personRow(_ person: PIMEventPerson) -> some View {
+        let organizes = event.organizer.map { $0.email.caseInsensitiveCompare(person.email) == .orderedSame } ?? false
+        let name = person.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let details = [name.isEmpty ? nil : person.email, organizes ? String(localized: "Organizer", bundle: .module) : nil]
+            .compactMap { $0 }
+        return HStack(spacing: BrevSpacing.md) {
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                Text(name ?? email)
+                Text(verbatim: name.isEmpty ? person.email : name)
                     .brevFont(.body)
                     .foregroundStyle(theme.textPrimary.color)
-                if name != nil || role != nil {
-                    Text(
-                        [name != nil ? email : nil, role]
-                            .compactMap { $0 }
-                            .joined(separator: " · ")
-                    )
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
+                if !details.isEmpty {
+                    Text(verbatim: details.joined(separator: " · "))
+                        .brevFont(.caption)
+                        .foregroundStyle(theme.textSecondary.color)
                 }
             }
-            Spacer(minLength: BrevSpacing.sm)
-            if let rsvp {
-                Text(CalendarEventPresentation.rsvpText(for: rsvp))
-                    .brevFont(.caption)
-                    .foregroundStyle(rsvpColor(for: rsvp))
-                    .padding(.horizontal, BrevSpacing.xs)
-                    .padding(.vertical, BrevSpacing.xxs)
-                    .background(
-                        Capsule().fill(theme.bgSecondary.color)
-                    )
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if !organizes || person.rsvp == .declined || person.rsvp == .tentative { answer(person.rsvp) }
+        }
+        .contentShape(Rectangle())
+        .contextMenu {
+            if let url = PIMDetailText.mailURL(person.email) {
+                Button { openURL(url) } label: {
+                    Label(String(localized: "New Message", bundle: .module), systemImage: "envelope")
+                }
+            }
+            Button { TextClipboard.copy(person.email) } label: {
+                Label(String(localized: "Copy Address", bundle: .module), systemImage: "doc.on.doc")
             }
         }
         .accessibilityElement(children: .combine)
     }
 
-    private func rsvpColor(for rsvp: PIMEventPerson.RSVP) -> Color {
-        switch rsvp {
-        case .accepted: return theme.success.color
-        case .declined: return theme.danger.color
-        case .tentative: return theme.warning.color
-        case .needsAction, .delegated, .unknown:
-            return theme.textSecondary.color
-        }
-    }
-
-    // MARK: - Reminders
-
-    private var remindersSection: some View {
-        detailSection(
-            title: String(localized: "Reminders", bundle: .module),
-            symbol: "bell"
-        ) {
-            ForEach(Array(event.reminders.enumerated()), id: \.offset) { _, reminder in
-                Text(CalendarEventPresentation.reminderText(
-                    for: reminder
-                ))
-                .brevFont(.body)
-                .foregroundStyle(theme.textPrimary.color)
+    private func answer(_ rsvp: PIMEventPerson.RSVP) -> some View {
+        HStack(spacing: BrevSpacing.xs) {
+            Group {
+                switch rsvp {
+                case .accepted: Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.success.color)
+                case .declined: Image(systemName: "xmark.circle.fill").foregroundStyle(theme.danger.color)
+                case .tentative: Image(systemName: "questionmark.circle.fill").foregroundStyle(theme.warning.color)
+                case .needsAction, .delegated, .unknown: EmptyView()
+                }
             }
+            .accessibilityHidden(true)
+            Text(CalendarEventPresentation.rsvpText(for: rsvp))
+                .foregroundStyle(theme.textSecondary.color)
         }
+        .brevFont(.callout)
+        .fixedSize()
     }
 
-    // MARK: - Description
+    // MARK: - Files
 
-    /// Drive link attachments (#14) — tappable rows that open the URL.
-    private var attachmentsSection: some View {
-        detailSection(
-            title: String(localized: "Attachments", bundle: .module),
-            symbol: "paperclip"
-        ) {
-            ForEach(
-                Array(event.attachments.enumerated()),
-                id: \.offset
-            ) { _, attachment in
-                if let url = URL(string: attachment.url) {
-                    HStack(spacing: BrevSpacing.sm) {
-                        Button {
-                            openURL(url)
-                        } label: {
-                            HStack(spacing: BrevSpacing.sm) {
-                                Image(systemName: "link")
-                                    .foregroundStyle(theme.accent.color)
-                                Text(attachment.title ?? attachment.url)
-                                    .brevFont(.body)
-                                    .foregroundStyle(theme.textPrimary.color)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Spacer()
-                                Image(systemName: "arrow.up.right")
-                                    .foregroundStyle(theme.textTertiary.color)
-                            }
+    /// Drive link attachments (#14). Pressing one opens it.
+    private var attachmentRows: some View {
+        ForEach(Array(event.attachments.enumerated()), id: \.offset) { _, attachment in
+            if let url = URL(string: attachment.url) {
+                HStack(spacing: BrevSpacing.md) {
+                    Button { openURL(url) } label: {
+                        HStack(spacing: BrevSpacing.sm) {
+                            Image(systemName: "doc")
+                                .foregroundStyle(theme.textSecondary.color)
+                                .accessibilityHidden(true)
+                            Text(attachment.title ?? attachment.url)
+                                .brevFont(.body)
+                                .foregroundStyle(theme.textPrimary.color)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    if let onSaveAttachment, eligibleSaveAttachments?.contains(attachment) ?? true,
+                       GoogleDriveEventSaveModel.fileID(in: attachment.url) != nil {
+                        Button { onSaveAttachment(attachment) } label: {
+                            Image(systemName: "square.and.arrow.down")
+                                .foregroundStyle(theme.semanticAccent.color)
+                            #if os(iOS)
+                                .frame(width: 44, height: 44)
+                            #endif
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        if let onSaveAttachment,
-                           eligibleSaveAttachments?.contains(attachment) ?? true,
-                           GoogleDriveEventSaveModel.fileID(
-                               in: attachment.url
-                           ) != nil {
-                            Button {
-                                onSaveAttachment(attachment)
-                            } label: {
-                                Image(systemName: "square.and.arrow.down")
-                                    .foregroundStyle(theme.accent.color)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(
-                                String(
-                                    localized: "Save to Google Drive",
-                                    bundle: .module
-                                )
-                            )
-                        }
+                        .help(String(localized: "Save to Google Drive", bundle: .module))
+                        .accessibilityLabel(String(localized: "Save to Google Drive", bundle: .module))
                     }
                 }
             }
         }
     }
 
-    private func descriptionSection(_ description: String) -> some View {
-        detailSection(
-            title: String(localized: "Notes", bundle: .module),
-            symbol: "text.alignleft"
-        ) {
-            Text(description)
-                .brevFont(.body)
-                .foregroundStyle(theme.textPrimary.color)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    // MARK: - Provenance
-
-    private var provenanceFooter: some View {
-        HStack(spacing: BrevSpacing.xs) {
-            if let collection {
-                Circle()
-                    .fill(collectionColor)
-                    .frame(width: 7, height: 7)
-                    .accessibilityHidden(true)
-                Text(collection.displayName)
-            }
-            if let source {
-                Text(verbatim: "·")
-                Text(source.displayName)
-            }
-            if let providerUpdatedAt = event.providerUpdatedAt {
-                let style = CalendarGridLayout.displayStyle(.dateTime.month().day().hour().minute(), calendar: calendar)
-                Text(verbatim: "·")
-                Text(String(
-                    localized:
-                    "Updated \(providerUpdatedAt.formatted(style))",
-                    bundle: .module
-                ))
-            }
-        }
-        .brevFont(.caption)
-        .foregroundStyle(theme.textTertiary.color)
-    }
-
-    // MARK: - Building blocks
-
-    private func detailRow<Content: View>(
-        symbol: String,
-        label: String,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        HStack(alignment: .top, spacing: BrevSpacing.sm) {
-            Image(systemName: symbol)
-                .brevFont(.body)
-                .foregroundStyle(theme.textSecondary.color)
-                .frame(width: 20, alignment: .center)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                Text(label)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
-                content()
-                    .brevFont(.body)
-                    .foregroundStyle(theme.textPrimary.color)
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private func detailSection<Content: View>(
-        title: String,
-        symbol: String,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            Label(title, systemImage: symbol)
-                .brevFont(.subheadline)
-                .foregroundStyle(theme.textSecondary.color)
-            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                content()
-            }
-            .padding(.leading, BrevSpacing.xs)
-        }
-    }
-
     private var collectionColor: Color {
-        guard let hex = collection?.colorHex else {
-            return theme.info.color
-        }
-        return BrevColor(hex).color
+        collection?.colorHex.map { BrevColor($0).color } ?? theme.info.color
     }
 }

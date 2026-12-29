@@ -12,6 +12,7 @@
 
 import BrevBackend
 @testable import BrevMail
+import SwiftUI
 import Testing
 
 @Suite("IMAPAccountSetupPresentation")
@@ -63,142 +64,96 @@ struct IMAPAccountSetupPresentationTests {
         #expect(!subtitle.localizedCaseInsensitiveContains("skip"))
     }
 
-    @Test("account details appear only after discovery or during password repair")
-    func accountDetailsFollowDiscovery() {
-        #expect(!IMAPAccountSetupPresentation.showsAccountDetails(
-            path: .undiscovered,
-            isReauthentication: false
-        ))
-        #expect(IMAPAccountSetupPresentation.showsAccountDetails(
-            path: .discovered,
-            isReauthentication: false
-        ))
-        #expect(IMAPAccountSetupPresentation.showsAccountDetails(
-            path: .undiscovered,
-            isReauthentication: true
-        ))
-    }
-
-    @Test("iPhone toolbar Add hides while OAuth sign-in is the primary path")
-    func toolbarAddHidesOnOAuthPath() {
-        #expect(!IMAPAccountSetupPresentation.showsToolbarAddAction(showsOAuthPrimary: true))
-        #expect(IMAPAccountSetupPresentation.showsToolbarAddAction(showsOAuthPrimary: false))
-    }
-
-    @Test("inline Test connection appears only with expanded editable server fields")
-    func inlineTestConnectionNeedsEditableServerFields() {
-        #expect(IMAPAccountSetupPresentation.showsInlineTestConnection(
-            isAdvancedSetupExpanded: true,
-            visibility: .editable
-        ))
-        #expect(!IMAPAccountSetupPresentation.showsInlineTestConnection(
-            isAdvancedSetupExpanded: false,
-            visibility: .editable
-        ))
-        #expect(!IMAPAccountSetupPresentation.showsInlineTestConnection(
-            isAdvancedSetupExpanded: true,
-            visibility: .summaryOnly
-        ))
-        #expect(!IMAPAccountSetupPresentation.showsInlineTestConnection(
-            isAdvancedSetupExpanded: true,
-            visibility: .hidden
-        ))
-    }
-
-    @Test("manual server details remain gated by Advanced setup")
-    func manualServerDetailsRemainAdvanced() {
-        #expect(!IMAPAccountSetupPresentation.showsAdvancedServerFields(
-            isAdvancedSetupExpanded: false,
-            visibility: .editable
-        ))
-        #expect(IMAPAccountSetupPresentation.showsAdvancedServerFields(
-            isAdvancedSetupExpanded: true,
-            visibility: .editable
-        ))
-        #expect(!IMAPAccountSetupPresentation.showsAdvancedServerFields(
-            isAdvancedSetupExpanded: true,
-            visibility: .hidden
-        ))
-    }
-
-    @Test("discovery is available only for valid email addresses")
-    func discoveryIsAvailableOnlyForValidEmailAddresses() {
-        #expect(IMAPAccountSetupPresentation.canDiscoverSettings(
-            emailAddress: " person@example.org ",
-            isDiscoveryAvailable: true
-        ))
-        #expect(!IMAPAccountSetupPresentation.canDiscoverSettings(
-            emailAddress: "not-an-email",
-            isDiscoveryAvailable: true
-        ))
-        #expect(!IMAPAccountSetupPresentation.canDiscoverSettings(
-            emailAddress: "person@example_org.com",
-            isDiscoveryAvailable: true
-        ))
-        #expect(!IMAPAccountSetupPresentation.canDiscoverSettings(
-            emailAddress: " ",
-            isDiscoveryAvailable: true
-        ))
-        #expect(!IMAPAccountSetupPresentation.canDiscoverSettings(
-            emailAddress: "person@example.org",
-            isDiscoveryAvailable: false
-        ))
-    }
-
-    @Test("invalid discovery email explains local validation before network probes")
-    func invalidDiscoveryEmailExplainsLocalValidation() throws {
-        let message = try #require(
-            IMAPAccountSetupPresentation.discoveryValidationMessage(
-                emailAddress: "not-an-email",
-                isDiscoveryAvailable: true
-            )
-        )
-
-        #expect(message.localizedCaseInsensitiveContains("valid email"))
-        #expect(message.localizedCaseInsensitiveContains("Find settings"))
-    }
-
     @Test("connection test status copy explains non-persisting validation")
     func connectionTestStatusCopyExplainsNonPersistingValidation() {
         #expect(IMAPAccountSetupPresentation.connectionTestSuccessMessage.localizedCaseInsensitiveContains("IMAP"))
         #expect(IMAPAccountSetupPresentation.connectionTestSuccessMessage.localizedCaseInsensitiveContains("SMTP"))
         #expect(IMAPAccountSetupPresentation.connectionTestSuccessMessage.localizedCaseInsensitiveContains("No account"))
-        #expect(IMAPAccountSetupPresentation.connectionTestUnavailableMessage.localizedCaseInsensitiveContains("not available"))
+        #expect(IMAPAccountSetupPresentation.connectionTestUnavailableMessage.contains("can't test"))
     }
 
-    @Test("server fields stay hidden until setup has discovered or manual settings")
-    func serverFieldsStayHiddenUntilSetupHasSettings() {
-        #expect(IMAPAccountSetupPresentation.serverFieldVisibility(
-            discovery: nil,
-            showServerFields: false,
-            path: .undiscovered
-        ) == .hidden)
-        #expect(IMAPAccountSetupPresentation.serverFieldVisibility(
-            discovery: nil,
-            showServerFields: true,
-            path: .undiscovered
-        ) == .editable)
-        #expect(IMAPAccountSetupPresentation.serverFieldVisibility(
-            discovery: nil,
-            showServerFields: false,
-            path: .manual
-        ) == .editable)
+    @Test("the provider list is skipped when it would hold one choice")
+    func firstStep() {
+        func step(_ provider: Bool, _ email: Bool, _ jmap: Bool) -> IMAPAccountSetupPresentation.Step {
+            IMAPAccountSetupPresentation.firstStep(
+                offersProviderSignIn: provider, offersEmailSetup: email, offersJMAP: jmap
+            )
+        }
+        #expect(step(true, true, true) == .providers)
+        #expect(step(true, false, false) == .providers)
+        #expect(step(false, true, true) == .address)
+        #expect(step(false, false, true) == .servers)
+        // Nothing to choose: the list explains that setup is unavailable.
+        #expect(step(false, false, false) == .providers)
     }
 
-    @Test("built-in provider settings summarize before exposing server fields")
-    func builtInProviderSettingsSummarizeBeforeExposingServerFields() throws {
-        let discovery = try #require(MailAccountAutodiscovery.profile(forEmailAddress: "person@fastmail.com"))
+    @Test("settings that need no review go to the password, all others to the server details")
+    func stepAfterLookup() throws {
+        func step(
+            _ path: IMAPAccountSetupPresentation.SetupPath,
+            _ authentication: MailServerAuthentication,
+            provider: Bool = false
+        ) -> IMAPAccountSetupPresentation.Step {
+            IMAPAccountSetupPresentation.step(
+                after: path, incomingAuthentication: authentication, offersProviderSignIn: provider
+            )
+        }
+        #expect(step(.discovered, .password) == .signIn)
+        #expect(step(.discovered, .appPassword) == .signIn)
+        #expect(step(.google, .xoauth2, provider: true) == .signIn)
+        // Brev cannot answer these, so the user has to choose another way in.
+        #expect(step(.discovered, .encryptedPassword) == .servers)
+        #expect(step(.discovered, .xoauth2) == .servers)
+        #expect(step(.manual, .password) == .servers)
 
-        #expect(IMAPAccountSetupPresentation.serverFieldVisibility(
-            discovery: discovery,
-            showServerFields: false,
-            path: .discovered
-        ) == .summaryOnly)
-        #expect(IMAPAccountSetupPresentation.serverFieldVisibility(
-            discovery: discovery,
-            showServerFields: true,
-            path: .discovered
-        ) == .editable)
+        // fastmail → messagingengine MX is a confident match (no manual review).
+        let discovery = try #require(
+            MailAccountAutodiscovery.providerResult(
+                forMXRecords: [MailMXRecord(preference: 5, exchange: "in1-smtp.messagingengine.com")],
+                emailAddress: "henrik@example.com"
+            )
+        )
+        #expect(!discovery.requiresManualReview)
+        #expect(IMAPAccountSetupPresentation.signInTitle(for: discovery).contains("Fastmail"))
+        #expect(MailAccountAutodiscovery.manualFallback(forEmailAddress: "person@example.org").requiresManualReview)
+    }
+
+    @Test("the username follows the address until another name is typed")
+    func usernameField() throws {
+        let server = try #require(MailAccountAutodiscovery.manualFallback(forEmailAddress: "first@example.org").incoming)
+        var template = "%EMAILADDRESS%"
+        func field(_ address: String) -> Binding<String> {
+            IMAPAccountSetupPresentation.usernameBinding(
+                Binding(get: { template }, set: { template = $0 }), server: server, emailAddress: address
+            )
+        }
+        #expect(field("first@example.org").wrappedValue == "first@example.org")
+        #expect(field("").wrappedValue.isEmpty)
+
+        field("first@example.org").wrappedValue = "maria"
+        #expect(template == "maria")
+        #expect(field("other@example.org").wrappedValue == "maria")
+
+        // Clearing the field leaves it empty instead of filling it in again.
+        field("first@example.org").wrappedValue = ""
+        #expect(field("first@example.org").wrappedValue.isEmpty)
+
+        field("first@example.org").wrappedValue = "first@example.org"
+        #expect(template == "%EMAILADDRESS%")
+    }
+
+    @Test("a password repair waits for the lookup only where the provider signs in")
+    func providerSignInAddresses() {
+        #expect(IMAPAccountSetupPresentation.usesProviderSignIn(emailAddress: "person@gmail.com"))
+        #expect(IMAPAccountSetupPresentation.usesProviderSignIn(emailAddress: "person@outlook.com"))
+        #expect(!IMAPAccountSetupPresentation.usesProviderSignIn(emailAddress: "person@fastmail.com"))
+        #expect(!IMAPAccountSetupPresentation.usesProviderSignIn(emailAddress: "person@example.org"))
+    }
+
+    @Test("a malformed address is explained with an example")
+    func invalidEmailMessage() {
+        #expect(IMAPAccountSetupPresentation.invalidEmailMessage.localizedCaseInsensitiveContains("valid email"))
+        #expect(IMAPAccountSetupPresentation.invalidEmailMessage.contains("@"))
     }
 
     @Test("skip shortcuts seed Google Outlook and manual IMAP/SMTP")
@@ -261,44 +216,13 @@ struct IMAPAccountSetupPresentationTests {
         ))
     }
 
-    @Test("the manual fallback exposes server fields immediately for review")
-    func manualFallbackExposesServerFields() {
-        let discovery = MailAccountAutodiscovery.manualFallback(
-            forEmailAddress: "person@example.org"
-        )
-
-        #expect(IMAPAccountSetupPresentation.serverFieldVisibility(
-            discovery: discovery,
-            showServerFields: false,
-            path: .discovered
-        ) == .editable)
-    }
-
-    @Test("a confident DNS match summarizes server fields like a built-in profile")
-    func confidentDiscoverySummarizesServerFields() throws {
-        // fastmail → messagingengine MX is a confident match (no manual review).
-        let discovery = try #require(
-            MailAccountAutodiscovery.providerResult(
-                forMXRecords: [MailMXRecord(preference: 5, exchange: "in1-smtp.messagingengine.com")],
-                emailAddress: "henrik@example.com"
-            )
-        )
-        #expect(discovery.requiresManualReview == false)
-        #expect(discovery.displayName == "Fastmail")
-        #expect(IMAPAccountSetupPresentation.serverFieldVisibility(
-            discovery: discovery,
-            showServerFields: false,
-            path: .discovered
-        ) == .summaryOnly)
-    }
-
     @Test("setup auth errors explain credentials instead of stale session sign-in")
     func setupAuthErrorsExplainCredentialsInsteadOfStaleSessionSignIn() {
         let message = IMAPAccountSetupPresentation.setupFailureMessage(
             forSessionSignInError: MailBackendError.authenticationRequired.localizedDescription
         )
 
-        #expect(message.localizedCaseInsensitiveContains("credentials"))
+        #expect(message.localizedCaseInsensitiveContains("email address or password"))
         #expect(message.localizedCaseInsensitiveContains("app password"))
         #expect(!message.localizedCaseInsensitiveContains("sign in again"))
     }
@@ -309,21 +233,16 @@ struct IMAPAccountSetupPresentationTests {
             for: IMAPClientError.authenticationFailed("A2 NO authentication failed")
         )
 
-        #expect(message.localizedCaseInsensitiveContains("IMAP authentication failed"))
+        #expect(message.contains("incoming mail server didn't accept"))
         #expect(message.localizedCaseInsensitiveContains("app password"))
     }
 
     @Test("unavailable discovery explains manual setup remains available")
-    func unavailableDiscoveryExplainsManualSetupRemainsAvailable() throws {
-        let message = try #require(
-            IMAPAccountSetupPresentation.discoveryValidationMessage(
-                emailAddress: "person@example.org",
-                isDiscoveryAvailable: false
-            )
-        )
+    func unavailableDiscoveryExplainsManualSetupRemainsAvailable() {
+        let message = IMAPAccountSetupPresentation.discoveryUnavailableMessage
 
-        #expect(message.localizedCaseInsensitiveContains("automatic"))
-        #expect(message.localizedCaseInsensitiveContains("manual"))
+        #expect(message.contains("can't look up"))
+        #expect(message.contains("Enter the mail servers yourself"))
         #expect(!message.localizedCaseInsensitiveContains("valid email"))
     }
 
@@ -440,7 +359,7 @@ struct IMAPAccountSetupPresentationTests {
         )
 
         #expect(!IMAPAccountSetupPresentation.canSubmit(state))
-        #expect(IMAPAccountSetupPresentation.credentialWarning(state)?.contains("invalid") == true)
+        #expect(IMAPAccountSetupPresentation.credentialWarning(state)?.contains("can't be used") == true)
     }
 
     @Test("unsafe username templates block account submission")
@@ -538,10 +457,9 @@ struct IMAPAccountSetupPresentationTests {
         )
 
         #expect(!IMAPAccountSetupPresentation.canSubmit(state))
-        #expect(IMAPAccountSetupPresentation.authenticationWarning(state)?.contains("OAuth2") == true)
         #expect(IMAPAccountSetupPresentation.authenticationWarning(state)?.contains("Microsoft") == true)
         let unavailable = IMAPAccountSetupPresentation.authenticationWarning(state, oauthAvailable: false)
-        #expect(unavailable?.contains("OAuth2 sign-in is unavailable") == true)
+        #expect(unavailable?.contains("sign-in page") == true)
         #expect(unavailable?.contains("Sign in with Microsoft") == false)
     }
 
@@ -561,8 +479,8 @@ struct IMAPAccountSetupPresentationTests {
 
         let warning = IMAPAccountSetupPresentation.authenticationWarning(state)
 
-        #expect(warning?.contains("Change") == true)
-        #expect(warning?.contains("TLS/STARTTLS") == true)
+        #expect(warning?.contains("Incoming IMAP") == true)
+        #expect(warning?.contains("Choose Password or App password") == true)
     }
 
     @Test("discovered iCloud profile explains app-specific password and where to create one")
@@ -571,12 +489,11 @@ struct IMAPAccountSetupPresentationTests {
             MailAccountAutodiscovery.profile(forEmailAddress: "person@icloud.com")
         )
 
-        let guidance = try #require(
-            IMAPAccountSetupPresentation.discoveryGuidance(for: discovery)
-        )
+        #expect(discovery.incoming?.authentication == .appPassword)
+        let guidance = IMAPAccountSetupPresentation.appPasswordGuidance(providerName: discovery.displayName)
 
         #expect(guidance.localizedCaseInsensitiveContains("app-specific password"))
-        #expect(guidance.localizedCaseInsensitiveContains("appleid.apple.com"))
+        #expect(guidance.contains("account.apple.com"))
     }
 
     @Test("iCloud app-password guidance exposes Apple ID action")
@@ -591,6 +508,7 @@ struct IMAPAccountSetupPresentationTests {
         #expect(url.host == "appleid.apple.com")
         #expect(title.localizedCaseInsensitiveContains("app-specific password"))
         #expect(IMAPAccountSetupPresentation.appPasswordHelpURL(providerName: "Fastmail") == nil)
+        #expect(IMAPAccountSetupPresentation.appPasswordHelpURL(providerName: "Gmail")?.host == "myaccount.google.com")
     }
 
     @Test("iCloud reauthentication guidance points to app-specific password")
@@ -604,28 +522,12 @@ struct IMAPAccountSetupPresentationTests {
         #expect(IMAPAccountSetupPresentation.reauthenticationGuidance(emailAddress: "person@example.org") == nil)
     }
 
-    @Test("discovered OAuth profiles explain why account setup is blocked")
-    func discoveredOAuthProfilesExplainWhyAccountSetupIsBlocked() throws {
-        let discovery = try #require(
-            MailAccountAutodiscovery.profile(forEmailAddress: "person@outlook.com")
-        )
-
-        let guidance = try #require(
-            IMAPAccountSetupPresentation.discoveryGuidance(for: discovery)
-        )
-
-        #expect(guidance.localizedCaseInsensitiveContains("OAuth2"))
-        #expect(guidance.localizedCaseInsensitiveContains("Microsoft"))
-        #expect(guidance.localizedCaseInsensitiveContains("manual password"))
-    }
-
-    @Test("Microsoft profiles omit Graph guidance when the connector is unavailable")
+    @Test("Microsoft sign-in without the native connector asks for IMAP access")
     func microsoftProfilesWithoutGraph() throws {
         let discovery = try #require(
             MailAccountAutodiscovery.profile(forEmailAddress: "person@outlook.com")
         )
 
-        #expect(IMAPAccountSetupPresentation.nativeExchangeGuidance(for: discovery) == nil)
         let action = try #require(
             IMAPAccountSetupPresentation.oauthAction(
                 for: discovery,
@@ -635,15 +537,6 @@ struct IMAPAccountSetupPresentationTests {
         )
         #expect(action.isEnabled)
         #expect(action.helpText == "Brev will open Microsoft sign-in and request IMAP/SMTP access for this mailbox.")
-    }
-
-    @Test("non-Microsoft profiles do not expose native Exchange guidance")
-    func nonMicrosoftProfilesDoNotExposeNativeExchangeGuidance() throws {
-        let discovery = try #require(
-            MailAccountAutodiscovery.profile(forEmailAddress: "person@gmail.com")
-        )
-
-        #expect(IMAPAccountSetupPresentation.nativeExchangeGuidance(for: discovery) == nil)
     }
 
     @Test("explicit Google shortcut keeps custom Workspace domain while using Gmail servers")
@@ -698,10 +591,10 @@ struct IMAPAccountSetupPresentationTests {
         )
 
         #expect(action.provider == .microsoft)
-        #expect(action.title == "Microsoft sign-in not configured")
+        #expect(action.title == "Microsoft sign-in isn't available")
         #expect(!action.isEnabled)
         #expect(action
-            .helpText == "This build is missing the Microsoft OAuth client ID. Use a build with Microsoft sign-in configured.")
+            .helpText == "This version of Brev can't sign in with Microsoft.")
     }
 
     @Test("unavailable OAuth setup explains build support separately from client configuration")
@@ -719,9 +612,9 @@ struct IMAPAccountSetupPresentationTests {
         )
 
         #expect(action.provider == .google)
-        #expect(action.title == "Google sign-in not available")
+        #expect(action.title == "Google sign-in isn't available")
         #expect(!action.isEnabled)
-        #expect(action.helpText == "OAuth sign-in is not available in this build.")
+        #expect(action.helpText == "This version of Brev can't open the provider's sign-in page.")
     }
 
     @Test("Microsoft 365 discovery on a work domain offers Graph only for known hosts")
@@ -743,24 +636,13 @@ struct IMAPAccountSetupPresentationTests {
         #expect(action(for: discovery)?.title == "Sign in with Microsoft 365")
         discovery.incoming?.host = "outlook.office365.com.example.org"
         #expect(action(for: discovery) == nil)
-        #expect(IMAPAccountSetupPresentation.nativeExchangeGuidance(for: discovery, isNativeMicrosoftGraphAvailable: true) == nil)
     }
 
-    @Test("Microsoft profiles advertise native Microsoft 365 (Graph) when connector is available")
+    @Test("Microsoft profiles use the native Microsoft 365 connector when it is available")
     func microsoftProfilesAdvertiseNativeGraphWhenAvailable() throws {
         let discovery = try #require(
             MailAccountAutodiscovery.profile(forEmailAddress: "person@outlook.com")
         )
-
-        let guidance = try #require(
-            IMAPAccountSetupPresentation.nativeExchangeGuidance(
-                for: discovery,
-                isNativeMicrosoftGraphAvailable: true
-            )
-        )
-        #expect(guidance.title == "Native Microsoft 365 (Graph) available")
-        #expect(guidance.message.localizedCaseInsensitiveContains("Microsoft Graph"))
-        #expect(guidance.message.localizedCaseInsensitiveContains("IMAP/SMTP"))
 
         let action = try #require(
             IMAPAccountSetupPresentation.oauthAction(

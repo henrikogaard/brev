@@ -28,10 +28,10 @@ enum ThreadConversationHeaderPresentation {
         case 2:
             return String(localized: "\(names[0]) and \(names[1])", bundle: .module)
         case 3:
-            return String(localized: "\(names[0]), \(names[1]), and \(names[2])", bundle: .module)
+            return String(localized: "\(names[0]), \(names[1]) and \(names[2])", bundle: .module)
         default:
             let others = names.count - 2
-            return String(localized: "\(names[0]), \(names[1]), and \(others) others", bundle: .module)
+            return String(localized: "\(names[0]), \(names[1]) and \(others) others", bundle: .module)
         }
     }
 }

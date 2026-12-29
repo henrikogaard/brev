@@ -52,13 +52,13 @@ struct ReaderQuickReplyBarTests {
 
     @Test("send and auxiliary button targets match platform HIG sizes")
     func buttonTargetSizes() {
-        #expect(ReaderQuickReplyLayoutPolicy.sendButtonSize(isTouchPlatform: false) == 34)
+        #expect(ReaderQuickReplyLayoutPolicy.sendButtonSize(isTouchPlatform: false) == 36)
         #expect(ReaderQuickReplyLayoutPolicy.sendButtonSize(isTouchPlatform: true) == 44)
         #expect(ReaderQuickReplyLayoutPolicy.auxiliaryButtonSize(isTouchPlatform: false) == 28)
         #expect(ReaderQuickReplyLayoutPolicy.auxiliaryButtonSize(isTouchPlatform: true) == 44)
         #expect(ReaderQuickReplyLayoutPolicy.undoButtonSize(isTouchPlatform: false) == 32)
         #expect(ReaderQuickReplyLayoutPolicy.undoButtonSize(isTouchPlatform: true) == 44)
-        #expect(ReaderQuickReplyLayoutPolicy.inputCornerRadius == 20)
+        #expect(ReaderQuickReplyLayoutPolicy.inputCornerRadius(isTouchPlatform: true) == 20)
     }
 
     @Test("canSend requires non-whitespace draft text and an enabled idle bar")

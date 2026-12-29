@@ -11,6 +11,7 @@
  */
 
 import BrevDesign
+import BrevSettings
 import BrevThemes
 import SwiftUI
 
@@ -101,7 +102,7 @@ enum MailKeyboardShortcutInventory {
                 alternates: "⌘S"
             ),
             .init(
-                action: String(localized: "Report Junk", bundle: .module),
+                action: String(localized: "Report Spam", bundle: .module),
                 shortcut: "⌘⇧J"
             ),
         ]
@@ -185,12 +186,12 @@ enum MailKeyboardShortcutInventory {
                 isMacOSOnly: true
             ),
             .init(
-                action: String(localized: "Expand Thread", bundle: .module),
+                action: String(localized: "Expand Conversation", bundle: .module),
                 shortcut: "→",
                 isMacOSOnly: true
             ),
             .init(
-                action: String(localized: "Collapse Thread / Go to Parent", bundle: .module),
+                action: String(localized: "Collapse Conversation or Go to First Message", bundle: .module),
                 shortcut: "←",
                 isMacOSOnly: true
             ),
@@ -258,9 +259,9 @@ enum MailKeyboardShortcutInventory {
         ]
         let sections: [MailKeyboardShortcutSection] = [
             .init(title: String(localized: "Messages", bundle: .module), entries: messages),
-            .init(title: String(localized: "Message Actions", bundle: .module), entries: actions),
+            .init(title: String(localized: "Message actions", bundle: .module), entries: actions),
             .init(title: String(localized: "Navigation", bundle: .module), entries: navigation),
-            .init(title: String(localized: "Message List", bundle: .module), entries: messageList),
+            .init(title: String(localized: "Message list", bundle: .module), entries: messageList),
             .init(title: String(localized: "Mailbox", bundle: .module), entries: mailbox),
         ]
         #if os(macOS)
@@ -276,19 +277,46 @@ enum MailKeyboardShortcutInventory {
     }
 }
 
+#if os(macOS)
+extension MailKeyboardShortcutInventory {
+    /// The keys that work alone in the message list and the reader. They can be
+    /// switched off in Settings, so they have a section of their own.
+    static var singleKeys: MailKeyboardShortcutSection {
+        func entry(_ action: String, _ key: MailSingleKeyShortcut) -> MailKeyboardShortcut {
+            MailKeyboardShortcut(action: action, shortcut: key.keyLabel, isMacOSOnly: true)
+        }
+        return MailKeyboardShortcutSection(
+            title: String(localized: "Single keys", bundle: .module),
+            entries: [
+                entry(String(localized: "Next Message", bundle: .module), .next),
+                entry(String(localized: "Previous Message", bundle: .module), .previous),
+                entry(String(localized: "Archive", bundle: .module), .archive),
+                entry(String(localized: "Reply", bundle: .module), .reply),
+                entry(String(localized: "Flag / Unflag", bundle: .module), .star),
+                entry(String(localized: "Delete", bundle: .module), .delete),
+                entry(String(localized: "Snooze…", bundle: .module), .snooze),
+            ]
+        )
+    }
+}
+#endif
+
 /// Read-only reference panel listing every Brev keyboard shortcut.
 ///
 /// Shown in its own window via the Help menu. Intentionally simple —
 /// no interaction beyond scrolling and window close.
 public struct KeyboardShortcutsHelpView: View {
     @Environment(\.brevTheme) private var theme
+    #if os(macOS)
+    @AppStorage(MailKeyboardPreferences.singleKeyShortcuts) private var usesSingleKeys = true
+    #endif
 
     public init() {}
 
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: BrevSpacing.xl) {
-                ForEach(MailKeyboardShortcutInventory.sections, id: \.title) { section in
+                ForEach(sections, id: \.title) { section in
                     sectionView(section)
                 }
             }
@@ -298,6 +326,14 @@ public struct KeyboardShortcutsHelpView: View {
         .background(theme.bgPrimary.color)
         #if os(macOS)
             .frame(minWidth: 380, idealWidth: 440, minHeight: 400, idealHeight: 520)
+        #endif
+    }
+
+    private var sections: [MailKeyboardShortcutSection] {
+        #if os(macOS)
+        MailKeyboardShortcutInventory.sections + (usesSingleKeys ? [MailKeyboardShortcutInventory.singleKeys] : [])
+        #else
+        MailKeyboardShortcutInventory.sections
         #endif
     }
 
@@ -323,13 +359,10 @@ public struct KeyboardShortcutsHelpView: View {
                     }
                     Text(entry.shortcut)
                         .brevFont(.footnote)
-                        .foregroundStyle(theme.textSecondary.color)
+                        .foregroundStyle(theme.secondaryTextOnNeutralFill.color)
                         .padding(.horizontal, BrevSpacing.xs)
                         .padding(.vertical, BrevSpacing.xxs)
-                        .background(
-                            RoundedRectangle(cornerRadius: BrevRadius.sm)
-                                .fill(theme.bgSecondary.color)
-                        )
+                        .background(theme.neutralFill(), in: RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous))
                 }
                 .padding(.vertical, BrevSpacing.xxs)
             }

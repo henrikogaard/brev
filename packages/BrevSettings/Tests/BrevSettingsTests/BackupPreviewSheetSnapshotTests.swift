@@ -15,17 +15,14 @@ import AppKit
 import BrevBackend
 @testable import BrevSettings
 import BrevThemes
-import SnapshotTesting
-import SwiftUI
 import Testing
 
-@Suite("Backup preview sheet snapshots")
+@Suite("Backup preview sheet snapshots", .serialized)
 @MainActor
 struct BackupPreviewSheetSnapshotTests {
     @Test("Preview sheet renders in light and dark",
           arguments: ["light", "dark"], [false, true])
-    func previewSheetRenders(_ mode: String, _ withMail: Bool) {
-        guard #available(macOS 26.0, *) else { return }
+    func previewSheetRenders(_ mode: String, _ withMail: Bool) async throws {
         let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
         let preview = BackupPreview(
             url: URL(fileURLWithPath: "/tmp/Brev backup.brevbackup"),
@@ -70,49 +67,11 @@ struct BackupPreviewSheetSnapshotTests {
             mailBytes: withMail ? 1_000_000 : 0,
             alreadySignedInAccounts: 0
         )
-        let view = BackupPreviewSheet(preview: preview, onCancel: {}, onRestore: { _, _ in })
-            .brevTheme(theme)
-            .environment(\.colorScheme, theme.mode.colorScheme)
-
-        let size = CGSize(width: 460, height: 560)
-        let host = NSHostingController(rootView: view)
-        let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.borderless], backing: .buffered, defer: false
+        let image = try await LoadedSettingsImage.capture(
+            SettingsFixture.host(BackupPreviewSheet(preview: preview, onCancel: {}, onRestore: { _, _ in }), theme: theme),
+            size: CGSize(width: 460, height: 560), showing: "In this backup"
         )
-        window.isReleasedWhenClosed = false
-        window.contentViewController = host
-        window.layoutIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-        defer { window.contentViewController = nil; window.close() }
-        let rendered = host.view
-        rendered.frame.size = size
-        rendered.layoutSubtreeIfNeeded()
-
-        let bitmap = NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: Int(size.width * 2),
-            pixelsHigh: Int(size.height * 2),
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bitmapFormat: .alphaFirst,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        )!
-        bitmap.size = size
-        rendered.cacheDisplay(in: rendered.bounds, to: bitmap)
-        let image = NSImage(size: size)
-        image.addRepresentation(bitmap)
-
-        assertSnapshot(
-            of: image,
-            as: .image(precision: 0.99, perceptualPrecision: 0.98),
-            named: "backup-preview-" + mode + (withMail ? "-with-mail" : ""),
-            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES"
-        )
+        LoadedSettingsImage.assert(image, named: mode + (withMail ? "-with-mail" : ""), testName: #function)
     }
 }
 #endif

@@ -61,34 +61,13 @@ public enum OfflineRetentionPolicy: String, CaseIterable, Sendable, Codable, Ide
     public var displayName: String {
         switch self {
         case .keepAll: return String(localized: "Everything", bundle: .module)
-        case .keep1Year: return String(localized: "1 year", bundle: .module)
-        case .keep6Months: return String(localized: "6 months", bundle: .module)
-        case .keep90Days: return String(localized: "90 days", bundle: .module)
-        case .keep30Days: return String(localized: "30 days", bundle: .module)
-        case .keep14Days: return String(localized: "14 days", bundle: .module)
-        case .keep7Days: return String(localized: "7 days", bundle: .module)
-        case .headersOnly: return String(localized: "Headers only", bundle: .module)
-        }
-    }
-
-    public var description: String {
-        switch self {
-        case .keepAll:
-            return String(localized: "Keep all synced messages available locally.", bundle: .module)
-        case .keep1Year:
-            return String(localized: "Keep full message content for the latest year.", bundle: .module)
-        case .keep6Months:
-            return String(localized: "Keep full message content for the latest 6 months.", bundle: .module)
-        case .keep90Days:
-            return String(localized: "Keep full message content for the latest 90 days.", bundle: .module)
-        case .keep30Days:
-            return String(localized: "Keep full message content for the latest 30 days.", bundle: .module)
-        case .keep14Days:
-            return String(localized: "Keep full message content for the latest 14 days.", bundle: .module)
-        case .keep7Days:
-            return String(localized: "Keep full message content for the latest 7 days.", bundle: .module)
-        case .headersOnly:
-            return String(localized: "Keep headers only; load body content on demand.", bundle: .module)
+        case .keep1Year: return String(localized: "Last year", bundle: .module)
+        case .keep6Months: return String(localized: "Last 6 months", bundle: .module)
+        case .keep90Days: return String(localized: "Last 90 days", bundle: .module)
+        case .keep30Days: return String(localized: "Last 30 days", bundle: .module)
+        case .keep14Days: return String(localized: "Last 14 days", bundle: .module)
+        case .keep7Days: return String(localized: "Last 7 days", bundle: .module)
+        case .headersOnly: return String(localized: "Only sender and subject", bundle: .module)
         }
     }
 

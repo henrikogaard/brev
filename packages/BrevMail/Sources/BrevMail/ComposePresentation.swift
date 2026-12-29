@@ -11,6 +11,7 @@
  */
 
 import BrevBackend
+import BrevDesign
 import CoreGraphics
 import Foundation
 
@@ -156,7 +157,6 @@ enum ComposeToolbarAction: Equatable, Sendable, Hashable {
     case format
     case signature
     case templates
-    case messageOptions
     case security
     case aiWriter
     case editorAppearance
@@ -179,10 +179,8 @@ enum ComposeToolbarAction: Equatable, Sendable, Hashable {
             return String(localized: "Signature", bundle: .module)
         case .templates:
             return String(localized: "Templates", bundle: .module)
-        case .messageOptions:
-            return String(localized: "Message Options", bundle: .module)
         case .security:
-            return String(localized: "Message Security", bundle: .module)
+            return String(localized: "Encryption", bundle: .module)
         case .aiWriter:
             return String(localized: "AI Writer", bundle: .module)
         case .editorAppearance:
@@ -192,28 +190,22 @@ enum ComposeToolbarAction: Equatable, Sendable, Hashable {
         case .saveDraft:
             return String(localized: "Save Draft", bundle: .module)
         case .scheduleSend:
-            return String(localized: "Schedule send", bundle: .module)
+            return String(localized: "Schedule Send", bundle: .module)
         case .send:
             return String(localized: "Send", bundle: .module)
         case .discardDraft:
-            return String(localized: "Discard Draft", bundle: .module)
+            return String(localized: "Delete Draft", bundle: .module)
         case .moreActions:
             return String(localized: "Compose actions", bundle: .module)
         }
     }
-}
 
-struct ComposeToolbarActionLayout: Equatable, Sendable {
-    let primaryActions: [ComposeToolbarAction]
-    let utilityActions: [ComposeToolbarAction]
-    let overflowActions: [ComposeToolbarAction]
-
-    var moreActionsAccessibilityLabel: String {
-        ComposeToolbarAction.moreActions.accessibilityLabel
-    }
-
-    var moreActionsAccessibilityValue: String {
-        overflowActions.map(\.accessibilityLabel).joined(separator: ", ")
+    /// The action in a menu, with "…" when it asks or opens something first.
+    var menuTitle: String {
+        switch self {
+        case .templates, .discardDraft: accessibilityLabel.askingFirst
+        default: accessibilityLabel
+        }
     }
 }
 
@@ -270,44 +262,6 @@ enum ComposePresentation {
         hasCapability && !isInteractionBlocked
     }
 
-    static func toolbarActionLayout(for platform: ComposeLayoutPlatform) -> ComposeToolbarActionLayout {
-        switch platform {
-        case .compactIOS, .compactIOSAccessibility, .regularIOS:
-            ComposeToolbarActionLayout(
-                primaryActions: [.close, .scheduleSend, .send],
-                utilityActions: [.attach, .format, .moreActions],
-                overflowActions: [
-                    .templates,
-                    .signature,
-                    .messageOptions,
-                    .format,
-                    .security,
-                    .aiWriter,
-                    .saveDraft,
-                    .scheduleSend,
-                    .discardDraft
-                ]
-            )
-        case .macOS:
-            ComposeToolbarActionLayout(
-                primaryActions: [.attach, .format, .send, .scheduleSend, .moreActions],
-                utilityActions: [],
-                overflowActions: [
-                    .templates,
-                    .signature,
-                    .messageOptions,
-                    .security,
-                    .aiWriter,
-                    .editorAppearance,
-                    .preview,
-                    .saveDraft,
-                    .scheduleSend,
-                    .discardDraft
-                ],
-            )
-        }
-    }
-
     static func title(isReplying: Bool, isForwarding: Bool) -> String {
         if isReplying {
             return String(localized: "Reply", bundle: .module)
@@ -342,19 +296,11 @@ enum ComposePresentation {
     }
 
     static func sendErrorMessage(for error: any Error) -> String {
-        prefixedErrorMessage(
-            prefix: String(localized: "Couldn't send:", bundle: .module),
-            fallback: String(localized: "Couldn't send your message.", bundle: .module),
-            error: error
-        )
+        String(localized: "Couldn't send your message.", bundle: .module).explained(by: error)
     }
 
     static func saveDraftErrorMessage(for error: any Error) -> String {
-        prefixedErrorMessage(
-            prefix: String(localized: "Couldn't save draft:", bundle: .module),
-            fallback: String(localized: "Couldn't save your draft.", bundle: .module),
-            error: error
-        )
+        String(localized: "Couldn't save your draft.", bundle: .module).explained(by: error)
     }
 
     /// The account's own sentence says why it kept the draft, for example because another app changed it.
@@ -382,19 +328,6 @@ enum ComposePresentation {
     }
 
     static func aiShortcutErrorMessage(for error: any Error) -> String {
-        prefixedErrorMessage(
-            prefix: String(localized: "Couldn't update with AI Writer:", bundle: .module),
-            fallback: String(localized: "couldntUpdateAiWriter.period", bundle: .module),
-            error: error
-        )
-    }
-
-    private static func prefixedErrorMessage(
-        prefix: String,
-        fallback: String,
-        error: any Error
-    ) -> String {
-        let message = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-        return message.isEmpty ? fallback : "\(prefix) \(message)"
+        String(localized: "AI Writer couldn't change the text.", bundle: .module).explained(by: error)
     }
 }

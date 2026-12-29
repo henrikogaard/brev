@@ -21,6 +21,7 @@ struct GmailSharedDownloadTests {
 
     private actor ControlledBodyTransport: GmailAPITransporting {
         private var fetchCount = 0
+        private var stoppedCount = 0
         private var gateContinuations: [UUID: CheckedContinuation<Void, Error>] = [:]
         private var firstFetchArrived: CheckedContinuation<Void, Never>?
         private var isGated: Bool
@@ -31,6 +32,10 @@ struct GmailSharedDownloadTests {
 
         func getMessageCallCount() -> Int {
             fetchCount
+        }
+
+        func stoppedFetchCount() -> Int {
+            stoppedCount
         }
 
         func waitUntilFirstFetchStarts() async {
@@ -91,10 +96,15 @@ struct GmailSharedDownloadTests {
             }
             if isGated {
                 let id = UUID()
-                try await withTaskCancellationHandler {
-                    try await self.waitForGate(id: id)
-                } onCancel: {
-                    Task { await self.cancelWaiter(id) }
+                do {
+                    try await withTaskCancellationHandler {
+                        try await self.waitForGate(id: id)
+                    } onCancel: {
+                        Task { await self.cancelWaiter(id) }
+                    }
+                } catch {
+                    stoppedCount += 1
+                    throw error
                 }
             }
             let encoded = Data("Hello coalesced body for \(messageID)".utf8)
@@ -161,6 +171,29 @@ struct GmailSharedDownloadTests {
         await transport.releaseGate()
         #expect(try await second.value.plainText == "Hello coalesced body for m-remote")
         #expect(await transport.getMessageCallCount() == 1)
+        await backend.disconnect()
+    }
+
+    /// The reader can move on while Brev still looks for a copy on this device.
+    @Test("a message left before its download was waited for is not downloaded any further", .timeLimit(.minutes(1)))
+    func stopsForACallerThatLeftEarly() async throws {
+        let transport = ControlledBodyTransport(isGated: true)
+        let backend = try await openAccount(transport)
+
+        let left = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await backend.body(for: "m-remote")
+        }
+        await #expect(throws: CancellationError.self) {
+            _ = try await left.value
+        }
+        while await transport.stoppedFetchCount() == 0 {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+
+        await transport.releaseGate()
+        #expect(try await backend.body(for: "m-remote").plainText == "Hello coalesced body for m-remote")
+        #expect(await transport.getMessageCallCount() == 2)
         await backend.disconnect()
     }
 

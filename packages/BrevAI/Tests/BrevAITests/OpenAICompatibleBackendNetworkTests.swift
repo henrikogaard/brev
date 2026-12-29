@@ -184,26 +184,23 @@ struct OpenAICompatibleBackendNetworkTests {
 
     // MARK: - Error mapping
 
-    @Test("401 maps to serverError with API key redacted")
+    @Test("A refused key says so, without the key")
     func unauthorizedRedactsKey() async throws {
         StubURLProtocol.reset(
             responseData: Data(#"{"error":{"message":"Invalid key sk-secret-key-value"}}"#.utf8),
             statusCode: 401
         )
         let backend = makeBackend(apiKey: "sk-secret-key-value")
-        do {
+        let error = await #expect(throws: AIBackendError.credentialRejected) {
             _ = try await backend.shortcut(.translate, on: "text")
-            Issue.record("Expected error")
-        } catch AIBackendError.serverError(_, let message) {
-            #expect(!message.contains("sk-secret-key-value"),
-                    "API key must be redacted from error message")
         }
+        #expect(error?.localizedDescription.contains("sk-secret-key-value") == false)
     }
 
-    @Test("403 maps to serverError")
-    func forbiddenMapsToServerError() async throws {
+    @Test("403 maps to a refused key")
+    func forbiddenMapsToRefusedKey() async throws {
         StubURLProtocol.reset(responseData: Data("Forbidden".utf8), statusCode: 403)
-        await #expect(throws: AIBackendError.self) {
+        await #expect(throws: AIBackendError.credentialRejected) {
             _ = try await makeBackend().shortcut(.expand, on: "text")
         }
     }

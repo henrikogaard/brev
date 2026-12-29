@@ -19,13 +19,29 @@ extension View {
     /// Attach it to a page, outside its `Form`: a navigation stack does not find a destination inside a lazy
     /// container, and a sheet on a group closes Settings (see `SettingsGroup`).
     /// - Parameter form: Gets the item and whether the form is pushed. A pushed form has no navigation stack of its
-    ///   own and no Cancel button, the back button leaves it.
+    ///   own; `SettingsEditorFrame` puts Cancel where the back button would be.
     func settingsForm<Item: Identifiable & Hashable, Form: View>(
         item: Binding<Item?>,
         @ViewBuilder form: @escaping (_ item: Item, _ isPushed: Bool) -> Form
     ) -> some View {
         modifier(SettingsFormPresentation(item: item, form: form))
     }
+
+    /// Shows a form that needs no item, such as the one that adds something new.
+    func settingsForm<Form: View>(
+        isPresented: Binding<Bool>,
+        @ViewBuilder form: @escaping (_ isPushed: Bool) -> Form
+    ) -> some View {
+        settingsForm(item: Binding(
+            get: { isPresented.wrappedValue ? SettingsFormOpening() : nil },
+            set: { isPresented.wrappedValue = $0 != nil }
+        )) { _, isPushed in form(isPushed) }
+    }
+}
+
+/// Stands in for the item of a form without one.
+private struct SettingsFormOpening: Identifiable, Hashable {
+    var id: Self { self }
 }
 
 private struct SettingsFormPresentation<Item: Identifiable & Hashable, Form: View>: ViewModifier {

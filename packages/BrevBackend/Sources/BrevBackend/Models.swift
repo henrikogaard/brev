@@ -1231,16 +1231,6 @@ public enum AttendeeState: String, Sendable, Hashable, Codable, CaseIterable {
     case tentative
     case declined
     case needsAction
-
-    /// Human-readable label for display in the UI.
-    public var displayLabel: String {
-        switch self {
-        case .accepted: "Accepted"
-        case .tentative: "Tentative"
-        case .declined: "Declined"
-        case .needsAction: "Needs action"
-        }
-    }
 }
 
 public struct CalendarEvent: Sendable, Hashable, Identifiable, Codable {

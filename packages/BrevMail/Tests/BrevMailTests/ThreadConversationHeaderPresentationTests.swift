@@ -36,12 +36,12 @@ struct ThreadConversationHeaderPresentationTests {
     @Test("three participants are all named; the address stands in for a missing name")
     func threeNames() {
         #expect(ThreadConversationHeaderPresentation.participantLine([maya, daniel, priya])
-            == "Maya Okafor, Daniel Reyes, and priya@example.com")
+            == "Maya Okafor, Daniel Reyes and priya@example.com")
     }
 
     @Test("more than three participants collapse into a count")
     func manyNames() {
         #expect(ThreadConversationHeaderPresentation.participantLine([maya, daniel, priya, sam])
-            == "Maya Okafor, Daniel Reyes, and 2 others")
+            == "Maya Okafor, Daniel Reyes and 2 others")
     }
 }

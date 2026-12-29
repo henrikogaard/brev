@@ -55,6 +55,7 @@ public enum MailBackendError: Error, Sendable {
     case permissionDenied(message: String)
     case quotaExceeded
     case rateLimited(retryAfter: TimeInterval?)
+    /// The server can't be reached. `underlying` is shown as is, so pass a localized sentence.
     case network(underlying: String)
     /// The credential store can't be read right now (e.g. the system Keychain
     /// is locked before first unlock at launch). Distinct from
@@ -94,13 +95,14 @@ extension MailBackendError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .notConnected:
-            String(localized: "Mail backend is not connected.", bundle: .module)
+            String(localized: "This account isn't connected.", bundle: .module)
         case .authenticationRequired:
             String(localized: "Sign in again to continue.", bundle: .module)
         case .notSupported:
-            String(localized: "This mail backend doesn't support that action.", bundle: .module)
-        case .notFound(let id):
-            String(localized: "Couldn't find \(id).", bundle: .module)
+            String(localized: "This account doesn't support that action.", bundle: .module)
+        case .notFound:
+            // The ID is Brev's own and says nothing to the reader.
+            String(localized: "Brev can't find this any more. It may have been moved or deleted.", bundle: .module)
         case .permissionDenied(let message):
             if message.isEmpty {
                 String(localized: "The mail server didn't allow this action.", bundle: .module)
@@ -108,18 +110,21 @@ extension MailBackendError: LocalizedError {
                 String(localized: "The mail server didn't allow this action. \(message)", bundle: .module)
             }
         case .quotaExceeded:
-            String(localized: "Mailbox quota exceeded.", bundle: .module)
+            String(localized: "This mailbox is full.", bundle: .module)
         case .rateLimited(let retryAfter):
             if let retryAfter {
-                String(localized: "Rate limited. Try again in \(Int(retryAfter.rounded())) seconds.", bundle: .module)
+                String(
+                    localized: "The mail server asked Brev to wait. Try again in \(Int(retryAfter.rounded())) seconds.",
+                    bundle: .module
+                )
             } else {
-                String(localized: "Rate limited. Try again later.", bundle: .module)
+                String(localized: "The mail server asked Brev to wait. Try again later.", bundle: .module)
             }
         case .network(let underlying):
-            String(localized: "Network error: \(underlying)", bundle: .module)
+            underlying.isEmpty ? String(localized: "Brev couldn't reach the mail server.", bundle: .module) : underlying
         case .credentialStoreUnavailable:
             String(
-                localized: "Couldn't read your saved sign-in yet (Keychain is locked). Try again in a moment.",
+                localized: "The keychain is locked, so Brev can't read your sign-in yet. Try again in a moment.",
                 bundle: .module
             )
         case .backendSpecific(let message):

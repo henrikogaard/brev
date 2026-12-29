@@ -110,7 +110,7 @@ struct HTMLBodyDocumentTests {
         delegate.webViewWebContentProcessDidTerminate?(view)
         try await awaitPaint(3)
         _ = try await MailHostedControl.element(in: window, containing: "Saved reply")
-        let retry = try await MailHostedControl.element(in: window, containing: "Retry", role: .button)
+        let retry = try await MailHostedControl.element(in: window, containing: "Try Again", role: .button)
         #expect(retry.press())
         try await awaitPaint(4)
     }
@@ -647,7 +647,7 @@ struct HTMLBodyDocumentTests {
         )
 
         #expect(plan == .blockedFallback)
-        #expect(document.contains("Remote content is blocked"))
+        #expect(document.contains("Images from the internet are blocked."))
         #expect(!document.contains("https://cdn.example.com/pixel.png"))
         #expect(!document.contains("<img"))
     }

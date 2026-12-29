@@ -26,7 +26,7 @@ import Testing
 @Suite("PIM native chrome presentation")
 struct PIMNativeChromePresentationTests {
     #if os(iOS)
-    @Test("Duo shares the system edge, a wide iPad reserves space and other windows use the bottom row")
+    @Test("Duo uses the system edge, a wide iPad its leading column and other windows the bottom row")
     func workspacePlacement() {
         func placement(_ width: CGFloat, _ height: CGFloat, pad: Bool = false,
                        division: MailPaneDivisionOrientation? = nil) -> WorkspaceDockPlacement {
@@ -34,7 +34,7 @@ struct PIMNativeChromePresentationTests {
         }
         #expect(placement(867, 629, division: .vertical) == .systemEdge)
         #expect(placement(669, 906, division: .horizontal) == .bottom)
-        #expect(placement(1194, 834, pad: true) == .side)
+        #expect(placement(1194, 834, pad: true) == .column)
         #expect(placement(834, 1194, pad: true) == .bottom)
         #expect(placement(660, 550, pad: true) == .bottom)
         #expect(placement(867, 350) == .bottom)
@@ -43,12 +43,21 @@ struct PIMNativeChromePresentationTests {
         #expect(placement(1100, 250, pad: true) == .bottom)
     }
 
+    @Test("New Message sits beside the sections only in the bottom row")
+    func dockActionPlacement() {
+        #expect(WorkspaceDockAction.fits(.bottom))
+        #expect(!WorkspaceDockAction.fits(.column))
+        #expect(!WorkspaceDockAction.fits(.systemEdge))
+    }
+
     @Test("Every section button offers an enlarged label at large text sizes")
     @MainActor
     func sectionButtonsShowLargeContent() {
         // Only a held finger opens the viewer, so check that the buttons carry the modifier.
         let body = BrevSectionSwitcher(selection: .constant(.mail)).body
         #expect(String(reflecting: type(of: body)).contains("LargeContentView"))
+        let action = WorkspaceDockAction(title: "Compose", symbol: "square.and.pencil", isEnabled: true, perform: {})
+        #expect(String(reflecting: type(of: WorkspaceDockButton(action: action).body)).contains("LargeContentView"))
     }
     #endif
 
@@ -160,19 +169,19 @@ struct PIMNativeChromePresentationTests {
             switch kind {
             case .calendar:
                 expected = .init(
-                    title: "No Calendars",
+                    title: "No calendars",
                     message: "Connect a calendar account to see your events here.",
                     actionTitle: "Connect a Calendar…"
                 )
             case .contacts:
                 expected = .init(
-                    title: "No Address Books",
+                    title: "No address books",
                     message: "Connect a contacts account to see people here.",
                     actionTitle: "Connect Contacts…"
                 )
             case .tasks:
                 expected = .init(
-                    title: "No Task Lists",
+                    title: "No task lists",
                     message: "Connect an account with task lists to see your tasks here.",
                     actionTitle: "Connect Task Lists…"
                 )
@@ -389,7 +398,7 @@ struct PIMNativeChromePresentationTests {
             .dateColumn(for: Self.task(status: .completed), now: now, calendar: Self.calendar) == "Completed")
     }
 
-    @Test("Today's timed deadlines use the display calendar’s clock on screen and in speech")
+    @Test("Today's timed deadlines use the display calendar's clock on screen and in speech")
     func timedTaskClock() {
         let now = Self.day
         let task = Self.task(due: now)
@@ -482,13 +491,13 @@ struct PIMNativeChromePresentationTests {
     func newStringsAreTranslated() throws {
         let strings = try LocalizationCatalogTestSupport.loadCatalogStrings()
         let keys = [
-            "No Calendars",
+            "No calendars",
             "Connect a calendar account to see your events here.",
             "Connect a Calendar…",
-            "No Address Books",
+            "No address books",
             "Connect a contacts account to see people here.",
             "Connect Contacts…",
-            "No Task Lists",
+            "No task lists",
             "Connect an account with task lists to see your tasks here.",
             "Connect Task Lists…",
             "Show full month", "Show selected week",

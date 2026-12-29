@@ -40,7 +40,8 @@ public struct BrevIconButton: View {
     ///     hit area scale with Dynamic Type; the hit area never drops below 44 pt on iOS.
     ///   - macHitSize: Side of the clickable square on macOS, with a hover
     ///     fill. Zero, the default, keeps the target at the glyph's own size.
-    ///   - isDestructive: Tints the glyph with the theme danger role.
+    ///   - isDestructive: Turns the glyph red under the pointer. At rest it
+    ///     stays quiet, so a list is not a column of red bins.
     public init(
         systemName: String,
         accessibilityLabel: LocalizedStringKey,
@@ -83,7 +84,7 @@ public struct BrevIconButton: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: scaledIconSize, weight: .medium))
-                .foregroundStyle(isDestructive ? theme.danger.color : theme.textSecondary.color)
+                .foregroundStyle((isDestructive && isHovered ? theme.danger : theme.textSecondary).color)
                 .frame(minWidth: minimumHitSize, minHeight: minimumHitSize)
                 .background(
                     RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)

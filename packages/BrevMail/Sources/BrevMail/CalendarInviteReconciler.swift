@@ -97,6 +97,12 @@ public final class CalendarInviteReconciler {
         return nil
     }
 
+    /// The link that opens the synced copy of an invitation in Brev's own
+    /// calendar. Reads only what is on this device, like `cachedEvent(forUID:)`.
+    func eventLink(forUID uid: String) async -> URL? {
+        await cachedEvent(forUID: uid).flatMap { PIMDeepLinkPolicy.url(forEventID: $0.id) }
+    }
+
     /// Applies the RSVP to the cached event matching the invite.
     /// - Parameters:
     ///   - invite: The parsed invite; its UID selects the event.

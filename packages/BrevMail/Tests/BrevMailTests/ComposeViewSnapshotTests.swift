@@ -178,7 +178,7 @@ struct ComposeViewSnapshotTests {
         let backend = MockBackend(supportsScheduledSend: false)
         let view = VStack {
             ComposeView(backend: backend, from: backend.account)
-                .compactComposeActionsMenuContent
+                .moreMenuContent
         }
         .frame(width: 960, height: 780)
         .background(theme.bgPrimary.color)
@@ -214,7 +214,7 @@ struct ComposeViewSnapshotTests {
         )
         let view = VStack {
             ComposeView(backend: backend, from: backend.account, existingDraft: draft)
-                .compactComposeActionsMenuContent
+                .moreMenuContent
         }
         .frame(width: 960, height: 780)
         .background(theme.bgPrimary.color)

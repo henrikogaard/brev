@@ -15,22 +15,7 @@ import Foundation
 import SwiftUI
 
 enum ComposeSecurityPresentation {
-    static func menuHelpText(
-        isSigningEnabled: Bool,
-        isEncryptionEnabled: Bool
-    ) -> String {
-        if isSigningEnabled, isEncryptionEnabled {
-            return "Signing and encryption enabled"
-        }
-        if isSigningEnabled {
-            return "Signing enabled"
-        }
-        if isEncryptionEnabled {
-            return "Encryption enabled"
-        }
-        return "Security options"
-    }
-
+    /// Why a message that has to be signed or encrypted cannot be sent.
     static func missingKeyWarning(
         isSigningEnabled: Bool,
         hasTrustedSigningIdentity: Bool,
@@ -38,10 +23,16 @@ enum ComposeSecurityPresentation {
         hasTrustedEncryptionIdentity: Bool
     ) -> String? {
         if isSigningEnabled, !hasTrustedSigningIdentity {
-            return "Signing is enabled, but no trusted local signing identity is available."
+            return String(
+                localized: "You have no certificate to sign with. Add yours in Settings → Privacy, or turn off signing.",
+                bundle: .module
+            )
         }
         if isEncryptionEnabled, !hasTrustedEncryptionIdentity {
-            return "Encryption is enabled, but no trusted local encryption identity is available."
+            return String(
+                localized: "You have no certificates to encrypt with. Add them in Settings → Privacy, or turn off encryption.",
+                bundle: .module
+            )
         }
         return nil
     }
@@ -58,7 +49,7 @@ enum ComposeSecurityPresentation {
             return nil
         }
         return String(
-            localized: "This account doesn't support S/MIME signing or encryption. Switch to a supported account or turn off message security before sending.",
+            localized: "This account can't sign or encrypt mail. Send from another account, or turn off signing and encryption for this message.",
             bundle: .module
         )
     }
@@ -83,7 +74,7 @@ struct ComposeSecurityWarningBanner: View {
                 BrevInlineStatus(
                     message: message,
                     tone: .warning,
-                    lineLimit: 3
+                    lineLimit: nil
                 )
             }
         }

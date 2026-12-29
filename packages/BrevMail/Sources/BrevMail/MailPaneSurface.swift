@@ -159,6 +159,7 @@ struct MessageReaderLayout: Equatable, Sendable {
     let outerHorizontalPadding: CGFloat
     let outerVerticalPadding: CGFloat
     let contentPadding: CGFloat
+    let contentTopPadding: CGFloat
 }
 
 enum MessageReaderLayoutPolicy {
@@ -167,17 +168,26 @@ enum MessageReaderLayoutPolicy {
         density: MailboxListDensity
     ) -> MessageReaderLayout {
         switch platform {
-        case .macOS, .iPad:
+        case .macOS:
             boundedLayout(maximumContentWidth: 760, density: density, usesCardSurface: false)
+        case .iPad:
+            touchLayout(maximumContentWidth: 760)
         case .iPhone:
-            MessageReaderLayout(
-                maximumContentWidth: nil,
-                usesCardSurface: false,
-                outerHorizontalPadding: 0,
-                outerVerticalPadding: 0,
-                contentPadding: BrevSpacing.lg
-            )
+            touchLayout(maximumContentWidth: nil)
         }
+    }
+
+    /// Puts the subject and the text where a conversation has them, so nothing
+    /// moves when the next message isn't in one. See `ThreadConversationView`.
+    private static func touchLayout(maximumContentWidth: CGFloat?) -> MessageReaderLayout {
+        MessageReaderLayout(
+            maximumContentWidth: maximumContentWidth,
+            usesCardSurface: false,
+            outerHorizontalPadding: 0,
+            outerVerticalPadding: 0,
+            contentPadding: BrevSpacing.lg,
+            contentTopPadding: BrevSpacing.xs
+        )
     }
 
     private static func boundedLayout(
@@ -196,7 +206,8 @@ enum MessageReaderLayoutPolicy {
             usesCardSurface: usesCardSurface,
             outerHorizontalPadding: outerPadding,
             outerVerticalPadding: outerPadding,
-            contentPadding: contentPadding
+            contentPadding: contentPadding,
+            contentTopPadding: contentPadding
         )
     }
 }

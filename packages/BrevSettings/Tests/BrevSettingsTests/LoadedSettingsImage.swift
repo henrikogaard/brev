@@ -32,7 +32,7 @@ enum LoadedSettingsImage {
     /// Hosts the view in a window that is never shown and captures it once it shows `text`.
     /// - Parameters:
     ///   - size: The size of the window. A view with a size of its own keeps that one.
-    ///   - part: Picks the part of the view to draw, once everything is loaded.
+    ///   - part: Picks the part of the view to draw.
     static func capture(
         _ controller: NSViewController,
         size: CGSize,
@@ -44,18 +44,18 @@ enum LoadedSettingsImage {
             try #require(isLoaded, "The view never showed: \(text)")
 
             // A switch slides to its loaded value, so take the picture once it has stood still for half a second.
-            let shown = part(view)
-            var representation = try bitmap(of: view, in: shown)
+            // The part is looked up each time, because a page grows while it loads.
+            var representation = try bitmap(of: view, in: part(view))
             var unchanged = 0
             let deadline = ContinuousClock.now + .seconds(10)
             while unchanged < 5, ContinuousClock.now < deadline {
                 try await Task.sleep(for: .milliseconds(100))
                 view.layoutSubtreeIfNeeded()
-                let next = try bitmap(of: view, in: shown)
+                let next = try bitmap(of: view, in: part(view))
                 unchanged = next.tiffRepresentation == representation.tiffRepresentation ? unchanged + 1 : 0
                 representation = next
             }
-            let image = NSImage(size: shown.size)
+            let image = NSImage(size: representation.size)
             image.addRepresentation(representation)
             return image
         }

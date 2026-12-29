@@ -15,7 +15,8 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
-/// Continuous directory with a letter menu for long lists.
+/// The directory under letter headings. A long list also gets the system's letter index, or a
+/// letter menu where the system has none.
 public struct ContactsListView: View {
     @Environment(\.brevTheme) private var theme
     /// Letter buckets in alphabetical order ("#" trails).
@@ -35,7 +36,6 @@ public struct ContactsListView: View {
         ScrollViewReader { proxy in
             List {
                 ForEach(sections) { section in
-                    #if os(macOS)
                     Section {
                         rows(of: section)
                     } header: {
@@ -46,33 +46,48 @@ public struct ContactsListView: View {
                             .textCase(nil)
                             .pimSectionHeadingInset()
                     }
-                    #else
-                    rows(of: section)
-                    #endif
+                    .letterIndexLabel(section.letter)
                 }
             }
             .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .accessibilityLabel(String(localized: "Contacts", bundle: .module))
-            .modifier(DirectorySelection(selection: $selectedContactID, proxy: proxy) {
-                sections.flatMap { $0.contacts.map(\.id) }
-            })
-            .toolbar {
-                if sections.count > 1, sections.reduce(0, { $0 + $1.contacts.count }) >= 20 {
-                    ToolbarItem(placement: .secondaryAction) {
-                        Menu {
-                            ForEach(sections) { section in
-                                if let first = section.contacts.first {
-                                    Button(section.letter) { proxy.scrollTo(first.id, anchor: .top) }
+            #if os(iOS)
+                .contentMargins(.top, 0, for: .scrollContent)
+                .listSectionSpacing(.compact)
+            #endif
+                .letterIndex(isShown: isLong)
+                .scrollContentBackground(.hidden)
+                .accessibilityLabel(String(localized: "Contacts", bundle: .module))
+                .modifier(DirectorySelection(selection: $selectedContactID, proxy: proxy) {
+                    sections.flatMap { $0.contacts.map(\.id) }
+                })
+                .toolbar {
+                    if isLong, !Self.systemHasLetterIndex {
+                        ToolbarItem(placement: .secondaryAction) {
+                            Menu {
+                                ForEach(sections) { section in
+                                    if let first = section.contacts.first {
+                                        Button(section.letter) { proxy.scrollTo(first.id, anchor: .top) }
+                                    }
                                 }
+                            } label: {
+                                Label(String(localized: "Jump to letter", bundle: .module), systemImage: "textformat.abc")
                             }
-                        } label: {
-                            Label(String(localized: "Jump to letter", bundle: .module), systemImage: "textformat.abc")
                         }
                     }
                 }
-            }
         }
+    }
+
+    /// Whether scrolling alone is a slow way through the list.
+    private var isLong: Bool {
+        sections.count > 1 && sections.reduce(0) { $0 + $1.contacts.count } >= 20
+    }
+
+    private static var systemHasLetterIndex: Bool {
+        #if os(iOS) && compiler(>=6.2)
+        if #available(iOS 26, *) { return true }
+        #endif
+        return false
     }
 
     private func rows(of section: ContactsBrowsingModel.LetterSection) -> some View {
@@ -86,6 +101,9 @@ public struct ContactsListView: View {
             .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
             #if os(iOS)
                 .listRowSeparator(selected ? .hidden : .visible)
+                // The headings already part the letters.
+                .listRowSeparator(contact.id == section.contacts.first?.id ? .hidden : .automatic, edges: .top)
+                .listRowSeparator(contact.id == section.contacts.last?.id ? .hidden : .automatic, edges: .bottom)
                 .listRowSeparatorTint(theme.separator.color)
                 .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] + 32 + BrevSpacing.md }
             #else
@@ -93,6 +111,35 @@ public struct ContactsListView: View {
             #endif
                 .listRowBackground(PIMSelectionRowBackground(isSelected: selected))
         }
+    }
+}
+
+private extension View {
+    /// The letter for this section in the index at the edge of the list.
+    @ViewBuilder
+    func letterIndexLabel(_ letter: String) -> some View {
+        #if os(iOS) && compiler(>=6.2)
+        if #available(iOS 26, *) {
+            sectionIndexLabel(Text(verbatim: letter))
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder
+    func letterIndex(isShown: Bool) -> some View {
+        #if os(iOS) && compiler(>=6.2)
+        if #available(iOS 26, *) {
+            listSectionIndexVisibility(isShown ? .visible : .hidden)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
     }
 }
 
@@ -184,10 +231,9 @@ struct ContactMonogram: View {
             .lineLimit(1)
             .minimumScaleFactor(0.4)
             .dynamicTypeSize(...DynamicTypeSize.xLarge)
-            .foregroundStyle(theme.textPrimary.color)
+            .foregroundStyle(theme.textOnNeutralFill.color)
             .frame(width: diameter, height: diameter)
-            .background(Circle().fill(theme.bgTertiary.color))
-            .overlay(Circle().strokeBorder(theme.border.color))
+            .background(theme.neutralFill(), in: Circle())
             .accessibilityHidden(true)
     }
 }

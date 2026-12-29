@@ -15,12 +15,15 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
-/// The All Attachments surface: a flat, filterable list of every cached
-/// attachment across the mailbox. Records are supplied read-only by an
+/// The All Attachments surface: every cached attachment across the mailbox,
+/// month by month, with a search field and a file type filter. Records are supplied read-only by an
 /// `AttachmentSearchRecordProviding`; tapping a row routes to the owning
 /// message via `onOpen`.
 struct AllAttachmentsView: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.calendar) private var calendar
+    @Environment(\.locale) private var locale
+    @Environment(\.timeZone) private var timeZone
     let provider: any AttachmentSearchRecordProviding
     @Bindable var navigation: MailNavigationState
     let onOpen: (AttachmentSearchRoute) -> Void
@@ -29,12 +32,12 @@ struct AllAttachmentsView: View {
 
     @State private var records: [AttachmentSearchRecord] = []
     @State private var filter = AttachmentSearchFilter.allAttachments
-    /// The filter `rows` is actually derived from. It lags `filter` by a short
+    /// The filter `months` is actually derived from. It lags `filter` by a short
     /// debounce so the filter+sort over every cached attachment runs at most a
     /// few times a second while typing, not on every keystroke.
     @State private var appliedFilter = AttachmentSearchFilter.allAttachments
     @State private var isLoaded = false
-    @State private var rows: [AttachmentSearchRow] = []
+    @State private var months: [AttachmentMonth] = []
     @State private var hasResults = false
     @State private var appliedCount = 0
 
@@ -65,6 +68,7 @@ struct AllAttachmentsView: View {
         navigation: MailNavigationState,
         filter: AttachmentSearchFilter = .allAttachments,
         referenceDate: Date? = nil,
+        calendar: Calendar = .current,
         onOpen: @escaping (AttachmentSearchRoute) -> Void
     ) {
         self.referenceDate = referenceDate
@@ -77,36 +81,28 @@ struct AllAttachmentsView: View {
         _isLoaded = State(initialValue: true)
         _hasResults = State(initialValue: true)
         _appliedCount = State(initialValue: previewRecords.count)
-        _rows = State(initialValue: AttachmentSearchPresentation.rows(records: previewRecords, filter: filter))
+        _months = State(initialValue: AttachmentSearchPresentation.months(
+            AttachmentSearchPresentation.rows(records: previewRecords, filter: filter),
+            calendar: calendar
+        ))
     }
 
     var body: some View {
         VStack(spacing: 0) {
             AttachmentSearchFilterBar(filter: $filter, focusRequestID: navigation.searchFocusRequestID)
-            if !hasResults || (!isLoaded && rows.isEmpty) {
-                ProgressView(String(localized: "Loading attachments…", bundle: .module))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if rows.isEmpty && !records.isEmpty {
+            if !hasResults || (!isLoaded && months.isEmpty) {
+                BrevLoadingState(String(localized: "Loading attachments…", bundle: .module))
+            } else if months.isEmpty && !records.isEmpty {
                 MessageListEmptyStateView(status: MessageListStatus(
                     title: String(localized: "No matching attachments", bundle: .module),
                     icon: "magnifyingglass",
                     subtitle: String(localized: "Try a different search or clear your filters.", bundle: .module),
                     actionTitle: String(localized: "Clear Filters", bundle: .module)
                 ), onAction: { filter = .allAttachments })
-            } else if rows.isEmpty {
+            } else if months.isEmpty {
                 emptyState
             } else {
-                List(rows) { row in
-                    Button { onOpen(row.route) } label: {
-                        AttachmentSearchRowView(row: row, referenceDate: referenceDate)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .messageListThemedRowBackground()
-                }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
+                list
             }
         }
         .background(theme.bgPrimary.color)
@@ -114,7 +110,7 @@ struct AllAttachmentsView: View {
             guard !isLoaded, !Task.isCancelled else { return }
             // A cancelled scan can restart with different files but the same batch size.
             hasResults = false
-            rows = []
+            months = []
             records = []
             await provider.visitRecords { batch in
                 guard !Task.isCancelled else { return }
@@ -144,13 +140,50 @@ struct AllAttachmentsView: View {
                     )
             }
             guard !Task.isCancelled, requested == filter else { return }
-            let result = await AttachmentSearchPresentation.filteredRows(records: records, filter: applied)
+            let result = await AttachmentSearchPresentation.filteredMonths(
+                records: records,
+                filter: applied,
+                calendar: calendar
+            )
             guard !Task.isCancelled, requested == filter else { return }
-            rows = result
+            months = result
             appliedCount = count
             appliedFilter = requested
             hasResults = true
         }
+    }
+
+    private var list: some View {
+        List {
+            ForEach(months) { month in
+                Text(verbatim: month.title(locale: locale, calendar: calendar, timeZone: timeZone))
+                    .brevFont(.footnote, desktopSize: 12)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.top, month.id == months.first?.id ? 0 : BrevSpacing.md)
+                #if os(macOS)
+                    // In line with the search field above the list.
+                    .padding(.horizontal, BrevSpacing.sm)
+                #endif
+                    .listRowSeparator(.hidden)
+                    .messageListThemedRowBackground()
+                ForEach(month.rows) { row in
+                    Button { onOpen(row.route) } label: {
+                        AttachmentSearchRowView(row: row, referenceDate: referenceDate)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .listRowSeparatorTint(theme.separator.color)
+                    .messageListThemedRowBackground()
+                }
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        // The headings are lower than a row with a button in it.
+        .environment(\.defaultMinListRowHeight, 28)
     }
 
     private var emptyState: some View {
@@ -159,7 +192,7 @@ struct AllAttachmentsView: View {
                 title: String(localized: "No attachments", bundle: .module),
                 icon: "paperclip",
                 subtitle: String(
-                    localized: "Attachments from your cached messages will appear here.",
+                    localized: "Files from mail on this device appear here.",
                     bundle: .module
                 ),
                 actionTitle: nil
@@ -184,26 +217,12 @@ struct AttachmentSearchFilterBar: View {
                 focusRequestID: focusRequestID
             )
             #else
-            HStack(spacing: BrevSpacing.xs) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(theme.textSecondary.color)
-                TextField(String(localized: "Search attachments", bundle: .module), text: $filter.query)
-                    .textFieldStyle(.plain)
-                    .brevFont(.body)
-                    .foregroundStyle(theme.textPrimary.color)
-                    .focused($isQueryFocused)
-                    .onChange(of: focusRequestID) { isQueryFocused = true }
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .submitLabel(.search)
-                    .frame(minHeight: 36)
-            }
-            .padding(.horizontal, BrevSpacing.sm)
-            .padding(.vertical, BrevSpacing.xs)
-            .background(
-                RoundedRectangle(cornerRadius: BrevRadius.sm)
-                    .fill(theme.bgSecondary.color)
+            BrevSearchField(
+                text: $filter.query,
+                prompt: String(localized: "Search attachments", bundle: .module),
+                isFocused: $isQueryFocused
             )
+            .onChange(of: focusRequestID) { isQueryFocused = true }
             #endif
 
             Menu {
@@ -217,21 +236,21 @@ struct AttachmentSearchFilterBar: View {
                     Text("Other", bundle: .module).tag(AttachmentSearchFileType?.some(.other))
                 }
             } label: {
+                #if os(macOS)
+                MailFilterMenuLabel(title: Self.label(for: filter.fileType))
+                #else
                 HStack(spacing: BrevSpacing.xs) {
                     Image(systemName: "line.3.horizontal.decrease")
                     Text(Self.label(for: filter.fileType))
                         .brevFont(.subheadline)
                 }
                 .brevChip(selected: filter.fileType != nil)
-                #if os(iOS)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
                 #endif
             }
             #if os(macOS)
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
+            .mailFilterMenu(isActive: filter.fileType != nil)
             #endif
             .accessibilityLabel(String(localized: "Filter by file type", bundle: .module))
             .accessibilityValue(Self.label(for: filter.fileType))
@@ -253,118 +272,48 @@ struct AttachmentSearchFilterBar: View {
     }
 }
 
-/// A single attachment row: glyph, filename, context line, and an optional
-/// degraded-state badge when the attachment must be downloaded or isn't
-/// content-indexed.
+/// One attachment: what kind of file it is, its name, who sent it in which
+/// message, and when. Under the date stand its size and, outside the inbox, the
+/// folder.
 struct AttachmentSearchRowView: View {
     @Environment(\.brevTheme) private var theme
-    #if os(macOS)
     @Environment(\.locale) private var locale
     @Environment(\.calendar) private var calendar
     @Environment(\.timeZone) private var timeZone
-    #endif
+    @Environment(\.dynamicTypeSize) private var typeSize
     let row: AttachmentSearchRow
     /// The day dates are shown relative to; nil means now.
     var referenceDate: Date?
 
-    private var contextLine: String {
-        [sizeText, row.subject, row.sender, row.folderName]
-            .filter { !$0.isEmpty }
-            .joined(separator: " · ")
-    }
-
-    /// "PDF · 240 KB" on the Mac. An iPhone row has no room for it.
-    private var sizeText: String {
-        #if os(macOS)
-        MessageAttachmentCardPresentation.subtitle(
-            filename: row.filename,
-            sizeText: row.sizeBytes.map(MessageAttachmentsSection.formatSize) ?? ""
-        )
-        #else
-        ""
-        #endif
-    }
-
-    private var degradedMessage: String? {
-        if let first = row.degradedStateMessages.first {
-            return first
-        }
-        if row.availability == .downloadRequired {
-            return String(localized: "Download required", bundle: .module)
-        }
-        return nil
-    }
-
     var body: some View {
-        HStack(alignment: .top, spacing: BrevSpacing.md) {
-            #if os(macOS)
-            // The same tile an attachment has in the reader.
-            Image(systemName: MessageAttachmentsSection.fileTypeSymbol(for: row.filename))
-                .foregroundStyle(theme.textSecondary.color)
-                .frame(width: 32, height: 32)
-                .background(
-                    RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous)
-                        .fill(theme.bgTertiary.color)
-                )
-                .accessibilityHidden(true)
-            #else
-            Image(systemName: "paperclip")
-                .foregroundStyle(theme.textSecondary.color)
-                .padding(.top, BrevSpacing.xxs)
-            #endif
-
-            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                #if os(macOS)
-                HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
-                    Text(verbatim: row.filename)
-                        .brevFont(.body, desktopSize: 15)
-                        .fontWeight(.medium)
-                        .foregroundStyle(theme.textPrimary.color)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer(minLength: BrevSpacing.sm)
-                    Text(verbatim: MessageListDatePresentation.label(
-                        for: row.date,
-                        showsAbsoluteArrivalTime: false,
-                        relativeStyle: MessageListDatePresentation.rowStyle,
-                        referenceDate: referenceDate ?? Date(),
-                        calendar: calendar,
-                        locale: locale,
-                        timeZone: timeZone
-                    ))
-                    .brevFont(.callout, desktopSize: 13)
-                    .foregroundStyle(theme.textTertiary.color)
-                    .lineLimit(1)
-                    .fixedSize()
+        HStack(alignment: typeSize.isAccessibilitySize ? .top : .center, spacing: BrevSpacing.md) {
+            AttachmentTypeTile(filename: row.filename)
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 2) {
+                    filename.lineLimit(3)
+                    context.lineLimit(2)
+                    detail(Text(verbatim: [date, folder, size].compactMap { $0 }.joined(separator: " · ")))
                 }
-                #else
-                Text(row.filename)
-                    .brevFont(.headline)
-                    .foregroundStyle(theme.textPrimary.color)
-                #endif
-
-                if !contextLine.isEmpty {
-                    Text(contextLine)
-                    #if os(macOS)
-                        .brevFont(.callout, desktopSize: 13)
-                        .lineLimit(1)
-                    #else
-                        .brevFont(.subheadline)
-                    #endif
-                        .foregroundStyle(theme.textSecondary.color)
+            } else {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
+                        filename.lineLimit(1)
+                        Spacer(minLength: BrevSpacing.sm)
+                        detail(Text(verbatim: date))
+                    }
+                    HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
+                        context.lineLimit(1)
+                        Spacer(minLength: BrevSpacing.sm)
+                        if folder != nil || size != nil {
+                            detail(Text(verbatim: [folder, size].compactMap { $0 }.joined(separator: " · ")))
+                        }
+                    }
                 }
-
-                if let degradedMessage {
-                    Text(degradedMessage)
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.accent.color)
-                        .padding(.horizontal, BrevSpacing.sm)
-                        .padding(.vertical, BrevSpacing.xxs)
-                        .background(
-                            RoundedRectangle(cornerRadius: BrevRadius.sm)
-                                .fill(theme.accentMuted.color.opacity(0.15))
-                        )
-                }
+            }
+            if row.availability == .downloadRequired {
+                Image(systemName: "icloud.and.arrow.down")
+                    .foregroundStyle(theme.textSecondary.color)
+                    .accessibilityLabel(String(localized: "Not downloaded yet", bundle: .module))
             }
         }
         .padding(.vertical, BrevSpacing.xs)
@@ -372,5 +321,54 @@ struct AttachmentSearchRowView: View {
             // In line with the search field above the list.
             .padding(.horizontal, BrevSpacing.sm)
         #endif
+    }
+
+    private var filename: some View {
+        Text(verbatim: MessageDetailPresentation.attachmentDisplayName(row.filename))
+            .brevFont(.callout, desktopSize: 14)
+            .fontWeight(.medium)
+            .foregroundStyle(theme.textPrimary.color)
+            .truncationMode(.middle)
+    }
+
+    /// "Ada Lovelace · Numbers for Q3"
+    private var context: some View {
+        Text(verbatim: [row.sender, row.subject].filter { !$0.isEmpty }.joined(separator: " · "))
+            .brevFont(.footnote, desktopSize: 12)
+            .foregroundStyle(theme.textSecondary.color)
+    }
+
+    private func detail(_ text: Text) -> some View {
+        text
+            .brevFont(.footnote, desktopSize: 12)
+            .monospacedDigit()
+            .foregroundStyle(theme.textSecondary.color)
+            .lineLimit(1)
+            .fixedSize()
+    }
+
+    private var date: String {
+        MessageListDatePresentation.label(
+            for: row.date,
+            showsAbsoluteArrivalTime: false,
+            relativeStyle: MessageListDatePresentation.rowStyle,
+            referenceDate: referenceDate ?? Date(),
+            calendar: calendar,
+            locale: locale,
+            timeZone: timeZone
+        )
+    }
+
+    private var size: String? {
+        row.sizeBytes.map(MessageAttachmentsSection.formatSize)
+    }
+
+    private var folder: String? { Self.folder(row.folderName) }
+
+    /// Names the folder, except the inbox, where most attachments are. A long
+    /// name is cut, so it leaves room for the sender and the subject.
+    static func folder(_ name: String) -> String? {
+        guard !name.isEmpty, name != String(localized: "Inbox", bundle: .module) else { return nil }
+        return name.count > 20 ? name.prefix(19).trimmingCharacters(in: .whitespaces) + "…" : name
     }
 }

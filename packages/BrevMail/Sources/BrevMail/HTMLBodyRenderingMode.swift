@@ -57,30 +57,17 @@ enum HTMLBodyRenderingMode: Equatable {
 }
 
 struct HTMLBodyRenderingModeToggleButton: View {
-    @Environment(\.brevTheme) private var theme
-
     let mode: HTMLBodyRenderingMode
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: BrevSpacing.xs) {
-                Image(systemName: mode == .dark ? "sun.max" : "moon.stars")
-                Text(mode.toggleTitle)
-            }
-            .brevFont(.caption)
-            .foregroundStyle(theme.textPrimary.color)
-            .padding(.horizontal, BrevSpacing.sm)
-            .padding(.vertical, BrevSpacing.xs)
-            .background(theme.bgTertiary.color)
-            .overlay {
-                RoundedRectangle(cornerRadius: BrevRadius.sm)
-                    .stroke(theme.border.color, lineWidth: 1)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
-            .contentShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
-        }
-        .buttonStyle(.plain)
+        BrevButton(
+            verbatim: mode.toggleTitle,
+            systemImage: mode == .dark ? "sun.max" : "moon.stars",
+            style: .secondary,
+            size: .compact,
+            action: action
+        )
         .accessibilityLabel(mode.toggleAccessibilityLabel)
     }
 }

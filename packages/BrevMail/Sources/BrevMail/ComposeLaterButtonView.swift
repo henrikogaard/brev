@@ -18,6 +18,7 @@ import SwiftUI
 struct ComposeLaterButtonView: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
 
     let isScheduled: Bool
     let isEnabled: Bool
@@ -65,18 +66,18 @@ struct ComposeLaterButtonView: View {
         .disabled(!isEnabled)
         .accessibilityLabel(
             isScheduled
-                ? String(localized: "Edit scheduled send", bundle: .module)
+                ? String(localized: "Change send time", bundle: .module)
                 : String(localized: "Later", bundle: .module)
         )
         .accessibilityAddTraits(isScheduled ? .isSelected : [])
         .help(
             isScheduled
-                ? String(localized: "Edit scheduled send", bundle: .module)
+                ? String(localized: "Change send time", bundle: .module)
                 : ComposeToolbarAction.scheduleSend.accessibilityLabel
         )
         .composeLargeContentViewer(
             isScheduled
-                ? String(localized: "Edit scheduled send", bundle: .module)
+                ? String(localized: "Change send time", bundle: .module)
                 : String(localized: "Later", bundle: .module),
             systemImage: isScheduled ? "clock.fill" : "clock"
         )
@@ -87,7 +88,7 @@ struct ComposeLaterButtonView: View {
             ? theme.accent.color.opacity(Self.selectedTintOpacity)
             : theme.bgSecondary.color.opacity(isEnabled ? 0.48 : 0.30)
         let pillStroke = isScheduled
-            ? theme.accent.color.opacity(0.60)
+            ? theme.accent.color.opacity(contrast == .increased ? 1 : 0)
             : theme.border.color.opacity(isEnabled ? 0.50 : 0.30)
         return ComposeLiquidGlass.Container(spacing: BrevSpacing.xs) {
             Button(action: action) {
@@ -141,8 +142,8 @@ struct ComposeLaterButtonView: View {
                 )
             )
             .overlay {
-                if isScheduled {
-                    Capsule().strokeBorder(theme.accent.color.opacity(0.55), lineWidth: 1)
+                if isScheduled, contrast == .increased {
+                    Capsule().strokeBorder(theme.accent.color, lineWidth: 1)
                 }
             }
             .frame(minHeight: hitTargetSize)

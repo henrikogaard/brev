@@ -22,7 +22,8 @@ import UIKit
 /// Opens external links in the browser selected in `BrowserSettings`.
 ///
 /// The app shell injects this as `openURL` so links in mail bodies and
-/// about/settings surfaces all follow the same preference.
+/// about/settings surfaces all follow the same preference. Links that aren't web
+/// pages, such as `tel:` and `maps:`, open in the system's own app for them.
 @MainActor
 public struct BrowserLinkOpener {
     private let defaults: UserDefaults
@@ -36,6 +37,9 @@ public struct BrowserLinkOpener {
     }
 
     public func open(_ url: URL, using browser: BrowserChoice) -> OpenURLAction.Result {
+        // Only web pages belong in the chosen browser. A phone number or a map
+        // goes to the app the system has for it.
+        guard Self.opensInBrowser(url) else { return openInDefaultApp(url) }
         #if os(macOS)
         return openOnMac(url, using: browser)
         #else
@@ -43,12 +47,17 @@ public struct BrowserLinkOpener {
         #endif
     }
 
+    /// Whether a link is a web page, and so follows the browser choice.
+    nonisolated static func opensInBrowser(_ url: URL) -> Bool {
+        ["http", "https"].contains(url.scheme?.lowercased() ?? "")
+    }
+
     #if os(macOS)
     private func openOnMac(_ url: URL, using browser: BrowserChoice) -> OpenURLAction.Result {
         guard let bundleIdentifier = browser.macOSBundleIdentifier,
               let applicationURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier)
         else {
-            return openInDefaultBrowser(url)
+            return openInDefaultApp(url)
         }
 
         let configuration = NSWorkspace.OpenConfiguration()
@@ -61,14 +70,14 @@ public struct BrowserLinkOpener {
         return .handled
     }
 
-    private func openInDefaultBrowser(_ url: URL) -> OpenURLAction.Result {
+    private func openInDefaultApp(_ url: URL) -> OpenURLAction.Result {
         _ = NSWorkspace.shared.open(url)
         return .handled
     }
     #else
     private func openOnIOS(_ url: URL, using browser: BrowserChoice) -> OpenURLAction.Result {
         guard let browserURL = browser.iOSOpenURL(for: url) else {
-            return openInDefaultBrowser(url)
+            return openInDefaultApp(url)
         }
 
         UIApplication.shared.open(browserURL, options: [:]) { success in
@@ -79,7 +88,7 @@ public struct BrowserLinkOpener {
         return .handled
     }
 
-    private func openInDefaultBrowser(_ url: URL) -> OpenURLAction.Result {
+    private func openInDefaultApp(_ url: URL) -> OpenURLAction.Result {
         UIApplication.shared.open(url, options: [:], completionHandler: nil)
         return .handled
     }

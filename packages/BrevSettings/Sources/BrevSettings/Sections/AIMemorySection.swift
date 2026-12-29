@@ -21,6 +21,9 @@ struct AIMemorySection: View {
     @State private var memory: AgentMemorySettingsSnapshot?
     @State private var edited: EditedFact?
     @State private var query = ""
+    #if os(iOS)
+    @FocusState private var isSearching: Bool
+    #endif
     @State private var isWorking = false
     @State private var problem: String?
 
@@ -46,9 +49,6 @@ struct AIMemorySection: View {
                     )
                 }
                 facts
-                SettingsFootnote(String(
-                    localized: "Stored encrypted on this device only, never in iCloud or in backups.", bundle: .module
-                ), endsPage: true)
             }
         }
         .settingsForm(item: $edited) { fact, isPushed in
@@ -76,43 +76,35 @@ struct AIMemorySection: View {
     }
 
     /// A few facts are quicker to read than to search.
-    private var isSearchable: Bool { (memory?.entries.count ?? 0) > 8 }
+    private var isSearchable: Bool { (memory?.entries.count ?? 0) > 8 || !query.isEmpty }
 
-    @ViewBuilder
     private var facts: some View {
-        #if os(iOS)
-        SettingsGroup(title: Self.factsTitle) {
+        SettingsListGroup(
+            title: String(localized: "What Brev remembers", bundle: .module),
+            subtitle: String(
+                localized: "Stored encrypted on this device only, never in iCloud or in backups.", bundle: .module
+            )
+        ) {
             rows
-            addButton
-            if memory?.entries.isEmpty == false { deleteAllButton }
-        }
-        #else
-        VStack(alignment: .leading, spacing: BrevSpacing.md) {
-            SettingsGroup(title: Self.factsTitle) { rows }
-            HStack(spacing: BrevSpacing.sm) {
-                addButton
-                Spacer(minLength: 0)
-                if memory?.entries.isEmpty == false { deleteAllButton }
+        } actions: {
+            SettingsButton(
+                String(localized: "Add Memory…", bundle: .module), systemImage: SettingsButton.addSymbol
+            ) { edited = EditedFact() }
+                .disabled(memory == nil || isWorking)
+            if memory?.entries.isEmpty == false {
+                SettingsButtonSpacer()
+                deleteAllButton
             }
         }
-        #endif
     }
-
-    private static let factsTitle = String(localized: "What Brev remembers", bundle: .module)
 
     @ViewBuilder
     private var rows: some View {
         if let problem {
-            SettingsInfoCallout(symbolName: "exclamationmark.triangle", message: problem, tone: .warning)
+            BrevInlineStatus(message: problem, tone: .danger, lineLimit: nil)
+                .settingsStatusPlacement()
         }
-        if isSearchable {
-            #if os(macOS)
-            BrevSearchField(text: $query, prompt: String(localized: "Search", bundle: .module))
-            #else
-            TextField(String(localized: "Search", bundle: .module), text: $query)
-                .brevFont(.body)
-            #endif
-        }
+        if isSearchable { search }
         if memory == nil {
             SettingsProgressRow(String(localized: "Loading…", bundle: .module))
         } else if entries.isEmpty {
@@ -124,59 +116,46 @@ struct AIMemorySection: View {
         }
     }
 
-    @ViewBuilder
-    private func row(for entry: AgentMemorySettingsEntry) -> some View {
-        let label = SettingsRowLabel(title: entry.fact, subtitle: entry.category.title)
-        let pinTitle = entry.pinned
-            ? String(localized: "Unpin fact", bundle: .module)
-            : String(localized: "Pin fact", bundle: .module)
-        #if os(iOS)
-        Button { edited = EditedFact(entry) } label: {
-            HStack(spacing: BrevSpacing.sm) {
-                label
-                Spacer(minLength: 0)
-                if entry.pinned {
-                    Image(systemName: "pin.fill")
-                        .foregroundStyle(theme.accent.color)
-                        .accessibilityLabel(String(localized: "Pinned", bundle: .module))
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .swipeActions(edge: .trailing) {
-            Button(String(localized: "Delete", bundle: .module), role: .destructive) { delete(entry) }
-        }
-        .swipeActions(edge: .leading) {
-            Button(pinTitle) { togglePin(entry) }.tint(theme.accent.color)
-        }
-        .accessibilityAction(named: pinTitle) { togglePin(entry) }
+    private var search: some View {
+        let title = String(localized: "Search", bundle: .module)
+        #if os(macOS)
+        return BrevSearchField(text: $query, prompt: title)
         #else
-        HStack(spacing: BrevSpacing.xs) {
-            label.frame(maxWidth: .infinity, alignment: .leading)
-            SettingsIconButton(systemName: entry.pinned ? "pin.fill" : "pin", label: pinTitle) { togglePin(entry) }
-            SettingsIconButton(systemName: "pencil", label: String(localized: "Edit fact", bundle: .module)) {
-                edited = EditedFact(entry)
-            }
-            SettingsDeleteButton(label: String(localized: "Delete fact", bundle: .module)) { delete(entry) }
-        }
-        .disabled(isWorking)
+        return BrevSearchField(text: $query, prompt: title, surface: .row, isFocused: $isSearching)
         #endif
     }
 
-    private var addButton: some View {
-        SettingsButton(
-            String(localized: "Add something to remember", bundle: .module), systemImage: SettingsButton.addSymbol
-        ) {
-            edited = EditedFact()
-        }
-        .disabled(memory == nil || isWorking)
+    private func row(for entry: AgentMemorySettingsEntry) -> some View {
+        SettingsItemRow(
+            title: entry.fact,
+            detail: entry.category.title,
+            onEdit: { edited = EditedFact(entry) },
+            onDelete: { delete(entry) },
+            leading: { EmptyView() },
+            trailing: {
+                if entry.pinned {
+                    Image(systemName: "pin.fill")
+                        .brevFont(.callout)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .accessibilityLabel(String(localized: "Pinned", bundle: .module))
+                }
+            },
+            menuItems: {
+                Button(
+                    entry.pinned
+                        ? String(localized: "Unpin", bundle: .module)
+                        : String(localized: "Pin", bundle: .module),
+                    systemImage: entry.pinned ? "pin.slash" : "pin"
+                ) { togglePin(entry) }
+            }
+        )
+        .disabled(isWorking)
     }
 
     private var deleteAllButton: some View {
         SettingsButton(
-            String(localized: "Delete everything…", bundle: .module),
-            style: settingsDeleteAllStyle,
+            String(localized: "Delete Everything", bundle: .module),
+            style: settingsDestructiveStyle,
             confirmationTitle: String(localized: "Delete everything Brev remembers?", bundle: .module)
         ) {
             change { try await controller.clearAll() }
@@ -218,15 +197,6 @@ struct AIMemorySection: View {
         }
     }
 }
-
-/// On the Mac the button sits beside a filled one, so it stays quiet until it asks.
-private let settingsDeleteAllStyle: BrevButtonStyle = {
-    #if os(iOS)
-    .destructive
-    #else
-    .tertiary
-    #endif
-}()
 
 /// A fact someone writes or changes.
 struct EditedFact: Hashable, Identifiable {
@@ -271,8 +241,8 @@ struct AIMemoryFactForm: View {
 
     private var title: String {
         fact.entry == nil
-            ? String(localized: "Add something to remember", bundle: .module)
-            : String(localized: "Edit fact", bundle: .module)
+            ? String(localized: "New Memory", bundle: .module)
+            : String(localized: "Edit Memory", bundle: .module)
     }
 
     private var example: String {
@@ -283,8 +253,11 @@ struct AIMemoryFactForm: View {
         !isSaving && !fact.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private var categories: some View {
-        ForEach(AgentMemorySettingsCategory.allCases) { Text(verbatim: $0.title).tag($0) }
+    private var categoryPicker: some View {
+        Picker(Self.categoryTitle, selection: $fact.category) {
+            ForEach(AgentMemorySettingsCategory.allCases) { Text(verbatim: $0.title).tag($0) }
+        }
+        .brevMenuPicker()
     }
 
     private func submit() {
@@ -300,68 +273,19 @@ struct AIMemoryFactForm: View {
         }
     }
 
-    #if os(macOS)
     var body: some View {
-        BrevDialog(title, systemImage: "brain", scrolls: false) {
-            VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-                if let problem { BrevInlineStatus(message: problem, tone: .danger, lineLimit: nil) }
-                BrevFormField(Self.factTitle, note: example) {
-                    BrevTextField(Self.factTitle, text: $fact.text, prompt: "")
-                }
-                BrevFormField(Self.categoryTitle) {
-                    Picker(Self.categoryTitle, selection: $fact.category) { categories }
-                        .pickerStyle(.menu)
-                        .labelsHidden()
-                        .fixedSize()
-                }
+        SettingsEditorFrame(
+            title: title, width: 440, canSave: canSave, isSaving: isSaving, problem: problem,
+            isPushed: isPushed, onCancel: close, onSave: submit
+        ) {
+            SettingsEditorField(Self.factTitle, note: example) {
+                SettingsEditorTextArea(label: Self.factTitle, text: $fact.text, minHeight: 64)
             }
-            .padding(BrevSpacing.lg)
-        } footer: {
-            BrevDialogActions(
-                cancelTitle: String(localized: "Cancel", bundle: .module),
-                confirmTitle: String(localized: "Save", bundle: .module),
-                canConfirm: canSave,
-                onCancel: close,
-                onConfirm: submit
-            )
-        }
-        .frame(width: 440)
-        .fixedSize(horizontal: false, vertical: true)
-    }
-    #else
-    var body: some View {
-        if isPushed {
-            form
-        } else {
-            NavigationStack { form }
+            #if os(macOS)
+            SettingsEditorField(Self.categoryTitle) { categoryPicker.labelsHidden().fixedSize() }
+            #else
+            Section { categoryPicker }
+            #endif
         }
     }
-
-    private var form: some View {
-        Form {
-            if let problem {
-                SettingsGroup {
-                    SettingsInfoCallout(symbolName: "exclamationmark.triangle", message: problem, tone: .warning)
-                }
-            }
-            SettingsGroup(subtitle: example) {
-                TextField(Self.factTitle, text: $fact.text, axis: .vertical)
-                SettingsPickerRow(title: Self.categoryTitle, selection: $fact.category) { categories }
-            }
-        }
-        .settingsFormChrome()
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if !isPushed {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(String(localized: "Cancel", bundle: .module), action: close)
-                }
-            }
-            ToolbarItem(placement: .confirmationAction) {
-                Button(String(localized: "Save", bundle: .module), action: submit).disabled(!canSave)
-            }
-        }
-    }
-    #endif
 }

@@ -12,7 +12,9 @@
 
 import BrevBackend
 import BrevCalendar
+import BrevDesign
 import BrevSettings
+import BrevThemes
 import SwiftUI
 
 /// Created only by a new account's mailbox-selection completion. Keep the
@@ -21,7 +23,6 @@ import SwiftUI
 struct AccountSourceSetup: Identifiable {
     let account: BrevAccount
     let model: PIMSourceSettingsModel
-    let kinds: [PIMSourceKind]
     nonisolated var id: BrevAccount.ID { account.id }
 
     init?(session: AppSession, account: BrevAccount, canAuthorizeGoogle: Bool) {
@@ -49,8 +50,7 @@ struct AccountSourceSetup: Identifiable {
             taskSyncService: session.pimTaskSyncService,
             googleFeatureHandler: enableGoogle
         )
-        kinds = model.supportedSyncKinds
-        guard !kinds.isEmpty else { return nil }
+        guard !model.supportedSyncKinds.isEmpty else { return nil }
     }
 }
 
@@ -65,10 +65,51 @@ public extension View {
                 if value == nil, let setup { session.finishSourceSetup(for: setup.id) }
             }
         )) { item in
-            PIMSourceOnboardingView(account: item.account, model: item.model, kinds: item.kinds) {
+            AccountServicesSetupView(account: item.account, model: item.model) {
                 session.finishSourceSetup(for: item.id)
             }
             .brevRootAppearance(session: session)
+        }
+    }
+}
+
+/// The last step of adding an account: its calendar, contacts and tasks. All of
+/// them can wait, so the main button always leaves.
+struct AccountServicesSetupView: View {
+    let account: BrevAccount
+    let model: PIMSourceSettingsModel
+    let onFinish: () -> Void
+
+    var body: some View {
+        #if os(iOS)
+        NavigationStack { page }
+            .interactiveDismissDisabled(model.isBusyConnecting)
+        #else
+        page
+            .interactiveDismissDisabled(model.isBusyConnecting)
+        #endif
+    }
+
+    private var page: some View {
+        AccountSetupPage(
+            mark: .mail,
+            title: String(localized: "Your mail is connected", bundle: .module),
+            detail: String(localized: "What else should Brev sync for \(account.emailAddress)?", bundle: .module),
+            cancel: nil
+        ) {
+            AccountServicesList(account: account, model: model)
+        } actions: {
+            BrevButton(
+                verbatim: model.hasServices(for: account)
+                    ? String(localized: "Done", bundle: .module)
+                    : String(localized: "Continue with Mail Only", bundle: .module),
+                expands: true,
+                action: onFinish
+            )
+            .keyboardShortcut(.defaultAction)
+            .disabled(model.isBusyConnecting)
+        } notes: {
+            EmptyView()
         }
     }
 }

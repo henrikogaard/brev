@@ -266,6 +266,11 @@ struct MailboxSortControlPresentation: Equatable, Sendable {
 /// chip strip. The menu collapses every quick filter into one control, so its
 /// title has to convey how many criteria are active without listing them all.
 enum MailboxFilterMenuPresentation {
+    /// How many filters somebody has switched on. The ones that make up a smart view don't count.
+    static func activeCount(_ active: Set<MailboxQuickFilter>, lockedBySmartView locked: Set<MailboxQuickFilter>) -> Int {
+        active.subtracting(locked).count
+    }
+
     /// Menu title: the filter's own name when exactly one is active, a count
     /// when several are, and a neutral label when none are.
     static func title(
@@ -279,7 +284,7 @@ enum MailboxFilterMenuPresentation {
         case 1:
             return active[0].title
         default:
-            return String(localized: "\(active.count) Filters", bundle: .module)
+            return String(localized: "\(active.count) filters", bundle: .module)
         }
     }
 
@@ -305,10 +310,9 @@ enum MailboxFilterControlPolicy {
     /// The in-pane strip cost a full row of column height for one control and
     /// read as a second, competing toolbar.
     static func usesToolbarControl(platform: MailRootToolbarPlatform) -> Bool {
-        // iOS hosts it in the navigation bar's action cluster (see
-        // `toolbarList`), beside refresh and compose, since the 2026-08 polish:
-        // the in-pane strip cost a full row of list height for one control and
-        // stacked a second chrome band under the search band.
+        // iOS hosts it in the navigation bar (see `toolbarList`), where it also
+        // starts a selection: the in-pane strip cost a full row of list height
+        // for one control and stacked a second chrome band under the search band.
         true
     }
 

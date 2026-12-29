@@ -15,112 +15,76 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
-#if os(macOS)
 /// The profiles a person has made. Each shows a chosen set of mailboxes in the
-/// sidebar and Unified Inbox. iPhone and iPad have their own sheet for this.
+/// mailbox list and All Inboxes.
 struct MailProfilesSection: View {
     @AppStorage(MailProfileStorage.storageKey) private var storedProfiles = ""
     @State private var editing: MailProfile?
 
     private let mailboxes: [SettingsMailbox]
+    private let hasAccounts: Bool
 
-    init(mailboxes: [SettingsMailbox], settingsStore: SettingsPersistenceStore = .standard) {
+    init(mailboxes: [SettingsMailbox], hasAccounts: Bool, settingsStore: SettingsPersistenceStore = .standard) {
         self.mailboxes = mailboxes
+        self.hasAccounts = hasAccounts
         _storedProfiles = AppStorage(wrappedValue: "", MailProfileStorage.storageKey, store: settingsStore.defaults)
     }
+
+    static let newTitle = String(localized: "newProfile.action", defaultValue: "New Profile…", bundle: .module)
 
     var body: some View {
         SectionScaffold(
             title: SettingsSubpage.profiles.title,
             subtitle: String(
-                localized: "A profile shows a chosen set of mailboxes in the sidebar and Unified Inbox. Your other mailboxes stay connected.",
+                localized: "A profile shows only some of your mailboxes, such as those for work.",
                 bundle: .module
             )
         ) {
-            SettingsGroup(
-                title: String(localized: "Your profiles", bundle: .module),
-                subtitle: ""
-            ) {
-                let profiles = MailProfileStorage.decode(storedProfiles)
-                if profiles.isEmpty {
-                    SettingsRowLabel(
-                        symbolName: "person.crop.rectangle.stack",
-                        title: String(localized: "No profiles yet", bundle: .module),
-                        subtitle: String(
-                            localized: "Make one for work and one for home, for example, and switch between them at the top of the sidebar.",
-                            bundle: .module
-                        )
-                    )
-                } else {
-                    SettingsList(profiles) { profile in
-                        row(profile, in: profiles)
-                    }
+            SettingsListGroup {
+                if profiles.isEmpty { emptyRow } else { profileList }
+            } actions: {
+                SettingsButton(Self.newTitle, systemImage: SettingsButton.addSymbol) {
+                    editing = MailProfile(name: "", sourceIDs: mailboxes.map(\.id))
                 }
-                SettingsButtonRow {
-                    SettingsButton(String(localized: "New Profile", bundle: .module), systemImage: "plus") {
-                        editing = MailProfile(name: "", sourceIDs: mailboxes.map(\.id))
-                    }
-                    .disabled(mailboxes.isEmpty)
-                }
-                if mailboxes.isEmpty {
-                    SettingsInfoCallout(
-                        symbolName: "tray",
-                        message: String(localized: "Open the mail window to choose mailboxes for a profile.", bundle: .module),
-                        tone: .info
-                    )
-                }
+                .disabled(mailboxes.isEmpty)
             }
         }
-        .sheet(item: $editing) { profile in
-            MailProfileEditorSheet(profile: profile, mailboxes: mailboxes) { saved in
-                var profiles = MailProfileStorage.decode(storedProfiles)
-                if let index = profiles.firstIndex(where: { $0.id == saved.id }) {
-                    profiles[index] = saved
-                } else {
-                    profiles.append(saved)
-                }
-                save(profiles)
-            }
+        .settingsForm(item: $editing) { profile, isPushed in
+            MailProfileEditorSheet(profile: profile, mailboxes: mailboxes, isPushed: isPushed) {
+                editing = nil
+            } onSave: { store($0) }
         }
     }
 
-    private func row(_ profile: MailProfile, in profiles: [MailProfile]) -> some View {
-        HStack(spacing: BrevSpacing.sm) {
-            SettingsRowLabel(
-                symbolName: "person.crop.rectangle.stack",
+    private var profiles: [MailProfile] { MailProfileStorage.decode(storedProfiles) }
+
+    @ViewBuilder
+    private var emptyRow: some View {
+        if !mailboxes.isEmpty {
+            SettingsEmptyRow(String(localized: "No profiles yet.", bundle: .module))
+        } else if hasAccounts {
+            SettingsEmptyRow(SettingsMailbox.notLoadedText)
+        } else {
+            SettingsEmptyRow(String(localized: "Add an account to choose mailboxes for a profile.", bundle: .module))
+        }
+    }
+
+    private var profileList: some View {
+        SettingsList(profiles, onMove: { source, destination in
+            var moved = profiles
+            moved.move(fromOffsets: source, toOffset: destination)
+            save(moved)
+        }) { profile in
+            SettingsItemRow(
                 title: profile.name,
-                subtitle: mailboxNames(of: profile)
-            )
-            .frame(maxWidth: .infinity, alignment: .leading)
-            SettingsIconButton(
-                systemName: "chevron.up",
-                label: String(localized: "Move \(profile.name) up", bundle: .module)
-            ) { move(profile.id, .up) }
-                .disabled(profile.id == profiles.first?.id)
-            SettingsIconButton(
-                systemName: "chevron.down",
-                label: String(localized: "Move \(profile.name) down", bundle: .module)
-            ) { move(profile.id, .down) }
-                .disabled(profile.id == profiles.last?.id)
-            SettingsButton(String(localized: "Edit", bundle: .module), style: .tertiary) { editing = profile }
-                .accessibilityLabel(String(localized: "Edit \(profile.name)", bundle: .module))
-            SettingsDeleteButton(
-                label: String(localized: "deleteProfile.label", defaultValue: "Delete \(profile.name)", bundle: .module),
-                confirmationTitle: String(
+                detail: mailboxNames(of: profile),
+                onEdit: { editing = profile },
+                deleteQuestion: String(
                     localized: "Delete the profile “\(profile.name)”? No mailboxes or messages are removed.",
                     bundle: .module
-                )
-            ) {
-                save(MailProfileStorage.decode(storedProfiles).filter { $0.id != profile.id })
-            }
-        }
-        .settingsReorderableRow(id: profile.id) { moved in
-            var ids = profiles
-            guard let from = ids.firstIndex(where: { $0.id == moved }),
-                  let to = ids.firstIndex(where: { $0.id == profile.id })
-            else { return }
-            ids.insert(ids.remove(at: from), at: to)
-            save(ids)
+                ),
+                onDelete: { save(profiles.filter { $0.id != profile.id }) }
+            )
         }
     }
 
@@ -136,10 +100,15 @@ struct MailProfilesSection: View {
         return names.formatted(.list(type: .and, width: .narrow))
     }
 
-    private func move(_ id: MailProfile.ID, _ direction: MailProfileMoveDirection) {
-        save(MailProfileSelectionPolicy.moveCustomProfile(
-            id: id, direction: direction, in: MailProfileStorage.decode(storedProfiles)
-        ))
+    private func store(_ saved: MailProfile) {
+        var profiles = profiles
+        if let index = profiles.firstIndex(where: { $0.id == saved.id }) {
+            profiles[index] = saved
+        } else {
+            profiles.append(saved)
+        }
+        save(profiles)
+        editing = nil
     }
 
     private func save(_ profiles: [MailProfile]) {
@@ -152,91 +121,105 @@ struct MailProfilesSection: View {
 /// Names one profile and picks its mailboxes.
 struct MailProfileEditorSheet: View {
     @Environment(\.brevTheme) private var theme
-    @Environment(\.dismiss) private var dismiss
     @State private var draft: MailProfile
 
     private let isNew: Bool
     private let mailboxes: [SettingsMailbox]
+    private let isPushed: Bool
+    private let onCancel: () -> Void
     private let onSave: (MailProfile) -> Void
 
-    init(profile: MailProfile, mailboxes: [SettingsMailbox], onSave: @escaping (MailProfile) -> Void) {
+    init(
+        profile: MailProfile,
+        mailboxes: [SettingsMailbox],
+        isPushed: Bool = false,
+        onCancel: @escaping () -> Void,
+        onSave: @escaping (MailProfile) -> Void
+    ) {
         _draft = State(initialValue: profile)
         isNew = profile.name.isEmpty
         self.mailboxes = mailboxes
+        self.isPushed = isPushed
+        self.onCancel = onCancel
         self.onSave = onSave
     }
 
     var body: some View {
-        BrevDialog(
-            isNew ? String(localized: "New Profile", bundle: .module) : String(localized: "Edit Profile", bundle: .module),
-            systemImage: "person.crop.rectangle.stack"
+        SettingsEditorFrame(
+            title: isNew
+                ? String(localized: "New Profile", bundle: .module)
+                : String(localized: "Edit Profile", bundle: .module),
+            width: 440,
+            canSave: draft.isValidForSaving,
+            isPushed: isPushed,
+            onCancel: onCancel,
+            onSave: { onSave(draft) }
         ) {
-            VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-                BrevFormField(String(localized: "Name", bundle: .module)) {
-                    BrevTextField(
-                        String(localized: "Profile name", bundle: .module),
-                        text: $draft.name,
-                        prompt: String(localized: "Work, for example", bundle: .module)
-                    )
-                }
-                BrevFormField(
-                    String(localized: "Mailboxes", bundle: .module),
-                    note: draft.sourceIDs.isEmpty
-                        ? String(localized: "Choose at least one mailbox.", bundle: .module)
-                        : String(localized: "These appear in the sidebar and Unified Inbox.", bundle: .module)
-                ) {
-                    VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                        ForEach(mailboxes) { mailbox in
-                            Toggle(isOn: membership(of: mailbox.id)) {
-                                HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
-                                    // Level with the checkbox and the name.
-                                    SettingsAccountBadge(mailbox: mailbox, diameter: SettingsLayout.symbolWidth)
-                                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
-                                    VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                                        Text(verbatim: mailbox.profileTitle)
-                                            .brevFont(.body)
-                                            .foregroundStyle(theme.textPrimary.color)
-                                        Text(verbatim: mailbox.mailbox.email)
-                                            .brevFont(.footnote)
-                                            .foregroundStyle(theme.textSecondary.color)
-                                            .lineLimit(1)
-                                            .truncationMode(.middle)
-                                    }
-                                }
-                            }
-                            .toggleStyle(.checkbox)
-                        }
-                    }
-                    .padding(.vertical, BrevSpacing.xs)
-                }
-                if !missingIDs.isEmpty {
-                    BrevInlineStatus(
-                        message: String(
-                            localized: "\(missingIDs.count) mailboxes in this profile are not connected right now.",
-                            bundle: .module
-                        ),
-                        actionTitle: String(localized: "Remove Them", bundle: .module),
-                        onAction: {
-                            let missing = Set(missingIDs)
-                            draft.sourceIDs.removeAll { missing.contains($0) }
-                        },
-                        lineLimit: nil
-                    )
+            SettingsEditorField(String(localized: "Name", bundle: .module)) {
+                SettingsEditorTextField(
+                    label: String(localized: "Profile name", bundle: .module),
+                    text: $draft.name,
+                    prompt: String(localized: "Work, for example", bundle: .module)
+                )
+            }
+            SettingsEditorField(String(localized: "Mailboxes", bundle: .module), note: mailboxesNote, isGroup: true) {
+                ForEach(mailboxes) { mailbox in
+                    Toggle(isOn: membership(of: mailbox.id)) { label(of: mailbox) }
+                        .brevFormToggleStyle()
                 }
             }
-        } footer: {
-            BrevDialogActions(
-                cancelTitle: String(localized: "Cancel", bundle: .module),
-                confirmTitle: String(localized: "Save", bundle: .module),
-                canConfirm: draft.isValidForSaving,
-                onCancel: { dismiss() },
-                onConfirm: {
-                    onSave(draft)
-                    dismiss()
-                }
-            )
+            if !missingIDs.isEmpty { missingNotice }
         }
-        .frame(width: 440, height: 440)
+    }
+
+    private var mailboxesNote: String {
+        guard !draft.sourceIDs.isEmpty else {
+            return String(localized: "Choose at least one mailbox.", bundle: .module)
+        }
+        return settingsText(
+            mac: String(localized: "These appear in the sidebar and in All Inboxes.", bundle: .module),
+            phone: String(localized: "These appear in the mailbox list and in All Inboxes.", bundle: .module)
+        )
+    }
+
+    private func label(of mailbox: SettingsMailbox) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.md) {
+            // Level with the checkbox and the name.
+            SettingsAccountBadge(mailbox: mailbox, diameter: SettingsLayout.symbolWidth)
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
+            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                Text(verbatim: mailbox.profileTitle)
+                    .brevFont(.body)
+                    .foregroundStyle(theme.textPrimary.color)
+                if mailbox.profileTitle != mailbox.mailbox.email {
+                    Text(verbatim: mailbox.mailbox.email)
+                        .brevFont(.footnote)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+        }
+    }
+
+    private var missingNotice: some View {
+        let notice = BrevInlineStatus(
+            message: String(
+                localized: "\(missingIDs.count) mailboxes in this profile aren't connected right now.",
+                bundle: .module
+            ),
+            actionTitle: String(localized: "Remove Them", bundle: .module),
+            onAction: {
+                let missing = Set(missingIDs)
+                draft.sourceIDs.removeAll { missing.contains($0) }
+            },
+            lineLimit: nil
+        )
+        #if os(macOS)
+        return notice
+        #else
+        return Section { notice.brevInlineStatusPlacement(.row) }
+        #endif
     }
 
     private var missingIDs: [MailSourceID] {
@@ -259,6 +242,48 @@ private extension SettingsMailbox {
     /// The mailbox's own name, or its address when it has none.
     var profileTitle: String {
         mailbox.displayName.isEmpty ? mailbox.email : mailbox.displayName
+    }
+}
+
+#if os(iOS)
+/// The profiles page by itself, for the mailbox list on iPhone and iPad. It
+/// saves every change at once, so there is nothing to cancel.
+public struct MailProfilesSheet: View {
+    @Environment(\.brevTheme) private var theme
+    private let context: SettingsMailboxContext
+    private let settingsStore: SettingsPersistenceStore
+    private let onClose: () -> Void
+
+    /// Creates the page.
+    /// - Parameters:
+    ///   - context: The mailboxes a profile can show.
+    ///   - settingsStore: Where the profiles are kept.
+    ///   - onClose: Takes the sheet away.
+    public init(
+        context: SettingsMailboxContext,
+        settingsStore: SettingsPersistenceStore = .standard,
+        onClose: @escaping () -> Void
+    ) {
+        self.context = context
+        self.settingsStore = settingsStore
+        self.onClose = onClose
+    }
+
+    /// The page with Done in its bar.
+    public var body: some View {
+        NavigationStack {
+            // The mailbox list that opens this page is only there with an account.
+            MailProfilesSection(mailboxes: context.mailboxes, hasAccounts: true, settingsStore: settingsStore)
+                .environment(\.settingsAccountSources, context.colorOrder)
+                .navigationTitle(String(localized: "Profiles", bundle: .module))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(String(localized: "Done", bundle: .module), action: onClose)
+                    }
+                }
+        }
+        .tint(theme.semanticAccent.color)
     }
 }
 #endif

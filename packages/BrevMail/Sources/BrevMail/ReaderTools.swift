@@ -186,6 +186,8 @@ struct ReaderMatchAnchor: NSViewRepresentable {
 
 /// Owns transient reader chrome so typing in Find does not redraw the mailbox.
 struct ReaderTools: ViewModifier {
+    @Environment(\.brevTheme) private var theme
+
     let navigation: MailNavigationState
     @State private var query: String
     @State private var appliedQuery: String
@@ -225,7 +227,10 @@ struct ReaderTools: ViewModifier {
                         )
                         if let matches {
                             if matches.count == 0 {
-                                Text("No matches", bundle: .module).brevFont(.caption)
+                                Text("No matches", bundle: .module)
+                                    .brevFont(.caption)
+                                    .foregroundStyle(theme.textSecondary.color)
+                                    .fixedSize()
                             } else {
                                 let position = String(
                                     localized: "\(matches.offset(cursor) + 1) of \(matches.count)",
@@ -233,36 +238,43 @@ struct ReaderTools: ViewModifier {
                                 )
                                 Text(verbatim: position)
                                     .brevFont(.caption).monospacedDigit()
+                                    .foregroundStyle(theme.textSecondary.color)
                                     .fixedSize()
                                     .accessibilityElement(children: .ignore)
                                     .accessibilityLabel(Text(verbatim: position))
-                                Button {
-                                    cursor = matches.offset(cursor - 1)
-                                } label: {
-                                    Label(String(localized: "Previous match", bundle: .module), systemImage: "chevron.up")
-                                }.labelStyle(.iconOnly)
-                                Button {
-                                    cursor = matches.offset(cursor + 1)
-                                } label: {
-                                    Label(String(localized: "Next match", bundle: .module), systemImage: "chevron.down")
-                                }.labelStyle(.iconOnly)
+                                HStack(spacing: 0) {
+                                    BrevIconButton(
+                                        systemName: "chevron.up", accessibilityLabel: "Previous match", bundle: .module,
+                                        iconSize: 12, macHitSize: 24
+                                    ) { cursor = matches.offset(cursor - 1) }
+                                    BrevIconButton(
+                                        systemName: "chevron.down", accessibilityLabel: "Next match", bundle: .module,
+                                        iconSize: 12, macHitSize: 24
+                                    ) { cursor = matches.offset(cursor + 1) }
+                                }
                             }
                         } else if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, pending || !groups.isEmpty {
                             ProgressView().controlSize(.small)
                         }
-                        Button(String(localized: "Done", bundle: .module)) { navigation.isFindingInMessage = false }
+                        BrevButton("Done", style: .secondary, bundle: .module) {
+                            navigation.isFindingInMessage = false
+                        }
                     } else {
-                        Button(String(localized: "Find in Message", bundle: .module)) { navigation.isFindingInMessage = true }
+                        BrevButton("Find in Message", style: .secondary, bundle: .module) {
+                            navigation.isFindingInMessage = true
+                        }
                         Spacer()
                     }
                     if navigation.isReadingFocused {
-                        Button(String(localized: "Exit Focus Reading", bundle: .module)) { navigation.isReadingFocused = false }
-                            .keyboardShortcut(navigation.isFindingInMessage ? nil : .cancelAction)
+                        BrevButton("Exit Focus Reading", style: .secondary, bundle: .module) {
+                            navigation.isReadingFocused = false
+                        }
+                        .keyboardShortcut(navigation.isFindingInMessage ? nil : .cancelAction)
                     }
                 }
-                .controlSize(.small)
-                .padding(BrevSpacing.sm)
-                Divider()
+                .padding(.horizontal, BrevSpacing.md)
+                .padding(.vertical, BrevSpacing.xs)
+                BrevDivider()
             }
             content.environment(\.readerFindQuery, navigation.isFindingInMessage ? appliedQuery : "")
                 .environment(\.readerMatchTarget, matches?.target(at: cursor))
@@ -627,14 +639,16 @@ struct PlainReaderBody: View {
 }
 
 struct ReaderQuoteToggle: View {
+    @Environment(\.brevTheme) private var theme
     @Binding var expanded: Bool
     var body: some View {
         Button { expanded.toggle() } label: {
-            Label(expanded ? String(localized: "Hide quoted text", bundle: .module)
-                : String(localized: "Show quoted text", bundle: .module),
+            Label(expanded ? String(localized: "Hide Quoted Text", bundle: .module)
+                : String(localized: "Show Quoted Text", bundle: .module),
                 systemImage: expanded ? "chevron.up" : "ellipsis")
         }
         .buttonStyle(.borderless)
+        .foregroundStyle(theme.accent.color)
         .brevFont(.caption)
     }
 }

@@ -68,42 +68,39 @@ struct MessageBulkSelectionPane: View {
                 .brevFont(.headline)
                 .foregroundStyle(theme.textSecondary.color)
             if let actions {
-                let disabled = isDisabled
-                HStack(spacing: BrevSpacing.sm) {
-                    actionButton(String(localized: "Mark Read", bundle: .module), "envelope.open", disabled, actions.markRead)
-                    actionButton(
-                        String(localized: "Mark Unread", bundle: .module),
-                        "envelope.badge",
-                        disabled,
-                        actions.markUnread
-                    )
-                    actionButton(String(localized: "Flag", bundle: .module), "flag", disabled, actions.flag)
-                    if actions.canArchive {
-                        actionButton(String(localized: "Archive", bundle: .module), "archivebox", disabled, actions.archive)
+                // One row, or two when the reader is narrow.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: BrevSpacing.sm) {
+                        marking(actions)
+                        filing(actions)
                     }
-                    actionButton(String(localized: "Delete", bundle: .module), "trash", disabled, actions.delete)
+                    VStack(spacing: BrevSpacing.sm) {
+                        HStack(spacing: BrevSpacing.sm) { marking(actions) }
+                        HStack(spacing: BrevSpacing.sm) { filing(actions) }
+                    }
                 }
-                Button(String(localized: "Clear Selection", bundle: .module), action: actions.clearSelection)
-                    .buttonStyle(.link)
-                    .foregroundStyle(theme.textSecondary.color)
+                .disabled(isDisabled)
+                BrevButton("Clear Selection", style: .tertiary, bundle: .module, action: actions.clearSelection)
             }
         }
-        .frame(maxWidth: 420)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(BrevSpacing.xl)
         .accessibilityElement(children: .contain)
     }
 
-    private func actionButton(
-        _ title: String,
-        _ systemImage: String,
-        _ disabled: Bool,
-        _ action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: systemImage)
+    @ViewBuilder
+    private func marking(_ actions: MailBulkSelectionActions) -> some View {
+        BrevButton("Mark Read", systemImage: "envelope.open", style: .secondary, bundle: .module, action: actions.markRead)
+        BrevButton("Mark Unread", systemImage: "envelope.badge", style: .secondary, bundle: .module, action: actions.markUnread)
+        BrevButton("Flag", systemImage: "flag", style: .secondary, bundle: .module, action: actions.flag)
+    }
+
+    @ViewBuilder
+    private func filing(_ actions: MailBulkSelectionActions) -> some View {
+        if actions.canArchive {
+            BrevButton("Archive", systemImage: "archivebox", style: .secondary, bundle: .module, action: actions.archive)
         }
-        .disabled(disabled)
+        BrevButton("Delete", systemImage: "trash", style: .secondary, bundle: .module, action: actions.delete)
     }
 }
 #endif

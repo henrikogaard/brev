@@ -39,9 +39,9 @@ struct NewMailNotificationMessagePreview: Equatable, Sendable {
 enum NotificationPermissionPromptPolicy {
     /// Returns whether Brev should prompt the OS notification authorization dialog.
     ///
-    /// Prompts once after the user adds a real account when notifications default
-    /// to enabled and system permission has not yet been requested, while staying
-    /// silent in demo/mock mode and automated test/snapshot runs.
+    /// Prompts once, after the user adds a real account when notifications default
+    /// to enabled or when they set a reminder, while system permission has not yet
+    /// been requested. Stays silent in demo/mock mode and automated test/snapshot runs.
     static func shouldRequestAuthorization(
         notificationsEnabled: Bool,
         authorizationStatus: BrevNotificationAuthStatus,
@@ -174,7 +174,8 @@ enum NewMailNotificationPolicy {
         folderName: String?,
         showPreviews: Bool,
         playSound: Bool,
-        allowsInlineReply: Bool = false
+        allowsInlineReply: Bool = false,
+        accountMark: AccountMarks.Mark? = nil
     ) -> NewMailNotificationContentPayload {
         var userInfo = NotificationRoutingPolicy.userInfo(
             accountID: accountID,
@@ -192,7 +193,9 @@ enum NewMailNotificationPolicy {
 
         if showPreviews {
             let senderName = correspondent.displayName
-            let visibleSubject = trimmedSubject.isEmpty ? "New message" : trimmedSubject
+            let visibleSubject = trimmedSubject.isEmpty
+                ? String(localized: "(No subject)", bundle: .module)
+                : trimmedSubject
 
             userInfo["senderName"] = senderName
             userInfo["subject"] = visibleSubject
@@ -200,6 +203,12 @@ enum NewMailNotificationPolicy {
                 userInfo["snippet"] = trimmedSnippet
             }
             userInfo["date"] = iso8601Formatter.string(from: receivedAt)
+            // Read by the expanded notification on iPhone and iPad.
+            if let accountMark {
+                userInfo["accountName"] = accountMark.name
+                userInfo["accountColorLight"] = accountMark.color?.light
+                userInfo["accountColorDark"] = accountMark.color?.dark
+            }
 
             return NewMailNotificationContentPayload(
                 title: senderName,
@@ -212,8 +221,9 @@ enum NewMailNotificationPolicy {
         }
 
         return NewMailNotificationContentPayload(
-            title: "New mail",
-            body: folderName.map { "In \($0)" } ?? "Inbox has new mail",
+            title: String(localized: "New mail", bundle: .module),
+            body: folderName.map { String(localized: "In \($0)", bundle: .module) }
+                ?? String(localized: "Open Brev to read it.", bundle: .module),
             threadIdentifier: resolvedThreadIdentifier,
             categoryIdentifier: categoryIdentifier,
             userInfo: userInfo,

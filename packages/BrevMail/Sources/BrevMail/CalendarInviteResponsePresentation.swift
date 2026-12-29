@@ -56,8 +56,13 @@ enum CalendarInviteResponsePolicy {
 }
 
 struct CalendarInviteResponsePresentation: Equatable {
+    /// The answer on record, as a sentence. Nil until there is one.
     let label: String?
     let showsActions: Bool
+
+    static var cannotAnswerText: String {
+        String(localized: "This account can't answer invitations.", bundle: .module)
+    }
 
     static func resolve(
         header: MessageHeader,
@@ -65,14 +70,14 @@ struct CalendarInviteResponsePresentation: Equatable {
     ) -> CalendarInviteResponsePresentation? {
         if let localResponse, localResponse.messageID == header.id {
             return CalendarInviteResponsePresentation(
-                label: responseLabel(for: localResponse.response),
+                label: sentence(for: localResponse.response),
                 showsActions: false
             )
         }
 
         if header.isAnswered {
             return CalendarInviteResponsePresentation(
-                label: String(localized: "Responded", bundle: .module),
+                label: sentence(for: .needsAction),
                 showsActions: false
             )
         }
@@ -95,14 +100,14 @@ struct CalendarInviteResponsePresentation: Equatable {
             return MailRootStatus(
                 message: String(
                     localized:
-                    "\(confirmationMessagePrefix(for: response)), but Brev couldn't save a copy to Sent.",
+                    "\(sentence(for: response)), but Brev couldn't save a copy to Sent.",
                     bundle: .module
                 ),
                 tone: .warning
             )
         }
         return MailRootStatus(
-            message: confirmationMessagePrefix(for: response) + ".",
+            message: sentence(for: response) + ".",
             tone: .success
         )
     }
@@ -124,7 +129,7 @@ struct CalendarInviteResponsePresentation: Equatable {
         case .updated(let sourceName):
             return MailRootStatus(
                 message: base.message + " " + String(
-                    localized: "Calendar updated on \(sourceName).",
+                    localized: "The calendar “\(sourceName)” is updated.",
                     bundle: .module
                 ),
                 tone: .success
@@ -133,7 +138,7 @@ struct CalendarInviteResponsePresentation: Equatable {
             return MailRootStatus(
                 message: base.message + " " + String(
                     localized:
-                    "The event is not synced to a Brev calendar, so only the reply was sent.",
+                    "The event isn't in your calendar in Brev.",
                     bundle: .module
                 ),
                 tone: .info
@@ -142,7 +147,7 @@ struct CalendarInviteResponsePresentation: Equatable {
             return MailRootStatus(
                 message: base.message + " " + String(
                     localized:
-                    "The \(sourceName) calendar is read-only, so the event's attendee list was not updated.",
+                    "“\(sourceName)” can only be viewed, so the event there is unchanged.",
                     bundle: .module
                 ),
                 tone: .warning
@@ -151,7 +156,7 @@ struct CalendarInviteResponsePresentation: Equatable {
             return MailRootStatus(
                 message: base.message + " " + String(
                     localized:
-                    "Brev could not match you to an attendee on the synced event, so only the reply was sent.",
+                    "You aren't on the guest list in your calendar, so the event there is unchanged.",
                     bundle: .module
                 ),
                 tone: .info
@@ -159,7 +164,7 @@ struct CalendarInviteResponsePresentation: Equatable {
         case .failed(let sourceName, let message):
             return MailRootStatus(
                 message: base.message + " " + String(
-                    localized: "Updating the \(sourceName) calendar failed: \(message)",
+                    localized: "Couldn't update the calendar “\(sourceName)”. \(message)",
                     bundle: .module
                 ),
                 tone: .warning
@@ -167,32 +172,17 @@ struct CalendarInviteResponsePresentation: Equatable {
         }
     }
 
-    /// The RSVP badge for the locally-recorded reply — `AttendeeState`
-    /// lives in BrevBackend, so its English `displayLabel` stays a
-    /// model token and this layer owns the localized words.
-    private static func responseLabel(for response: AttendeeState) -> String {
+    /// Your answer as a sentence without its full stop.
+    private static func sentence(for response: AttendeeState) -> String {
         switch response {
         case .accepted:
-            String(localized: "Accepted", bundle: .module)
+            String(localized: "You accepted this invitation", bundle: .module)
         case .tentative:
-            String(localized: "Tentative", bundle: .module)
+            String(localized: "You answered maybe to this invitation", bundle: .module)
         case .declined:
-            String(localized: "Declined", bundle: .module)
+            String(localized: "You declined this invitation", bundle: .module)
         case .needsAction:
-            String(localized: "Needs action", bundle: .module)
-        }
-    }
-
-    private static func confirmationMessagePrefix(for response: AttendeeState) -> String {
-        switch response {
-        case .accepted:
-            return String(localized: "Invite accepted", bundle: .module)
-        case .tentative:
-            return String(localized: "Tentative response sent", bundle: .module)
-        case .declined:
-            return String(localized: "Invite declined", bundle: .module)
-        case .needsAction:
-            return String(localized: "Invite response updated", bundle: .module)
+            String(localized: "You have answered this invitation", bundle: .module)
         }
     }
 }

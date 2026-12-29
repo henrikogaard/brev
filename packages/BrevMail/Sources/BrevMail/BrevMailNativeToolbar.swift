@@ -204,7 +204,7 @@ struct BrevMailNativeToolbarState: Equatable {
         case .createTask:
             return "checklist"
         case .followUp:
-            return "flag"
+            return FollowUpReminderPresentation.symbolName
         case .move:
             return "folder"
         case .mailContext:
@@ -212,7 +212,7 @@ struct BrevMailNativeToolbarState: Equatable {
         case .settings:
             return "gearshape"
         case .more:
-            return "ellipsis.circle"
+            return BrevSymbol.more
         }
     }
 }

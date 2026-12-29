@@ -88,13 +88,12 @@ struct FolderSidebarChromePresentationTests {
         }
     }
 
-    @Test("iOS sidebar uses borderless sidebar style, compact dock, two-rail Apple Mail indent, and inline Favorites edit")
+    @Test("iOS sidebar uses borderless sidebar style, two-rail Apple Mail indent, and inline Favorites edit")
     func iOSSidebarPresentationRules() {
         #expect(FolderSidebarIOSPresentation.listStyle == .sidebar)
         #expect(!FolderSidebarIOSPresentation.showsRowSeparators)
         #expect(!FolderSidebarIOSPresentation.showsRowCardBackground)
         #expect(!FolderSidebarIOSPresentation.showsSelectionAccentBar)
-        #expect(FolderSidebarIOSPresentation.usesCompactUtilityDock)
         #expect(FolderSidebarIOSPresentation.startsPrimaryAccountExpanded)
         #expect(FolderSidebarIOSPresentation.startsSubfoldersCollapsed)
         #expect(!FolderSidebarIOSPresentation.showsTopBarEditButton)

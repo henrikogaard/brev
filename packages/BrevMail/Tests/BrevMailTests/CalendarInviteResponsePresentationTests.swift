@@ -24,7 +24,7 @@ struct CalendarInviteResponsePresentationTests {
             localResponse: CalendarInviteLocalResponse(messageID: "m1", response: .tentative)
         )
 
-        #expect(presentation?.label == "Tentative")
+        #expect(presentation?.label == "You answered maybe to this invitation")
         #expect(presentation?.showsActions == false)
     }
 
@@ -46,7 +46,7 @@ struct CalendarInviteResponsePresentationTests {
             localResponse: nil
         )
 
-        #expect(presentation?.label == "Responded")
+        #expect(presentation?.label == "You have answered this invitation")
         #expect(presentation?.showsActions == false)
     }
 
@@ -63,10 +63,11 @@ struct CalendarInviteResponsePresentationTests {
 
     @Test("response confirmations use action-specific copy")
     func responseConfirmationsUseActionSpecificCopy() {
-        #expect(CalendarInviteResponsePresentation.confirmationMessage(for: .accepted) == "Invite accepted.")
-        #expect(CalendarInviteResponsePresentation.confirmationMessage(for: .tentative) == "Tentative response sent.")
-        #expect(CalendarInviteResponsePresentation.confirmationMessage(for: .declined) == "Invite declined.")
-        #expect(CalendarInviteResponsePresentation.confirmationMessage(for: .needsAction) == "Invite response updated.")
+        #expect(CalendarInviteResponsePresentation.confirmationMessage(for: .accepted) == "You accepted this invitation.")
+        #expect(CalendarInviteResponsePresentation
+            .confirmationMessage(for: .tentative) == "You answered maybe to this invitation.")
+        #expect(CalendarInviteResponsePresentation.confirmationMessage(for: .declined) == "You declined this invitation.")
+        #expect(CalendarInviteResponsePresentation.confirmationMessage(for: .needsAction) == "You have answered this invitation.")
     }
 
     @Test("client-side invite sends surface Sent copy warnings")
@@ -79,7 +80,7 @@ struct CalendarInviteResponsePresentationTests {
             )
         )
 
-        #expect(status.message == "Invite accepted, but Brev couldn't save a copy to Sent.")
+        #expect(status.message == "You accepted this invitation, but Brev couldn't save a copy to Sent.")
         #expect(status.tone == .warning)
     }
 

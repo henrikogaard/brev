@@ -42,7 +42,7 @@ public struct PIMDAVContactWriter: Sendable {
             case .authenticationRequired:
                 String(
                     localized:
-                    "The server rejected the stored credential. Reconnect the source in Settings.",
+                    "The server didn't accept the saved password. Connect the account again in Settings → Accounts.",
                     bundle: .module
                 )
             case .conflict:
@@ -54,19 +54,19 @@ public struct PIMDAVContactWriter: Sendable {
             case .invalidResponse:
                 String(
                     localized:
-                    "The server returned a response Brev could not use.",
+                    "The server sent an answer Brev couldn't use.",
                     bundle: .module
                 )
             case .transportFailed:
                 String(
                     localized:
-                    "The server could not be reached. Check the connection and try again.",
+                    "Brev couldn't reach the server. Check the connection and try again.",
                     bundle: .module
                 )
             case .invalidCollection:
                 String(
                     localized:
-                    "This address book has no writable address.",
+                    "This address book can't be changed.",
                     bundle: .module
                 )
             }

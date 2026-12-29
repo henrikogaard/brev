@@ -47,4 +47,26 @@ struct TemplatePickerPresentationTests {
 
         #expect(visible.map(\.name) == ["Invoice", "Receipt"])
     }
+
+    @Test("a row shows the subject and the start of the text on one line")
+    func previewIsOneLine() {
+        let status = MessageTemplate(name: "Status", body: "Hi team,\n\nHere is  the plan.", subject: "This week")
+        #expect(TemplatePickerPresentation.preview(of: status) == "This week · Hi team, Here is the plan.")
+        #expect(TemplatePickerPresentation.preview(of: MessageTemplate(name: "Thanks", body: "Thank you!")) == "Thank you!")
+    }
+
+    @Test("a reply keeps no subject, because that belongs to the other message")
+    func repliesKeepNoSubject() {
+        let written = TemplatePickerPresentation.template(
+            named: " Offer ", writtenText: "Hello\n", subject: " Our offer ", answersMessage: false
+        )
+        #expect(written.name == "Offer")
+        #expect(written.body == "Hello")
+        #expect(written.subject == "Our offer")
+
+        let answer = TemplatePickerPresentation.template(
+            named: "Offer", writtenText: "Hello", subject: "Re: Prices", answersMessage: true
+        )
+        #expect(answer.subject == nil)
+    }
 }

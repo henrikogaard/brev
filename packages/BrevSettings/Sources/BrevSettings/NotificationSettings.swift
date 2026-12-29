@@ -27,23 +27,10 @@ public enum NotificationBadgePolicy: String, CaseIterable, Sendable, Codable {
 
     var title: String {
         switch self {
-        case .allUnread: return String(localized: "All unread", bundle: .module)
-        case .inboxUnread: return String(localized: "Inbox unread", bundle: .module)
-        case .selectedSources: return String(localized: "Selected accounts", bundle: .module)
-        case .off: return String(localized: "Off", bundle: .module)
-        }
-    }
-
-    var subtitle: String {
-        switch self {
-        case .allUnread:
-            return String(localized: "Count unread mail across every visible folder.", bundle: .module)
-        case .inboxUnread:
-            return String(localized: "Count unread mail in Inbox folders only.", bundle: .module)
-        case .selectedSources:
-            return String(localized: "Count unread mail only for accounts enabled below.", bundle: .module)
-        case .off:
-            return String(localized: "Do not show unread badges.", bundle: .module)
+        case .allUnread: String(localized: "All folders", bundle: .module)
+        case .inboxUnread: String(localized: "Inbox", bundle: .module)
+        case .selectedSources: String(localized: "Chosen accounts", bundle: .module)
+        case .off: String(localized: "Off", bundle: .module)
         }
     }
 }
@@ -68,18 +55,15 @@ public enum NotificationAlertFilter: String, CaseIterable, Sendable, Codable, Id
         }
     }
 
-    /// One-line description of what triggers an alert under this filter.
-    public var subtitle: String {
+    /// What the choice leaves out or depends on. Empty when the title says it all.
+    var subtitle: String {
         switch self {
         case .allInbox:
-            return String(localized: "Alert for every new message arriving in Inbox.", bundle: .module)
+            ""
         case .primaryAndVIPs:
-            return String(
-                localized: "Alert for direct messages and VIP senders, skipping newsletters and automated updates.",
-                bundle: .module
-            )
+            String(localized: "Leaves out newsletters and automatic mail.", bundle: .module)
         case .vipsOnly:
-            return String(localized: "Alert only when a VIP sender emails you.", bundle: .module)
+            String(localized: "You choose VIPs in Settings → Rules.", bundle: .module)
         }
     }
 }
@@ -193,14 +177,6 @@ public struct NotificationSettings: Equatable, Sendable, Codable {
         quietHoursEnd: 7,
         alertFilter: .allInbox
     )
-
-    public var quietHoursStartLabel: String {
-        formatHour(quietHoursStart)
-    }
-
-    public var quietHoursEndLabel: String {
-        formatHour(quietHoursEnd)
-    }
 
     public static func load(from defaults: UserDefaults = .standard) -> NotificationSettings {
         NotificationSettings(
@@ -341,16 +317,11 @@ public struct NotificationSettings: Equatable, Sendable, Codable {
         return overrides
     }
 
-    private func formatHour(_ hour: Int) -> String {
-        Self.hourLabel(hour)
-    }
-
-    /// On-the-hour label for a 0...23 value, for the quiet-hours pickers.
-    public static func hourLabel(_ hour: Int) -> String {
-        let clamped = hour % 24
-        if clamped == 0 { return String(localized: "12:00 AM", bundle: .module) }
-        if clamped == 12 { return String(localized: "12:00 PM", bundle: .module) }
-        if clamped < 12 { return String(localized: "\(clamped):00 AM", bundle: .module) }
-        return String(localized: "\(clamped - 12):00 PM", bundle: .module)
+    /// A whole hour, 0 to 23, written the way the locale tells time.
+    static func hourLabel(_ hour: Int, locale: Locale) -> String {
+        // A day without a clock change, so every hour exists exactly once.
+        Date(timeIntervalSinceReferenceDate: TimeInterval(hour * 3600)).formatted(
+            Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, timeZone: .gmt)
+        )
     }
 }

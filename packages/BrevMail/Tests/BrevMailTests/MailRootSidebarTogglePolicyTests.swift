@@ -22,6 +22,13 @@ struct MailRootSidebarTogglePolicyTests {
         #expect(MailRootSidebarTogglePolicy.initialVisibility(for: .phone) == .automatic)
     }
 
+    @Test("an open sidebar lies over the messages in portrait only")
+    func sidebarCoversMessages() {
+        #expect(MailRootSidebarTogglePolicy.sidebarCoversMessages(in: CGSize(width: 834, height: 1194)))
+        #expect(!MailRootSidebarTogglePolicy.sidebarCoversMessages(in: CGSize(width: 1194, height: 834)))
+        #expect(!MailRootSidebarTogglePolicy.sidebarCoversMessages(in: .zero), "The window has no size yet")
+    }
+
     #if os(macOS)
     @Test("macOS starts with every column explicitly shown")
     func initialVisibility() {

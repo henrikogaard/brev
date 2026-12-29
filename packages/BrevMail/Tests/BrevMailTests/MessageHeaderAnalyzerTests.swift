@@ -42,13 +42,11 @@ struct MessageHeaderAnalyzerTests {
 
     @Test("sender warning disclosures are localized in Norwegian", arguments: [
         "Sender address: %@",
-        "Show sender details",
-        "The sender’s domain could not be verified",
-        "The name and sender domain don’t match",
-        "This message came from %@, which may be impersonating %@.",
-        "The authentication header reports a DMARC failure. Check the address before replying.",
-        "The display name mentions a different domain from the sender’s address.",
-        "The name or domain resembles a familiar sender. Check the spelling before replying."
+        "Show Sender Details",
+        "The sender couldn't be confirmed",
+        "This mail may not come from the address it shows. Check the address before you reply.",
+        "The name mentions another domain than the sender's address.",
+        "The name or address looks like someone you know. Check the spelling before you reply."
     ])
     func localizedDetails(key: String) throws {
         let strings = try LocalizationCatalogTestSupport.loadCatalogStrings()

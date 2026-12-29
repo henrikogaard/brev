@@ -96,7 +96,7 @@ struct MailContextColumnVisibilityTests {
         defer { window.close() }
         let column = MailContextColumn(onOpenSettings: {}, tabSelection: .constant(.chat))
         window.contentView = NSHostingView(rootView: column.brevTheme(.brevPaper))
-        _ = try await MailHostedControl.element(in: window, containing: "Set Up Provider", role: .button)
+        _ = try await MailHostedControl.element(in: window, containing: "Set Up AI", role: .button)
     }
     #endif
 

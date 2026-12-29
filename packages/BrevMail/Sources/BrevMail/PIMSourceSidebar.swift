@@ -10,7 +10,6 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
-#if os(macOS)
 import BrevCalendar
 import BrevDesign
 import BrevThemes
@@ -60,6 +59,7 @@ struct PIMSidebarSection: Identifiable, Equatable {
     }
 }
 
+#if os(macOS)
 /// The leading column of the Calendar, Contacts and Tasks windows on the Mac.
 ///
 /// Calendars have a checkbox in their own color, because several can show at
@@ -286,6 +286,8 @@ struct PIMListHeader<Accessory: View>: View {
     }
 }
 
+#endif
+
 extension CalendarBrowsingModel {
     /// Every calendar, also the hidden ones, so they can be shown again.
     var sidebarSections: [PIMSidebarSection] {
@@ -333,4 +335,3 @@ extension TasksBrowsingModel {
         return tasks.filter { !$0.isCompleted && !hidden.contains($0.collectionID) }
     }
 }
-#endif

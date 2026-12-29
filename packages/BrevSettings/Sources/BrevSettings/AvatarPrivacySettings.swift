@@ -62,10 +62,6 @@ struct AvatarPrivacySettings: Equatable, Sendable, Codable {
         defaults.set(useFavicon, forKey: Key.useFavicon)
     }
 
-    mutating func useInitialsOnly() {
-        self = .initialsOnly
-    }
-
     private static func bool(
         for key: String,
         defaultValue: Bool,

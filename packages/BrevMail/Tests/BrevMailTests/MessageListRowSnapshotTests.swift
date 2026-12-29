@@ -33,15 +33,14 @@ struct MessageListRowSnapshotTests {
         var confirmed: [MessageHeader.ID] = []
         let view = MessageListDialogsHost(
             dialogState: state, allFolders: [], workflowSourceID: nil,
-            resolveHeader: { $0 == header.id ? header : nil }, isPermanentDelete: { _ in false },
+            resolveHeader: { $0 == header.id ? header : nil },
             bulkDeleteConfirmation: { MailDeleteConfirmation() }, onConfirmDelete: { message in
                 Task { @MainActor in
                     await Task.yield()
                     confirmed.append(message.id)
                 }
             }, onConfirmBulkPermanentDelete: {}, onConfirmBlockSender: { _ in }, onConfirmSnooze: { _ in },
-            onConfirmNewLabel: { _, _ in },
-            swipeMoreActions: { _ in EmptyView() }
+            onConfirmNewLabel: { _, _ in }
         ).frame(width: 400, height: 300)
         let window = NSWindow(contentViewController: NSHostingController(rootView: view))
         window.isReleasedWhenClosed = false

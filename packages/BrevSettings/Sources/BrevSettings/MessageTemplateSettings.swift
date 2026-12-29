@@ -16,7 +16,7 @@ import Foundation
 ///
 /// Templates are always local; provider-native template APIs are a v2
 /// concern and must be capability-gated before shipping. See ADR pending.
-public struct MessageTemplate: Codable, Hashable, Sendable, Identifiable {
+public struct MessageTemplate: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// Stable identifier.
     public let id: String
     /// Short human-readable name shown in the picker.
@@ -54,11 +54,6 @@ public struct MessageTemplate: Codable, Hashable, Sendable, Identifiable {
         self.createdAt = createdAt
         self.lastUsedAt = lastUsedAt
     }
-}
-
-public enum MessageTemplateMoveDirection: Sendable {
-    case up
-    case down
 }
 
 /// Persisted store for local message templates.
@@ -153,36 +148,6 @@ public struct MessageTemplateSettings: Codable, Equatable, Sendable {
     public mutating func togglePin(id: MessageTemplate.ID) {
         guard let index = templates.firstIndex(where: { $0.id == id }) else { return }
         templates[index].isPinned.toggle()
-    }
-
-    public mutating func moveTemplate(
-        id: MessageTemplate.ID,
-        direction: MessageTemplateMoveDirection
-    ) {
-        guard let index = templates.firstIndex(where: { $0.id == id }) else { return }
-        let targetIndex: Int
-        switch direction {
-        case .up:
-            guard index > templates.startIndex else { return }
-            targetIndex = templates.index(before: index)
-        case .down:
-            guard index < templates.index(before: templates.endIndex) else { return }
-            targetIndex = templates.index(after: index)
-        }
-        templates.swapAt(index, targetIndex)
-    }
-
-    public func canMoveTemplate(
-        id: MessageTemplate.ID,
-        direction: MessageTemplateMoveDirection
-    ) -> Bool {
-        guard let index = templates.firstIndex(where: { $0.id == id }) else { return false }
-        switch direction {
-        case .up:
-            return index > templates.startIndex
-        case .down:
-            return index < templates.index(before: templates.endIndex)
-        }
     }
 
     private func duplicateIndex(

@@ -65,33 +65,6 @@ public enum PrivacyOnboardingMode: Equatable, Sendable {
     case reviewFromSettings
 }
 
-/// Plain-language localized copy helpers for the Privacy & Convenience Choices walkthrough.
-public enum PrivacyOnboardingCopy {
-    /// Accurate explanation for the trusted-sender remote images toggle given the active
-    /// rich-HTML reader and tracking-pixel stripping settings.
-    public static func trustedSendersSubtitle(
-        useRichRenderer: Bool,
-        stripTrackingPixels: Bool
-    ) -> String {
-        guard useRichRenderer else {
-            return String(
-                localized: "Messages show as plain text. Turn on formatting in Settings → Mailboxes first.",
-                bundle: .module
-            )
-        }
-        if stripTrackingPixels {
-            return String(
-                localized: "Loads remote images automatically only for Contacts and senders you have replied to. Unknown senders stay blocked and tracking-pixel removal stays on.",
-                bundle: .module
-            )
-        }
-        return String(
-            localized: "Loads remote images automatically only for Contacts and senders you have replied to. Tracking-pixel removal is currently off in Settings → Privacy, so trusted senders may load tracking images.",
-            bundle: .module
-        )
-    }
-}
-
 /// Reason why the walkthrough disables its simplified On-Device AI toggle to fail closed.
 public enum PrivacyOnboardingAIControlBlockReason: Equatable, Sendable {
     /// Another assistant helps with at least one account. The switch wouldn't change that, or would turn it on.

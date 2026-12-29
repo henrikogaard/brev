@@ -44,37 +44,37 @@ public extension BrevTheme {
     /// Everyday graphite with a silver action color.
     static let graphite = workspace(
         "Graphite", canvas: "#1C1C1D", control: "#262627", hover: "#333334", selected: "#39393B",
-        text: "#F3F2F0", detail: "#BBBBC0", action: "#C9C9CD", danger: "#F2B69D"
+        text: "#F3F2F0", detail: "#BBBBC0", action: "#C9C9CD", danger: "#FF7F76"
     )
 
     /// Deep neutral charcoal.
     static let carbon = workspace(
         "Carbon", canvas: "#101011", control: "#1C1C1E", hover: "#272729", selected: "#2D2D30",
-        text: "#EEEDEF", detail: "#B3B1B6", action: "#CECDD2", danger: "#F6AE98"
+        text: "#EEEDEF", detail: "#B3B1B6", action: "#CECDD2", danger: "#FF7F76"
     )
 
     /// Near-black with high-contrast typography.
     static let obsidian = workspace(
         "Obsidian", canvas: "#080808", control: "#161616", hover: "#202020", selected: "#292929",
-        text: "#F3F3F3", detail: "#B9B9B9", action: "#E5E5E5", danger: "#EBA893"
+        text: "#F3F3F3", detail: "#B9B9B9", action: "#E5E5E5", danger: "#FF7F76"
     )
 
     /// Soft gray with a warm neutral highlight.
     static let ash = workspace(
         "Ash", canvas: "#292929", control: "#333333", hover: "#424242", selected: "#464646",
-        text: "#F9F9F9", detail: "#CCCCCC", action: "#E2D4BE", danger: "#FFC3A5"
+        text: "#F9F9F9", detail: "#CCCCCC", action: "#E2D4BE", danger: "#FF9A92"
     )
 
     /// Muted violet with a lilac action color.
     static let plum = workspace(
         "Plum", canvas: "#211E23", control: "#2D2930", hover: "#3C353F", selected: "#43394A",
-        text: "#F2EEF4", detail: "#C9BECE", action: "#D5BFE2", danger: "#FFC3A5"
+        text: "#F2EEF4", detail: "#C9BECE", action: "#D5BFE2", danger: "#FF8A80"
     )
 
     /// Warm light canvas, independent of the original Brev Paper palette.
     static let paper = workspace(
         "Paper", mode: .light, canvas: "#FAF9F6", control: "#EFEDE8", hover: "#E5E3DC", selected: "#E1DFD8",
-        text: "#232220", detail: "#5D5A53", action: "#75552F", danger: "#92432C"
+        text: "#232220", detail: "#5D5A53", action: "#75552F", danger: "#B3261E"
     )
 
     private static func workspace(
@@ -93,7 +93,7 @@ public extension BrevTheme {
             bgPrimary: base, bgSecondary: BrevColor(control), bgTertiary: BrevColor(hover),
             textPrimary: ink, textSecondary: secondary, textTertiary: subdued,
             accent: BrevColor(action), accentMuted: secondary,
-            success: BrevColor(dark ? "#B7C9B4" : "#3A5F46"), warning: BrevColor(dark ? "#DEC395" : "#73512B"),
+            success: BrevColor(dark ? "#7ED796" : "#24753F"), warning: BrevColor(dark ? "#F2C94C" : "#8A5200"),
             danger: BrevColor(danger), info: BrevColor(dark ? "#C6B8E7" : "#644A8D"),
             border: base.mixed(with: ink, amount: 0.21), separator: base.mixed(with: ink, amount: 0.11),
             selection: selection,

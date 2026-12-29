@@ -174,60 +174,68 @@ public enum JMAPError: Error, LocalizedError, Sendable, Equatable {
     /// Requested scheduled send date is not a valid finite timestamp.
     case invalidScheduledSendDate
 
+    /// Why a server keeps a folder that Brev asked it to delete (RFC 8621).
+    private static let folderHasMail = "mailboxHasEmail"
+    private static let folderHasFolders = "mailboxHasChild"
+
     /// Localized user-facing error message with zero secret material.
     public var errorDescription: String? {
         switch self {
         case .invalidSessionURL(.empty):
-            String(localized: "Enter a JMAP server URL or domain.", bundle: .module)
+            String(localized: "Enter the server's address or domain.", bundle: .module)
         case .invalidSessionURL(.malformed):
-            String(localized: "The JMAP server URL is not valid.", bundle: .module)
+            String(localized: "This isn't a valid server address.", bundle: .module)
         case .invalidSessionURL(.httpsRequired):
-            String(localized: "JMAP server URLs must use https://.", bundle: .module)
+            String(localized: "The address must start with https://.", bundle: .module)
         case .invalidSessionURL(.embeddedCredentialsForbidden):
             String(
-                localized: "Do not include credentials in the JMAP server URL. Use the API token field instead.",
+                localized: "The address can't contain a username or password. Use the API token field instead.",
                 bundle: .module
             )
         case .invalidSessionURL(.missingHost):
-            String(localized: "The JMAP server URL must include a host name.", bundle: .module)
+            String(localized: "The address needs a server name.", bundle: .module)
         case .insecureRedirect:
-            String(localized: "The JMAP server redirected to an insecure address.", bundle: .module)
+            String(localized: "The server sent Brev on to an address that isn't secure.", bundle: .module)
         case .untrustedRedirect:
-            String(localized: "The JMAP server redirected to a different host.", bundle: .module)
+            String(localized: "The server sent Brev on to another server.", bundle: .module)
         case .tooManyRedirects:
-            String(localized: "The JMAP server redirected too many times.", bundle: .module)
+            String(localized: "The server kept sending Brev on to new addresses.", bundle: .module)
         case .authenticationRequired:
-            String(localized: "JMAP sign-in failed or the API token was rejected.", bundle: .module)
+            String(localized: "The server didn't accept the API token.", bundle: .module)
         case .forbidden:
-            String(localized: "The JMAP server denied access to this mailbox.", bundle: .module)
+            String(localized: "The server doesn't give access to this mailbox.", bundle: .module)
         case .rateLimited(let retryAfter):
             if let retryAfter {
                 String(
-                    localized: "The JMAP server rate-limited requests. Try again in \(Int(retryAfter.rounded())) seconds.",
+                    localized: "The mail server asked Brev to wait. Try again in \(Int(retryAfter.rounded())) seconds.",
                     bundle: .module
                 )
             } else {
-                String(localized: "The JMAP server rate-limited requests. Try again later.", bundle: .module)
+                String(localized: "The mail server asked Brev to wait. Try again later.", bundle: .module)
             }
         case .serverError(let statusCode):
-            String(localized: "The JMAP server is temporarily unavailable (HTTP \(statusCode)).", bundle: .module)
+            String(localized: "The mail server isn't available right now (error \(statusCode)).", bundle: .module)
         case .httpError(let statusCode):
-            String(localized: "The JMAP server rejected the request (HTTP \(statusCode)).", bundle: .module)
+            String(localized: "The mail server refused the request (error \(statusCode)).", bundle: .module)
         case .networkFailure, .responseLost:
-            String(localized: "Brev could not reach the JMAP server.", bundle: .module)
+            String(localized: "Brev couldn't reach the mail server.", bundle: .module)
         case .deliveryOutcomeUnknown:
             String(
-                localized: "The message may have been delivered, but the JMAP server did not confirm it. Check Sent before trying again.",
+                localized: "The message may already be sent, but the server never confirmed it. Look in Sent before you try again.",
                 bundle: .module
             )
         case .invalidResponse:
-            String(localized: "The JMAP server returned a response Brev could not read.", bundle: .module)
+            String(localized: "The mail server sent an answer Brev couldn't read.", bundle: .module)
         case .missingPrimaryMailAccount:
-            String(localized: "The JMAP server did not advertise a primary mail account.", bundle: .module)
+            String(localized: "There is no mail account on this server.", bundle: .module)
+        case .methodError(type: Self.folderHasMail, description: _):
+            String(localized: "There is still mail in this folder. Move or delete it first.", bundle: .module)
+        case .methodError(type: Self.folderHasFolders, description: _):
+            String(localized: "There are still folders in this folder. Move or delete them first.", bundle: .module)
         case .methodError(let type, _):
-            String(localized: "The JMAP server reported an error (\(type)).", bundle: .module)
+            String(localized: "The mail server reported an error (\(type)).", bundle: .module)
         case .cannotCalculateChanges:
-            String(localized: "The JMAP mailbox needs a full refresh.", bundle: .module)
+            String(localized: "Brev has to get this mailbox again. Refresh it.", bundle: .module)
         case .noLongerInTrash:
             String(localized: "At least one message was no longer in Trash, so Brev did not delete it.", bundle: .module)
         case .filedElsewhere:
@@ -256,33 +264,40 @@ public enum JMAPError: Error, LocalizedError, Sendable, Equatable {
                 bundle: .module
             )
         case .notFound:
-            String(localized: "The requested JMAP item could not be found.", bundle: .module)
+            String(localized: "Brev can't find this any more. It may have been moved or deleted.", bundle: .module)
         case .uploadTooLarge(let limit):
-            String(localized: "The attachment exceeds the JMAP server upload limit (\(limit) bytes).", bundle: .module)
+            String(localized: "The attachment is too large for the mail server. The limit is \(limit) bytes.", bundle: .module)
         case .missingIdentity:
-            String(localized: "No sending identity is available on this JMAP account.", bundle: .module)
+            String(localized: "This account has no address to send from.", bundle: .module)
         case .missingDraftsMailbox:
-            String(localized: "Could not find a Drafts folder on this JMAP account.", bundle: .module)
+            String(localized: "This account has no Drafts folder.", bundle: .module)
         case .missingSentMailbox:
-            String(localized: "Could not find a Sent folder on this JMAP account.", bundle: .module)
+            String(localized: "This account has no Sent folder.", bundle: .module)
         case .invalidDownloadURL:
-            String(localized: "The JMAP server advertised an invalid download address.", bundle: .module)
+            String(localized: "The mail server gave an address for attachments that doesn't work.", bundle: .module)
         case .invalidUploadURL:
-            String(localized: "The JMAP server advertised an invalid upload address.", bundle: .module)
+            String(localized: "The mail server gave an address for attachments that doesn't work.", bundle: .module)
         case .invalidConfiguration:
-            String(localized: "Saved JMAP account settings are incomplete or invalid.", bundle: .module)
+            String(localized: "The settings for this account are damaged. Remove the account and add it again.", bundle: .module)
         case .missingToken:
-            String(localized: "JMAP API token is unavailable in Keychain.", bundle: .module)
+            String(localized: "Brev couldn't read the API token from the keychain.", bundle: .module)
         case .delayedSendUnsupported:
-            String(localized: "This JMAP server does not support server-side scheduled sending.", bundle: .module)
+            String(localized: "This mail server can't send messages later.", bundle: .module)
         case .delayedSendExceedsLimit(let maxSeconds):
             String(
-                localized: "The scheduled send time exceeds this JMAP server's maximum delay (\(maxSeconds) seconds).",
+                localized: "The mail server keeps a message for at most \(Self.duration(maxSeconds)). Choose an earlier time.",
                 bundle: .module
             )
         case .invalidScheduledSendDate:
-            String(localized: "The scheduled send time is not valid.", bundle: .module)
+            String(localized: "Choose another time.", bundle: .module)
         }
+    }
+
+    /// “2 days” or “1 hour, 30 minutes”.
+    private static func duration(_ seconds: Int) -> String {
+        Duration.seconds(seconds).formatted(
+            .units(allowed: [.days, .hours, .minutes], width: .wide, maximumUnitCount: 2)
+        )
     }
 
     /// Converts a JMAP error into the provider-neutral `MailBackendError` contract.

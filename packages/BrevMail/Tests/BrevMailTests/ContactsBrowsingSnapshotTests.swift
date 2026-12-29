@@ -254,9 +254,8 @@ struct ContactsBrowsingSnapshotTests {
         draft.targetID = "c1"
 
         let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
-        // Match the editor's minimum width so both edges and remove buttons
-        // are visible. Pin the date picker to the snapshot runner's locale.
-        let size = CGSize(width: 460, height: 940)
+        // The dialog's own size. Pin the date picker to the snapshot runner's locale.
+        let size = CGSize(width: 500, height: 680)
         let view = ContactEditorView(
             editing: ContactsEditingModel(),
             draft: draft,
@@ -265,7 +264,6 @@ struct ContactsBrowsingSnapshotTests {
         .tint(theme.semanticAccent.color)
         .environment(\.timeZone, TimeZone(secondsFromGMT: 0)!)
         .environment(\.colorScheme, theme.mode.colorScheme)
-        .frame(width: size.width, height: size.height)
         .environment(\.locale, Locale(identifier: "en_US"))
         .brevTheme(theme)
 

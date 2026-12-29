@@ -423,7 +423,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         }
         guard normalizedEmail != MicrosoftGraphMailboxScope.normalizeEmail(account.emailAddress) else {
             throw MailBackendError.backendSpecific(
-                message: String(localized: "This email address is already the primary mailbox.", bundle: .module)
+                message: String(localized: "This is already the account's own mailbox.", bundle: .module)
             )
         }
 
@@ -2226,19 +2226,19 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         _ = try await resolveScope(for: sourceID)
         return ServerSearchSyntaxDescription(
             identifier: "microsoft-graph-kql",
-            displayName: String(localized: "Microsoft 365 Search (KQL)", bundle: .module),
-            summary: String(
-                localized: "Search Microsoft 365 server-side using Keyword Query Language (KQL) operators.",
-                bundle: .module
-            ),
+            displayName: String(localized: "Microsoft 365 Search Words", bundle: .module),
             examples: [
                 ServerSearchSyntaxExample(
-                    query: "from:alex@contoso.com",
-                    explanation: String(localized: "Messages from a specific sender", bundle: .module)
+                    query: "from:",
+                    explanation: String(localized: "Mail from someone", bundle: .module)
                 ),
                 ServerSearchSyntaxExample(
-                    query: "subject:\"quarterly report\" hasAttachments:true",
-                    explanation: String(localized: "Messages with matching subject and attachments", bundle: .module)
+                    query: "subject:",
+                    explanation: String(localized: "Mail with a word in the subject", bundle: .module)
+                ),
+                ServerSearchSyntaxExample(
+                    query: "hasAttachments:true",
+                    explanation: String(localized: "Mail with attachments", bundle: .module)
                 )
             ]
         )
@@ -2489,7 +2489,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         // A folder that is only named like Trash does not count: deleting mail in it would be permanent.
         throw MailBackendError.backendSpecific(
             message: String(
-                localized: "Brev could not find the Deleted Items folder in this mailbox, so nothing was deleted.",
+                localized: "Brev couldn't find the Deleted Items folder in this mailbox, so nothing was deleted.",
                 bundle: .module
             )
         )

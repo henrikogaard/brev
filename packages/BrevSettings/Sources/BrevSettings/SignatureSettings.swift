@@ -13,11 +13,6 @@
 import Foundation
 
 public struct SignatureSettings: Codable, Equatable, Sendable {
-    public enum MoveDirection: Sendable, Hashable {
-        case up
-        case down
-    }
-
     public struct Signature: Codable, Equatable, Sendable, Identifiable {
         public var id: String
         public var name: String
@@ -147,36 +142,6 @@ public struct SignatureSettings: Codable, Equatable, Sendable {
     public mutating func removeSignature(id: String) {
         signatures.removeAll { $0.id == id }
         defaultSignatureIDsByAccountID = defaultSignatureIDsByAccountID.filter { $0.value != id }
-    }
-
-    public func canMoveSignature(id: String, direction: MoveDirection) -> Bool {
-        guard let index = signatures.firstIndex(where: { $0.id == id }) else {
-            return false
-        }
-        switch direction {
-        case .up:
-            return index > signatures.startIndex
-        case .down:
-            return index < signatures.index(before: signatures.endIndex)
-        }
-    }
-
-    public mutating func moveSignature(id: String, direction: MoveDirection) {
-        guard let index = signatures.firstIndex(where: { $0.id == id }) else {
-            return
-        }
-
-        let destination: Array<Signature>.Index
-        switch direction {
-        case .up:
-            guard index > signatures.startIndex else { return }
-            destination = signatures.index(before: index)
-        case .down:
-            guard index < signatures.index(before: signatures.endIndex) else { return }
-            destination = signatures.index(after: index)
-        }
-
-        signatures.swapAt(index, destination)
     }
 
     public mutating func setDefaultSignature(

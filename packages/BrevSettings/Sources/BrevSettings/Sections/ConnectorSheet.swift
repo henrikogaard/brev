@@ -31,7 +31,7 @@ struct ConnectorSheet: View {
 
     var body: some View {
         BrevDialog(
-            String(localized: "Set up \(name)", bundle: .module), systemImage: "arrow.down.circle", scrolls: false
+            String(localized: "Set Up \(name)", bundle: .module), scrolls: false
         ) {
             VStack(alignment: .leading, spacing: BrevSpacing.md) {
                 Text(verbatim: explanation)
@@ -51,8 +51,8 @@ struct ConnectorSheet: View {
             BrevDialogActions(
                 cancelTitle: String(localized: "Cancel", bundle: .module),
                 confirmTitle: problem == nil
-                    ? String(localized: "Download and use", bundle: .module)
-                    : String(localized: "Try again", bundle: .module),
+                    ? String(localized: "Download and Use", bundle: .module)
+                    : String(localized: "Try Again", bundle: .module),
                 canConfirm: installation == nil,
                 onCancel: { dismiss() },
                 onConfirm: install

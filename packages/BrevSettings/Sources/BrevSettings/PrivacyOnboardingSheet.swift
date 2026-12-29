@@ -16,11 +16,13 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
-/// Optional plain-language walkthrough letting users opt into privacy-sensitive conveniences
-/// without silently enabling any external network call or AI feature.
+/// The optional features that contact a service or work in the background, each
+/// with one switch and one line on what it does. Shown once after the first
+/// account is added, and again from Settings > Privacy.
+///
+/// Every feature is off until the user turns it on here or on its own page.
 public struct PrivacyOnboardingSheet: View {
     @Environment(\.brevTheme) private var theme
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var choices: PrivacyOnboardingChoices
 
     private let mode: PrivacyOnboardingMode
@@ -28,23 +30,23 @@ public struct PrivacyOnboardingSheet: View {
     private let settingsStore: SettingsPersistenceStore
     private var modelAvailability: SettingsModelAvailability
     private var appleIntelligenceAvailability: AppleIntelligenceAvailability { modelAvailability.value }
-    private let isRichHTMLRendererEnabled: Bool
-    private let stripTrackingPixelsEnabled: Bool
+    /// Plain text shows no images, so there is nothing to load.
+    private let showsFormatting: Bool
     private let onDeviceAIBlockReason: PrivacyOnboardingAIControlBlockReason?
     private let onAIProviderConfigurationChanged: () async -> Void
     private let onAvatarPreferencesChanged: @Sendable (AvatarPreferences) async -> Void
     private let onDismiss: () -> Void
 
-    /// Creates the Privacy & Convenience Choices walkthrough sheet.
+    /// Creates the sheet.
     ///
     /// Resolves `BrevAI` and `BrevAvatars` defaults inside `BrevSettings` so callers such as
     /// `BrevIOS` do not emit direct linker references to transitive packages.
     ///
     /// - Parameters:
-    ///   - mode: Whether the sheet runs after first-run setup or is reopened from Settings.
-    ///   - settingsStore: Persistence boundary backing the toggles.
-    ///   - onAIProviderConfigurationChanged: Callback invoked when on-device AI settings change.
-    ///   - onDismiss: Callback invoked after saving, keeping defaults, or cancelling.
+    ///   - mode: Whether the sheet follows the first account setup or is opened from Settings.
+    ///   - settingsStore: Persistence boundary backing the switches.
+    ///   - onAIProviderConfigurationChanged: Runs when the on-device AI settings change.
+    ///   - onDismiss: Runs after saving or cancelling.
     public init(
         mode: PrivacyOnboardingMode = .firstRun,
         settingsStore: SettingsPersistenceStore = .standard,
@@ -77,12 +79,10 @@ public struct PrivacyOnboardingSheet: View {
         self.onAIProviderConfigurationChanged = onAIProviderConfigurationChanged
         self.onAvatarPreferencesChanged = onAvatarPreferencesChanged
         self.onDismiss = onDismiss
-        let mailboxView = settingsStore.mailboxViewSettings()
-        isRichHTMLRendererEnabled = mailboxView.useRichRenderer
-        stripTrackingPixelsEnabled = mailboxView.stripTrackingPixels
+        showsFormatting = settingsStore.mailboxViewSettings().useRichRenderer
         onDeviceAIBlockReason = PrivacyOnboardingChoices.onDeviceAIBlockReason(in: settingsStore)
-        // Keep stored preferences in the draft even while the controls are
-        // unavailable. The bindings and Save independently gate on the live result.
+        // The draft keeps what is stored while the answer about this device is
+        // on its way. Saving checks the answer itself.
         let loaded = PrivacyOnboardingChoices.load(
             from: settingsStore,
             appleIntelligenceAvailability: .available
@@ -91,637 +91,179 @@ public struct PrivacyOnboardingSheet: View {
         _choices = State(initialValue: loaded)
     }
 
-    public var body: some View {
-        Group {
-            #if os(iOS)
-            iOSBody
-            #else
-            macOSBody
-            #endif
-        }
-        .task(id: modelAvailability.phase) { await modelAvailability.refresh() }
+    static let title = String(localized: "Privacy Choices", bundle: .module)
+    static let explanation = String(
+        localized: "Off until you turn them on. You find them again in Settings.",
+        bundle: .module
+    )
+
+    private var saveTitle: String {
+        mode == .firstRun
+            ? String(localized: "Continue", bundle: .module)
+            : String(localized: "Save", bundle: .module)
     }
 
-    // MARK: - Platform Chrome
+    public var body: some View {
+        sheet.task(id: modelAvailability.phase) { await modelAvailability.refresh() }
+    }
 
     #if os(macOS)
-    private var macOSBody: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            headerSection
-                .padding(.horizontal, BrevSpacing.xl)
-                .padding(.top, BrevSpacing.xl)
-                .padding(.bottom, BrevSpacing.lg)
-
-            Divider()
-                .overlay(theme.border.color)
-
-            ScrollView {
-                cardsStack
-                    .padding(.horizontal, BrevSpacing.xl)
-                    .padding(.vertical, BrevSpacing.lg)
-            }
-            .scrollIndicators(.visible, axes: .vertical)
-
-            Divider()
-                .overlay(theme.border.color)
-
-            footerBar
-                .padding(.horizontal, BrevSpacing.xl)
-                .padding(.vertical, BrevSpacing.md)
+    private var sheet: some View {
+        BrevDialog(
+            Self.title,
+            subtitle: mode == .firstRun ? Self.explanation : nil
+        ) {
+            VStack(alignment: .leading, spacing: BrevSpacing.md) { groups }
+        } footer: {
+            BrevDialogActions(
+                // Nothing is on to begin with, so the first time there is nothing to cancel.
+                cancelTitle: mode == .firstRun ? nil : String(localized: "Cancel", bundle: .module),
+                confirmTitle: saveTitle,
+                onCancel: onDismiss,
+                onConfirm: save
+            )
         }
-        .frame(minWidth: 580, idealWidth: 620, minHeight: 540, idealHeight: 680)
-        .background(theme.bgPrimary.color)
+        .brevDialogSize(width: 560, maxHeight: 720)
     }
-    #endif
-
-    #if os(iOS)
-    private var iOSBody: some View {
+    #else
+    private var sheet: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 0) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-                        headerSection
-                        cardsStack
-                        if dynamicTypeSize.isAccessibilitySize {
-                            Divider()
-                                .overlay(theme.border.color)
-                            footerBar
-                        }
+            Form {
+                if mode == .firstRun {
+                    Section {
+                        EmptyView()
+                    } footer: {
+                        Text(verbatim: Self.explanation)
+                            .brevFont(.subheadline)
+                            .foregroundStyle(theme.textSecondary.color)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? BrevSpacing.md : BrevSpacing.lg)
-                    .padding(.vertical, BrevSpacing.lg)
                 }
-
-                if !dynamicTypeSize.isAccessibilitySize {
-                    Divider()
-                        .overlay(theme.border.color)
-
-                    footerBar
-                        .padding(.horizontal, BrevSpacing.lg)
-                        .padding(.vertical, BrevSpacing.md)
-                }
+                groups
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(theme.bgPrimary.color.ignoresSafeArea())
-            .navigationTitle(Text("Privacy & Convenience", bundle: .module))
+            .settingsFormChrome()
+            .navigationTitle(Self.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button {
-                        handleSecondaryAction()
-                    } label: {
-                        Text(mode == .firstRun ? "Skip" : "Cancel", bundle: .module)
+                if mode == .reviewFromSettings {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(String(localized: "Cancel", bundle: .module), action: onDismiss)
+                            .brevBarButton()
                     }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(saveTitle, action: save)
                 }
             }
         }
     }
     #endif
 
-    // MARK: - Header & Footer
+    // MARK: Choices
 
     @ViewBuilder
-    private var headerSection: some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                headerIconBadge
-                headerTextColumn
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-            HStack(alignment: .top, spacing: BrevSpacing.md) {
-                headerIconBadge
-                headerTextColumn
-            }
-        }
-    }
-
-    private var headerIconBadge: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                .fill(theme.bgSecondary.color)
-                .overlay(
-                    RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                        .strokeBorder(theme.border.color, lineWidth: 1)
+    private var groups: some View {
+        SettingsGroup(subtitle: settingsPhoneNote(String(
+            localized: "People in Contacts and people you have written to count as people you know. Other senders can't see that you opened their mail. Logos come from the domain the message came from. Gravatar gets the address in scrambled form.",
+            bundle: .module
+        ))) {
+            if showsFormatting {
+                SettingsToggleRow(
+                    title: String(localized: "Load images from people I know", bundle: .module),
+                    subtitle: String(
+                        localized: "People in Contacts and people you have written to. Other senders can't see that you opened their mail.",
+                        bundle: .module
+                    ),
+                    isOn: $choices.allowRemoteContentForTrustedSenders
                 )
-            Image(systemName: "lock.shield.fill")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(theme.accent.color)
-        }
-        .frame(width: 38, height: 38)
-        .accessibilityHidden(true)
-    }
-
-    private var headerTextColumn: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-            Text("Privacy & Convenience Choices", bundle: .module)
-                .brevFont(.headline)
-                .foregroundStyle(theme.textPrimary.color)
-                .lineLimit(nil)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Text(headerSubtitle)
-                .brevFont(.footnote)
-                .foregroundStyle(theme.textSecondary.color)
-                .lineLimit(nil)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var headerSubtitle: String {
-        switch mode {
-        case .firstRun:
-            String(
-                localized: "Every optional feature starts off. Turn on only the conveniences you want — you can change these anytime in Settings → Privacy.",
-                bundle: .module
-            )
-        case .reviewFromSettings:
-            String(
-                localized: "Review your current opt-in conveniences. Unchanged choices stay as they are, and Cancel discards edits.",
-                bundle: .module
-            )
-        }
-    }
-
-    @ViewBuilder
-    private var footerBar: some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(spacing: BrevSpacing.sm) {
-                accessibilityFooterButton(
-                    title: String(localized: "Save choices", bundle: .module),
-                    isPrimary: true,
-                    action: handleSave
-                )
-                .keyboardShortcut(.defaultAction)
-
-                accessibilityFooterButton(
-                    title: mode == .firstRun
-                        ? String(localized: "Keep defaults (all off)", bundle: .module)
-                        : String(localized: "Cancel", bundle: .module),
-                    isPrimary: false,
-                    action: handleSecondaryAction
-                )
-                .keyboardShortcut(.cancelAction)
             }
-            .frame(maxWidth: .infinity)
-        } else {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: BrevSpacing.sm) {
-                    secondaryActionButton
-                    Spacer(minLength: BrevSpacing.md)
-                    primaryActionButton
-                }
-                VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                    primaryActionButton
-                    secondaryActionButton
-                }
-            }
-        }
-    }
-
-    private func accessibilityFooterButton(
-        title: String,
-        isPrimary: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Text(verbatim: title)
-                .brevFont(.headline)
-                .multilineTextAlignment(.center)
-                .lineLimit(nil)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, BrevSpacing.md)
-                .padding(.vertical, BrevSpacing.sm)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .background(isPrimary ? theme.accent.color : Color.clear)
-                .foregroundStyle(isPrimary ? theme.onAccent.color : theme.textPrimary.color)
-                .overlay {
-                    if !isPrimary {
-                        RoundedRectangle(cornerRadius: BrevRadius.md)
-                            .stroke(theme.controlBorder.color, lineWidth: 1)
-                    }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md))
-                .contentShape(RoundedRectangle(cornerRadius: BrevRadius.md))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var secondaryActionButton: some View {
-        BrevButton(
-            verbatim: mode == .firstRun
-                ? String(localized: "Keep defaults (all off)", bundle: .module)
-                : String(localized: "Cancel", bundle: .module),
-            style: .secondary
-        ) {
-            handleSecondaryAction()
-        }
-        .keyboardShortcut(.cancelAction)
-    }
-
-    private var primaryActionButton: some View {
-        BrevButton(
-            verbatim: String(localized: "Save choices", bundle: .module),
-            style: .primary
-        ) {
-            handleSave()
-        }
-        .keyboardShortcut(.defaultAction)
-    }
-
-    // MARK: - Cards
-
-    private var cardsStack: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.md) {
-            senderAvatarsCard
-            trustedSendersCard
-            iCloudSyncCard
-            backgroundMailAndIndexingCard
-            onDeviceAICard
-        }
-    }
-
-    private var senderAvatarsCard: some View {
-        PrivacyOnboardingCard(
-            symbolName: "person.crop.circle",
-            title: String(localized: "Sender Avatars", bundle: .module),
-            scopeBadge: String(localized: "External lookup", bundle: .module),
-            scopeTone: .network
-        ) {
-            PrivacyOnboardingToggleRow(
-                title: String(localized: "Brand logos & domain icons", bundle: .module),
+            SettingsToggleRow(
+                title: String(localized: "Show company logos", bundle: .module),
                 subtitle: String(
-                    localized: "Checks BIMI DNS records and fetches favicons from sender domains during sync. Never shares sender email addresses with a third party.",
-                    bundle: .module
+                    localized: "Asks the domain the message came from for its logo or website icon.", bundle: .module
                 ),
                 isOn: $choices.useDomainAvatars
             )
-
-            Divider()
-                .overlay(theme.separator.color)
-
-            PrivacyOnboardingToggleRow(
-                title: String(localized: "Gravatar avatars", bundle: .module),
-                subtitle: String(
-                    localized: "Sends a SHA-256 hash of each sender’s email address to gravatar.com to fetch a profile photo.",
-                    bundle: .module
-                ),
+            SettingsToggleRow(
+                title: String(localized: "Show photos from Gravatar", bundle: .module),
+                subtitle: SenderImagesSection.gravatarNote,
                 isOn: $choices.useGravatar
             )
         }
-    }
-
-    private var trustedSendersCard: some View {
-        PrivacyOnboardingCard(
-            symbolName: "photo.badge.checkmark",
-            title: String(localized: "Trusted-Sender Remote Images", bundle: .module),
-            scopeBadge: String(localized: "Trusted senders only", bundle: .module),
-            scopeTone: .network
-        ) {
-            PrivacyOnboardingToggleRow(
-                title: String(localized: "Load remote images for trusted senders", bundle: .module),
-                subtitle: PrivacyOnboardingCopy.trustedSendersSubtitle(
-                    useRichRenderer: isRichHTMLRendererEnabled,
-                    stripTrackingPixels: stripTrackingPixelsEnabled
-                ),
-                isOn: trustedSendersBinding,
-                isEnabled: isRichHTMLRendererEnabled
-            )
-        }
-    }
-
-    private var trustedSendersBinding: Binding<Bool> {
-        Binding(
-            get: { isRichHTMLRendererEnabled && choices.allowRemoteContentForTrustedSenders },
-            set: { newValue in
-                guard isRichHTMLRendererEnabled else { return }
-                choices.allowRemoteContentForTrustedSenders = newValue
-            }
-        )
-    }
-
-    private var iCloudSyncCard: some View {
-        PrivacyOnboardingCard(
-            symbolName: "icloud",
-            title: String(localized: "iCloud Preference Sync", bundle: .module),
-            scopeBadge: String(localized: "Your Apple ID", bundle: .module),
-            scopeTone: .network
-        ) {
-            PrivacyOnboardingToggleRow(
-                title: String(localized: "Sync preferences with iCloud", bundle: .module),
-                subtitle: String(
-                    localized: "Mirrors non-secret preferences (VIPs, signatures, snoozes, smart views, compose and sidebar settings) via your iCloud Key-Value Storage. Never syncs mail bodies or credentials.",
-                    bundle: .module
-                ),
-                isOn: $choices.iCloudPreferenceSyncEnabled
-            )
-        }
-    }
-
-    private var backgroundMailAndIndexingCard: some View {
-        PrivacyOnboardingCard(
-            symbolName: "arrow.triangle.2.circlepath",
-            title: String(localized: "Background Mail & Search Indexing", bundle: .module),
-            scopeBadge: String(localized: "Your mail server only", bundle: .module),
-            scopeTone: .mailServer
-        ) {
+        SettingsGroup(subtitle: settingsPhoneNote(String(
+            localized: "Searchable mail is downloaded to this device, except Trash and Spam. Your settings sync through your own iCloud, never your mail or passwords.",
+            bundle: .module
+        ))) {
             #if os(macOS)
-            PrivacyOnboardingToggleRow(
-                title: String(localized: "Keep checking mail in the background", bundle: .module),
-                subtitle: String(
-                    localized: "Keeps checking your configured mail servers when no window is open and shows status in the menu bar.",
-                    bundle: .module
-                ),
+            SettingsToggleRow(
+                title: String(localized: "Check mail when no window is open", bundle: .module),
+                subtitle: String(localized: "Brev stays in the menu bar.", bundle: .module),
                 isOn: $choices.backgroundMailEnabled
             )
-
-            Divider()
-                .overlay(theme.separator.color)
             #endif
-
-            PrivacyOnboardingToggleRow(
-                title: String(localized: "Index recent mail & attachments in background", bundle: .module),
+            SettingsToggleRow(
+                title: String(localized: "Make recent mail searchable", bundle: .module),
                 subtitle: String(
-                    localized: "Politely indexes recent message bodies and eligible text attachments on this device for instant offline search. Wi-Fi & power friendly; excludes Trash and Spam.",
+                    localized: "Downloads recent mail and attachments to this device, except Trash and Spam.",
                     bundle: .module
                 ),
                 isOn: $choices.backgroundIndexingEnabled
             )
-        }
-    }
-
-    private var canToggleOnDeviceAI: Bool {
-        appleIntelligenceAvailability.isSelectable && onDeviceAIBlockReason == nil
-    }
-
-    private var onDeviceAICard: some View {
-        PrivacyOnboardingCard(
-            symbolName: "cpu",
-            title: String(localized: "On-Device AI", bundle: .module),
-            scopeBadge: String(localized: "On-device · Zero network", bundle: .module),
-            scopeTone: .onDevice
-        ) {
-            PrivacyOnboardingToggleRow(
-                title: String(localized: "Enable on-device Apple Intelligence", bundle: .module),
-                subtitle: onDeviceAISubtitle,
-                isOn: onDeviceAIBinding,
-                isEnabled: canToggleOnDeviceAI
-            )
-
-            Divider()
-                .overlay(theme.separator.color)
-
-            PrivacyOnboardingToggleRow(
-                title: String(localized: "Automatic on-device summaries & priority", bundle: .module),
+            SettingsToggleRow(
+                title: String(localized: "Sync settings with iCloud", bundle: .module),
                 subtitle: String(
-                    localized: "Generates short local thread summaries and Urgent or Needs reply badges from cached mail only. Never contacts any server.",
-                    bundle: .module
+                    localized: "Signatures, VIP senders, Smart Views and more. Never mail or passwords.", bundle: .module
                 ),
-                isOn: proactiveTriageBinding,
-                isEnabled: canToggleOnDeviceAI && choices.onDeviceAIEnabled
+                isOn: $choices.iCloudPreferenceSyncEnabled
             )
         }
+        // A device without Apple Intelligence has nothing to choose here.
+        if appleIntelligenceAvailability.isSelectable { intelligenceGroup }
     }
 
-    private var onDeviceAISubtitle: String {
-        guard appleIntelligenceAvailability.isSelectable else {
-            return appleIntelligenceAvailability.settingsStatusMessage
+    private var intelligenceGroup: some View {
+        let explanation = onDeviceAIBlockReason?.message
+            ?? String(localized: "Helps you write and sums up mail. Everything happens on this device.", bundle: .module)
+        return SettingsGroup(subtitle: settingsPhoneNote(explanation)) {
+            SettingsToggleRow(
+                title: String(localized: "Use Apple Intelligence", bundle: .module),
+                subtitle: explanation,
+                isOn: onDeviceAIBinding,
+                isEnabled: onDeviceAIBlockReason == nil
+            )
+            if choices.onDeviceAIEnabled, onDeviceAIBlockReason == nil {
+                SettingsToggleRow(
+                    title: String(localized: "Sum up new mail by itself", bundle: .module),
+                    subtitle: String(localized: "Also marks mail that is urgent or needs a reply.", bundle: .module),
+                    isOn: $choices.proactiveOnDeviceTriageEnabled
+                )
+            }
         }
-        if let onDeviceAIBlockReason {
-            return onDeviceAIBlockReason.message
-        }
-        return String(
-            localized: "Runs AI Writer, thread summaries, and mailbox Assistant locally (\(OnDeviceAIPlatformLabel.transparencyLabel)) with zero network calls and no API key. Cloud and custom providers are never configured here.",
-            bundle: .module
-        )
     }
 
     private var onDeviceAIBinding: Binding<Bool> {
         Binding(
-            get: { appleIntelligenceAvailability.isSelectable && choices.onDeviceAIEnabled },
-            set: { newValue in
-                guard canToggleOnDeviceAI else { return }
-                choices.onDeviceAIEnabled = newValue
-                if !newValue {
-                    choices.proactiveOnDeviceTriageEnabled = false
-                }
+            get: { choices.onDeviceAIEnabled },
+            set: { isOn in
+                choices.onDeviceAIEnabled = isOn
+                if !isOn { choices.proactiveOnDeviceTriageEnabled = false }
             }
         )
     }
 
-    private var proactiveTriageBinding: Binding<Bool> {
-        Binding(
-            get: {
-                appleIntelligenceAvailability.isSelectable
-                    && choices.onDeviceAIEnabled
-                    && choices.proactiveOnDeviceTriageEnabled
-            },
-            set: { newValue in
-                guard canToggleOnDeviceAI && choices.onDeviceAIEnabled else { return }
-                choices.proactiveOnDeviceTriageEnabled = newValue
-            }
-        )
-    }
+    // MARK: Actions
 
-    // MARK: - Actions
-
-    private func handleSecondaryAction() {
-        if mode == .firstRun {
-            PrivacyOnboardingChoices.keepPrivacyDefaults(in: settingsStore)
-        }
-        onDismiss()
-    }
-
-    private func handleSave() {
+    private func save() {
         let result = choices.apply(
             to: settingsStore,
             relativeTo: initialChoices,
             appleIntelligenceAvailability: appleIntelligenceAvailability
         )
         if let updatedAvatars = result.updatedAvatarPreferences {
-            let updateHandler = onAvatarPreferencesChanged
-            Task {
-                await updateHandler(updatedAvatars)
-            }
+            Task { await onAvatarPreferencesChanged(updatedAvatars) }
         }
         if result.aiConfigurationChanged {
-            let reloadHandler = onAIProviderConfigurationChanged
-            Task {
-                await reloadHandler()
-            }
+            Task { await onAIProviderConfigurationChanged() }
         }
         onDismiss()
-    }
-}
-
-private enum PrivacyOnboardingScopeTone {
-    case onDevice
-    case mailServer
-    case network
-}
-
-private struct PrivacyOnboardingCard<Content: View>: View {
-    @Environment(\.brevTheme) private var theme
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    let symbolName: String
-    let title: String
-    let scopeBadge: String
-    let scopeTone: PrivacyOnboardingScopeTone
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            cardHeader
-
-            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                content
-            }
-        }
-        .padding(BrevSpacing.md)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .brevQuietSurface(cornerRadius: BrevRadius.md)
-    }
-
-    @ViewBuilder
-    private var cardHeader: some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            stackedCardHeader(allowsBadgeWrapping: true)
-        } else {
-            #if os(iOS)
-            ViewThatFits(in: .horizontal) {
-                inlineCardHeader
-                stackedCardHeader(allowsBadgeWrapping: true)
-            }
-            #else
-            inlineCardHeader
-            #endif
-        }
-    }
-
-    private var inlineCardHeader: some View {
-        HStack(alignment: .center, spacing: BrevSpacing.sm) {
-            Image(systemName: symbolName)
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(theme.accent.color)
-                .frame(width: 20, alignment: .center)
-                .accessibilityHidden(true)
-
-            Text(title)
-                .brevFont(.subheadline)
-                .foregroundStyle(theme.textPrimary.color)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Spacer(minLength: BrevSpacing.sm)
-
-            scopeBadgeView(allowsWrapping: false)
-        }
-    }
-
-    private func stackedCardHeader(allowsBadgeWrapping: Bool) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
-                Image(systemName: symbolName)
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(theme.accent.color)
-                    .accessibilityHidden(true)
-
-                Text(title)
-                    .brevFont(.subheadline)
-                    .foregroundStyle(theme.textPrimary.color)
-                    .lineLimit(nil)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            scopeBadgeView(allowsWrapping: allowsBadgeWrapping)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    @ViewBuilder
-    private func scopeBadgeView(allowsWrapping: Bool) -> some View {
-        if allowsWrapping {
-            Text(scopeBadge)
-                .brevFont(.caption)
-                .foregroundStyle(scopeForegroundColor)
-                .multilineTextAlignment(.leading)
-                .lineLimit(nil)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, BrevSpacing.sm)
-                .padding(.vertical, 3)
-                .background(theme.bgPrimary.color)
-                .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous)
-                        .strokeBorder(scopeBorderColor, lineWidth: 1)
-                )
-        } else {
-            Text(scopeBadge)
-                .brevFont(.caption)
-                .foregroundStyle(scopeForegroundColor)
-                .padding(.horizontal, BrevSpacing.sm)
-                .padding(.vertical, 3)
-                .background(theme.bgPrimary.color)
-                .clipShape(Capsule())
-                .overlay(
-                    Capsule()
-                        .strokeBorder(scopeBorderColor, lineWidth: 1)
-                )
-                .fixedSize(horizontal: true, vertical: true)
-        }
-    }
-
-    private var scopeForegroundColor: Color {
-        switch scopeTone {
-        case .onDevice:
-            theme.success.color
-        case .mailServer, .network:
-            theme.textSecondary.color
-        }
-    }
-
-    private var scopeBorderColor: Color {
-        switch scopeTone {
-        case .onDevice:
-            theme.success.color.opacity(0.45)
-        case .mailServer, .network:
-            theme.border.color
-        }
-    }
-}
-
-private struct PrivacyOnboardingToggleRow: View {
-    @Environment(\.brevTheme) private var theme
-    let title: String
-    let subtitle: String
-    @Binding var isOn: Bool
-    var isEnabled = true
-
-    var body: some View {
-        Toggle(isOn: $isOn) {
-            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                Text(title)
-                    .brevFont(.body)
-                    .foregroundStyle(
-                        (isEnabled ? theme.textPrimary : theme.textSecondary).color
-                    )
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text(subtitle)
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.trailing, BrevSpacing.sm)
-        }
-        .toggleStyle(.switch)
-        .tint(theme.accent.color)
-        .disabled(!isEnabled)
-        .brevDisabledFade(!isEnabled, opacity: 0.65)
-        .accessibilityLabel(title)
-        .accessibilityHint(subtitle)
     }
 }

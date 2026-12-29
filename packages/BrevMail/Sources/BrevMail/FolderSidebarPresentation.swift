@@ -391,9 +391,56 @@ public struct FolderLoadError: Equatable, Sendable {
 struct FolderSidebarAccountCreateAction: Equatable, Sendable {
     let title: String
     let symbolName: String
-    /// True when the account models folders as labels (`.labels`).
+    /// True when the account's folders are labels (`.foldersAreLabels`).
     let isLabel: Bool
     let isEnabled: Bool
+}
+
+/// What goes when a folder is deleted. The question before it says so.
+enum FolderDeletion: Equatable {
+    /// A label is only a mark. Its messages stay in the account.
+    case label
+    /// The mail server refuses to delete a folder that still has something in it.
+    case emptyFolder
+    /// The mail server deletes the folder with everything in it.
+    case folderAndMail
+    /// Folders on this device go with their subfolders (ADR-0077).
+    case localFolders
+
+    init(accountID: BrevAccount.ID, capabilities: BackendExtendedCapabilities) {
+        if accountID == LocalMailBackend.accountID {
+            self = .localFolders
+        } else if capabilities.contains(.foldersAreLabels) {
+            self = .label
+        } else if capabilities.contains(.deletesOnlyEmptyFolders) {
+            self = .emptyFolder
+        } else {
+            self = .folderAndMail
+        }
+    }
+
+    /// The consequence, under the question.
+    var message: String {
+        switch self {
+        case .label:
+            String(localized: "Only the label goes. Its messages stay in your account.", bundle: .module)
+        case .emptyFolder:
+            String(
+                localized: "The mail server only deletes empty folders. Move or delete what is in it first.",
+                bundle: .module
+            )
+        case .folderAndMail:
+            String(
+                localized: "The mail in it is deleted from the server for good. This cannot be undone.",
+                bundle: .module
+            )
+        case .localFolders:
+            String(
+                localized: "All mail and subfolders in it are deleted for good. This cannot be undone.",
+                bundle: .module
+            )
+        }
+    }
 }
 
 enum FolderSidebarPresentation {
@@ -404,10 +451,10 @@ enum FolderSidebarPresentation {
     static func accountCreateFolderAction(
         accountID: BrevAccount.ID?,
         capabilities: BackendCapabilities,
+        isLabel: Bool,
         isActionBlocked: Bool
     ) -> FolderSidebarAccountCreateAction? {
         guard accountID != LocalMailBackend.accountID, capabilities.contains(.folderCreate) else { return nil }
-        let isLabel = capabilities.contains(.labels)
         return FolderSidebarAccountCreateAction(
             title: isLabel
                 ? String(localized: "New Label…", bundle: .module)
@@ -419,8 +466,8 @@ enum FolderSidebarPresentation {
     }
 
     /// Title of the per-folder create item; label accounts say "Nested Label".
-    static func subfolderActionTitle(capabilities: BackendCapabilities) -> String {
-        capabilities.contains(.labels)
+    static func subfolderActionTitle(isLabel: Bool) -> String {
+        isLabel
             ? String(localized: "New Nested Label…", bundle: .module)
             : String(localized: "New Subfolder…", bundle: .module)
     }
@@ -437,6 +484,32 @@ enum FolderSidebarPresentation {
         isLabel
             ? String(localized: "newLabel.action", bundle: .module)
             : String(localized: "newFolder.action", bundle: .module)
+    }
+
+    /// Title of the sheet with a folder's icon and colour. Its menu item asks first.
+    static func customizeFolderTitle(isLabel: Bool) -> String {
+        isLabel
+            ? String(localized: "Customize Label", bundle: .module)
+            : String(localized: "Customize Folder", bundle: .module)
+    }
+
+    /// Title of the rename prompt. Its menu item asks first.
+    static func renameFolderTitle(isLabel: Bool) -> String {
+        isLabel
+            ? String(localized: "Rename Label", bundle: .module)
+            : String(localized: "Rename Folder", bundle: .module)
+    }
+
+    private static func hideFolderTitle(isLabel: Bool) -> String {
+        isLabel
+            ? String(localized: "Hide Label", bundle: .module)
+            : String(localized: "Hide Folder", bundle: .module)
+    }
+
+    private static func deleteFolderTitle(isLabel: Bool) -> String {
+        isLabel
+            ? String(localized: "Delete Label", bundle: .module)
+            : String(localized: "Delete Folder", bundle: .module)
     }
 
     /// Whether a source exposes the provider-backed label/thread model used by
@@ -654,6 +727,7 @@ enum FolderSidebarPresentation {
     static func desktopContextMenu(
         folder: Folder,
         capabilities: BackendCapabilities,
+        isLabel: Bool = false,
         isActionBlocked: Bool,
         hasSourceIdentity: Bool = false,
         hasLocalAlias: Bool = false,
@@ -670,108 +744,93 @@ enum FolderSidebarPresentation {
         // have produced inert menu entries (the honesty problem the UI/UX
         // consistency pass removed). Reintroduce an action only alongside a
         // real `FolderSidebar` handler.
-        let presentation = contextMenu(
+        //
+        // What this folder can do at all. An action that never applies to it is
+        // left out, as in every other context menu. While other work runs, the
+        // actions stay in place and are dimmed.
+        let possible = contextMenu(
             folder: folder,
             capabilities: capabilities,
-            isActionBlocked: isActionBlocked,
+            isActionBlocked: false,
             hasSourceIdentity: hasSourceIdentity,
             hasLocalAlias: hasLocalAlias
         )
         var sections: [FolderSidebarContextMenuSection] = []
-        appendSection(
-            &sections,
-            actions: [
-                .init(
-                    action: .newSubfolder,
-                    title: subfolderActionTitle(capabilities: capabilities),
-                    symbolName: "folder.badge.plus",
-                    isEnabled: presentation.canCreateSubfolder
-                )
-            ]
+        func item(
+            _ action: FolderSidebarContextMenuAction,
+            _ title: String,
+            symbolName: String,
+            if isPossible: Bool,
+            role: FolderSidebarContextMenuRole? = nil
+        ) -> FolderSidebarContextMenuActionPresentation? {
+            guard isPossible else { return nil }
+            return FolderSidebarContextMenuActionPresentation(
+                action: action, title: title, symbolName: symbolName, isEnabled: !isActionBlocked, role: role
+            )
+        }
+        func append(_ items: FolderSidebarContextMenuActionPresentation?...) {
+            appendSection(&sections, actions: items.compactMap { $0 })
+        }
+        append(
+            item(
+                .newSubfolder, subfolderActionTitle(isLabel: isLabel),
+                symbolName: "folder.badge.plus", if: possible.canCreateSubfolder
+            )
         )
-        let disclosureAction: FolderSidebarContextMenuActionPresentation? = if hasChildren && isExpanded {
+        let disclosureAction: FolderSidebarContextMenuActionPresentation? = if hasChildren && isExpanded && canCollapseAll {
             .init(
                 action: .collapseAll,
                 title: String(localized: "Collapse All", bundle: .module),
-                symbolName: "rectangle.compress.vertical",
-                isEnabled: canCollapseAll
+                symbolName: "rectangle.compress.vertical"
             )
-        } else if hasChildren {
+        } else if hasChildren && !isExpanded && canExpandAll {
             .init(
                 action: .expandAll,
                 title: String(localized: "Expand All", bundle: .module),
-                symbolName: "rectangle.expand.vertical",
-                isEnabled: canExpandAll
+                symbolName: "rectangle.expand.vertical"
             )
         } else {
             nil
         }
-        appendSection(&sections, actions: disclosureAction.map { [$0] } ?? [])
-        appendSection(
-            &sections,
-            actions: [
-                .init(
-                    action: .markAllAsRead,
-                    title: String(localized: "Mark All as Read", bundle: .module),
-                    symbolName: "envelope.open",
-                    isEnabled: presentation.canMarkAllAsRead
-                )
-            ]
-        )
-        appendSection(
-            &sections,
-            actions: [
-                .init(
-                    action: .customizeFolder,
-                    title: String(localized: "Customize Folder", bundle: .module) + "…",
-                    symbolName: "paintpalette",
-                    isEnabled: presentation.canSetLocalName
-                ),
-                .init(
-                    action: .setLocalName,
-                    title: String(localized: "Set Local Name…", bundle: .module),
-                    symbolName: "textformat",
-                    isEnabled: presentation.canSetLocalName
-                ),
-                .init(
-                    action: .clearLocalName,
-                    title: String(localized: "Clear Local Name", bundle: .module),
-                    symbolName: "textformat.alt",
-                    isEnabled: presentation.canClearLocalName
-                ),
-                .init(
-                    action: .hideFromMailboxList,
-                    title: String(localized: "Hide from Mailbox List", bundle: .module),
-                    symbolName: "eye.slash",
-                    isEnabled: presentation.canHideFolder
-                )
-            ]
-        )
-        var editActions: [FolderSidebarContextMenuActionPresentation] = [
-            .init(
-                action: .renameFolder,
-                title: String(localized: "Rename Folder…", bundle: .module),
-                symbolName: "pencil",
-                isEnabled: presentation.canRenameFolder
-            ),
-            .init(
-                action: .deleteFolder,
-                title: String(localized: "deleteFolder.action", bundle: .module),
-                symbolName: "trash",
-                isEnabled: presentation.canDeleteFolder,
-                role: .destructive
+        append(disclosureAction)
+        append(
+            item(
+                .markAllAsRead, String(localized: "Mark All as Read", bundle: .module),
+                symbolName: "envelope.open", if: possible.canMarkAllAsRead
             )
-        ]
-        if presentation.canFlushFolder {
-            editActions.append(.init(
-                action: .flushFolder,
-                title: presentation.flushActionTitle,
-                symbolName: "trash.slash",
-                isEnabled: presentation.canFlushFolder,
-                role: .destructive
-            ))
-        }
-        appendSection(&sections, actions: editActions)
+        )
+        append(
+            item(
+                .customizeFolder, customizeFolderTitle(isLabel: isLabel).askingFirst,
+                symbolName: "paintpalette", if: possible.canSetLocalName
+            ),
+            item(
+                .setLocalName, String(localized: "Set Local Name…", bundle: .module),
+                symbolName: "textformat", if: possible.canSetLocalName
+            ),
+            item(
+                .clearLocalName, String(localized: "Clear Local Name", bundle: .module),
+                symbolName: "textformat.alt", if: possible.canClearLocalName
+            ),
+            item(
+                .hideFromMailboxList, hideFolderTitle(isLabel: isLabel),
+                symbolName: "eye.slash", if: possible.canHideFolder
+            )
+        )
+        append(
+            item(
+                .renameFolder, renameFolderTitle(isLabel: isLabel).askingFirst,
+                symbolName: "pencil", if: possible.canRenameFolder
+            ),
+            item(
+                .deleteFolder, deleteFolderTitle(isLabel: isLabel).askingFirst,
+                symbolName: "trash", if: possible.canDeleteFolder, role: .destructive
+            ),
+            item(
+                .flushFolder, possible.flushActionTitle,
+                symbolName: "trash.slash", if: possible.canFlushFolder, role: .destructive
+            )
+        )
         appendSection(
             &sections,
             actions: [
@@ -843,11 +902,9 @@ enum FolderSidebarPresentation {
     }
 
     private static func flushFolderTitle(for folder: Folder) -> String {
-        switch folder.role {
-        case .trash: return String(localized: "Empty Trash", bundle: .module)
-        case .spam: return String(localized: "Delete Junk Mail", bundle: .module)
-        default: return String(localized: "Empty Folder", bundle: .module)
-        }
+        folder.role == .spam
+            ? String(localized: "folder.emptySpam.action", defaultValue: "Empty Spam…", bundle: .module)
+            : String(localized: "folder.emptyTrash.action", defaultValue: "Empty Trash…", bundle: .module)
     }
 
     private static func appendSection(
@@ -877,15 +934,15 @@ enum FolderSidebarPresentation {
                 return FolderSidebarStatus(
                     title: String(localized: "Offline", bundle: .module),
                     icon: "wifi.slash",
-                    subtitle: String(localized: "Showing cached folders", bundle: .module),
-                    actionTitle: String(localized: "Retry", bundle: .module)
+                    subtitle: String(localized: "Showing saved folders", bundle: .module),
+                    actionTitle: String(localized: "Try Again", bundle: .module)
                 )
             }
             return FolderSidebarStatus(
-                title: String(localized: "Folders may be stale", bundle: .module),
+                title: String(localized: "Folders may be out of date", bundle: .module),
                 icon: "wifi.slash",
-                subtitle: String(localized: "Showing cached folders while Brev retries: \(trimmedError)", bundle: .module),
-                actionTitle: String(localized: "Retry", bundle: .module)
+                subtitle: String(localized: "Showing saved folders while Brev tries again. \(trimmedError)", bundle: .module),
+                actionTitle: String(localized: "Try Again", bundle: .module)
             )
         }
         if folders.isEmpty {

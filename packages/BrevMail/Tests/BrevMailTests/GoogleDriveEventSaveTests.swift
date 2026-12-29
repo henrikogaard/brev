@@ -377,7 +377,7 @@ struct GoogleDriveEventSaveTests {
         #expect(
             model.errorMessage
                 == String(
-                    localized: "Google Drive could not prepare this file.",
+                    localized: "Google Drive couldn't get this file ready. Try again.",
                     bundle: .module
                 )
         )
@@ -789,7 +789,7 @@ struct GoogleDrivePickerFailureRetryTests {
         model.reportPickerFailure(pickerToken: failedToken)
 
         #expect(model.phase == .intent)
-        #expect(model.errorMessage == "Google Drive could not prepare this file.")
+        #expect(model.errorMessage == "Google Drive couldn't get this file ready. Try again.")
         #expect(model.pickerOperationToken == nil)
         #expect(model.authorizedFileID == nil)
         #expect(payload.bytes == nil)
@@ -838,7 +838,7 @@ struct GoogleDrivePickerFailureRetryTests {
 
         #expect(model.phase == .retry)
         #expect(model.pickerOperationToken == nil)
-        #expect(model.errorMessage == "Google Drive could not save this file. Try again.")
+        #expect(model.errorMessage == "Google Drive couldn't save this file. Try again.")
         #expect(payload.bytes == Data([1, 2, 3]))
         model.reportPickerFailure(pickerToken: failedToken)
         await settle()

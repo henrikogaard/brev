@@ -200,7 +200,7 @@ struct MailboxQuickFilterTests {
         #expect(MailboxFilterMenuPresentation.title(
             activeFilters: [.unread, .flagged],
             allFilters: all
-        ) == "2 Filters")
+        ) == "2 filters")
     }
 
     @Test("filter menu title ignores active filters the menu does not present")
@@ -209,6 +209,13 @@ struct MailboxQuickFilterTests {
             activeFilters: [.vip],
             allFilters: [.unread, .flagged]
         ) == "Filter")
+    }
+
+    @Test("the filters that make up a Smart View don't count as switched on")
+    func filterCountLeavesOutTheSmartView() {
+        #expect(MailboxFilterMenuPresentation.activeCount([.flagged], lockedBySmartView: [.flagged]) == 0)
+        #expect(MailboxFilterMenuPresentation.activeCount([.flagged, .unread], lockedBySmartView: [.flagged]) == 1)
+        #expect(MailboxFilterMenuPresentation.activeCount([.unread], lockedBySmartView: []) == 1)
     }
 
     /// The menu now carries sort order as well as the quick filters, so the

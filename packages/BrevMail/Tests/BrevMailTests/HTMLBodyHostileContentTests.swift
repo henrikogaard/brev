@@ -166,7 +166,7 @@ extension HTMLBodyDocumentTests {
         #expect(page.hasText)
         #expect(server.requests.isEmpty)
 
-        let title = MessageRemoteContentPrivacyPresentation.downloadImagesActionTitle
+        let title = MessageRemoteContentPrivacyPresentation.resolve(.empty).primaryActionTitle
         guard showsBanner else {
             #expect(MailHostedControl.find(in: host, containing: title, role: .button) == nil)
             return

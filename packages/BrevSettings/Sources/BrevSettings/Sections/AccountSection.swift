@@ -30,8 +30,10 @@ struct AccountSection: View {
     @State private var syncSettings: AccountMailboxSyncSettings
     @State private var question: Question?
     @State private var consequences = AccountLeavingConsequences()
-    @State private var isReviewingConflicts = false
-    @State private var newService = NewAccountService()
+    @State private var connecting = PIMServiceConnecting()
+    /// Nil when the provider does not let Brev set up automatic replies.
+    @State private var autoReply: AutoReplyModel?
+    @State private var editedReply: AutoReplyModel?
 
     /// What Brev asks before the account goes.
     private enum Question { case signOut, remove }
@@ -48,6 +50,9 @@ struct AccountSection: View {
         self.settingsStore = settingsStore
         _signatures = State(initialValue: settingsStore.signatureSettings())
         _syncSettings = State(initialValue: settingsStore.accountMailboxSyncSettings())
+        _autoReply = State(initialValue: model.backend(account.id)?.extensionService(AutoReplyManaging.self).map {
+            AutoReplyModel(account: account, service: $0)
+        })
     }
 
     private var mailboxes: [Mailbox] { model.mailboxes(of: account.id) }
@@ -55,10 +60,7 @@ struct AccountSection: View {
     var body: some View {
         if let sourceModel {
             page
-                .modifier(PIMSourceForms(model: sourceModel, connection: $newService.form))
-                .modifier(PIMGoogleAccessQuestion(kind: $newService.googleKind) { kind, editing in
-                    connectGoogle(kind, editing: editing, with: sourceModel)
-                })
+                .connectsPIMServices($connecting.request, with: sourceModel)
                 .loadsPIMSources(sourceModel)
         } else {
             page
@@ -72,48 +74,39 @@ struct AccountSection: View {
             subtitle: account.displayName.isEmpty ? nil : account.emailAddress
         ) {
             SettingsGroupStack {
-                conflictsGroup
-                AccountUsesGroup(account: account, model: model, sourceModel: sourceModel, newService: $newService)
+                failedChangesGroup
+                AccountUsesGroup(account: account, model: model, sourceModel: sourceModel, connecting: $connecting)
                 mailboxesGroup
                 ownChoicesGroup
                 leaveGroup
             }
         }
         .task(id: account.id) { await model.load() }
+        .autoReplyEditor($editedReply, settingsStore: settingsStore)
         .onAppear {
             // A page opened from this one may have changed either.
             signatures = settingsStore.signatureSettings()
             syncSettings = settingsStore.accountMailboxSyncSettings()
         }
-        .sheet(isPresented: $isReviewingConflicts) { conflictReview }
         .confirmationDialog(
-            String(localized: "Sign out of this account?", bundle: .module),
-            isPresented: isAsking(.signOut)
+            String(localized: "Sign out of \(account.emailAddress)?", bundle: .module),
+            isPresented: isAsking(.signOut),
+            titleVisibility: .visible
         ) {
-            Button(String(localized: "Sign out of \(account.emailAddress)", bundle: .module), role: .destructive) {
-                model.signOut(account)
-            }
+            Button(String(localized: "Sign Out", bundle: .module), role: .destructive) { model.signOut(account) }
             Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
         } message: {
             Text(verbatim: AccountsSectionPresentation.signOutMessage(consequences))
         }
         .confirmationDialog(
-            String(localized: "Remove this account?", bundle: .module),
-            isPresented: isAsking(.remove)
+            String(localized: "Remove \(account.emailAddress)?", bundle: .module),
+            isPresented: isAsking(.remove),
+            titleVisibility: .visible
         ) {
             removalButtons
         } message: {
             // No accessibility label: VoiceOver must read what will be lost.
             Text(verbatim: AccountsSectionPresentation.removalMessage(consequences))
-        }
-    }
-
-    /// Runs Google's sign-in for one more service.
-    private func connectGoogle(_ kind: PIMSourceKind, editing: Bool, with sourceModel: PIMSourceSettingsModel) {
-        newService.connectingKind = kind
-        Task {
-            await sourceModel.enableGoogleFeature(accountID: account.id, kind: kind, allowEditing: editing)
-            newService.connectingKind = nil
         }
     }
 
@@ -125,24 +118,25 @@ struct AccountSection: View {
         let title = String(localized: "Mailboxes", bundle: .module)
         if model.isLoadingMailboxes(of: account.id) {
             SettingsGroup(title: title) {
-                HStack(spacing: BrevSpacing.sm) {
-                    ProgressView().controlSize(.small).tint(theme.accent.color)
-                    Text("Loading mailboxes…", bundle: .module)
-                        .settingsListTitle()
-                        .foregroundStyle(theme.textSecondary.color)
-                }
+                SettingsProgressRow(String(localized: "Loading mailboxes…", bundle: .module))
             }
         } else if let error = model.mailboxErrors[account.id] {
             SettingsGroup(title: title) {
-                SettingsInfoCallout(symbolName: "exclamationmark.triangle", message: error, tone: .warning)
+                BrevInlineStatus(
+                    message: AccountsSectionPresentation.mailboxProblem(error),
+                    tone: .warning,
+                    actionTitle: String(localized: "Try Again", bundle: .module),
+                    onAction: { Task { await model.load() } },
+                    lineLimit: nil
+                )
+                .settingsStatusPlacement()
             }
         } else if mailboxes.count > 1 {
             SettingsGroup(
                 title: title,
-                subtitle: String(
-                    localized: "Choose which mailboxes appear in Mail. At least one stays on.",
-                    bundle: .module
-                )
+                subtitle: model.knowsEveryMailbox || model.isLoading
+                    ? String(localized: "Choose which mailboxes appear in Mail. At least one stays on.", bundle: .module)
+                    : AccountMailboxToggle.lockedNote
             ) {
                 ForEach(mailboxes) { AccountMailboxToggle(mailbox: $0, account: account, model: model) }
                 defaultMailboxPicker
@@ -192,14 +186,11 @@ struct AccountSection: View {
                         .tag(Optional(signature.id))
                 }
             }
-            if model.backend(account.id)?.extensionService(AutoReplyManaging.self) != nil {
-                SettingsNavigationRow(SettingsSubpage.autoReply(nil).title, to: .autoReply(account.id))
+            if let autoReply {
+                AutoReplyRow(model: autoReply, title: SettingsSubpage.autoReply.title, edited: $editedReply)
             }
             SettingsPickerRow(
-                title: settingsText(
-                    mac: StorageSection.retentionTitle,
-                    phone: String(localized: "Keep mail", bundle: .module)
-                ),
+                title: StorageSection.retentionTitle,
                 subtitle: StorageSection.retentionNote,
                 selection: Binding(
                     get: { syncSettings.accountRetention?[account.id] },
@@ -211,7 +202,7 @@ struct AccountSection: View {
                     }
                 )
             ) {
-                Text(verbatim: settingsLikeAll(syncSettings.offlineRetentionPolicy.displayName))
+                Text("Default (\(syncSettings.offlineRetentionPolicy.displayName))", bundle: .module)
                     .tag(OfflineRetentionPolicy?.none)
                 ForEach(OfflineRetentionPolicy.allCases) { Text($0.displayName).tag(Optional($0)) }
             }
@@ -223,81 +214,65 @@ struct AccountSection: View {
         }
     }
 
-    // MARK: - Conflicts
+    // MARK: - Changes the server refused
 
     @ViewBuilder
-    private var conflictsGroup: some View {
-        if let title = ConflictReviewPresentation.reviewButtonTitle(
-            conflictCount: model.conflicts[account.id]?.count ?? 0
-        ) {
+    private var failedChangesGroup: some View {
+        if let summary = FailedChangesSection.summary(count: model.conflicts[account.id]?.count ?? 0) {
             SettingsGroup {
-                SettingsInfoCallout(
-                    symbolName: "exclamationmark.triangle",
-                    message: String(
-                        localized: "Some changes you made offline did not reach the server.",
-                        bundle: .module
-                    ),
-                    tone: .warning
-                )
-                SettingsButton(title) { isReviewingConflicts = true }
-                    .accessibilityHint(String(localized: "Opens the list of sync conflicts.", bundle: .module))
+                SettingsNavigationRow(to: .failedChanges(account.id)) {
+                    HStack(alignment: .firstTextBaseline, spacing: SettingsLayout.symbolSpacing) {
+                        SettingsSymbol(symbolName: "exclamationmark.triangle", color: theme.warning)
+                        Text(verbatim: summary)
+                            .brevFont(.body, desktopSize: SettingsLayout.rowTitleSize)
+                            .foregroundStyle(theme.textPrimary.color)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
         }
-    }
-
-    private var conflictReview: some View {
-        ConflictReviewSheet(
-            conflicts: Binding(
-                get: { model.conflicts[account.id] ?? [] },
-                set: { model.conflicts[account.id] = $0 }
-            ),
-            onDismissConflict: { await model.dismissConflict($0, of: account) },
-            onDismissAll: { await model.dismissAllConflicts(of: account) },
-            onRetryConflict: { await model.retryConflict($0, of: account) },
-            onRetryAll: { await model.retrySync(of: account) }
-        )
     }
 
     // MARK: - Leaving
 
     private var leaveGroup: some View {
-        SettingsGroup {
+        SettingsListGroup {
             SettingsValueRow(
                 title: String(localized: "Account type", bundle: .module),
                 value: account.backendDisplayName
             )
-            SettingsButtonRow {
-                if account.id != model.currentAccountID {
-                    SettingsButton(String(localized: "Make default account", bundle: .module)) {
-                        model.setDefault(account)
-                    }
-                }
-                SettingsButton(
-                    model.leavingAccountIDs.contains(account.id)
-                        ? String(localized: "Signing out…", bundle: .module)
-                        : String(localized: "Sign out", bundle: .module)
-                ) {
-                    ask(.signOut)
-                }
-                SettingsButton(String(localized: "Remove account", bundle: .module), style: .destructive) {
-                    ask(.remove)
+        } actions: {
+            if account.id != model.currentAccountID {
+                SettingsButton(String(localized: "Make Default Account", bundle: .module)) {
+                    model.setDefault(account)
                 }
             }
-            .disabled(model.isBusy)
+            SettingsButton(
+                model.leavingAccountIDs.contains(account.id)
+                    ? String(localized: "Signing out…", bundle: .module)
+                    : AccountsSectionPresentation.signOutTitle
+            ) {
+                ask(.signOut)
+            }
+            SettingsButtonSpacer()
+            SettingsButton(AccountsSectionPresentation.removeTitle, style: settingsDestructiveStyle) {
+                ask(.remove)
+            }
         }
+        .disabled(model.isBusy)
     }
 
     @ViewBuilder
     private var removalButtons: some View {
         if consequences.linkedSources.isEmpty {
-            Button(String(localized: "Remove \(account.emailAddress)", bundle: .module), role: .destructive) {
+            Button(String(localized: "Remove", bundle: .module), role: .destructive) {
                 model.remove(account, deletingCachedData: false)
             }
         } else {
-            Button(String(localized: "Remove, keep cached copies", bundle: .module)) {
+            Button(String(localized: "Remove and Keep a Copy", bundle: .module)) {
                 model.remove(account, deletingCachedData: false)
             }
-            Button(String(localized: "Remove and delete cached data", bundle: .module), role: .destructive) {
+            Button(String(localized: "Remove and Delete the Copy", bundle: .module), role: .destructive) {
                 model.remove(account, deletingCachedData: true)
             }
         }
@@ -317,20 +292,6 @@ struct AccountSection: View {
     }
 }
 
-/// The service someone is switching on for an account that did not have it.
-private struct NewAccountService {
-    /// Waits for an answer about editing before Google's sign-in.
-    var googleKind: PIMSourceKind?
-    /// Google's sign-in and the first sync are running.
-    var connectingKind: PIMSourceKind?
-    /// Waits for a server and a password.
-    var form: PIMSourceConnection?
-
-    func isConnecting(_ kind: PIMSourceKind) -> Bool {
-        googleKind == kind || connectingKind == kind || form?.kind == kind
-    }
-}
-
 /// Shows one mailbox in Mail or hides it.
 private struct AccountMailboxToggle: View {
     let mailbox: Mailbox
@@ -339,8 +300,22 @@ private struct AccountMailboxToggle: View {
     /// Stands in for the mailbox's own name when the account has only one.
     var title: String?
 
+    /// Why the switches can't be used. With several mailboxes the group says it once.
+    static let lockedNote = String(
+        localized: "Can be changed when all your accounts are connected.", bundle: .module
+    )
+
     var body: some View {
         let row = model.mailboxRow(mailbox, of: account)
+        if let title, row.isEnabled, !row.canToggle, model.knowsEveryMailbox {
+            // The only mailbox there is always shows.
+            SettingsValueRow(title: title, value: settingsOnOff(true))
+        } else {
+            toggle(row)
+        }
+    }
+
+    private func toggle(_ row: AccountMailboxRowPresentation) -> some View {
         SettingsToggleRow(
             title: title ?? AccountMailboxSelectionPresentation.title(of: mailbox),
             subtitle: subtitle,
@@ -354,24 +329,25 @@ private struct AccountMailboxToggle: View {
     }
 
     private var subtitle: String {
-        if !model.knowsEveryMailbox, !model.isLoading {
-            return String(localized: "Can be changed when all your accounts are connected.", bundle: .module)
+        guard title == nil else {
+            return model.knowsEveryMailbox || model.isLoading ? "" : Self.lockedNote
         }
-        return title == nil && !mailbox.displayName.isEmpty ? mailbox.email : ""
+        return mailbox.displayName.isEmpty ? "" : mailbox.email
     }
 }
 
-/// The switches for what an account is used for. Switching a service on for the
-/// first time connects it.
+/// What an account is used for: its mail, and the calendar, contacts and tasks
+/// it has or can get.
 private struct AccountUsesGroup: View {
     let account: BrevAccount
     let model: AccountsSettingsModel
     let sourceModel: PIMSourceSettingsModel?
-    @Binding var newService: NewAccountService
+    @Binding var connecting: PIMServiceConnecting
 
     var body: some View {
         let mailboxes = model.mailboxes(of: account.id)
-        if mailboxes.count == 1 || sourceModel != nil {
+        let services = sourceModel?.services(for: account) ?? []
+        if mailboxes.count == 1 || !services.isEmpty {
             SettingsGroup(title: String(localized: "Used for", bundle: .module)) {
                 if mailboxes.count == 1, let mailbox = mailboxes.first {
                     AccountMailboxToggle(
@@ -381,88 +357,19 @@ private struct AccountUsesGroup: View {
                         title: String(localized: "Mail", bundle: .module)
                     )
                 }
-                if let sourceModel { serviceRows(sourceModel) }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func serviceRows(_ sourceModel: PIMSourceSettingsModel) -> some View {
-        let sources = sourceModel.sources.filter { $0.linkedAccountID == account.id }
-        ForEach(PIMSourceKind.allCases, id: \.self) { kind in
-            if let source = sources.first(where: { $0.kind == kind }) {
-                connectedRow(source, sourceModel)
-            } else {
-                newRow(kind, sourceModel)
-            }
-        }
-        if !sources.isEmpty {
-            SettingsNavigationRow(
-                String(localized: "Choose calendars and lists", bundle: .module),
-                to: .otherSources
-            )
-        }
-        // The form shows its own errors.
-        if let error = sourceModel.lastError, newService.form == nil {
-            SettingsInfoCallout(symbolName: "exclamationmark.triangle", message: error, tone: .warning)
-        }
-    }
-
-    @ViewBuilder
-    private func connectedRow(_ source: PIMSource, _ sourceModel: PIMSourceSettingsModel) -> some View {
-        let row = PIMSourceRowPresentation(source: source)
-        let isWell = source.status == .ready || source.status == .syncing
-        if row.canToggleSync {
-            SettingsToggleRow(
-                title: source.kind.settingsTitle,
-                subtitle: isWell ? "" : row.statusDetail ?? row.statusTitle,
-                isOn: Binding(
-                    get: { source.syncEnabled },
-                    set: { isOn in Task { await sourceModel.setSyncEnabled(isOn, for: source.id) } }
-                ),
-                isEnabled: sourceModel.pendingSourceID != source.id
-            )
-        } else {
-            let label = SettingsRowLabel(title: source.kind.settingsTitle, subtitle: row.statusDetail ?? row.statusTitle)
-            #if os(iOS)
-            label
-            if row.canReconnect { reconnectButton(row, sourceModel) }
-            #else
-            HStack(spacing: BrevSpacing.sm) {
-                label.frame(maxWidth: .infinity, alignment: .leading)
-                if row.canReconnect { reconnectButton(row, sourceModel) }
-            }
-            #endif
-        }
-    }
-
-    private func reconnectButton(
-        _ row: PIMSourceRowPresentation,
-        _ sourceModel: PIMSourceSettingsModel
-    ) -> some View {
-        SettingsButton(row.reconnectTitle) { Task { await sourceModel.reconnect(row.id) } }
-            .disabled(sourceModel.pendingSourceID == row.id || sourceModel.pendingGoogleAccountID != nil)
-    }
-
-    private func newRow(_ kind: PIMSourceKind, _ sourceModel: PIMSourceSettingsModel) -> some View {
-        SettingsToggleRow(
-            title: kind.settingsTitle,
-            subtitle: newService.connectingKind == kind ? String(localized: "Connecting…", bundle: .module) : "",
-            isOn: Binding(
-                // Stays on while the question or the form is open, and goes back if it is cancelled.
-                get: { newService.isConnecting(kind) },
-                set: { isOn in
-                    guard isOn else { return }
-                    // Google grants its services through the mail account's own sign-in.
-                    if sourceModel.canEnableGoogleFeatures,
-                       account.backendIdentifier == BrevAccount.gmailAPIBackendIdentifier {
-                        newService.googleKind = kind
-                    } else {
-                        newService.form = PIMSourceConnection(account: account, kind: kind)
+                if let sourceModel {
+                    ForEach(services) {
+                        AccountServiceRow(account: account, item: $0, model: sourceModel, connecting: $connecting)
+                    }
+                    // The form shows its own errors.
+                    if let error = sourceModel.lastError, connecting.request == nil {
+                        BrevInlineStatus(
+                            message: error, tone: .warning, onDismiss: { sourceModel.dismissError() }, lineLimit: nil
+                        )
+                        .settingsStatusPlacement()
                     }
                 }
-            ),
-            isEnabled: newService.connectingKind == nil && !sourceModel.isConnecting
-        )
+            }
+        }
     }
 }

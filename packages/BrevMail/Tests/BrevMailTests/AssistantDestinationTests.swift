@@ -80,21 +80,17 @@ struct AssistantDestinationTests {
             .error(text: "Offline", providerLabel: "Remote"),
             .answer(text: "Last", citations: [], providerLabel: "Local")
         ]
-        #expect(AssistantDestinationView.providerChanges(in: turns, current: "Local") == [2: "Remote", 4: "Local"])
-        #expect(AssistantDestinationView.providerChanges(in: turns, current: nil)[0] == "Local")
+        #expect(AssistantTranscript.serviceChanges(in: turns, current: "Local") == [2: "Remote", 4: "Local"])
+        #expect(AssistantTranscript.serviceChanges(in: turns, current: nil)[0] == "Local")
     }
 
-    @Test("Assistant chips use singular and plural counts")
+    @Test("Archive buttons use singular and plural counts")
     func chipCounts() {
-        let presentation = AssistantAnswerCardsBuilder.build(
-            citations: [Self.citation(id: "urgent")], locale: Locale(identifier: "en_US")
-        )
-        #expect(presentation.summaryChips.contains("1 needs you"))
-        #expect(AssistantAnswerActionChip.archiveUpdates(count: 1, cards: []).title == "Archive 1 message")
-        #expect(AssistantAnswerActionChip.archiveUpdates(count: 3, cards: []).title == "Archive 3 messages")
+        #expect(AssistantAnswerActionChip.archiveUpdates(count: 1, cards: []).title == "Archive 1 Message")
+        #expect(AssistantAnswerActionChip.archiveUpdates(count: 3, cards: []).title == "Archive 3 Messages")
     }
 
-    @Test("Answer cards group real citations into Needs you, Worth a look, and Updates & newsletters with tags and chips")
+    @Test("Sources are grouped into Needs you, Worth a look and Updates & newsletters")
     func buildsGroupedAnswerCardsFromRealCitations() {
         let urgent = Self.citation(
             id: "m1",
@@ -132,25 +128,22 @@ struct AssistantDestinationTests {
         )
 
         let presentation = AssistantAnswerCardsBuilder.build(
-            citations: [urgent, unreadHuman, worthLook, update],
-            locale: Locale(identifier: "en_US")
+            citations: [urgent, unreadHuman, worthLook, update]
         )
 
         #expect(presentation.sections.count == 3)
         #expect(presentation.sections[0].kind == .needsYou)
         #expect(presentation.sections[0].cards.map(\.messageID) == ["m1", "m2"])
-        #expect(presentation.sections[0].cards[0].tags.contains(.urgent))
-        #expect(presentation.sections[0].cards[0].tags.contains(.reply))
 
         #expect(presentation.sections[1].kind == .worthALook)
         #expect(presentation.sections[1].cards.map(\.messageID) == ["m3"])
-        #expect(presentation.sections[1].cards[0].tags.contains(.read))
 
         #expect(presentation.sections[2].kind == .updatesAndNewsletters)
         #expect(presentation.sections[2].cards.map(\.messageID) == ["m4"])
 
-        #expect(presentation.summaryChips.contains("2 need you"))
-        #expect(presentation.summaryChips.contains("1 worth a look"))
+        // One group needs no heading of its own.
+        #expect(presentation.showsHeadings)
+        #expect(!AssistantAnswerCardsBuilder.build(citations: [urgent, unreadHuman]).showsHeadings)
 
         #expect(presentation.actionChips.contains { chip in
             if case .reply(let name, let card) = chip {
@@ -209,7 +202,7 @@ struct AssistantDestinationTests {
         #expect(citations[0].senderEmail == "daniel@example.com")
         #expect(citations[0].isFlagged == true)
 
-        let cards = AssistantAnswerCardsBuilder.build(citations: citations, locale: Locale(identifier: "en_US"))
+        let cards = AssistantAnswerCardsBuilder.build(citations: citations)
         #expect(cards.sections.first?.cards.first?.messageID == "real-42")
         #expect(cards.sections.first?.cards.first?.folderID == "inbox")
         #expect(cards.sections.first?.cards.first?.sourceID == Self.source)
@@ -249,24 +242,20 @@ struct AssistantDestinationTests {
         #expect(starters.map(\.title) == [
             "What needs me today?",
             "Who hasn't replied?",
-            "Summarize recent threads",
+            "Summarize recent conversations",
             "Find recent attachments",
         ])
-        #expect(starters.allSatisfy { !$0.subtitle.isEmpty && !$0.icon.isEmpty })
+        #expect(starters.allSatisfy { !$0.icon.isEmpty })
 
         let strings = try LocalizationCatalogTestSupport.loadCatalogStrings()
         for key in [
             "On this Mac",
             "Ask about your mail",
-            "Answers link to real conversations in your cached mail and only run when you press Send.",
             "What needs me today?",
-            "Flagged and unread mail needing a reply",
             "Who hasn't replied?",
-            "Threads still waiting on someone else",
-            "Summarize recent threads",
-            "Key decisions and open questions",
+            "Summarize recent conversations",
             "Find recent attachments",
-            "PDFs, contracts, and shared files",
+            "Get answers with links to the messages they come from.",
         ] {
             let entry = try #require(strings[key] as? [String: Any])
             let locs = try #require(entry["localizations"] as? [String: Any])
@@ -275,6 +264,86 @@ struct AssistantDestinationTests {
             #expect(en?.isEmpty == false)
             #expect(nb?.isEmpty == false)
         }
+    }
+
+    @Test("Examples fit the mail the question covers")
+    func startersFitTheScope() {
+        let account = AssistantStarterPrompt.suggestions(for: .account).map(\.intent)
+        #expect(account == [.needsMeToday, .whoHasntReplied, .summarizeRecentThreads, .findRecentAttachments])
+
+        // Who hasn't replied is found in Sent, not in one folder.
+        let folder = AssistantStarterPrompt.suggestions(for: .folder).map(\.intent)
+        #expect(folder == [.needsMeToday, .summarizeRecentThreads, .findRecentAttachments])
+
+        let sender = AssistantStarterPrompt.suggestions(for: .sender(email: "ada@example.com")).map(\.intent)
+        #expect(sender == [.summarizeRecentThreads, .findRecentAttachments])
+    }
+
+    @Test("A long list of sources starts with the first rows and drops empty groups")
+    func firstRowsAcrossGroups() {
+        let presentation = AssistantAnswerCardsBuilder.build(citations: [
+            Self.citation(id: "a", isFlagged: true),
+            Self.citation(id: "b"),
+            Self.citation(id: "c", isRead: true, isAnswered: true),
+            Self.citation(id: "d", senderName: "Linear", senderEmail: "notifications@linear.app"),
+        ])
+        let first = AssistantAnswerPresentation.first(3, of: presentation.sections)
+
+        #expect(first.map(\.kind) == [.needsYou, .worthALook])
+        #expect(first.flatMap(\.cards).map(\.messageID) == ["a", "b", "c"])
+        #expect(AssistantAnswerPresentation.first(9, of: presentation.sections) == presentation.sections)
+        #expect(AssistantAnswerPresentation.first(0, of: presentation.sections).isEmpty)
+    }
+
+    @Test("A conversation is split at every question")
+    func exchangesStartWithTheQuestion() {
+        let exchanges = AssistantExchange.split([
+            .clarification(text: "Choose a mailbox.", providerLabel: "Local"),
+            .user("What needs me?"),
+            .answer(text: "Two messages.", citations: [], providerLabel: "Local"),
+            .user("And tomorrow?"),
+        ])
+
+        #expect(exchanges.map(\.id) == [0, 1, 3])
+        #expect(exchanges.map(\.question) == [nil, "What needs me?", "And tomorrow?"])
+        #expect(exchanges.map(\.turns.count) == [1, 2, 1])
+    }
+
+    @Test("Answers show formatting instead of signs, and nothing in them can be pressed")
+    func answersAreFormattedWithoutLinks() {
+        func text(_ markdown: String) -> String {
+            String(AssistantAnswerFormatter.attributed(markdown).characters)
+        }
+
+        #expect(text("## Today\n- **Ada** wrote\n* Two more") == "Today\n• Ada wrote\n• Two more")
+        #expect(text("  - indented") == "  • indented")
+        #expect(text("#hashtag and 2 - 1") == "#hashtag and 2 - 1")
+
+        let heading = AssistantAnswerFormatter.attributed("# Today")
+        #expect(heading.runs.allSatisfy { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
+
+        // A link says where it goes, and is no longer a link.
+        let link = AssistantAnswerFormatter.attributed("Open [your bank](https://bank.example.net/login) now")
+        #expect(String(link.characters) == "Open your bank (https://bank.example.net/login) now")
+        #expect(link.runs.allSatisfy { $0.link == nil })
+        #expect(text("[https://example.org](https://example.org)") == "https://example.org")
+        #expect(text("[your **bank**](https://bank.example.net)") == "your bank (https://bank.example.net)")
+    }
+
+    @Test("Start Over clears the conversation")
+    func startOverClearsTheConversation() async {
+        let controller = MailboxChatController(
+            scope: .account,
+            sourceID: Self.source,
+            aiBackend: MockAssistantAI(replyText: "Nothing today.") {},
+            search: { _, _ in [] }
+        )
+        await controller.send(userText: "What needs me today?")
+        #expect(!controller.turns.isEmpty)
+
+        controller.startOver()
+        #expect(controller.turns.isEmpty)
+        #expect(!controller.isSending)
     }
 
     @Test("Assistant prompt submission gate blocks disabled, unconsented, and missing-backend prompts")
@@ -349,7 +418,6 @@ struct AssistantDestinationTests {
             snippet: m1.snippet,
             date: m1.date,
             section: .updatesAndNewsletters,
-            tags: [],
             citation: MailboxChatCitation(
                 id: m1.id,
                 folderID: inbox.id,
@@ -374,7 +442,6 @@ struct AssistantDestinationTests {
             snippet: m2.snippet,
             date: m2.date,
             section: .updatesAndNewsletters,
-            tags: [],
             citation: MailboxChatCitation(
                 id: m2.id,
                 folderID: inbox.id,
@@ -416,7 +483,7 @@ struct AssistantDestinationTests {
             Issue.record("Expected action review turn")
             return
         }
-        #expect(plan.request == "Archive 2 messages")
+        #expect(plan.request == "Archive 2 Messages")
         #expect(plan.matchingMessageIDs == [m1.id, m2.id])
         #expect(plan.operation == .archive(to: archive))
         // Both distinct senders must be surfaced in the review challenge.
@@ -573,7 +640,6 @@ struct AssistantDestinationTests {
                 snippet: "",
                 date: now,
                 section: .updatesAndNewsletters,
-                tags: [],
                 citation: MailboxChatCitation(
                     id: "m1", folderID: "INBOX", sourceID: sourceID, subject: "One", date: now,
                     senderName: "A", senderEmail: "a@example.org", snippet: "", isRead: false, isFlagged: false, isAnswered: false
@@ -589,7 +655,6 @@ struct AssistantDestinationTests {
                 snippet: "",
                 date: now,
                 section: .updatesAndNewsletters,
-                tags: [],
                 citation: MailboxChatCitation(
                     id: "m2", folderID: "PROJECTS", sourceID: sourceID, subject: "Two", date: now,
                     senderName: "B", senderEmail: "b@example.org", snippet: "", isRead: false, isFlagged: false, isAnswered: false
@@ -631,19 +696,13 @@ struct AssistantDestinationTests {
     func norwegianCopy() throws {
         let catalog = try LocalizationCatalogTestSupport.loadCatalogStrings()
         let requiredKeys = [
-            "Ask anything about your mail…",
             "What needs me today?",
             "Who hasn't replied?",
-            "Who hasn't replied to me?",
             "Needs you",
             "Worth a look",
             "Updates & newsletters",
-            "Urgent",
-            "Read",
-            "%lld need you",
-            "%lld worth a look",
             "Reply to %@…",
-            "Archive %lld messages",
+            "Archive %lld Messages",
         ]
         for key in requiredKeys {
             let entry = try #require(catalog[key] as? [String: Any], "Missing catalog key \(key)")

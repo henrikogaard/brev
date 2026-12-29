@@ -81,18 +81,18 @@ public enum JMAPSetupURLValidationError: Error, LocalizedError, Sendable, Equata
     public var errorDescription: String? {
         switch self {
         case .invalid(.empty):
-            String(localized: "Enter a JMAP server URL or domain.", bundle: .module)
+            String(localized: "Enter the server's address.", bundle: .module)
         case .invalid(.malformed):
-            String(localized: "The JMAP server URL is not valid.", bundle: .module)
+            String(localized: "This server address isn't valid.", bundle: .module)
         case .invalid(.httpsRequired):
-            String(localized: "JMAP server URLs must use https://.", bundle: .module)
+            String(localized: "The server address must start with https://.", bundle: .module)
         case .invalid(.embeddedCredentialsForbidden):
             String(
-                localized: "Do not include credentials in the JMAP server URL. Use the API token field instead.",
+                localized: "Leave out the user name and password. Use the API token field instead.",
                 bundle: .module
             )
         case .invalid(.missingHost):
-            String(localized: "The JMAP server URL must include a host name.", bundle: .module)
+            String(localized: "The server address needs a host name, such as mail.example.org.", bundle: .module)
         }
     }
 }

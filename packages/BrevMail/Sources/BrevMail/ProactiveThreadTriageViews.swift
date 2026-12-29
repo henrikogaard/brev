@@ -28,16 +28,16 @@ struct ProactiveTriagePriorityBadge: View {
         if let label = priority.badgeLabel, let symbolName = priority.symbolName {
             HStack(spacing: 3) {
                 Image(systemName: symbolName)
-                    .font(.system(size: 9, weight: .semibold))
+                    .imageScale(.small)
                 Text(verbatim: label)
-                    .font(.system(size: 10.5, weight: .semibold))
                     .lineLimit(1)
             }
+            .brevFont(.caption)
+            .fontWeight(.semibold)
             .foregroundStyle(foregroundColor)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(Capsule().fill(backgroundColor))
-            .overlay(Capsule().stroke(borderColor, lineWidth: 0.5))
             .fixedSize(horizontal: true, vertical: false)
         }
     }
@@ -69,20 +69,6 @@ struct ProactiveTriagePriorityBadge: View {
             return theme.bgSecondary.color
         }
     }
-
-    private var borderColor: Color {
-        if isSelected, let selectionDetailColor {
-            return selectionDetailColor.opacity(0.35)
-        }
-        switch priority {
-        case .urgent:
-            return theme.warning.color.opacity(0.32)
-        case .needsReply:
-            return theme.accent.color.opacity(0.28)
-        case .normal:
-            return theme.border.color
-        }
-    }
 }
 
 /// Compact message-list snippet & priority indicator for cached on-device triage insights.
@@ -112,13 +98,13 @@ struct MessageListRowTriageSnippet: View {
 
                 HStack(spacing: 3) {
                     Image(systemName: "sparkles")
-                        .font(.system(size: 9.5, weight: .medium))
+                        .imageScale(.small)
                         .foregroundStyle(isSelected ? selectionDetailColor : theme.accent.color)
                     Text(verbatim: insight.attribution)
-                        .font(fontFamily.font(size: max(10.5, captionPointSize - 1)))
                         .foregroundStyle(isSelected ? selectionDetailColor : theme.textTertiary.color)
                         .lineLimit(1)
                 }
+                .font(fontFamily.font(size: max(11, captionPointSize - 1)))
                 .accessibilityHidden(true)
             }
 
@@ -143,48 +129,5 @@ struct MessageListRowTriageSnippet: View {
         parts.append(insight.summary)
         parts.append(insight.attribution)
         return parts.joined(separator: ". ")
-    }
-}
-
-/// Thread header card showing a cached proactive on-device summary and priority pill.
-struct ProactiveThreadTriageCard: View {
-    @Environment(\.brevTheme) private var theme
-    let insight: ThreadTriageInsight
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            HStack(spacing: BrevSpacing.xs) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(theme.accent.color)
-                    .accessibilityHidden(true)
-                Text("On-device summary", bundle: .module)
-                    .brevFont(.footnote)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(theme.textPrimary.color)
-                if insight.priority != .normal {
-                    ProactiveTriagePriorityBadge(
-                        priority: insight.priority,
-                        isSelected: false
-                    )
-                }
-                Spacer(minLength: BrevSpacing.xs)
-                Text(verbatim: insight.attribution)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-            }
-
-            Text(verbatim: insight.summary)
-                .brevFont(.footnote)
-                .foregroundStyle(theme.textSecondary.color)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(BrevSpacing.sm)
-        .background(theme.bgSecondary.color)
-        .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous)
-                .stroke(theme.border.color, lineWidth: 0.5)
-        )
     }
 }

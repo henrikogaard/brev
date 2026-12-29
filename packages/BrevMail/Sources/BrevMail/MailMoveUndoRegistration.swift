@@ -123,21 +123,6 @@ enum MailUndoableDelete {
         header.isOnlyOnThisDevice || isPermanentDelete(fromFolderID: folderID, folders: folders)
     }
 
-    /// Alert copy when every message skips Trash for the same reason. `MailDeleteConfirmation`
-    /// covers mixed selections and drafts that exist only on this device.
-    static func permanentDeleteMessage(count: Int, hasTrash: Bool) -> String {
-        if hasTrash {
-            return String(
-                localized: "Permanently delete \(count) messages? They are already in Trash, so this cannot be undone.",
-                bundle: .module
-            )
-        }
-        return String(
-            localized: "Permanently delete \(count) messages? There is no Trash for this folder, so this cannot be undone.",
-            bundle: .module
-        )
-    }
-
     static func perform(messageIDs: [MessageHeader.ID], from folder: Folder, folders: [Folder],
                         sourceID: MailSourceID, backend: any MailBackend) async throws -> MailMoveUndo? {
         if let trash = folders.first(where: { $0.role == .trash }), folder.id != trash.id {
@@ -151,8 +136,8 @@ enum MailUndoableDelete {
 /// Junk classification uses a provider reversal or a source-owned fallback move.
 enum MailJunkUndo {
     static func description(_ isJunk: Bool) -> String {
-        isJunk ? String(localized: "Reported Junk", bundle: .module)
-            : String(localized: "Marked Not Junk", bundle: .module)
+        isJunk ? String(localized: "Reported as spam", bundle: .module)
+            : String(localized: "Marked as not spam", bundle: .module)
     }
 
     static func perform(_ isJunk: Bool, header: MessageHeader, folders: [Folder],

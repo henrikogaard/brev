@@ -13,6 +13,7 @@
 import BrevAI
 import BrevBackend
 import BrevCalendar
+import BrevDesign
 import BrevSettings
 import CryptoKit
 import Foundation
@@ -42,13 +43,13 @@ public enum MailboxToolError: Error, LocalizedError, Equatable, Sendable {
     public var errorDescription: String? {
         switch self {
         case .disabled(let message): message
-        case .accountUnavailable: String(localized: "Account not found.", bundle: .module)
+        case .accountUnavailable: String(localized: "This account is no longer in Brev.", bundle: .module)
         case .scopeNotPermitted(let message): message
         case .invalidArgument(let message): message
         case .excludedFolder(let message): message
-        case .messageNotFound: String(localized: "Message not found in local cache.", bundle: .module)
-        case .bodyNotCached: String(localized: "Message body is not in Brev's local cache.", bundle: .module)
-        case .folderNotFound(let name): String(localized: "Folder not found: \(name)", bundle: .module)
+        case .messageNotFound: String(localized: "This message is no longer in Brev.", bundle: .module)
+        case .bodyNotCached: String(localized: "Brev hasn't downloaded the text of this message yet.", bundle: .module)
+        case .folderNotFound(let name): String(localized: "There is no folder named “\(name)”.", bundle: .module)
         case .confirmationRequired(let phrase): String(localized: "Type \(phrase) to confirm.", bundle: .module)
         case .operationFailed(let message): message
         }
@@ -1534,14 +1535,9 @@ public final class MailboxToolRuntime {
                             }
                             warnings.append(
                                 String(
-                                    format: String(
-                                        localized: "Could not move %d message(s) from %@: %@",
-                                        bundle: .module
-                                    ),
-                                    batch.count,
-                                    sourceFolder.name,
-                                    error.localizedDescription
-                                )
+                                    localized: "\(batch.count) messages in “\(sourceFolder.name)” couldn't be moved.",
+                                    bundle: .module
+                                ).explained(by: error)
                             )
                         }
                     }
@@ -1552,13 +1548,7 @@ public final class MailboxToolRuntime {
                         undoDescription = label
                     } else if missingUndoCount > 0 {
                         warnings.append(
-                            String(
-                                format: String(
-                                    localized: "Undo is unavailable for %d moved message(s) because the provider queued the move.",
-                                    bundle: .module
-                                ),
-                                missingUndoCount
-                            )
+                            String(localized: "\(missingUndoCount) moved messages can't be undone.", bundle: .module)
                         )
                     }
                 } else {
@@ -1578,14 +1568,9 @@ public final class MailboxToolRuntime {
                             }
                             warnings.append(
                                 String(
-                                    format: String(
-                                        localized: "Could not move %d message(s) from %@: %@",
-                                        bundle: .module
-                                    ),
-                                    batch.count,
-                                    sourceFolder.name,
-                                    error.localizedDescription
-                                )
+                                    localized: "\(batch.count) messages in “\(sourceFolder.name)” couldn't be moved.",
+                                    bundle: .module
+                                ).explained(by: error)
                             )
                         }
                     }
@@ -1630,14 +1615,8 @@ public final class MailboxToolRuntime {
             } catch {
                 if affectedCount > 0 {
                     warnings.append(
-                        String(
-                            format: String(
-                                localized: "Messages were cleaned up, but blocking %@ failed: %@",
-                                bundle: .module
-                            ),
-                            email,
-                            error.localizedDescription
-                        )
+                        String(localized: "The messages are cleaned up, but \(email) couldn't be blocked.", bundle: .module)
+                            .explained(by: error)
                     )
                 } else {
                     throw error
@@ -3140,7 +3119,7 @@ public final class MailboxToolRuntime {
         let foldersByID = Dictionary(uniqueKeysWithValues: folders.map { ($0.id, $0) })
         let sourceID = await (try? backend.currentMailbox()).map { backend.sourceID(for: $0) }
             ?? MailSourceID(accountID: backend.account.id, mailboxID: backend.account.id)
-        let label = String(localized: "Filed receipts to \(proposal.targetFolder.name)", bundle: .module)
+        let label = String(localized: "Moved receipts to \(proposal.targetFolder.name)", bundle: .module)
 
         var movedCount = 0
         var failedCount = 0

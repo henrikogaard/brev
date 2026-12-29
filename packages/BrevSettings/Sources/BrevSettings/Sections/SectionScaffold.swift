@@ -151,6 +151,18 @@ extension View {
         modifier(SettingsFormChrome())
     }
 
+    #if os(iOS)
+    /// The field that narrows a long page. In the wide bar on iPad the system puts it after Done,
+    /// so there it stands under the title. An iPhone keeps the system's own place for it.
+    func settingsFilter(text: Binding<String>, prompt: String) -> some View {
+        searchable(
+            text: text,
+            placement: UIDevice.current.userInterfaceIdiom == .pad ? .navigationBarDrawer(displayMode: .always) : .automatic,
+            prompt: Text(verbatim: prompt)
+        )
+    }
+    #endif
+
     /// Soft top scroll-edge transition beneath the translucent iOS navigation
     /// bar so scrolled rows dissolve smoothly rather than clipping abruptly.
     @ViewBuilder

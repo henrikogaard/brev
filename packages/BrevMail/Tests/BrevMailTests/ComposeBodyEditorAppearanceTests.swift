@@ -331,8 +331,8 @@ struct ComposeBodyEditorAppearanceTests {
         editor.typingAttributes[ComposeRichTextAttribute.inlineCode] = true
         editor.typingAttributes[.backgroundColor] = NSColor(ComposeBodyAppearance.light.editorTheme.bgSecondary.color)
 
-        let header1Range = Self.range("Header 1", in: editor.string)
-        let header2Range = Self.range("Header 2", in: editor.string)
+        let header1Range = Self.range("Heading 1", in: editor.string)
+        let header2Range = Self.range("Heading 2", in: editor.string)
         let cell1Range = Self.range("Cell 1", in: editor.string)
         let inlineCodeRange = Self.range("inlineCode()", in: editor.string)
         let customColorRange = Self.range("CustomColor", in: editor.string)
@@ -577,7 +577,7 @@ struct ComposeBodyEditorAppearanceTests {
     func macTablesInsetTrailingEdgeForFourSidedBorders() throws {
         let style = ComposeRichHTMLAttributedBuilder.Style.default(theme: .brevMonoDark)
         let inserted = ComposeRichHTMLAttributedBuilder.makeTableAttributedString(
-            headers: ["Header 1", "Header 2"],
+            headers: ["Heading 1", "Heading 2"],
             rows: [["Cell 1", "Cell 2"]],
             style: style
         )

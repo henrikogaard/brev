@@ -56,35 +56,41 @@ public enum GmailAccountConnectorError: Error, Sendable, Equatable, LocalizedErr
     /// Safe user-facing description.
     public var errorDescription: String? {
         switch self {
-        case .missingGoogleSubject: return String(localized: "Google did not provide a stable account identity.", bundle: .module)
-        case .missingEmail: return String(localized: "Google did not provide a verified email address.", bundle: .module)
-        case .unsupportedAccount: return String(
-                localized: "This account is not configured for Gmail API access.",
+        case .missingGoogleSubject: return String(
+                localized: "Google didn't say which account this is. Try again.",
                 bundle: .module
             )
-        case .missingToken: return String(localized: "Gmail authorization is unavailable.", bundle: .module)
+        case .missingEmail: return String(localized: "Google didn't confirm the email address. Try again.", bundle: .module)
+        case .unsupportedAccount: return String(
+                localized: "The settings for this Gmail account are damaged. Remove the account and add it again.",
+                bundle: .module
+            )
+        case .missingToken: return String(
+                localized: "Brev can't use your Google sign-in right now. Sign in to the account again in Settings → Accounts.",
+                bundle: .module
+            )
         case .configurationMismatch: return String(
-                localized: "Saved Gmail account metadata does not match this account.",
+                localized: "The settings for this Gmail account are damaged. Remove the account and add it again.",
                 bundle: .module
             )
         case .removalCleanupFailed: return String(
-                localized: "Brev could not remove the Gmail account's local data. Try removing it again.",
+                localized: "Brev couldn't remove this account's mail from this device. Remove the account once more.",
                 bundle: .module
             )
         case .pendingCleanupFailed: return String(
-                localized: "Brev removed Gmail mail data but could not clear pending changes. Try removing the account again.",
+                localized: "Brev removed the mail but not the changes that were waiting. Remove the account once more.",
                 bundle: .module
             )
         case .provisioningRollbackFailed: return String(
-                localized: "Brev could not restore the previous Gmail sign-in state. Try connecting the account again.",
+                localized: "Brev couldn't bring back your earlier Google sign-in. Connect the account again.",
                 bundle: .module
             )
         case .grantIdentityMismatch: return String(
-                localized: "The Google account that signed in does not match this account. Your existing sign-in is unchanged.",
+                localized: "You signed in to another Google account. Nothing was changed.",
                 bundle: .module
             )
         case .grantScopesMissing: return String(
-                localized: "Google did not grant the requested access. Your existing sign-in is unchanged.",
+                localized: "Google didn't give Brev the access. Nothing was changed.",
                 bundle: .module
             )
         }

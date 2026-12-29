@@ -835,9 +835,9 @@ struct TasksEditingModelTests {
         #expect(untouchedDraft.due == dec12MidnightUTC)
         #expect(untouchedDraft.resolvedDueIsDateOnly == true)
 
-        untouchedDraft.setDueEnabled(false, pickerDate: initialPicker, initialPickerDate: initialPicker)
+        untouchedDraft.setDue(nil, hasTime: false)
         #expect(untouchedDraft.due == nil)
-        untouchedDraft.setDueEnabled(true, pickerDate: initialPicker, initialPickerDate: initialPicker)
+        untouchedDraft.setDue(initialPicker, hasTime: false, calendar: la)
         #expect(untouchedDraft.due == dec12MidnightUTC)
         #expect(untouchedDraft.resolvedDueIsDateOnly == true)
 

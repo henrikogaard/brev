@@ -99,6 +99,10 @@ struct AllAttachmentsViewSnapshotTests {
         named: String
     ) async throws {
         let theme = Self.theme
+        // Rows are grouped by month, so a computer in another time zone needs the same calendar.
+        let utc = try #require(TimeZone(identifier: "UTC"))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = utc
         // Render the loaded state directly on both platforms. The interrupted
         // scan test above exercises asynchronous delivery in a mounted list.
         let browser = AllAttachmentsView(
@@ -106,12 +110,9 @@ struct AllAttachmentsViewSnapshotTests {
             navigation: MailNavigationState(),
             filter: filter,
             referenceDate: Date(timeIntervalSince1970: 1_800_030_000),
+            calendar: calendar,
             onOpen: { _ in }
         )
-        // Rows show clock times, so a computer in another time zone needs the same ones.
-        let utc = try #require(TimeZone(identifier: "UTC"))
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = utc
         let view = browser.frame(width: 390, height: 700)
             .background(theme.bgPrimary.color)
             .brevTheme(theme)
@@ -140,6 +141,8 @@ struct AllAttachmentsViewSnapshotTests {
         let window = NSWindow(contentRect: CGRect(x: -4000, y: 0, width: 390, height: 700),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        // The colours don't depend on the screen that is connected.
+        window.colorSpace = .sRGB
         window.contentView = viewport
         window.orderBack(nil)
         defer { window.close() }
@@ -188,8 +191,7 @@ struct AllAttachmentsViewSnapshotTests {
                     sizeBytes: 4096,
                     resource: "cached://attachment-1"
                 ),
-                bodyCacheState: .cached,
-                contentIndexState: .indexed
+                bodyCacheState: .cached
             ),
             AttachmentSearchRecord(
                 sourceID: source,
@@ -209,8 +211,7 @@ struct AllAttachmentsViewSnapshotTests {
                     sizeBytes: 8192,
                     resource: "cached://attachment-2"
                 ),
-                bodyCacheState: .cached,
-                contentIndexState: .indexed
+                bodyCacheState: .cached
             ),
             AttachmentSearchRecord(
                 sourceID: source,
@@ -230,8 +231,7 @@ struct AllAttachmentsViewSnapshotTests {
                     sizeBytes: 2048,
                     resource: "cached://attachment-3"
                 ),
-                bodyCacheState: .cached,
-                contentIndexState: .indexed
+                bodyCacheState: .cached
             )
         ]
     }
@@ -255,8 +255,7 @@ struct AllAttachmentsViewSnapshotTests {
                 sizeBytes: 100,
                 resource: nil
             ),
-            bodyCacheState: .headerOnly,
-            contentIndexState: .notIndexed
+            bodyCacheState: .headerOnly
         )
     }
 

@@ -77,7 +77,7 @@ final class ComposeForwardedFiles {
     var refusal: String? {
         guard isRefused, !missing.isEmpty else { return nil }
         guard missing.allSatisfy({ $0.errorMessage == nil }) else {
-            return String(localized: "Retry or remove failed attachments before saving or sending.", bundle: .module)
+            return ComposeAttachmentUploadState.failedFilesMessage
         }
         return String(
             localized: "The files from the original message are still loading. Wait for them or remove them, then try again.",

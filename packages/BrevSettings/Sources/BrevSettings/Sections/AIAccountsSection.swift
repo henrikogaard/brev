@@ -23,7 +23,7 @@ struct AIAccountsSection: View {
         SectionScaffold(title: SettingsSubpage.aiAccounts.title) {
             SettingsGroup(subtitle: Self.explanation) {
                 if accounts.isEmpty {
-                    SettingsEmptyRow(String(localized: "No accounts signed in.", bundle: .module))
+                    SettingsEmptyRow(String(localized: "No accounts yet.", bundle: .module))
                 }
                 ForEach(accounts) { account in
                     SettingsPickerRow(
@@ -31,7 +31,7 @@ struct AIAccountsSection: View {
                         selection: exception(for: account.id),
                         account: account
                     ) {
-                        Text(verbatim: settingsLikeAll(mainName))
+                        Text("Default (\(mainName))", bundle: .module)
                             .tag(AIAssistantChoice.Exception?.none)
                         ForEach(others) { provider in
                             Text(verbatim: model.name(of: .provider(provider.id)))

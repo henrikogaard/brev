@@ -1495,7 +1495,7 @@ public actor PIMOfflineWriteQueue {
     private static var earlierConflictMessage: String {
         String(
             localized:
-            "An earlier offline change to this item conflicted with the server. Resolve it before retrying.",
+            "This was also changed on the server while you were offline. Choose which version to keep first.",
             bundle: .module
         )
     }

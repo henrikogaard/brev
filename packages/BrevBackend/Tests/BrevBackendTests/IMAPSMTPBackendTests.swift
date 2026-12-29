@@ -5715,8 +5715,8 @@ struct IMAPSMTPBackendTests {
         #expect(health.state == .degraded)
         #expect(health.pendingMutationCount == 0)
         #expect(health.replayConflictCount == 1)
-        #expect(health.lastErrorDescription?.contains("queued mail change") == true)
-        #expect(health.lastErrorDescription?.contains("INBOX:404") == true)
+        #expect(health.lastErrorDescription?.contains("change") == true)
+        #expect(health.lastErrorDescription?.contains("no longer exists on the server") == true)
     }
 
     @Test("sync health restores persisted IMAP replay conflicts")
@@ -5761,8 +5761,8 @@ struct IMAPSMTPBackendTests {
         #expect(health.state == .degraded)
         #expect(health.pendingMutationCount == 0)
         #expect(health.replayConflictCount == 1)
-        #expect(health.lastErrorDescription?.contains("queued mail change") == true)
-        #expect(health.lastErrorDescription?.contains("INBOX:404") == true)
+        #expect(health.lastErrorDescription?.contains("change") == true)
+        #expect(health.lastErrorDescription?.contains("no longer exists on the server") == true)
     }
 
     @Test("sync conflict review lists persisted IMAP replay conflicts")
@@ -5781,7 +5781,7 @@ struct IMAPSMTPBackendTests {
                     messageIDs: ["INBOX:404"]
                 ),
                 reason: .targetMissing,
-                message: "The item no longer exists on the server (INBOX:404)."
+                message: "The message or folder no longer exists on the server."
             ),
         ])
         let backend = IMAPSMTPBackend(
@@ -5798,7 +5798,7 @@ struct IMAPSMTPBackendTests {
 
         #expect(conflicts.count == 1)
         #expect(conflicts.first?.reason == .targetMissing)
-        #expect(conflicts.first?.message.contains("INBOX:404") == true)
+        #expect(conflicts.first?.message == "The message or folder no longer exists on the server.")
     }
 
     @Test("sync repair clears reviewed IMAP replay conflicts")
@@ -5817,7 +5817,7 @@ struct IMAPSMTPBackendTests {
                     messageIDs: ["INBOX:404"]
                 ),
                 reason: .targetMissing,
-                message: "The item no longer exists on the server (INBOX:404)."
+                message: "The message or folder no longer exists on the server."
             ),
         ])
         let backend = IMAPSMTPBackend(
@@ -6112,11 +6112,11 @@ struct IMAPSMTPBackendTests {
         let health = await backend.syncHealth(for: Self.sourceID)
 
         if case .failed(let description) = health.indexStatus {
-            #expect(description.contains("Local search index storage is unavailable."))
+            #expect(description.contains("Brev can't open its mail storage on this device. Restart Brev and try again."))
         } else {
             Issue.record("Expected failed index status, got \(health.indexStatus).")
         }
-        #expect(health.lastErrorDescription == "Local search index storage is unavailable.")
+        #expect(health.lastErrorDescription == "Brev can't open its mail storage on this device. Restart Brev and try again.")
     }
 
     @Test("rebuild search index fails when storage metrics prove messages were not persisted")
@@ -6159,11 +6159,14 @@ struct IMAPSMTPBackendTests {
         let health = await backend.syncHealth(for: Self.sourceID)
 
         if case .failed(let description) = health.indexStatus {
-            #expect(description.contains("Local search index rebuild did not persist all indexed messages."))
+            #expect(description
+                .contains("Brev couldn't save all of the mail on this device. Check that there is free space, and try again."))
         } else {
             Issue.record("Expected failed index status, got \(health.indexStatus).")
         }
-        #expect(health.lastErrorDescription == "Local search index rebuild did not persist all indexed messages.")
+        #expect(health
+            .lastErrorDescription ==
+            "Brev couldn't save all of the mail on this device. Check that there is free space, and try again.")
     }
 
     @Test("rebuild search index fails when cached body metrics prove bodies were not persisted")
@@ -6213,11 +6216,14 @@ struct IMAPSMTPBackendTests {
 
         #expect(await localIndex.storedRawMessageIDs == ["INBOX:44"])
         if case .failed(let description) = health.indexStatus {
-            #expect(description.contains("Local search index rebuild did not persist all cached message bodies."))
+            #expect(description
+                .contains("Brev couldn't save all of the mail on this device. Check that there is free space, and try again."))
         } else {
             Issue.record("Expected failed index status, got \(health.indexStatus).")
         }
-        #expect(health.lastErrorDescription == "Local search index rebuild did not persist all cached message bodies.")
+        #expect(health
+            .lastErrorDescription ==
+            "Brev couldn't save all of the mail on this device. Check that there is free space, and try again.")
     }
 
     @Test("rebuild search index validates the specific cached body IDs")
@@ -6269,11 +6275,14 @@ struct IMAPSMTPBackendTests {
         #expect(await localIndex.storedRawMessageIDs == ["INBOX:44"])
         #expect(await localIndex.cachedRawMessageRequests.contains("INBOX:44"))
         if case .failed(let description) = health.indexStatus {
-            #expect(description.contains("Local search index rebuild did not persist all cached message bodies."))
+            #expect(description
+                .contains("Brev couldn't save all of the mail on this device. Check that there is free space, and try again."))
         } else {
             Issue.record("Expected failed index status, got \(health.indexStatus).")
         }
-        #expect(health.lastErrorDescription == "Local search index rebuild did not persist all cached message bodies.")
+        #expect(health
+            .lastErrorDescription ==
+            "Brev couldn't save all of the mail on this device. Check that there is free space, and try again.")
     }
 
     @Test("rebuild search index fails when stored messages are not searchable")
@@ -6317,11 +6326,11 @@ struct IMAPSMTPBackendTests {
 
         #expect(await localIndex.searchRequests.map(\.query.subject) == ["Unsearchable rebuild row"])
         if case .failed(let description) = health.indexStatus {
-            #expect(description.contains("Local search index rebuild did not make indexed messages searchable."))
+            #expect(description.contains("The downloaded mail can't be searched yet. Try again."))
         } else {
             Issue.record("Expected failed index status, got \(health.indexStatus).")
         }
-        #expect(health.lastErrorDescription == "Local search index rebuild did not make indexed messages searchable.")
+        #expect(health.lastErrorDescription == "The downloaded mail can't be searched yet. Try again.")
     }
 
     @Test("rebuild search index validates through recipient when subject and sender are blank")
@@ -7103,8 +7112,8 @@ struct IMAPSMTPBackendTests {
         #expect(missingSource == nil)
         #expect(health.indexStatus == .ready(messageCount: 2))
         #expect(health.state == .degraded)
-        // CI leaves the catalog uncompiled and gets the key's plural noun, "bodies".
-        #expect(health.lastErrorDescription?.contains("1 message bod") == true)
+        // CI leaves the catalog uncompiled and gets the key's plural noun, "messages".
+        #expect(health.lastErrorDescription?.contains("1 message") == true)
     }
 
     @Test("rebuild search index backfills duplicate paged messages once")
@@ -7235,7 +7244,7 @@ struct IMAPSMTPBackendTests {
         #expect(preservedIndexedSource != nil)
         #expect(await localIndex.clearedAccounts.isEmpty)
         if case .failed(let description) = health.indexStatus {
-            #expect(description.lowercased().contains("not connected"))
+            #expect(description == MailBackendError.notConnected.localizedDescription)
         } else {
             Issue.record("Expected failed index status, got \(health.indexStatus).")
         }
@@ -13205,7 +13214,7 @@ struct IMAPSMTPScheduledSendTests {
         ) != nil)
         let conflicts = try await conflictStore.conflicts()
         #expect(conflicts.isEmpty)
-        #expect(service.pendingScheduledSends().first?.lastError?.contains("Check Sent") == true)
+        #expect(service.pendingScheduledSends().first?.lastError?.contains("Look in Sent") == true)
     }
 
     @Test("an unavailable scheduled draft stays visible for review and can be canceled")

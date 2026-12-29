@@ -10,6 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevDesign
 import Foundation
 import UniformTypeIdentifiers
 
@@ -117,13 +118,11 @@ enum ComposeAttachmentImport {
     }
 
     static func filePickerErrorMessage(for error: any Error) -> String {
-        let reason = localizedMessage(for: error, fallback: String(localized: "Unknown error.", bundle: .module))
-        return String(localized: "Couldn't choose attachment: \(reason)", bundle: .module)
+        String(localized: "Couldn't open the file.", bundle: .module).explained(by: error)
     }
 
     private static func attachmentReadErrorMessage(filename: String, error: any Error) -> String {
-        let reason = localizedMessage(for: error, fallback: String(localized: "Unknown error.", bundle: .module))
-        return String(localized: "Couldn't attach \"\(filename)\": \(reason)", bundle: .module)
+        String(localized: "Couldn't attach “\(filename)”.", bundle: .module).explained(by: error)
     }
 
     /// Maximum attachment size accepted on import (25 MB), bounding memory use
@@ -132,7 +131,7 @@ enum ComposeAttachmentImport {
 
     static func attachmentBudgetExceededMessage(filename: String) -> String {
         String(
-            localized: "Couldn't attach \"\(filename)\": the total attachments exceed the 25 MB limit.",
+            localized: "“\(filename)” doesn't fit. All attachments together can be at most 25 MB.",
             bundle: .module
         )
     }
@@ -195,11 +194,6 @@ enum ComposeAttachmentImport {
 
         let remaining = errors.count - 1
         return String(localized: "\(first) \(remaining) more files couldn't be added.", bundle: .module)
-    }
-
-    private static func localizedMessage(for error: any Error, fallback: String) -> String {
-        let message = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-        return message.isEmpty ? fallback : message
     }
 
     private static func mimeType(for url: URL) -> String {

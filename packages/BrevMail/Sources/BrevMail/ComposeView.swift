@@ -84,7 +84,7 @@ struct ComposeAutoSaveFingerprint: Equatable {
 
 private struct ComposeAttachmentRetryRequiredError: LocalizedError {
     var errorDescription: String? {
-        String(localized: "Retry or remove failed attachments before saving or sending.", bundle: .module)
+        ComposeAttachmentUploadState.failedFilesMessage
     }
 }
 
@@ -117,19 +117,6 @@ enum ComposeRichTextCommand: CaseIterable {
     case undo
     case redo
 
-    /// The iOS format bar: every text-level command the UIKit editor supports,
-    /// plus inline image insertion via the Photos picker (handled outside this
-    /// target — see `handleSelectedInlineImage`). Undo/redo come from the text
-    /// view's own affordances.
-    static var iosEssentials: [ComposeRichTextCommand] {
-        [
-            .bold, .italic, .underline, .strikethrough,
-            .heading1, .heading2, .heading3,
-            .inlineCode, .codeBlock, .insertTable,
-            .bulletedList, .numberedList, .insertLink, .clearFormatting, .insertImage
-        ]
-    }
-
     var label: String {
         switch self {
         case .bold: return String(localized: "Bold", bundle: .module)
@@ -149,6 +136,14 @@ enum ComposeRichTextCommand: CaseIterable {
         case .clearFormatting: return String(localized: "Clear Formatting", bundle: .module)
         case .undo: return String(localized: "Undo", bundle: .module)
         case .redo: return String(localized: "Redo", bundle: .module)
+        }
+    }
+
+    /// The command in a menu, with "…" when it asks or opens something first.
+    var menuTitle: String {
+        switch self {
+        case .insertLink, .insertImage: label.askingFirst
+        default: label
         }
     }
 
@@ -252,10 +247,14 @@ enum ComposeRichTextCommand: CaseIterable {
 public struct ComposeView: View {
     @StateObject private var htmlPreviewWebViewStore = HTMLBodyWebViewStore()
     @Environment(\.brevTheme) private var theme
+    @Environment(\.locale) private var locale
     @Environment(\.composeContactLookup) private var composeContactLookup
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dismiss) private var dismiss
+    #if os(macOS)
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    #endif
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -376,9 +375,10 @@ public struct ComposeView: View {
     @State private var forwardedFiles: ComposeForwardedFiles
     @State private var didImportPrefillAttachments = false
     @State private var isPickingFile = false
-    @State private var insertFileInline = false
     /// Presents the Google Drive attach sheet (opt-in, picker, choice).
     @State private var isPresentingDriveAttach = false
+    /// Asks before the draft is deleted.
+    @State private var showsDiscardConfirmation = false
     /// True while a file drag hovers the compose window; drives the drop highlight.
     @State private var isDropTargeted = false
     @State private var isAIWorking = false
@@ -433,12 +433,11 @@ public struct ComposeView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var isSheetPresentationSettled = false
     @State private var showsCancelOptions = false
-    @State private var showsDiscardConfirmation = false
     @State private var isAttachPhotoPickerPresented = false
     @State private var selectedAttachmentPhotos: [PhotosPickerItem] = []
     @State private var isCameraPresented = false
     @State private var isDocumentScannerPresented = false
-    @ScaledMetric(relativeTo: .body) private var toolbarIconPointSize: CGFloat = 14
+    @ScaledMetric(relativeTo: .body) private var toolbarIconPointSize: CGFloat = 17
     @ScaledMetric(relativeTo: .body) private var toolbarButtonScale: CGFloat = 1
     #endif
 
@@ -921,7 +920,7 @@ public struct ComposeView: View {
                                 MacComposeToolbarItemIdentifier.scheduleSend: AnyView(macToolbarScheduleSendButton),
                                 MacComposeToolbarItemIdentifier.format: AnyView(macWindowFormatToggleButton),
                                 MacComposeToolbarItemIdentifier.attachment: AnyView(macAttachmentTools),
-                                MacComposeToolbarItemIdentifier.more: AnyView(composeSecondaryActionsMenu)
+                                MacComposeToolbarItemIdentifier.more: AnyView(moreMenu)
                             ],
                             theme: theme,
                             sendAction: isSendButtonDisabled ? nil : performSendButtonAction,
@@ -943,7 +942,7 @@ public struct ComposeView: View {
                         account: selectedComposeBackend.account,
                         feature: driveFeature
                     ) { result in
-                        Task { await attachDriveResult(result) }
+                        await attachDriveResult(result)
                     }
                     .brevSheetAppearance(theme)
                 }
@@ -977,7 +976,8 @@ public struct ComposeView: View {
             }
             .sheet(isPresented: $isScheduleSheetPresented) {
                 ScheduleSendSheet(
-                    initiallyScheduledDate: scheduledSendDate,
+                    scheduledDate: scheduledSendDate,
+                    unscheduled: .removesSchedule,
                     onConfirm: { chosenDate in
                         scheduledSendDate = chosenDate
                     }
@@ -1026,7 +1026,6 @@ public struct ComposeView: View {
             }
             .modifier(ComposeFileImporter(
                 isPickingFile: $isPickingFile,
-                insertImage: insertFileInline,
                 handleFilePick: handleFilePick
             ))
             .brevComposeHandoff(
@@ -1035,18 +1034,20 @@ public struct ComposeView: View {
             ) {
                 composeHandoffPayload
             }
-            .modifier(AIConsentAlert(isPresented: $showAIConsent, assistant: aiBackend))
-            .modifier(ComposeAIPromptDraftAlert(
-                isPresented: $showAIPromptDraft,
-                prompt: $aiPromptDraftText,
-                providerLabel: aiBackend?.transparencyLabel ?? ""
-            ) { prompt in
-                guard let aiBackend else { return }
-                Task { await runAIPromptDraft(prompt, backend: aiBackend) }
-            })
-            .alert(item: $pendingSendGuardWarning) { warning in
-                warning.alert { startSend(bypassingSendGuard: true) }
+            .aiConsentPrompt(isPresented: $showAIConsent, backend: aiBackend)
+            .sheet(isPresented: $showAIPromptDraft) {
+                ComposeDescriptionSheet(
+                    description: $aiPromptDraftText,
+                    serviceLabel: aiBackend?.transparencyLabel ?? "",
+                    onWrite: {
+                        guard let aiBackend else { return }
+                        Task { await runAIPromptDraft(aiPromptDraftText, backend: aiBackend) }
+                    },
+                    onClose: { showAIPromptDraft = false }
+                )
+                .brevSheetAppearance(theme)
             }
+            .sendAnywayAlert(warning: $pendingSendGuardWarning) { startSend(bypassingSendGuard: true) }
         #if os(iOS)
         return content
             .onChange(of: scenePhase) { _, phase in
@@ -1062,7 +1063,7 @@ public struct ComposeView: View {
                 preferredItemEncoding: .compatible
             )
             .onChange(of: selectedInlineImageItem) {
-                if let item = selectedInlineImageItem { handleSelectedInlineImage(.photo(item)) }
+                if let item = selectedInlineImageItem { insertImagesInText([.photo(item)]) }
             }
             // iOS Mail semantics: a draft with unsaved work cannot be swiped
             // away. The swipe is refused and routed to the same Delete/Save
@@ -1169,11 +1170,16 @@ public struct ComposeView: View {
         ...DynamicTypeSize.xxxLarge
     }
 
-    private var toolbarActionLayout: ComposeToolbarActionLayout {
-        ComposePresentation.toolbarActionLayout(for: composeLayoutPlatform)
-    }
-
     // MARK: - Sections
+
+    #if os(macOS)
+    /// The soft shadow under the docked reply and the floating format bar. Dark
+    /// themes have light text, so a shadow in its color would glow around them:
+    /// there the border alone sets the surface apart.
+    private var floatingShadow: Color {
+        theme.textPrimary.color.opacity(theme.mode == .dark ? 0 : 0.08)
+    }
+    #endif
 
     /// Detached windows/sheets paint the full utility surface; the macOS docked
     /// inline reply floats as a crisp inset card with continuous 16 pt corners.
@@ -1187,14 +1193,9 @@ public struct ComposeView: View {
                 .clipShape(cardShape)
                 .overlay {
                     cardShape
-                        .strokeBorder(theme.border.color, lineWidth: 1)
+                        .strokeBorder(theme.fieldEdge(increasedContrast: colorSchemeContrast == .increased).color)
                 }
-                .shadow(
-                    color: theme.textPrimary.color.opacity(theme.mode == .dark ? 0.30 : 0.08),
-                    radius: 10,
-                    x: 0,
-                    y: 3
-                )
+                .shadow(color: floatingShadow, radius: 10, x: 0, y: 3)
                 .padding(.horizontal, BrevSpacing.md)
                 .padding(.vertical, BrevSpacing.sm)
         } else {
@@ -1244,6 +1245,9 @@ public struct ComposeView: View {
                 let scrolls = usesScrollableFieldLayout || recipientSuggestions != nil
                 ScrollView {
                     VStack(spacing: 0) {
+                        if isAccessibilityFieldLayout {
+                            accessibilityTitle
+                        }
                         fieldPanel
                             .fixedSize(horizontal: false, vertical: recipientSuggestions != nil)
                             .disabled(isBusy)
@@ -1292,6 +1296,7 @@ public struct ComposeView: View {
             draftRecoveryBanner
             undoSendBanner
             VStack(spacing: 0) {
+                let messageStepsAside = hostStyle == .inline && aiPreview != nil
                 VStack(spacing: 0) {
                     attachmentsList
                     bodyField
@@ -1303,10 +1308,13 @@ public struct ComposeView: View {
                         )
                 }
                 .disabled(isBusy)
+                // The fixed-height dock shows either the message or the
+                // preview (#302). The editor stays in place with its cursor.
+                .frame(height: messageStepsAside ? 0 : nil)
+                .opacity(messageStepsAside ? 0 : 1)
+                .allowsHitTesting(!messageStepsAside)
+                .accessibilityHidden(messageStepsAside)
                 aiPreviewPanel
-                    // In the fixed-height dock the preview wins the space
-                    // over the body editor (#302).
-                    .layoutPriority(hostStyle == .inline ? 1 : 0)
             }
             scheduledSendBanner
             securityUnsupportedBackendBanner
@@ -1333,16 +1341,14 @@ public struct ComposeView: View {
     @ViewBuilder
     private var scheduledSendBanner: some View {
         if let scheduledSendDate {
+            let time = ScheduleSendDateResolver.formattedScheduleDate(scheduledSendDate, locale: locale)
             BrevDivider()
             BrevInlineStatus(
-                message: String(
-                    localized: "Scheduled to send at \(ScheduleSendDateResolver.formattedScheduleDate(scheduledSendDate)).",
-                    bundle: .module
-                ),
+                message: String(localized: "Scheduled to send at \(time).", bundle: .module),
                 tone: .info,
                 actionTitle: String(localized: "Clear", bundle: .module),
                 onAction: clearScheduledSendDate,
-                lineLimit: 2
+                lineLimit: nil
             )
         }
     }
@@ -1447,7 +1453,7 @@ public struct ComposeView: View {
                     .truncationMode(.tail)
             }
             Spacer(minLength: BrevSpacing.sm)
-            composeSecondaryActionsMenu
+            moreMenu
         }
         .padding(.horizontal, BrevSpacing.md)
         .padding(.vertical, BrevSpacing.xs)
@@ -1462,142 +1468,76 @@ public struct ComposeView: View {
             canScheduleSend: selectedComposeBackend.extensionService(ScheduledSendManaging.self) != nil,
             offersAIWriter: aiAvailability.isReady
         )
-        let usesGlass = ComposeLiquidGlass.isEnabled(reduceTransparency: reduceTransparency)
-        let leadingItems = items.filter { $0 == .send || $0 == .later || $0 == .write }
-        let trailingItems = items.filter { $0 == .attach || $0 == .format }
-
         let tools = HStack(spacing: BrevSpacing.sm) {
-            ForEach(leadingItems, id: \.self) { item in
+            ForEach(items.filter { $0 == .send || $0 == .later || $0 == .write }, id: \.self) { item in
                 switch item {
                 case .send:
                     inlineSendButton
                 case .later:
-                    inlineLaterButton(usesGlass: usesGlass)
+                    inlineLaterButton
                 case .write:
-                    inlineWriteMenu(usesGlass: usesGlass)
+                    inlineWriteMenu
                 case .attach, .format:
                     EmptyView()
                 }
             }
             Spacer(minLength: BrevSpacing.sm)
-            if !trailingItems.isEmpty {
-                inlineTrailingToolsGroup(items: trailingItems, usesGlass: usesGlass)
+            HStack(spacing: BrevSpacing.xxs) {
+                ForEach(items.filter { $0 == .attach || $0 == .format }, id: \.self) { item in
+                    switch item {
+                    case .attach:
+                        macAttachmentTools
+                    case .format:
+                        formatMenu
+                    case .send, .later, .write:
+                        EmptyView()
+                    }
+                }
             }
         }
-        return ComposeLiquidGlass.Container(spacing: BrevSpacing.sm) {
-            ViewThatFits(in: .horizontal) {
-                tools
-                tools.labelStyle(.iconOnly)
-            }
+        return ViewThatFits(in: .horizontal) {
+            tools
+            tools.labelStyle(.iconOnly)
         }
         .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, usesGlass ? BrevSpacing.sm : BrevSpacing.xs)
-        .overlay(alignment: .top) {
-            if !usesGlass {
-                Rectangle().fill(theme.border.color).frame(height: 0.5)
-            }
-        }
+        .padding(.vertical, BrevSpacing.sm)
     }
 
-    @ViewBuilder
-    private func inlineLaterButton(usesGlass: Bool) -> some View {
+    private var inlineLaterButton: some View {
         let isScheduled = scheduledSendDate != nil
-        let isEnabled = !isInteractionBlocked
-        let helpText = scheduledSendDate == nil
-            ? ComposeToolbarAction.scheduleSend.accessibilityLabel
-            : String(localized: "Edit scheduled send", bundle: .module)
-        if usesGlass {
-            let selectedTintOpacity = 0.18
-            let pillFill = isScheduled
-                ? theme.accent.color.opacity(selectedTintOpacity)
-                : theme.bgSecondary.color.opacity(isEnabled ? 0.32 : 0.20)
-            let pillStroke = isScheduled
-                ? theme.accent.color.opacity(0.60)
-                : theme.border.color.opacity(isEnabled ? 0.40 : 0.25)
-            let foregroundColor: Color = if !isEnabled {
-                theme.textTertiary.color
-            } else if isScheduled {
-                theme.accentTextOnTint(opacity: selectedTintOpacity).color
-            } else {
-                theme.textPrimary.color
-            }
-            Button {
-                isScheduleSheetPresented = true
-            } label: {
-                Label(String(localized: "Later", bundle: .module), systemImage: "clock")
-                    .brevFont(.footnote)
-                    .foregroundStyle(foregroundColor)
-                    .padding(.horizontal, BrevSpacing.sm)
-                    .padding(.vertical, BrevSpacing.xs)
-                    .background(Capsule().fill(pillFill))
-                    .clipShape(Capsule())
-                    .overlay(Capsule().strokeBorder(pillStroke, lineWidth: isScheduled ? 1 : 0.75))
-                    .composeGlassCapsule(interactive: isEnabled, clear: isScheduled)
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .disabled(isInteractionBlocked)
-            .help(helpText)
-        } else {
-            Button {
-                isScheduleSheetPresented = true
-            } label: {
-                Label(String(localized: "Later", bundle: .module), systemImage: "clock")
-                    .brevFont(.footnote)
-                    .brevChip(selected: isScheduled)
-            }
-            .buttonStyle(.plain)
-            .disabled(isInteractionBlocked)
-            .help(helpText)
+        return Button {
+            isScheduleSheetPresented = true
+        } label: {
+            Label(String(localized: "Later", bundle: .module), systemImage: isScheduled ? "clock.fill" : "clock")
         }
+        .buttonStyle(BrevPushButtonStyle(.secondary))
+        .disabled(isInteractionBlocked)
+        .help(
+            isScheduled
+                ? String(localized: "Change send time", bundle: .module)
+                : ComposeToolbarAction.scheduleSend.accessibilityLabel
+        )
     }
 
-    @ViewBuilder
-    private func inlineWriteMenu(usesGlass: Bool) -> some View {
-        if usesGlass {
-            let isEnabled = !aiWriterMenuDisabled
-            Menu {
-                aiWriterMenuContent
-            } label: {
-                Label(String(localized: "Write", bundle: .module), systemImage: "sparkles")
-                    .brevFont(.footnote)
-                    .foregroundStyle(isEnabled ? theme.textPrimary.color : theme.textTertiary.color)
-                    .padding(.horizontal, BrevSpacing.sm)
-                    .padding(.vertical, BrevSpacing.xs)
-                    .background(Capsule().fill(theme.bgSecondary.color.opacity(isEnabled ? 0.32 : 0.20)))
-                    .clipShape(Capsule())
-                    .overlay(Capsule().strokeBorder(theme.border.color.opacity(isEnabled ? 0.40 : 0.25), lineWidth: 0.75))
-                    .composeGlassCapsule(interactive: isEnabled)
-                    .contentShape(Capsule())
-            }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .disabled(aiWriterMenuDisabled)
-            .help(ComposeToolbarAction.aiWriter.accessibilityLabel)
-        } else {
-            Menu {
-                aiWriterMenuContent
-            } label: {
-                Label(String(localized: "Write", bundle: .module), systemImage: "sparkles")
-                    .brevFont(.footnote)
-                    .brevChip(selected: false)
-            }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .disabled(aiWriterMenuDisabled)
-            .help(ComposeToolbarAction.aiWriter.accessibilityLabel)
+    private var inlineWriteMenu: some View {
+        Menu {
+            aiWriterMenuContent
+        } label: {
+            Label(String(localized: "Write", bundle: .module), systemImage: "sparkles")
         }
+        .menuStyle(.button)
+        .buttonStyle(BrevPushButtonStyle(.secondary))
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(aiWriterMenuDisabled)
+        .help(ComposeToolbarAction.aiWriter.accessibilityLabel)
     }
 
     private var macAttachmentTools: some View {
         HStack(spacing: BrevSpacing.xxs) {
             if composeBodyFormat == .richTextHTML {
                 toolbarButton(
-                    label: String(localized: "Insert Image Inline", bundle: .module),
+                    label: String(localized: "Insert image in the text", bundle: .module),
                     systemImage: "photo",
                     isDisabled: isInteractionBlocked
                 ) {
@@ -1611,32 +1551,7 @@ public struct ComposeView: View {
             ) {
                 isPickingFile = true
             }
-            .help(String(localized: "Attach as File", bundle: .module))
-        }
-    }
-
-    @ViewBuilder
-    private func inlineTrailingToolsGroup(items: [InlineReplyBottomBar.Item], usesGlass: Bool) -> some View {
-        let cluster = HStack(spacing: BrevSpacing.xxs) {
-            ForEach(items, id: \.self) { item in
-                switch item {
-                case .attach:
-                    macAttachmentTools
-                case .format:
-                    formatMenu
-                case .send, .later, .write:
-                    EmptyView()
-                }
-            }
-        }
-        if usesGlass {
-            cluster
-                .padding(.horizontal, BrevSpacing.xxs)
-                .background(Capsule().fill(theme.bgSecondary.color.opacity(0.32)))
-                .overlay(Capsule().strokeBorder(theme.border.color.opacity(0.4), lineWidth: 0.75))
-                .composeGlassCapsule(interactive: true)
-        } else {
-            cluster
+            .help(String(localized: "Attach files", bundle: .module))
         }
     }
 
@@ -1667,55 +1582,26 @@ public struct ComposeView: View {
         )
     }
 
-    /// Quick reply starters and a "Describe your reply" field (#302). Each
+    /// A "Describe your reply" field and quick reply starters (#302). Each
     /// runs AI Writer only on click and lands in the usual AI preview, where
     /// the user chooses to use the draft or not.
     private var inlineReplyStarters: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            Image(systemName: "sparkles")
-                .foregroundStyle(theme.accent.color)
-                .accessibilityHidden(true)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: BrevSpacing.xs) {
-                    ForEach(InlineReplyStarter.presets, id: \.key) { starter in
-                        Button {
-                            startInlineReply(starter)
-                        } label: {
-                            Text(starter.title)
-                                .brevFont(.footnote)
-                                .lineLimit(1)
-                                .brevChip(selected: false)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(disabledReason(for: .replyStarter(starter)) != nil)
-                    }
-                }
-            }
-            TextField(
-                String(localized: "Describe your reply, like “yes, but next week”", bundle: .module),
-                text: $inlineReplyDescription
+        VStack(spacing: 0) {
+            InlineReplyStarterRow(
+                description: $inlineReplyDescription,
+                isEnabled: { disabledReason(for: .replyStarter($0)) == nil },
+                onStart: startInlineReply
             )
-            .textFieldStyle(.plain)
-            .brevFont(.footnote)
-            .padding(.horizontal, BrevSpacing.sm)
-            .padding(.vertical, BrevSpacing.xxs)
-            .background(Capsule().fill(theme.bgSecondary.color))
-            .frame(minWidth: 180, maxWidth: 280)
-            .onSubmit { startInlineReply(.described(inlineReplyDescription)) }
-            .disabled(disabledReason(for: .replyStarter(.described(inlineReplyDescription))) != nil)
-        }
-        .help(aiBackend?.transparencyLabel ?? "")
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.xs)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(theme.border.color).frame(height: 0.5)
+            .help(aiBackend?.transparencyLabel ?? "")
+            .padding(.horizontal, contentHorizontalInset)
+            .padding(.vertical, BrevSpacing.sm)
+            BrevDivider()
+                .padding(.leading, contentHorizontalInset)
         }
     }
 
     private func startInlineReply(_ starter: InlineReplyStarter) {
         guard let aiBackend else { return }
-        // An empty description would silently become a plain "Reply".
-        if case .described = starter, starter.guidance == nil { return }
         Task { await runAIAction(.replyStarter(starter), backend: aiBackend) }
     }
     #endif
@@ -2096,7 +1982,7 @@ public struct ComposeView: View {
                 .trackComposeChromeControl(.attach)
             formatMenu
                 .trackComposeChromeControl(.format)
-            composeActionsMenu
+            moreMenu
                 .trackComposeChromeControl(.moreActions)
         }
         if usesGlass {
@@ -2145,37 +2031,23 @@ public struct ComposeView: View {
     }
 
     /// The paperclip: a menu of attachment sources, like iOS Mail. Sources the
-    /// device cannot provide (no camera, no document scanner) are left out.
+    /// device or the account cannot provide are left out.
     private var attachMenu: some View {
         Menu {
-            if composeBodyFormat == .richTextHTML {
-                Button {
-                    isInlineImagePickerPresented = true
-                } label: {
-                    Label(String(localized: "Insert Photo Inline", bundle: .module), systemImage: "photo")
-                }
-                Button {
-                    insertFileInline = true
-                    isPickingFile = true
-                } label: {
-                    Label(String(localized: "Insert Image from Files", bundle: .module), systemImage: "photo.badge.plus")
-                }
-                Divider()
-            }
             ForEach(
                 ComposeAttachMenuPolicy.items(
                     isCameraAvailable: ComposeIOSAttachmentSource.isCameraAvailable,
-                    isDocumentScanAvailable: ComposeIOSAttachmentSource.isDocumentScanAvailable
+                    isDocumentScanAvailable: ComposeIOSAttachmentSource.isDocumentScanAvailable,
+                    isGoogleDriveAvailable: offersDrive
                 )
             ) { item in
                 Button {
                     switch item {
                     case .photoLibrary: isAttachPhotoPickerPresented = true
                     case .camera: isCameraPresented = true
-                    case .files:
-                        insertFileInline = false
-                        isPickingFile = true
+                    case .files: isPickingFile = true
                     case .scanDocuments: isDocumentScannerPresented = true
+                    case .googleDrive: isPresentingDriveAttach = true
                     }
                 } label: {
                     Label(item.title, systemImage: item.systemImage)
@@ -2242,273 +2114,164 @@ public struct ComposeView: View {
         )
     }
 
-    private var composeActionsMenu: some View {
-        let layout = toolbarActionLayout
-        let menu = Menu {
-            compactComposeActionsMenuContent
+    /// The "…" menu: what has no button of its own.
+    private var moreMenu: some View {
+        Menu {
+            moreMenuContent
         } label: {
-            toolbarControlIcon("ellipsis.circle")
-        }
-        .menuStyle(.borderlessButton)
-        .accessibilityLabel(layout.moreActionsAccessibilityLabel)
-        .accessibilityValue(layout.moreActionsAccessibilityValue)
-        .accessibilityHint(String(localized: "Contains secondary compose actions.", bundle: .module))
-        .help(layout.moreActionsAccessibilityLabel)
-        .dynamicTypeSize(denseChromeDynamicTypeRange)
-        .sheet(isPresented: $showTemplatePicker) {
-            templatePickerSheet
-        }
-        #if os(iOS)
-        return menu
-            .confirmationDialog(
-                Text("Delete this draft?", bundle: .module),
-                isPresented: $showsDiscardConfirmation,
-                titleVisibility: .visible
-            ) {
-                Button(role: .destructive) {
-                    Task { await discardDraft() }
-                } label: {
-                    Text("Delete Draft", bundle: .module)
-                }
-                Button(role: .cancel) {} label: {
-                    Text("Cancel", bundle: .module)
-                }
-            }
-        #else
-        return menu
-        #endif
-    }
-
-    private var noReplyFollowUpToggle: some View {
-        Toggle(
-            String(localized: "Remind me if no reply in 3 days", bundle: .module),
-            isOn: $remindIfNoReply
-        )
-        .disabled(isBusy)
-        .accessibilityIdentifier("brev-compose-no-reply-follow-up")
-    }
-
-    /// One overflow menu for the desktop compose actions that do not need
-    /// permanent toolbar space.
-    private var composeSecondaryActionsMenu: some View {
-        let layout = toolbarActionLayout
-        return Menu {
-            Button {
-                showTemplatePicker = true
-            } label: {
-                Label(ComposeToolbarAction.templates.accessibilityLabel, systemImage: "doc.on.doc")
-            }
-            .disabled(isBusy)
-
-            if let activeSignatureContext, !activeSignatureContext.options.isEmpty {
-                Menu(ComposeToolbarAction.signature.accessibilityLabel) {
-                    signatureMenuContent
-                }
-            }
-
-            receiptOptionsMenuContent
-
-            noReplyFollowUpToggle
-
-            if ComposeSecuritySenderSwitchPolicy.isSecurityMenuVisible(
-                defaults: composeSecurityDefaults,
-                backendSupportsOutboundSMIME: selectedComposeBackend.extendedCapabilities.contains(.outboundSMIME),
-                currentMode: selectedSecurityMode
-            ) {
-                Menu(ComposeToolbarAction.security.accessibilityLabel) {
-                    securityMenuContent
-                }
-            }
-
-            if aiDraftingEnabled {
-                Menu(ComposeToolbarAction.aiWriter.accessibilityLabel) {
-                    aiWriterMenuContent
-                }
-                .disabled(aiWriterMenuDisabled)
-            }
-
-            if let driveFeature,
-               driveFeature.isEligible(account: selectedComposeBackend.account) {
-                Button {
-                    isPresentingDriveAttach = true
-                } label: {
-                    Label(
-                        String(
-                            localized: "Attach from Google Drive",
-                            bundle: .module
-                        ),
-                        systemImage: "externaldrive"
-                    )
-                }
-                .disabled(isInteractionBlocked)
-            }
-
-            pluginToolbarButtons
-
-            Divider()
-
-            Menu(ComposeToolbarAction.editorAppearance.accessibilityLabel) {
-                editorAppearanceMenuContent
-            }
-
-            #if os(macOS)
-            Button {
-                toggleHTMLPreview()
-            } label: {
-                Label(
-                    showsHTMLPreview
-                        ? String(localized: "Edit", bundle: .module)
-                        : ComposeToolbarAction.preview.accessibilityLabel,
-                    systemImage: showsHTMLPreview ? "square.and.pencil" : "eye"
-                )
-            }
-            .disabled(isInteractionBlocked)
-            #endif
-
-            Divider()
-
-            Button {
-                Task { await saveDraft() }
-            } label: {
-                Label(
-                    isSavingDraft
-                        ? String(localized: "Saving Draft", bundle: .module)
-                        : ComposeToolbarAction.saveDraft.accessibilityLabel,
-                    systemImage: isSavingDraft ? "tray.and.arrow.down.fill" : "tray.and.arrow.down"
-                )
-            }
-            .disabled(isSaveDraftBlocked || !canSave)
-
-            Button {
-                isScheduleSheetPresented = true
-            } label: {
-                Label(
-                    scheduledSendDate == nil
-                        ? ComposeToolbarAction.scheduleSend.accessibilityLabel
-                        : String(localized: "Edit scheduled send", bundle: .module),
-                    systemImage: "calendar.badge.clock"
-                )
-            }
-            .disabled(isInteractionBlocked || selectedComposeBackend.extensionService(ScheduledSendManaging.self) == nil)
-
-            Divider()
-
-            Button(role: .destructive) {
-                Task { await discardDraft() }
-            } label: {
-                Label(ComposeToolbarAction.discardDraft.accessibilityLabel, systemImage: "trash")
-            }
-            .disabled(isDiscardDisabled)
-        } label: {
-            toolbarControlIcon("ellipsis.circle")
+            toolbarControlIcon(BrevSymbol.more)
         }
         #if os(macOS)
         .menuStyle(.button)
+        .menuIndicator(.hidden)
         .buttonStyle(.plain)
         .frame(width: toolbarMetrics.hitTargetSize, height: toolbarMetrics.hitTargetSize)
         #else
         .menuStyle(.borderlessButton)
         #endif
-        .accessibilityLabel(layout.moreActionsAccessibilityLabel)
-        .accessibilityValue(layout.moreActionsAccessibilityValue)
-        .accessibilityHint(String(localized: "Contains secondary compose actions.", bundle: .module))
-        .help(layout.moreActionsAccessibilityLabel)
+        .accessibilityLabel(ComposeToolbarAction.moreActions.accessibilityLabel)
+        .help(ComposeToolbarAction.moreActions.accessibilityLabel)
         .dynamicTypeSize(denseChromeDynamicTypeRange)
         .sheet(isPresented: $showTemplatePicker) {
             templatePickerSheet
         }
+        .confirmationDialog(
+            Text("Delete this draft?", bundle: .module),
+            isPresented: $showsDiscardConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button(role: .destructive) {
+                Task { await discardDraft() }
+            } label: {
+                Text("Delete Draft", bundle: .module)
+            }
+            Button(role: .cancel) {} label: {
+                Text("Cancel", bundle: .module)
+            }
+        } message: {
+            Text("This cannot be undone.", bundle: .module)
+        }
+    }
+
+    /// Google Drive, turned on for the account this message is sent from.
+    private var offersDrive: Bool {
+        driveFeature?.isEligible(account: selectedComposeBackend.account) == true
+    }
+
+    /// iPhone and iPad have AI Writer in the bar once AI is on. Until then the menu is where it is turned on.
+    private var offersAIWriterInMoreMenu: Bool {
+        #if os(macOS)
+        aiDraftingEnabled
+        #else
+        aiDraftingEnabled && !aiAvailability.isReady
+        #endif
     }
 
     @ViewBuilder
-    var compactComposeActionsMenuContent: some View {
+    var moreMenuContent: some View {
         Group {
-            Button {
-                showTemplatePicker = true
-            } label: {
-                Label(ComposeToolbarAction.templates.accessibilityLabel, systemImage: "doc.on.doc")
-            }
-            .disabled(isBusy)
-
-            if let activeSignatureContext, !activeSignatureContext.options.isEmpty {
-                Menu(ComposeToolbarAction.signature.accessibilityLabel) {
-                    signatureMenuContent
+            Section {
+                Button {
+                    showTemplatePicker = true
+                } label: {
+                    Label(ComposeToolbarAction.templates.menuTitle, systemImage: "doc.on.doc")
                 }
-            }
+                .disabled(isBusy)
 
-            receiptOptionsMenuContent
-            noReplyFollowUpToggle
-
-            if composeBodyFormat == .richTextHTML {
-                Divider()
-                Menu(String(localized: "Format", bundle: .module)) {
-                    #if os(iOS)
-                    iosRichTextFormattingMenuContent
-                    #else
-                    richTextFormattingMenuContent
-                    #endif
+                if let activeSignatureContext, !activeSignatureContext.options.isEmpty {
+                    Menu { signatureMenuContent } label: {
+                        Label(ComposeToolbarAction.signature.menuTitle, systemImage: "signature")
+                    }
                 }
-            }
 
-            if ComposeSecuritySenderSwitchPolicy.isSecurityMenuVisible(
-                defaults: composeSecurityDefaults,
-                backendSupportsOutboundSMIME: selectedComposeBackend.extendedCapabilities.contains(.outboundSMIME),
-                currentMode: selectedSecurityMode
-            ) {
-                Menu(ComposeToolbarAction.security.accessibilityLabel) {
-                    securityMenuContent
+                if offersAIWriterInMoreMenu {
+                    Menu { aiWriterMenuContent } label: {
+                        Label(ComposeToolbarAction.aiWriter.menuTitle, systemImage: "sparkles")
+                    }
+                    .disabled(aiWriterMenuDisabled)
                 }
-            }
 
-            if aiDraftingEnabled {
-                Menu(ComposeToolbarAction.aiWriter.accessibilityLabel) {
-                    aiWriterMenuContent
+                #if os(macOS)
+                // iPhone and iPad have this in the paperclip menu.
+                if offersDrive {
+                    Button {
+                        isPresentingDriveAttach = true
+                    } label: {
+                        Label(
+                            String(localized: "Attach from Google Drive", bundle: .module).askingFirst,
+                            systemImage: "externaldrive"
+                        )
+                    }
+                    .disabled(isInteractionBlocked)
                 }
-                .disabled(aiWriterMenuDisabled)
-            }
-
-            pluginToolbarButtons
-
-            Divider()
-
-            Button {
-                Task { await saveDraft() }
-            } label: {
-                Label(
-                    isSavingDraft
-                        ? String(localized: "Saving Draft", bundle: .module)
-                        : ComposeToolbarAction.saveDraft.accessibilityLabel,
-                    systemImage: isSavingDraft ? "tray.and.arrow.down.fill" : "tray.and.arrow.down"
-                )
-            }
-            .disabled(isSaveDraftBlocked || !canSave)
-
-            Button {
-                isScheduleSheetPresented = true
-            } label: {
-                Label(
-                    scheduledSendDate == nil
-                        ? ComposeToolbarAction.scheduleSend.accessibilityLabel
-                        : String(localized: "Edit scheduled send", bundle: .module),
-                    systemImage: "calendar.badge.clock"
-                )
-            }
-            .disabled(isInteractionBlocked || selectedComposeBackend.extensionService(ScheduledSendManaging.self) == nil)
-
-            Divider()
-
-            Button(role: .destructive) {
-                #if os(iOS)
-                // Destructive and unrecoverable: confirm first.
-                showsDiscardConfirmation = true
-                #else
-                Task { await discardDraft() }
                 #endif
-            } label: {
-                Label(ComposeToolbarAction.discardDraft.accessibilityLabel, systemImage: "trash")
+
+                pluginToolbarButtons
             }
-            .disabled(isDiscardDisabled)
+
+            Section {
+                Toggle(isOn: $requestReadReceipt) {
+                    Label(String(localized: "Request Read Receipt", bundle: .module), systemImage: "envelope.badge")
+                }
+                Toggle(isOn: $remindIfNoReply) {
+                    Label(
+                        String(localized: "Remind Me If No Reply in 3 Days", bundle: .module),
+                        systemImage: FollowUpReminderPresentation.symbolName
+                    )
+                }
+                .disabled(isBusy)
+                .accessibilityIdentifier("brev-compose-no-reply-follow-up")
+
+                if ComposeSecuritySenderSwitchPolicy.isSecurityMenuVisible(
+                    defaults: composeSecurityDefaults,
+                    backendSupportsOutboundSMIME: selectedComposeBackend.extendedCapabilities.contains(.outboundSMIME),
+                    currentMode: selectedSecurityMode
+                ) {
+                    Menu { securityMenuContent } label: {
+                        Label(ComposeToolbarAction.security.menuTitle, systemImage: "lock")
+                    }
+                }
+            }
+
+            #if os(macOS)
+            Section {
+                Menu { editorAppearanceMenuContent } label: {
+                    Label(ComposeToolbarAction.editorAppearance.menuTitle, systemImage: "circle.lefthalf.filled")
+                }
+
+                Button {
+                    toggleHTMLPreview()
+                } label: {
+                    Label(
+                        showsHTMLPreview
+                            ? String(localized: "Edit", bundle: .module)
+                            : ComposeToolbarAction.preview.menuTitle,
+                        systemImage: showsHTMLPreview ? "square.and.pencil" : "eye"
+                    )
+                }
+                .disabled(isInteractionBlocked)
+            }
+            #endif
+
+            Section {
+                Button {
+                    Task { await saveDraft() }
+                } label: {
+                    Label(ComposeToolbarAction.saveDraft.menuTitle, systemImage: "tray.and.arrow.down")
+                }
+                .disabled(isSaveDraftBlocked || !canSave)
+
+                Button(role: .destructive) {
+                    showsDiscardConfirmation = true
+                } label: {
+                    Label(ComposeToolbarAction.discardDraft.menuTitle, systemImage: "trash")
+                }
+                .disabled(isDiscardDisabled)
+            }
         }
+        #if os(iOS)
         .dynamicTypeSize(MailDenseChromeDynamicType.compactRange)
+        #endif
     }
 
     private func toolbarButton(
@@ -2551,9 +2314,8 @@ public struct ComposeView: View {
     private func toolbarIcon(_ systemImage: String) -> some View {
         #if os(iOS)
         Image(systemName: systemImage)
-            .font(.system(size: toolbarIconSize, weight: .regular))
-            .symbolRenderingMode(.hierarchical)
-            .foregroundStyle(theme.textSecondary.color)
+            .font(.system(size: toolbarIconSize, weight: .medium))
+            .foregroundStyle(theme.textPrimary.color)
             .frame(
                 minWidth: toolbarMetrics.buttonSize * toolbarIconScale,
                 minHeight: toolbarMetrics.buttonSize * toolbarIconScale
@@ -2749,7 +2511,7 @@ public struct ComposeView: View {
 
     private var sendButtonLabel: String {
         if isSending { return String(localized: "Sending", bundle: .module) }
-        if scheduledSendDate != nil { return String(localized: "Schedule send", bundle: .module) }
+        if scheduledSendDate != nil { return String(localized: "Schedule Send", bundle: .module) }
         return String(localized: "Send", bundle: .module)
     }
 
@@ -2785,6 +2547,21 @@ public struct ComposeView: View {
                 .padding(.leading, horizontalInset)
         }
     }
+
+    #if os(iOS)
+    /// The bar has no room for the title beside its buttons at the largest text
+    /// sizes, so it wraps on its own line above the fields and scrolls with them.
+    private var accessibilityTitle: some View {
+        Text(composeTitle)
+            .brevFont(.headline)
+            .foregroundStyle(theme.textPrimary.color)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, contentHorizontalInset)
+            .padding(.vertical, BrevSpacing.xs)
+            .accessibilityAddTraits(.isHeader)
+    }
+    #endif
 
     private var isAccessibilityFieldLayout: Bool {
         composeLayoutPlatform == .compactIOSAccessibility
@@ -3351,6 +3128,17 @@ public struct ComposeView: View {
         ComposeFieldLabel(label)
     }
 
+    /// Attached images can go in the text of a formatted message instead. The
+    /// Mac has a button for that, and an image can be dropped where it belongs.
+    private var moveImagesIntoText: (([PendingAttachment]) -> Void)? {
+        #if os(iOS)
+        guard composeBodyFormat == .richTextHTML, !isInteractionBlocked else { return nil }
+        return { files in insertImagesInText(files.map(InlineImageSource.attachment)) }
+        #else
+        return nil
+        #endif
+    }
+
     @ViewBuilder
     private var attachmentsList: some View {
         if !pendingAttachments.isEmpty || !forwardedFiles.rows.isEmpty {
@@ -3361,7 +3149,8 @@ public struct ComposeView: View {
                 onFailure: { errorMessage = $0 },
                 forwarded: forwardedFiles.rows,
                 retryForwarded: retryForwardedFile,
-                removeForwarded: removeForwardedFile
+                removeForwarded: removeForwardedFile,
+                moveImagesIntoText: moveImagesIntoText
             )
             BrevDivider()
         }
@@ -3370,16 +3159,18 @@ public struct ComposeView: View {
     @ViewBuilder
     private var bodyField: some View {
         if restorationBlocksWork {
-            VStack(spacing: BrevSpacing.md) {
+            Group {
                 if isDraftRestorationPending, draftRestorationError == nil {
-                    ProgressView(String(localized: "Restoring draft…", bundle: .module))
+                    BrevLoadingState(String(localized: "Opening the draft…", bundle: .module))
                 } else {
-                    Text(draftRestorationError ?? ComposeDraftBodyRestoration.unsupportedMessage)
-                        .foregroundStyle(theme.textSecondary.color)
+                    BrevEmptyState(
+                        title: String(localized: "Couldn't open this draft", bundle: .module),
+                        message: draftRestorationError ?? ComposeDraftBodyRestoration.unsupportedMessage,
+                        systemImage: "exclamationmark.triangle",
+                        actionTitle: String(localized: "Close", bundle: .module)
+                    ) { close() }
                 }
-                Button(String(localized: "Close", bundle: .module)) { close() }
             }
-            .padding(BrevSpacing.lg)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             #if os(macOS)
@@ -3503,6 +3294,13 @@ public struct ComposeView: View {
             restoredAttributedText: restoredBody?.attributedText,
             bottomContentInset: composeBodyBottomContentInset
         )
+        #if os(iOS)
+        .overlay(alignment: .topLeading) {
+            if editorBody.text.isEmpty {
+                bodyPlaceholder
+            }
+        }
+        #endif
         .padding(.horizontal, contentHorizontalInset)
         .padding(.vertical, BrevSpacing.lg)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -3519,6 +3317,22 @@ public struct ComposeView: View {
             selectedTextAIContextMenu
         }
     }
+
+    #if os(iOS)
+    /// Shows where the text goes while the body is empty, in the editor's own
+    /// font. The text view already says "Message body" to VoiceOver.
+    private var bodyPlaceholder: some View {
+        Text("Write your message", bundle: .module)
+            .font(Font(ComposeEditorTypography.uiFont(
+                family: composeFontFamily,
+                textSize: MailboxTextSize(rawValue: mailboxTextSizeRaw) ?? .medium,
+                compatibleWith: UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize))
+            )))
+            .foregroundStyle(bodyAppearance.editorTheme.textSecondary.color)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+    #endif
 
     #if os(macOS)
     private var composeHTMLPreview: some View {
@@ -3627,8 +3441,7 @@ public struct ComposeView: View {
     /// Bottom-floating Liquid Glass rich-text formatting pill bar hovering above
     /// the detached macOS compose canvas alongside an AI `Write` cluster.
     private var macFloatingFormattingBar: some View {
-        let usesGlass = ComposeLiquidGlass.isEnabled(reduceTransparency: reduceTransparency)
-        return ComposeLiquidGlass.Container(spacing: BrevSpacing.sm) {
+        BrevGlassContainer(spacing: BrevSpacing.sm) {
             HStack(spacing: BrevSpacing.sm) {
                 HStack(spacing: BrevSpacing.xxs) {
                     ForEach(
@@ -3686,26 +3499,19 @@ public struct ComposeView: View {
                     .help(ComposeToolbarAction.format.accessibilityLabel)
                 }
                 .padding(.horizontal, BrevSpacing.sm)
-                .padding(.vertical, BrevSpacing.xxs)
-                .background(Capsule().fill(theme.bgSecondary.color.opacity(usesGlass ? 0.36 : 1)))
-                .overlay(Capsule().strokeBorder(theme.border.color.opacity(usesGlass ? 0.45 : 1), lineWidth: 0.75))
-                .composeGlassCapsule(interactive: true)
-                .shadow(
-                    color: theme.textPrimary.color.opacity(theme.mode == .dark ? 0.28 : 0.08),
-                    radius: 8,
-                    x: 0,
-                    y: 3
-                )
+                .frame(height: ComposeLayout.macFloatingFormattingBarHeight)
+                .brevGlassCapsule(interactive: true)
 
                 if aiAvailability.isReady {
                     Menu {
                         aiWriterMenuContent
                     } label: {
                         Label(String(localized: "Write", bundle: .module), systemImage: "sparkles")
-                            .brevFont(.footnote)
+                            .brevFont(.body)
+                            .fontWeight(.medium)
                             .foregroundStyle(aiWriterMenuDisabled ? theme.textTertiary.color : theme.textPrimary.color)
-                            .padding(.horizontal, BrevSpacing.sm)
-                            .frame(height: 36)
+                            .padding(.horizontal, BrevSpacing.md)
+                            .frame(height: ComposeLayout.macFloatingFormattingBarHeight)
                             .contentShape(Capsule())
                     }
                     .menuStyle(.button)
@@ -3714,15 +3520,7 @@ public struct ComposeView: View {
                     .fixedSize()
                     .disabled(aiWriterMenuDisabled)
                     .help(ComposeToolbarAction.aiWriter.accessibilityLabel)
-                    .background(Capsule().fill(theme.bgSecondary.color.opacity(usesGlass ? 0.36 : 1)))
-                    .overlay(Capsule().strokeBorder(theme.border.color.opacity(usesGlass ? 0.45 : 1), lineWidth: 0.75))
-                    .composeGlassCapsule(interactive: !aiWriterMenuDisabled)
-                    .shadow(
-                        color: theme.textPrimary.color.opacity(theme.mode == .dark ? 0.28 : 0.08),
-                        radius: 8,
-                        x: 0,
-                        y: 3
-                    )
+                    .brevGlassCapsule(interactive: !aiWriterMenuDisabled)
                 }
 
                 Button {
@@ -3737,13 +3535,14 @@ public struct ComposeView: View {
                     Image(systemName: "xmark")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(theme.textSecondary.color)
-                        .frame(width: 32, height: 32)
+                        .frame(
+                            width: ComposeLayout.macFloatingFormattingBarHeight,
+                            height: ComposeLayout.macFloatingFormattingBarHeight
+                        )
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .background(Circle().fill(theme.bgSecondary.color.opacity(usesGlass ? 0.36 : 1)))
-                .overlay(Circle().strokeBorder(theme.border.color.opacity(usesGlass ? 0.45 : 1), lineWidth: 0.75))
-                .composeGlassCircle(interactive: true)
+                .brevGlassCapsule(interactive: true)
                 .accessibilityLabel(ComposeToolbarAction.close.accessibilityLabel)
                 .help(ComposeToolbarAction.close.accessibilityLabel)
             }
@@ -3808,121 +3607,54 @@ public struct ComposeView: View {
     @ViewBuilder
     private var aiPreviewPanel: some View {
         if let aiPreview {
-            BrevDivider()
-            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                HStack(spacing: BrevSpacing.sm) {
-                    Image(systemName: aiPreview.action.symbolName)
-                        .symbolRenderingMode(.hierarchical)
-                        .foregroundStyle(theme.accent.color)
-                    Text(aiPreview.title)
-                        .brevFont(.headline)
-                        .foregroundStyle(theme.textPrimary.color)
-                    Spacer()
-                    Text(aiPreview.providerLabel)
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.textSecondary.color)
+            let isDocked = hostStyle == .inline
+            VStack(spacing: 0) {
+                if !isDocked {
+                    BrevDivider()
                 }
-                aiPreviewBody(aiPreview)
-                aiPreviewActions(aiPreview)
-            }
-            .padding(.horizontal, BrevSpacing.lg)
-            .padding(.vertical, BrevSpacing.md)
-            .background(
-                BrevWindowSurfaceBackground(role: .utility)
-                    .opacity(0.92)
-            )
-        }
-    }
-
-    @ViewBuilder
-    private func aiPreviewBody(_ preview: ComposeAIPreviewState) -> some View {
-        switch preview.phase {
-        case .loading:
-            HStack(spacing: BrevSpacing.sm) {
-                ProgressView()
-                    .controlSize(.small)
-                Text("Generating preview", bundle: .module)
-                    .brevFont(.subheadline)
-                    .foregroundStyle(theme.textSecondary.color)
-            }
-        case .success(let generatedText):
-            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                Text("Original", bundle: .module)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-                Text(preview.originalText)
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .lineLimit(3)
-                Text("Preview", bundle: .module)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-                    .padding(.top, BrevSpacing.xs)
-                ScrollView {
-                    Text(generatedText)
-                        .brevFont(.body)
-                        .foregroundStyle(theme.textPrimary.color)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
+                ComposeAIPreviewPanel(
+                    preview: aiPreview,
+                    isDocked: isDocked,
+                    horizontalInset: contentHorizontalInset
+                ) {
+                    aiPreviewActions(aiPreview)
                 }
-                .frame(
-                    minHeight: InlineReplyPreviewLayout.previewTextMinHeight(isInline: hostStyle == .inline),
-                    maxHeight: ComposeLayout.aiPreviewMaxHeight
-                )
             }
-        case .failure(let message):
-            BrevInlineStatus(
-                message: message,
-                tone: .danger,
-                lineLimit: 3
-            )
+            .frame(maxHeight: isDocked ? .infinity : nil, alignment: .top)
+            .background {
+                if !isDocked {
+                    BrevWindowSurfaceBackground(role: .utility)
+                        .opacity(0.92)
+                }
+            }
         }
     }
 
     private func aiPreviewActions(_ preview: ComposeAIPreviewState) -> some View {
         ObservationScope {
-            HStack(spacing: BrevSpacing.sm) {
-                if preview.generatedText != nil {
-                    Button(preview.replaceActionTitle) {
-                        applyAIPreview(.replaceTarget)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!canApplyAIPreview(preview, action: .replaceTarget))
-
-                    if preview.applyTarget == .body, bodyInsertionPoint != nil {
-                        Button(String(localized: "Insert at Cursor", bundle: .module)) {
-                            applyAIPreview(.insertAtCursor)
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(!canApplyAIPreview(preview, action: .insertAtCursor))
-                    }
-
-                    Button(String(localized: "Copy", bundle: .module)) {
-                        if let text = preview.copyText {
-                            copyToPasteboard(text)
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                }
-
-                Spacer()
-
-                Button(String(localized: "Try Again", bundle: .module)) {
-                    retryAIPreview(preview)
-                }
-                .buttonStyle(.bordered)
-                .disabled(!preview.canRetry(
+            ComposeAIPreviewActions(
+                preview: preview,
+                canReplace: canApplyAIPreview(preview, action: .replaceTarget),
+                canInsert: offersInsertAtCursor(preview)
+                    ? canApplyAIPreview(preview, action: .insertAtCursor)
+                    : nil,
+                canRetry: !isAIWorking && preview.canRetry(
                     currentBodyText: bodyText,
                     currentSelection: bodySelection,
                     currentSubject: subject
-                ) || isAIWorking)
-
-                Button(String(localized: "Cancel", bundle: .module)) {
-                    cancelAIPreview()
-                }
-                .buttonStyle(.bordered)
-            }
+                ),
+                onReplace: { applyAIPreview(.replaceTarget) },
+                onInsert: { applyAIPreview(.insertAtCursor) },
+                onCopy: { preview.copyText.map(copyToPasteboard) },
+                onRetry: { retryAIPreview(preview) },
+                onCancel: cancelAIPreview
+            )
         }
+    }
+
+    /// With nothing written yet, the main button already puts the suggestion where the text goes.
+    private func offersInsertAtCursor(_ preview: ComposeAIPreviewState) -> Bool {
+        preview.applyTarget == .body && preview.request.hasWrittenText && bodyInsertionPoint != nil
     }
 
     private var bodyAppearance: ComposeBodyAppearance {
@@ -3957,13 +3689,6 @@ public struct ComposeView: View {
     }
 
     @ViewBuilder
-    private var receiptOptionsMenuContent: some View {
-        Toggle(isOn: $requestReadReceipt) {
-            Label(String(localized: "Request read receipt", bundle: .module), systemImage: "envelope.badge")
-        }
-    }
-
-    @ViewBuilder
     private var formatMenu: some View {
         if composeBodyFormat == .richTextHTML {
             #if os(macOS)
@@ -3992,60 +3717,69 @@ public struct ComposeView: View {
     }
 
     #if os(iOS)
+    /// The styles used most in one row, then the rest by what they do.
     @ViewBuilder
     private var iosRichTextFormattingMenuContent: some View {
-        ForEach(ComposeRichTextCommand.iosEssentials, id: \.self) { command in
-            Button {
-                if command == .insertImage {
-                    isInlineImagePickerPresented = true
-                } else {
-                    command.perform(iosTarget: iosRichTextTargetBox.target)
-                }
-            } label: {
-                Label(command.label, systemImage: command.systemImage)
-            }
-            .disabled(isInteractionBlocked)
+        ControlGroup {
+            formatMenuSection([.bold, .italic, .underline, .strikethrough])
         }
-    }
-    #endif
-
-    @ViewBuilder
-    private var richTextFormattingMenuContent: some View {
-        if composeBodyFormat == .richTextHTML {
-            formatMenuSection([.bold, .italic, .underline, .strikethrough, .inlineCode])
-            Divider()
+        .controlGroupStyle(.compactMenu)
+        Section {
             Menu {
                 formatMenuSection([.heading1, .heading2, .heading3])
             } label: {
                 Label(String(localized: "Heading", bundle: .module), systemImage: "textformat.size")
             }
-            .disabled(isInteractionBlocked)
-            Divider()
-            #if os(macOS)
-            formatMenuSection([
-                .insertLink, .bulletedList, .numberedList, .codeBlock, .insertTable, .insertImage
-            ])
-            Divider()
+            formatMenuSection([.bulletedList, .numberedList])
+            Menu {
+                formatMenuSection([.inlineCode, .codeBlock])
+            } label: {
+                Label(String(localized: "Code", bundle: .module), systemImage: "curlybraces")
+            }
+        }
+        Section {
+            formatMenuSection([.insertLink, .insertImage, .insertTable])
+        }
+        Section {
             formatMenuSection([.clearFormatting])
-            Divider()
-            formatMenuSection([.undo, .redo])
-            #else
-            formatMenuSection([.insertLink, .bulletedList, .numberedList, .codeBlock, .insertTable])
-            Divider()
-            formatMenuSection([.clearFormatting])
-            #endif
         }
     }
+    #endif
+
+    #if os(macOS)
+    @ViewBuilder
+    private var richTextFormattingMenuContent: some View {
+        formatMenuSection([.bold, .italic, .underline, .strikethrough, .inlineCode])
+        Divider()
+        Menu {
+            formatMenuSection([.heading1, .heading2, .heading3])
+        } label: {
+            Label(String(localized: "Heading", bundle: .module), systemImage: "textformat.size")
+        }
+        .disabled(isInteractionBlocked)
+        Divider()
+        formatMenuSection([
+            .insertLink, .bulletedList, .numberedList, .codeBlock, .insertTable, .insertImage
+        ])
+        Divider()
+        formatMenuSection([.clearFormatting])
+        Divider()
+        formatMenuSection([.undo, .redo])
+    }
+    #endif
 
     @ViewBuilder
     private func formatMenuSection(_ commands: [ComposeRichTextCommand]) -> some View {
         ForEach(commands, id: \.self) { command in
             Button {
-                // macOS ignores the target (responder chain); iOS needs it,
-                // otherwise the compact overflow's Format submenu is a no-op.
+                #if os(iOS)
+                // The Photos picker, which the text view knows nothing about.
+                if command == .insertImage { return isInlineImagePickerPresented = true }
+                #endif
+                // macOS ignores the target and uses the responder chain.
                 command.perform(iosTarget: iosRichTextTargetBox.target)
             } label: {
-                Label(command.label, systemImage: command.systemImage)
+                Label(command.menuTitle, systemImage: command.systemImage)
             }
             .disabled(isInteractionBlocked)
         }
@@ -4124,16 +3858,16 @@ public struct ComposeView: View {
         if !supportsOutboundSMIME {
             Divider()
             Text(
-                "This account doesn't support S/MIME signing or encryption. Switch to a supported account or turn off message security before sending.",
+                "This account can't sign or encrypt mail. Send from another account, or turn off signing and encryption for this message.",
                 bundle: .module
             )
         } else if !hasTrustedSigningIdentity || !hasTrustedEncryptionIdentity {
             Divider()
             if !hasTrustedSigningIdentity {
-                Text("No trusted signing identities available.", bundle: .module)
+                Text("To sign, add your certificate in Settings → Privacy.", bundle: .module)
             }
             if !hasTrustedEncryptionIdentity {
-                Text("No trusted encryption identities available.", bundle: .module)
+                Text("To encrypt, add certificates in Settings → Privacy.", bundle: .module)
             }
         }
     }
@@ -4145,11 +3879,12 @@ public struct ComposeView: View {
     // MARK: - Templates
 
     private var templatePickerSheet: some View {
-        TemplatePickerView(
-            templateSettings: $templateSettings,
+        let written = currentDismissalContent.userBody
+        let answersMessage = replyingTo != nil || forwardingFrom != nil
+        return TemplatePickerView(
+            templateSettings: templateSettings,
             accountID: selectedComposeBackend.account.id,
-            currentSubject: subject,
-            currentBody: bodyText,
+            canSaveMessage: !written.allSatisfy(\.isWhitespace),
             onInsert: { template in
                 let newBody = ComposeTemplateBodyPolicy.body(
                     applying: template,
@@ -4168,12 +3903,9 @@ public struct ComposeView: View {
             },
             onSaveAsTemplate: { name in
                 var settings = templateSettings
-                let template = MessageTemplate(
-                    name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-                    body: bodyText,
-                    subject: subject.isEmpty ? nil : subject
-                )
-                settings.add(template)
+                settings.add(TemplatePickerPresentation.template(
+                    named: name, writtenText: written, subject: subject, answersMessage: answersMessage
+                ))
                 settings.save(to: .standard)
                 templateSettings = settings
             }
@@ -4248,17 +3980,16 @@ public struct ComposeView: View {
     @ViewBuilder
     private var aiWriterMenuContent: some View {
         if let aiBackend, !aiWriterSettings.isAvailable {
-            Button(String(localized: "ai.turnOn.menu", bundle: .module)) {
+            Button(String(localized: "Turn On AI…", bundle: .module)) {
                 showAIConsent = true
             }
-            Text(aiBackend.transparencyLabel)
+            Text(verbatim: aiBackend.transparencyLabel)
         } else if let aiBackend {
             Button {
-                aiPromptDraftText = ""
                 showAIPromptDraft = true
             } label: {
                 Label(
-                    ComposeAIAction.draftFromPrompt.title,
+                    ComposeAIAction.draftFromPrompt.title.askingFirst,
                     systemImage: ComposeAIAction.draftFromPrompt.symbolName
                 )
             }
@@ -4297,8 +4028,7 @@ public struct ComposeView: View {
             Divider()
             Text(aiBackend.transparencyLabel)
         } else {
-            Label(ComposeAIActionDisabledReason.missingBackend.title, systemImage: "exclamationmark.triangle")
-            Text("Choose one in Settings → AI.", bundle: .module)
+            Text(verbatim: AIWriterDisclosure.noServiceMessage)
         }
     }
 
@@ -4415,7 +4145,8 @@ public struct ComposeView: View {
         let request = ComposeAIShortcutRequest(
             action: .improveWriting,
             bodyText: bodyText,
-            target: .wholeDraft
+            target: .wholeDraft,
+            written: writtenText
         )
         let preview = startAIPreview(
             action: .draftFromPrompt,
@@ -4472,7 +4203,8 @@ public struct ComposeView: View {
         let request = ComposeAIShortcutRequest(
             action: .improveWriting,
             bodyText: bodyText,
-            target: .wholeDraft
+            target: .wholeDraft,
+            written: writtenText
         )
         let preview = startAIPreview(
             action: action,
@@ -4563,7 +4295,8 @@ public struct ComposeView: View {
             return ComposeAIShortcutRequest(
                 action: shortcut,
                 bodyText: bodyText,
-                target: .wholeDraft
+                target: .wholeDraft,
+                written: writtenText
             )
         case .selection:
             guard let bodySelection else { return nil }
@@ -4639,6 +4372,7 @@ public struct ComposeView: View {
         bodyText = updatedText
         bodySelection = nil
         bodyInsertionPoint = nil
+        if aiPreview.action == .draftFromPrompt { aiPromptDraftText = "" }
         self.aiPreview = nil
     }
 
@@ -4735,11 +4469,26 @@ public struct ComposeView: View {
         )
     }
 
+    /// The message apart from the signature and the quoted message, which AI Writer leaves alone.
+    private var writtenText: ComposeWrittenText {
+        ComposeWrittenText(
+            body: bodyText,
+            quoteProtection: quoteProtection,
+            managedSignatureBody: insertedSignatureBody
+        )
+    }
+
     private func disabledReason(for action: ComposeAIAction) -> ComposeAIActionDisabledReason? {
-        ComposeAIActionAvailability.disabledReason(
+        // Rewriting the whole message needs something the person wrote, not just a quote.
+        let hasNothingToRewrite = action.scope == .wholeDraft && ComposeWrittenText.isBlank(
+            body: bodyText,
+            quoteProtection: quoteProtection,
+            managedSignatureBody: insertedSignatureBody
+        )
+        return ComposeAIActionAvailability.disabledReason(
             for: action,
             in: aiAvailability.context(
-                bodyText: bodyText,
+                bodyText: hasNothingToRewrite ? "" : bodyText,
                 selectedText: bodySelection?.selectedText,
                 hasReplyContext: replyingTo != nil
             )
@@ -4792,17 +4541,32 @@ public struct ComposeView: View {
     }
 
     #if os(iOS)
+    /// Where an image for the text comes from.
     private enum InlineImageSource {
         case photo(PhotosPickerItem)
-        case file(URL)
+        /// It moves: it is no longer attached once the text shows it.
+        case attachment(PendingAttachment)
+
+        func load() async throws -> ComposeImageImport {
+            switch self {
+            case .photo(let item):
+                guard let bytes = try await item.loadTransferable(type: Data.self) else {
+                    throw ComposeImageImport.Failure.unreadable
+                }
+                return try await ComposeImageImport.prepare(bytes, convertPhoto: true)
+            case .attachment(let file):
+                return try await ComposeImageImport.prepare(file.data, convertPhoto: true)
+            }
+        }
     }
 
-    private func handleSelectedInlineImage(_ source: InlineImageSource) {
+    /// Puts images in the text at the cursor, all of them or none.
+    private func insertImagesInText(_ sources: [InlineImageSource]) {
         guard !isInteractionBlocked, composeBodyFormat == .richTextHTML,
               let target = iosRichTextTargetBox.target,
               let request = inlineImageRegistry.beginImport() else {
             selectedInlineImageItem = nil
-            errorMessage = String(localized: "The selection changed. Insert the image again.", bundle: .module)
+            errorMessage = ComposeInlineImagePolicy.textChangedMessage
             return
         }
         let text = bodyText
@@ -4810,33 +4574,31 @@ public struct ComposeView: View {
         Task { @MainActor in
             defer {
                 inlineImageRegistry.finishImport(request)
-                if case .photo(let item) = source, selectedInlineImageItem == item { selectedInlineImageItem = nil }
+                selectedInlineImageItem = nil
             }
             do {
-                let image: ComposeImageImport
-                switch source {
-                case .file(let url):
-                    image = try await ComposeImageImport.read(url)
-                case .photo(let item):
-                    guard let bytes = try await item.loadTransferable(type: Data.self) else {
-                        throw ComposeImageImport.Failure.unreadable
-                    }
-                    image = try await ComposeImageImport.prepare(bytes, convertPhoto: true)
-                    guard selectedInlineImageItem == item else { return }
+                var images: [(source: InlineImageSource, image: ComposeImageImport)] = []
+                for source in sources {
+                    try await images.append((source, source.load()))
                 }
                 guard !isBusy, !isWorkBlocked, inlineImageRegistry.pendingImport == request,
                       iosRichTextTargetBox.target === target else { return }
                 guard text == bodyText, target.imageSelection == selection else {
-                    errorMessage = String(localized: "The selection changed. Insert the image again.", bundle: .module)
+                    errorMessage = ComposeInlineImagePolicy.textChangedMessage
                     return
                 }
-                if target.insertInlineImage(data: image.data, mimeType: image.mimeType, preview: image.preview) {
-                    // The picker may have opened while a recipient field owned the keyboard.
-                    focusedField = nil
-                    bodyFocusRequest = ComposeBodyFocusRequest(
-                        id: (bodyFocusRequest?.id ?? 0) + 1, selection: target.imageSelection
-                    )
+                for (source, image) in images {
+                    // The editor has said why when it takes no more.
+                    guard target.insertInlineImage(
+                        data: image.data, mimeType: image.mimeType, preview: image.preview
+                    ) else { break }
+                    if case .attachment(let file) = source { removeAttachment(file) }
                 }
+                // The picker may have opened while a recipient field owned the keyboard.
+                focusedField = nil
+                bodyFocusRequest = ComposeBodyFocusRequest(
+                    id: (bodyFocusRequest?.id ?? 0) + 1, selection: target.imageSelection
+                )
             } catch is CancellationError {
                 return
             } catch {
@@ -6447,12 +6209,6 @@ public struct ComposeView: View {
     func handleFilePick(_ result: Result<[URL], Error>) {
         switch result {
         case .success(let urls):
-            #if os(iOS)
-            if insertFileInline, let url = urls.first {
-                handleSelectedInlineImage(.file(url))
-                return
-            }
-            #endif
             Task { await importAttachments(from: urls) }
         case .failure(let error):
             errorMessage = ComposeAttachmentImport.filePickerErrorMessage(for: error)
@@ -6770,17 +6526,6 @@ public struct ComposeView: View {
     }
 }
 
-extension ComposeSendGuardWarning {
-    func alert(onConfirm: @escaping () -> Void) -> Alert {
-        Alert(
-            title: Text(title),
-            message: Text(message),
-            primaryButton: .default(Text("Send Anyway", bundle: .module), action: onConfirm),
-            secondaryButton: .cancel()
-        )
-    }
-}
-
 private extension ComposeErrorStatus.Tone {
     var inlineStatusTone: BrevInlineStatusTone {
         switch self {
@@ -7037,11 +6782,12 @@ private enum ComposeLayout {
     }
     #endif
     static let fieldAccessorySize: CGFloat = 24
-    static let aiPreviewMaxHeight: CGFloat = 180
     static let inlineCardCornerRadius: CGFloat = 16
     /// Scrollable bottom clearance reserved beneath the detached macOS
     /// bottom-floating formatting pill bar (36 pt pill + 16 pt margin + 12 pt breathing room).
     static let macFloatingFormattingBarReservedInset: CGFloat = 64
+    /// All pills of that bar are equally tall.
+    static let macFloatingFormattingBarHeight: CGFloat = 36
     /// Ideal width reported for sheet sizing on compact iOS. Matches the
     /// narrowest supported phone viewport so large-type content can never
     /// widen the sheet past the screen (#49).
@@ -7050,39 +6796,15 @@ private enum ComposeLayout {
 
 private struct ComposeFileImporter: ViewModifier {
     @Binding var isPickingFile: Bool
-    let insertImage: Bool
     let handleFilePick: (Result<[URL], Error>) -> Void
 
     func body(content: Content) -> some View {
         content.fileImporter(
             isPresented: $isPickingFile,
-            allowedContentTypes: insertImage ? [.png, .jpeg, .gif, .webP] : [.item],
-            allowsMultipleSelection: !insertImage
+            allowedContentTypes: [.item],
+            allowsMultipleSelection: true
         ) { result in
             handleFilePick(result)
-        }
-    }
-}
-
-private struct ComposeAIPromptDraftAlert: ViewModifier {
-    @Binding var isPresented: Bool
-    @Binding var prompt: String
-    let providerLabel: String
-    let submit: (String) -> Void
-
-    func body(content: Content) -> some View {
-        content.alert(String(localized: "Draft with AI", bundle: .module), isPresented: $isPresented) {
-            TextField(String(localized: "Prompt", bundle: .module), text: $prompt)
-            Button(String(localized: "Draft", bundle: .module)) {
-                let prompt = prompt
-                self.prompt = ""
-                submit(prompt)
-            }
-            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
-                prompt = ""
-            }
-        } message: {
-            Text(providerLabel)
         }
     }
 }

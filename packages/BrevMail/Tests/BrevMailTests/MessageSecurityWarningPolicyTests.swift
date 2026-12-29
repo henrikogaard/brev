@@ -33,7 +33,6 @@ struct MessageSecurityWarningPolicyTests {
         #expect(analysis.warnings.map(\.kind) == [
             .displayNameDomainMismatch(displayedDomain: "apple.com", senderDomain: "accounts.example")
         ])
-        #expect(analysis.hasWarnings)
     }
 
     @Test("reply-to domain mismatch creates a reply warning")

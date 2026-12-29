@@ -14,6 +14,9 @@ import BrevBackend
 import BrevDesign
 import BrevThemes
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 /// Keeps mailbox scope visible while grouping optional search controls in one menu.
 struct MailSearchOptionsBar: View {
@@ -26,6 +29,9 @@ struct MailSearchOptionsBar: View {
     var isUnifiedInbox = false
     var resultCount: Int?
     var isSearching = false
+    /// Words the account's own search understands. They're offered while the server is searched.
+    var searchWords: ServerSearchSyntaxDescription?
+    var onAddSearchWord: (ServerSearchSyntaxExample) -> Void = { _ in }
 
     var body: some View {
         controls
@@ -98,13 +104,13 @@ struct MailSearchOptionsBar: View {
     private var mailboxScope: some View {
         if let folderScope {
             #if os(macOS)
-            Picker(String(localized: "Search folder scope", bundle: .module), selection: folderScope) {
-                Text("This folder", bundle: .module).tag(false)
-                Text("All mailboxes", bundle: .module).tag(true)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .accessibilityLabel(String(localized: "Search folder scope", bundle: .module))
+            BrevSegmentedControl(
+                String(localized: "Folders to search", bundle: .module), selection: folderScope,
+                segments: [
+                    .init(String(localized: "This folder", bundle: .module), value: false),
+                    .init(String(localized: "All mailboxes", bundle: .module), value: true)
+                ]
+            )
             #else
             scopeMenu(folderScope)
             #endif
@@ -123,7 +129,7 @@ struct MailSearchOptionsBar: View {
 
     private func scopeMenu(_ scope: Binding<Bool>) -> some View {
         Menu {
-            Picker(String(localized: "Search folder scope", bundle: .module), selection: scope) {
+            Picker(String(localized: "Folders to search", bundle: .module), selection: scope) {
                 Text("This folder", bundle: .module).tag(false)
                 Text("All mailboxes", bundle: .module).tag(true)
             }
@@ -138,7 +144,7 @@ struct MailSearchOptionsBar: View {
             #endif
         }
         .menuStyle(.borderlessButton)
-        .accessibilityLabel(String(localized: "Search folder scope", bundle: .module))
+        .accessibilityLabel(String(localized: "Folders to search", bundle: .module))
     }
 
     @ViewBuilder
@@ -151,7 +157,7 @@ struct MailSearchOptionsBar: View {
     private var filters: some View {
         Menu {
             if let fieldScope {
-                Picker(String(localized: "Search scope", bundle: .module), selection: fieldScope) {
+                Picker(String(localized: "Where to search", bundle: .module), selection: fieldScope) {
                     ForEach(SearchScope.allCases) { scope in
                         Label(scope.title, systemImage: scope.symbolName).tag(scope)
                     }
@@ -163,24 +169,27 @@ struct MailSearchOptionsBar: View {
                     Label(option.messageListTitle, systemImage: option.messageListSymbolName).tag(option)
                 }
             }
+            if let searchWords, execution != .cacheOnly, !searchWords.examples.isEmpty {
+                Divider()
+                Menu(searchWords.displayName) {
+                    ForEach(searchWords.examples) { word in
+                        Button { onAddSearchWord(word) } label: {
+                            Text(verbatim: word.query)
+                            Text(verbatim: word.explanation)
+                        }
+                    }
+                }
+            }
         } label: {
             #if os(macOS)
-            HStack(spacing: BrevSpacing.xs) {
-                Image(systemName: "line.3.horizontal.decrease")
-                    .accessibilityHidden(true)
-                Text(filterTitle)
-            }
-            .brevFont(.caption)
-            .brevChip(selected: execution != .cacheThenServer || (fieldScope?.wrappedValue ?? .all) != .all)
+            MailFilterMenuLabel(title: filterTitle)
             #else
             Label(filterTitle, systemImage: "line.3.horizontal.decrease.circle")
                 .searchOptionsTouchTarget()
             #endif
         }
         #if os(macOS)
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
+        .mailFilterMenu(isActive: execution != .cacheThenServer || (fieldScope?.wrappedValue ?? .all) != .all)
         #else
         .menuStyle(.borderlessButton)
         #endif
@@ -196,11 +205,47 @@ struct MailSearchOptionsBar: View {
     }
 }
 
+#if os(macOS)
+/// What a filter menu beside a search field says: the filters that are on.
+struct MailFilterMenuLabel: View {
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "line.3.horizontal.decrease")
+                .imageScale(.small)
+                .accessibilityHidden(true)
+            Text(title)
+        }
+    }
+}
+
+extension View {
+    /// A filter menu beside a search field: a push button as tall as the field, filled while a filter is on.
+    func mailFilterMenu(isActive: Bool) -> some View {
+        menuStyle(.button)
+            .buttonStyle(BrevPushButtonStyle(isActive ? .primary : .secondary))
+            .menuIndicator(.hidden)
+            .fixedSize()
+    }
+}
+#endif
+
+extension ServerSearchSyntaxExample {
+    /// The search text with this word at the end, ready for more typing.
+    func added(to text: String) -> String {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? query : "\(text) \(query)"
+    }
+}
+
 /// Live progress and hit count alongside the scope, including partial results.
 struct MailSearchResultCountRow: View {
     @Environment(\.brevTheme) private var theme
     let resultCount: Int
     let isSearching: Bool
+    /// The server has more matches than the ones loaded so far.
+    var hasMore = false
 
     var body: some View {
         HStack(spacing: BrevSpacing.xs) {
@@ -209,15 +254,16 @@ struct MailSearchResultCountRow: View {
                     .controlSize(.mini)
             }
             if !isSearching || resultCount > 0 {
-                Text(Self.label(for: resultCount))
+                Text(Self.label(for: resultCount, hasMore: hasMore))
                     .monospacedDigit()
                     .foregroundStyle(theme.textSecondary.color)
             }
         }
     }
 
-    static func label(for count: Int) -> String {
-        switch count {
+    static func label(for count: Int, hasMore: Bool = false) -> String {
+        if hasMore, count > 0 { return String(localized: "\(count) or more results", bundle: .module) }
+        return switch count {
         case 0:
             String(localized: "No results", bundle: .module)
         case 1:
@@ -227,6 +273,41 @@ struct MailSearchResultCountRow: View {
         }
     }
 }
+
+#if os(iOS)
+/// The number of matches above the first one on iPhone and iPad. The empty state
+/// already says when there are none. While selecting on iPhone the row holds
+/// Select All and Cancel, because an open search hides the navigation bar there.
+struct MailSearchResultHeader: View {
+    let resultCount: Int
+    let isSearching: Bool
+    var hasMore = false
+    var selection: MailSelectionToolbar?
+
+    @Environment(\.isSearching) private var isSearchOpen
+    @Environment(\.hasVerticalToolbar) private var hasVerticalToolbar
+
+    var body: some View {
+        Group {
+            if let selection, hidesNavigationBar {
+                selection.searchRow
+            } else if resultCount > 0 {
+                MailSearchResultCountRow(resultCount: resultCount, isSearching: isSearching, hasMore: hasMore)
+                    .brevFont(.footnote)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, BrevSpacing.xs)
+                    .accessibilityElement(children: .combine)
+            }
+        }
+        // The date headings below start here too.
+        .padding(.horizontal, BrevSpacing.md)
+    }
+
+    private var hidesNavigationBar: Bool {
+        isSearchOpen && !hasVerticalToolbar && UIDevice.current.userInterfaceIdiom == .phone
+    }
+}
+#endif
 
 private extension View {
     func searchOptionsTouchTarget() -> some View {

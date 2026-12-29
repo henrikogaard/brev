@@ -15,7 +15,6 @@ import Foundation
 /// `BrevDesign` namespace marker.
 ///
 /// Real surface lives in `Tokens/` (typography, spacing, radius) and
-/// `Components/` (`BrevButton`, `BrevCard`, `BrevDivider`,
-/// `BrevInlineStatus`, `BrevListRow`, `BrevProgressSurface`, `BrevSkeletonList`,
-/// `BrevStatusBanner`, and `BrevToast`).
+/// `Components/` (`BrevButton`, `BrevDialog`, `BrevInlineStatus`, `BrevNotice`,
+/// `BrevQuietSurface`, `BrevSegmentedControl`, `BrevToast` and the rest).
 public enum BrevDesign {}

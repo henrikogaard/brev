@@ -15,7 +15,7 @@ import Foundation
 /// Signals that a provider needs an additional account permission before the
 /// requested action can run.
 ///
-/// Views catch this error, offer a "Grant access" prompt, run the app's
+/// Views catch this error, offer a "Allow" prompt, run the app's
 /// incremental-consent flow for `accountID`, and retry the action once. The
 /// error is provider-neutral so views never need to know which provider asked.
 public struct AccountPermissionRequiredError: Error, LocalizedError, Sendable, Hashable {
@@ -57,7 +57,7 @@ public struct AccountPermissionRequiredError: Error, LocalizedError, Sendable, H
 
     /// Label for the prompt's confirm button.
     public static var grantActionTitle: String {
-        String(localized: "Grant access", bundle: .module)
+        String(localized: "Allow", bundle: .module)
     }
 }
 

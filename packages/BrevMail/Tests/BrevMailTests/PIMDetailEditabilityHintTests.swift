@@ -85,8 +85,8 @@ struct PIMDetailEditabilityHintTests {
             collection: collection(isReadOnly: true),
             editActionsAvailable: false
         )
-        #expect(hint?.contains("read-only") == true)
-        #expect(hint?.contains("Allow editing") == false)
+        #expect(hint?.contains("can only be viewed") == true)
+        #expect(hint?.contains("Allow Editing") == false)
     }
 
     @Test("an old read-only preference can be changed here without a Settings banner")

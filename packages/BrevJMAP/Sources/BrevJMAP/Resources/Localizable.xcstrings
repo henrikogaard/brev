@@ -1,550 +1,6 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    "Enter a JMAP server URL or domain.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enter a JMAP server URL or domain."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skriv inn en JMAP-tjeneradresse eller et domene."
-          }
-        }
-      }
-    },
-    "The JMAP server URL is not valid.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The JMAP server URL is not valid."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP-tjeneradressen er ikke gyldig."
-          }
-        }
-      }
-    },
-    "JMAP server URLs must use https://.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP server URLs must use https://."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP-tjeneradresser må bruke https://."
-          }
-        }
-      }
-    },
-    "Do not include credentials in the JMAP server URL. Use the API token field instead.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Do not include credentials in the JMAP server URL. Use the API token field instead."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ikke inkluder påloggingsinfo i JMAP-adressen. Bruk API-token-feltet i stedet."
-          }
-        }
-      }
-    },
-    "The JMAP server URL must include a host name.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The JMAP server URL must include a host name."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP-tjeneradressen må inneholde et vertsnavn."
-          }
-        }
-      }
-    },
-    "The JMAP server redirected to an insecure address.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The JMAP server redirected to an insecure address."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP-tjeneren viderekoblet til en usikker adresse."
-          }
-        }
-      }
-    },
-    "The JMAP server redirected to a different host.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The JMAP server redirected to a different host."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP-tjeneren viderekoblet til en annen vert."
-          }
-        }
-      }
-    },
-    "The JMAP server redirected too many times.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The JMAP server redirected too many times."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP-tjeneren viderekoblet for mange ganger."
-          }
-        }
-      }
-    },
-    "JMAP sign-in failed or the API token was rejected.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP sign-in failed or the API token was rejected."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP-pålogging mislyktes, eller API-tokenet ble avvist."
-          }
-        }
-      }
-    },
-    "The JMAP server denied access to this mailbox.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The JMAP server denied access to this mailbox."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP-tjeneren nektet tilgang til denne postboksen."
-          }
-        }
-      }
-    },
-    "The JMAP server rate-limited requests. Try again in %lld seconds.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The JMAP server rate-limited requests. Try again in %lld seconds."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP-tjeneren begrenset antall forespørsler. Prøv igjen om %lld sekunder."
-          }
-        }
-      }
-    },
-    "The JMAP server rate-limited requests. Try again later.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The JMAP server rate-limited requests. Try again later."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP-tjeneren begrenset antall forespørsler. Prøv igjen senere."
-          }
-        }
-      }
-    },
-    "The JMAP server is temporarily unavailable (HTTP %lld).": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The JMAP server is temporarily unavailable (HTTP %lld)."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP-tjeneren er midlertidig utilgjengelig (HTTP %lld)."
-          }
-        }
-      }
-    },
-    "The JMAP server rejected the request (HTTP %lld).": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The JMAP server rejected the request (HTTP %lld)."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP-tjeneren avviste forespørselen (HTTP %lld)."
-          }
-        }
-      }
-    },
-    "Brev could not reach the JMAP server.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev could not reach the JMAP server."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev fikk ikke kontakt med JMAP-tjeneren."
-          }
-        }
-      }
-    },
-    "The JMAP server returned a response Brev could not read.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The JMAP server returned a response Brev could not read."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP-tjeneren returnerte et svar Brev ikke kunne lese."
-          }
-        }
-      }
-    },
-    "The JMAP server did not advertise a primary mail account.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The JMAP server did not advertise a primary mail account."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP-tjeneren oppga ingen primær e-postkonto."
-          }
-        }
-      }
-    },
-    "The JMAP server reported an error (%@).": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The JMAP server reported an error (%@)."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP-tjeneren rapporterte en feil (%@)."
-          }
-        }
-      }
-    },
-    "The JMAP mailbox needs a full refresh.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The JMAP mailbox needs a full refresh."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP-postboksen trenger en full oppdatering."
-          }
-        }
-      }
-    },
-    "The requested JMAP item could not be found.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The requested JMAP item could not be found."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fant ikke det forespurte JMAP-elementet."
-          }
-        }
-      }
-    },
-    "The attachment exceeds the JMAP server upload limit (%lld bytes).": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The attachment exceeds the JMAP server upload limit (%lld bytes)."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vedlegget overskrider opplastingsgrensen til JMAP-tjeneren (%lld byte)."
-          }
-        }
-      }
-    },
-    "No sending identity is available on this JMAP account.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No sending identity is available on this JMAP account."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ingen avsenderidentitet er tilgjengelig på denne JMAP-kontoen."
-          }
-        }
-      }
-    },
-    "Could not find a Drafts folder on this JMAP account.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Could not find a Drafts folder on this JMAP account."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fant ingen Utkast-mappe på denne JMAP-kontoen."
-          }
-        }
-      }
-    },
-    "Could not find a Sent folder on this JMAP account.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Could not find a Sent folder on this JMAP account."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fant ingen Sendt-mappe på denne JMAP-kontoen."
-          }
-        }
-      }
-    },
-    "The JMAP server advertised an invalid download address.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The JMAP server advertised an invalid download address."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP-tjeneren oppga en ugyldig nedlastingsadresse."
-          }
-        }
-      }
-    },
-    "The JMAP server advertised an invalid upload address.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The JMAP server advertised an invalid upload address."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP-tjeneren oppga en ugyldig opplastingsadresse."
-          }
-        }
-      }
-    },
-    "Saved JMAP account settings are incomplete or invalid.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Saved JMAP account settings are incomplete or invalid."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lagrede JMAP-kontoinnstillinger er ufullstendige eller ugyldige."
-          }
-        }
-      }
-    },
-    "JMAP API token is unavailable in Keychain.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP API token is unavailable in Keychain."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP API-token er ikke tilgjengelig i Nøkkelring."
-          }
-        }
-      }
-    },
-    "This JMAP server does not support server-side scheduled sending.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This JMAP server does not support server-side scheduled sending."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Denne JMAP-tjeneren støtter ikke planlagt sending på tjenersiden."
-          }
-        }
-      }
-    },
-    "The scheduled send time exceeds this JMAP server's maximum delay (%lld seconds).": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The scheduled send time exceeds this JMAP server's maximum delay (%lld seconds)."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Det planlagte sendetidspunktet overskrider JMAP-tjenerens maksimale forsinkelse (%lld sekunder)."
-          }
-        }
-      }
-    },
-    "The scheduled send time is not valid.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The scheduled send time is not valid."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Det planlagte sendetidspunktet er ikke gyldig."
-          }
-        }
-      }
-    },
-    "The message may have been delivered, but the JMAP server did not confirm it. Check Sent before trying again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The message may have been delivered, but the JMAP server did not confirm it. Check Sent before trying again."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Meldingen kan ha blitt levert, men JMAP-tjeneren bekreftet det ikke. Sjekk Sendt før du prøver igjen."
-          }
-        }
-      }
-    },
     "At least one message was no longer in Trash, so Brev did not delete it.": {
       "extractionState": "manual",
       "localizations": {
@@ -643,6 +99,570 @@
           "stringUnit": {
             "state": "translated",
             "value": "Et utkast som bare finnes på denne enheten, kan ikke flyttes eller endres her. Åpne det og lagre det på serveren først."
+          }
+        }
+      }
+    },
+    "The address can't contain a username or password. Use the API token field instead.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The address can't contain a username or password. Use the API token field instead."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adressen kan ikke inneholde brukernavn eller passord. Bruk feltet for API-token i stedet."
+          }
+        }
+      }
+    },
+    "The server didn't accept the API token.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server didn't accept the API token."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren godtok ikke API-tokenet."
+          }
+        }
+      }
+    },
+    "Enter the server's address or domain.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter the server's address or domain."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skriv inn adressen eller domenet til serveren."
+          }
+        }
+      }
+    },
+    "This isn't a valid server address.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This isn't a valid server address."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dette er ikke en gyldig serveradresse."
+          }
+        }
+      }
+    },
+    "The address must start with https://.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The address must start with https://."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adressen må begynne med https://."
+          }
+        }
+      }
+    },
+    "The address needs a server name.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The address needs a server name."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adressen mangler navnet på serveren."
+          }
+        }
+      }
+    },
+    "The server sent Brev on to an address that isn't secure.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server sent Brev on to an address that isn't secure."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren sendte Brev videre til en adresse som ikke er sikker."
+          }
+        }
+      }
+    },
+    "The server sent Brev on to another server.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server sent Brev on to another server."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren sendte Brev videre til en annen server."
+          }
+        }
+      }
+    },
+    "The server kept sending Brev on to new addresses.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server kept sending Brev on to new addresses."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren sendte Brev videre til nye adresser hele tiden."
+          }
+        }
+      }
+    },
+    "The server doesn't give access to this mailbox.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server doesn't give access to this mailbox."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren gir ikke tilgang til denne postkassen."
+          }
+        }
+      }
+    },
+    "The mail server asked Brev to wait. Try again later.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The mail server asked Brev to wait. Try again later."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-postserveren ba Brev om å vente. Prøv igjen senere."
+          }
+        }
+      }
+    },
+    "Brev couldn't reach the mail server.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev couldn't reach the mail server."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev fikk ikke kontakt med e-postserveren."
+          }
+        }
+      }
+    },
+    "The mail server sent an answer Brev couldn't read.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The mail server sent an answer Brev couldn't read."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-postserveren sendte et svar Brev ikke kunne lese."
+          }
+        }
+      }
+    },
+    "There is no mail account on this server.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There is no mail account on this server."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Det finnes ingen e-postkonto på denne serveren."
+          }
+        }
+      }
+    },
+    "The mail server reported an error (%@).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The mail server reported an error (%@)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-postserveren meldte om en feil (%@)."
+          }
+        }
+      }
+    },
+    "Brev has to get this mailbox again. Refresh it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev has to get this mailbox again. Refresh it."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev må hente denne postkassen på nytt. Oppdater den."
+          }
+        }
+      }
+    },
+    "Brev can't find this any more. It may have been moved or deleted.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev can't find this any more. It may have been moved or deleted."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev finner ikke dette lenger. Det kan være flyttet eller slettet."
+          }
+        }
+      }
+    },
+    "The attachment is too large for the mail server. The limit is %lld bytes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The attachment is too large for the mail server. The limit is %lld bytes."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vedlegget er for stort for e-postserveren. Grensen er %lld byte."
+          }
+        }
+      }
+    },
+    "This account has no address to send from.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This account has no address to send from."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne kontoen har ingen adresse å sende fra."
+          }
+        }
+      }
+    },
+    "This account has no Drafts folder.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This account has no Drafts folder."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne kontoen har ingen utkastmappe."
+          }
+        }
+      }
+    },
+    "This account has no Sent folder.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This account has no Sent folder."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne kontoen har ingen sendt-mappe."
+          }
+        }
+      }
+    },
+    "The mail server gave an address for attachments that doesn't work.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The mail server gave an address for attachments that doesn't work."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-postserveren oppga en adresse for vedlegg som ikke virker."
+          }
+        }
+      }
+    },
+    "The settings for this account are damaged. Remove the account and add it again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The settings for this account are damaged. Remove the account and add it again."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Innstillingene for denne kontoen er skadet. Fjern kontoen og legg den til på nytt."
+          }
+        }
+      }
+    },
+    "Brev couldn't read the API token from the keychain.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev couldn't read the API token from the keychain."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke lese API-tokenet fra Nøkkelringen."
+          }
+        }
+      }
+    },
+    "This mail server can't send messages later.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This mail server can't send messages later."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne e-postserveren kan ikke sende meldinger senere."
+          }
+        }
+      }
+    },
+    "Choose another time.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose another time."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velg et annet tidspunkt."
+          }
+        }
+      }
+    },
+    "The message may already be sent, but the server never confirmed it. Look in Sent before you try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The message may already be sent, but the server never confirmed it. Look in Sent before you try again."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meldingen kan allerede være sendt, men serveren bekreftet det aldri. Se i Sendt før du prøver igjen."
+          }
+        }
+      }
+    },
+    "The mail server asked Brev to wait. Try again in %lld seconds.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The mail server asked Brev to wait. Try again in %lld second."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The mail server asked Brev to wait. Try again in %lld seconds."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "E-postserveren ba Brev om å vente. Prøv igjen om %lld sekund."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "E-postserveren ba Brev om å vente. Prøv igjen om %lld sekunder."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "The mail server isn't available right now (error %lld).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The mail server isn't available right now (error %lld)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-postserveren er ikke tilgjengelig akkurat nå (feil %lld)."
+          }
+        }
+      }
+    },
+    "The mail server refused the request (error %lld).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The mail server refused the request (error %lld)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-postserveren avviste forespørselen (feil %lld)."
+          }
+        }
+      }
+    },
+    "The mail server keeps a message for at most %@. Choose an earlier time.": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-postserveren holder på en melding i høyst %@. Velg et tidligere tidspunkt."
+          }
+        }
+      }
+    },
+    "There is still mail in this folder. Move or delete it first.": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Det er fortsatt e-post i denne mappen. Flytt eller slett den først."
+          }
+        }
+      }
+    },
+    "There are still folders in this folder. Move or delete them first.": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Det er fortsatt mapper i denne mappen. Flytt eller slett dem først."
           }
         }
       }

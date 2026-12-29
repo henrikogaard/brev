@@ -24,13 +24,12 @@ struct MailboxViewSection: View {
     @State private var smartViewCount = 0
     @State private var profileCount = 0
 
-    private let settingsStore: SettingsPersistenceStore
-    /// iPhone and iPad choose a profile in the mailbox list instead.
-    private let showsProfiles: Bool
+    static let tabsTitle = String(localized: "Inbox tabs", bundle: .module)
 
-    init(settingsStore: SettingsPersistenceStore = .standard, showsProfiles: Bool = false) {
+    private let settingsStore: SettingsPersistenceStore
+
+    init(settingsStore: SettingsPersistenceStore = .standard) {
         self.settingsStore = settingsStore
-        self.showsProfiles = showsProfiles
         _settings = StoredSettings(settingsStore)
         _classification = StoredSettings(settingsStore)
         _folders = StoredSettings(settingsStore)
@@ -95,7 +94,7 @@ struct MailboxViewSection: View {
                 isOn: $settings.groupByDate
             )
             SettingsPickerRow(
-                title: String(localized: "Inbox classification", bundle: .module),
+                title: Self.tabsTitle,
                 subtitle: classification.mode.subtitle,
                 selection: $classification.mode
             ) {
@@ -110,18 +109,16 @@ struct MailboxViewSection: View {
         SettingsGroup(title: String(localized: "Your own views", bundle: .module)) {
             SettingsNavigationRow(
                 SettingsSubpage.smartViews.title,
-                subtitle: String(localized: "Saved searches in the sidebar", bundle: .module),
+                subtitle: String(localized: "Lists such as Today, Flagged and VIP", bundle: .module),
                 value: settingsCount(smartViewCount),
                 to: .smartViews
             )
-            if showsProfiles {
-                SettingsNavigationRow(
-                    SettingsSubpage.profiles.title,
-                    subtitle: String(localized: "Switch between sets of mailboxes", bundle: .module),
-                    value: settingsCount(profileCount),
-                    to: .profiles
-                )
-            }
+            SettingsNavigationRow(
+                SettingsSubpage.profiles.title,
+                subtitle: String(localized: "Switch between sets of mailboxes", bundle: .module),
+                value: settingsCount(profileCount),
+                to: .profiles
+            )
             SettingsNavigationRow(
                 SettingsSubpage.sidebarFolders.title,
                 value: settingsCount(SidebarFoldersSection.shownCount(folders)),
@@ -180,7 +177,7 @@ struct SidebarFoldersSection: View {
             Entry(
                 role: .archive,
                 symbolName: "archivebox",
-                title: String(localized: "Archive", bundle: .module),
+                title: String(localized: "archiveFolder.title", defaultValue: "Archive", bundle: .module),
                 isShown: \.showArchive
             ),
             Entry(

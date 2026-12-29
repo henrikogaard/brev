@@ -113,7 +113,7 @@ public actor ProviderHostedAIBackend: AIBackend {
         let (data, response) = try await urlSession.data(for: request)
 
         guard let http = response as? HTTPURLResponse else {
-            throw AIBackendError.networkError("Invalid response")
+            throw AIBackendError.answerCutOff(detail: "Not an HTTP response")
         }
 
         switch http.statusCode {
@@ -123,7 +123,7 @@ public actor ProviderHostedAIBackend: AIBackend {
         case 429:
             throw AIBackendError.rateLimited
         default:
-            let message = String(data: data, encoding: .utf8) ?? "Unknown error"
+            let message = String(data: data, encoding: .utf8) ?? ""
             throw AIBackendError.serverError(statusCode: http.statusCode, message: message)
         }
     }

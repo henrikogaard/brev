@@ -11,6 +11,7 @@
  */
 
 import BrevCalendar
+import Contacts
 import Foundation
 
 /// Presentation strings for cached contacts (ADR-0072 browsing).
@@ -72,6 +73,16 @@ public enum ContactPresentation {
             return String(localized: "Fax", bundle: .module)
         case "pager":
             return String(localized: "Pager", bundle: .module)
+        case "homepage":
+            return String(localized: "Home page", bundle: .module)
+        case "profile":
+            return String(localized: "Profile", bundle: .module)
+        case "birthday":
+            return String(localized: "Birthday", bundle: .module)
+        case "anniversary":
+            return String(localized: "Anniversary", bundle: .module)
+        case "main":
+            return String(localized: "Main", bundle: .module)
         case "other":
             return String(localized: "Other", bundle: .module)
         default:
@@ -107,6 +118,21 @@ public enum ContactPresentation {
         .compactMap { $0 }
         .filter { !$0.isEmpty }
         .joined(separator: ", ")
+    }
+
+    /// The address on lines of its own, in the order used where the contact lives.
+    static func mailingText(for address: PIMContactAddress) -> String {
+        let postal = CNMutablePostalAddress()
+        postal.street = address.street ?? ""
+        postal.city = address.city ?? ""
+        postal.state = address.region ?? ""
+        postal.postalCode = address.postalCode ?? ""
+        postal.country = address.country ?? ""
+        return CNPostalAddressFormatter.string(from: postal, style: .mailingAddress)
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
     }
 
     /// Alphabetical section key for a contact — the display name's first

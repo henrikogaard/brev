@@ -13,9 +13,10 @@
 import BrevAI
 import Foundation
 
-/// Transparency labels shown on mailbox chat assistant turns.
+/// Where an answer in the chat came from: the AI service that wrote it, or this
+/// device when Brev answered without one.
 enum MailboxChatProviderLabelPolicy {
-    static let mailboxChat = "Mailbox chat"
+    static let mailboxChat = OnDeviceAIPlatformLabel.transparencyLabel
 
     static func localClarification() -> String {
         mailboxChat

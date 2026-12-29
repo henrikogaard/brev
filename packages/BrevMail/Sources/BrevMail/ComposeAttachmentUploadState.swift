@@ -138,16 +138,24 @@ enum ComposeAttachmentUploadState {
 
     static func unresolvedFailureMessage(for attachments: [PendingAttachment]) -> String? {
         attachments.contains { $0.uploadErrorMessage != nil }
-            ? String(localized: "Retry or remove failed attachments before saving or sending.", bundle: .module)
+            ? failedFilesMessage
             : nil
+    }
+
+    /// Shown instead of saving or sending while a file in the message failed.
+    static var failedFilesMessage: String {
+        String(
+            localized: "A file couldn't be attached. Try again or remove it before you save or send.",
+            bundle: .module
+        )
     }
 
     static func statusText(for attachment: PendingAttachment) -> String? {
         guard let uploadErrorMessage = attachment.uploadErrorMessage else { return nil }
-        return String(localized: "Upload failed: \(uploadErrorMessage)", bundle: .module)
+        return String(localized: "Couldn't upload the file. \(uploadErrorMessage)", bundle: .module)
     }
 
     static func retryActionTitle(for attachment: PendingAttachment) -> String? {
-        attachment.uploadErrorMessage == nil ? nil : String(localized: "Retry on Send", bundle: .module)
+        attachment.uploadErrorMessage == nil ? nil : String(localized: "Try Again", bundle: .module)
     }
 }

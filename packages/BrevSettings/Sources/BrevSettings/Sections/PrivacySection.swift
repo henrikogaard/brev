@@ -23,27 +23,38 @@ struct PrivacySection: View {
     @State private var usesEncryption: Bool
     @State private var isReviewingChoices = false
 
+    static let loadImagesTitle = settingsText(
+        mac: String(localized: "Load images from the internet", bundle: .module),
+        phone: String(localized: "Load images", bundle: .module)
+    )
+    static let trackingTitle = String(localized: "Remove tracking pixels", bundle: .module)
+    static let spotlightTitle = String(localized: "Show mail in Spotlight", bundle: .module)
+    static let reviewTitle = String(localized: "Review Privacy Choices…", bundle: .module)
+
     private let settingsStore: SettingsPersistenceStore
     private let onAIProviderConfigurationChanged: () async -> Void
 
-    /// When the images of a message load from the web.
-    private enum ImageLoading: CaseIterable {
-        case never, trustedSenders, always
+    /// When images from the internet load by themselves. Stored as two switches.
+    enum ImageLoading: CaseIterable {
+        case ask, known, always
 
         var title: String {
             switch self {
-            case .never: String(localized: "Never", bundle: .module)
-            case .trustedSenders: String(localized: "Only from trusted senders", bundle: .module)
-            case .always: String(localized: "Always", bundle: .module)
+            case .ask: String(localized: "Ask each time", bundle: .module)
+            case .known: String(localized: "From people I know", bundle: .module)
+            case .always: String(localized: "loadImages.always", defaultValue: "Always", bundle: .module)
             }
         }
-    }
 
-    /// The name search finds it by.
-    static let imagesTitle = settingsText(
-        mac: String(localized: "Load images in mail", bundle: .module),
-        phone: String(localized: "Load images", bundle: .module)
-    )
+        init(_ settings: MailboxViewSettings) {
+            self = settings.allowRemoteContent ? .always : settings.allowRemoteContentForTrustedSenders ? .known : .ask
+        }
+
+        func apply(to settings: inout MailboxViewSettings) {
+            settings.allowRemoteContent = self == .always
+            settings.allowRemoteContentForTrustedSenders = self != .ask
+        }
+    }
 
     init(
         settingsStore: SettingsPersistenceStore = .standard,
@@ -64,13 +75,13 @@ struct PrivacySection: View {
                 SettingsGroup {
                     SettingsNavigationRow(
                         SettingsSubpage.encryption.title,
-                        subtitle: String(localized: "S/MIME certificates and keys", bundle: .module),
+                        subtitle: String(localized: "Your certificates and other people's", bundle: .module),
                         value: settingsOnOff(usesEncryption),
                         to: .encryption
                     )
                 }
-                SettingsButtonRow {
-                    SettingsButton(String(localized: "Review your choices…", bundle: .module)) {
+                SettingsActionGroup {
+                    SettingsButton(Self.reviewTitle) {
                         isReviewingChoices = true
                     }
                 }
@@ -94,31 +105,27 @@ struct PrivacySection: View {
     }
 
     private var mailGroup: some View {
-        SettingsGroup(subtitle: settingsPhoneNote(String(
-            localized: "Likely tracking images are removed before they show, even when images are allowed. Spotlight finds mail only on this device, without Trash and Spam.",
+        SettingsGroup(subtitle: settingsPhoneNote(imageNote + " " + String(
+            localized: "Spotlight finds the mail stored on this device, except Trash and Spam. Nothing is sent anywhere.",
             bundle: .module
         ))) {
-            SettingsPickerRow(
-                title: Self.imagesTitle,
-                subtitle: imageNote,
-                selection: imageLoading
-            ) {
-                ForEach(ImageLoading.allCases, id: \.self) { Text($0.title).tag($0) }
+            SettingsPickerRow(title: Self.loadImagesTitle, subtitle: imageNote, selection: imageLoading) {
+                ForEach(ImageLoading.allCases, id: \.self) { Text(verbatim: $0.title).tag($0) }
             }
             .disabled(!mailbox.useRichRenderer)
             SettingsToggleRow(
-                title: String(localized: "Remove tracking", bundle: .module),
+                title: Self.trackingTitle,
                 subtitle: String(
-                    localized: "Remove likely tracking images before they render, even when remote content is allowed.",
+                    localized: "Leaves out images that seem to be there only to track you.",
                     bundle: .module
                 ),
                 isOn: $mailbox.stripTrackingPixels
             )
             SettingsNavigationRow(SettingsSubpage.senderImages.title, value: senderImageSummary, to: .senderImages)
             SettingsToggleRow(
-                title: String(localized: "Find mail in Spotlight", bundle: .module),
+                title: Self.spotlightTitle,
                 subtitle: String(
-                    localized: "Only on this device, without Trash and Spam. Turning it off clears the index.",
+                    localized: "Finds the mail stored on this device, except Trash and Spam. Nothing is sent anywhere.",
                     bundle: .module
                 ),
                 isOn: $spotlight.isEnabled
@@ -128,17 +135,8 @@ struct PrivacySection: View {
 
     private var imageLoading: Binding<ImageLoading> {
         Binding(
-            get: {
-                guard mailbox.useRichRenderer else { return .never }
-                if mailbox.allowRemoteContent { return .always }
-                return mailbox.allowRemoteContentForTrustedSenders ? .trustedSenders : .never
-            },
-            set: { choice in
-                $mailbox.update {
-                    $0.allowRemoteContent = choice == .always
-                    $0.allowRemoteContentForTrustedSenders = choice != .never
-                }
-            }
+            get: { ImageLoading(mailbox) },
+            set: { choice in $mailbox.update { choice.apply(to: &$0) } }
         )
     }
 
@@ -149,8 +147,12 @@ struct PrivacySection: View {
                 bundle: .module
             )
         }
-        return imageLoading.wrappedValue == .trustedSenders
-            ? Self.trustedSendersSubtitle(stripTrackingPixels: mailbox.stripTrackingPixels) : ""
+        return ImageLoading(mailbox) == .known
+            ? String(localized: "People in Contacts and people you have written to.", bundle: .module)
+            : String(
+                localized: "Images can tell the sender when you read a message, and roughly where you are.",
+                bundle: .module
+            )
     }
 
     private var senderImageSummary: String {
@@ -170,21 +172,5 @@ struct PrivacySection: View {
         $senderImages.reload()
         $spotlight.reload()
         usesEncryption = settingsStore.encryptionSettings().smimeEnabled
-    }
-
-    static let resourceBundle: Bundle = .module
-
-    /// Who counts as trusted, and whether tracking is still removed for them.
-    static func trustedSendersSubtitle(stripTrackingPixels: Bool) -> String {
-        if stripTrackingPixels {
-            return String(
-                localized: "Automatically load remote images from your Contacts and people you have emailed. Known tracking pixels remain blocked.",
-                bundle: .module
-            )
-        }
-        return String(
-            localized: "Automatically load remote images from your Contacts and people you have emailed. Tracking-pixel removal is currently off.",
-            bundle: .module
-        )
     }
 }

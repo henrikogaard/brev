@@ -224,9 +224,7 @@ public struct CalendarRootView: View {
 
     private var leadingColumn: some View {
         VStack(spacing: 0) {
-            if !model.staleSources.isEmpty || model.hasRetainedCache {
-                staleBanner
-            }
+            notices
             if let editing {
                 PIMOfflineQueueBanner(
                     pendingCount: editing.pendingWriteCount,
@@ -251,26 +249,14 @@ public struct CalendarRootView: View {
                     }
                 )
             }
-            if let lastError = model.lastError {
-                errorBanner(lastError)
-            }
-            if let lastError = editing?.lastError {
-                errorBanner(lastError)
-            }
-            if let deepLinkNotice = model.deepLinkNotice {
-                errorBanner(deepLinkNotice) { model.dismissDeepLinkNotice() }
-            }
-            #if os(macOS)
             if model.hasSources {
+                #if os(macOS)
                 navigationHeader
+                #else
+                dateHeader
+                #endif
             }
-            #endif
             content
-            #if os(iOS)
-            if model.hasSources, model.showsDateNavigation {
-                dateControls
-            }
-            #endif
         }
         #if os(iOS)
         .navigationTitle(iOSNavigationTitle)
@@ -286,11 +272,7 @@ public struct CalendarRootView: View {
     @ViewBuilder
     private var content: some View {
         if model.isLoading, model.events.isEmpty {
-            ProgressView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityLabel(
-                    String(localized: "Loading events", bundle: .module)
-                )
+            PIMLoadingState(title: String(localized: "loading.events", defaultValue: "Loading events…", bundle: .module))
         } else if !model.hasSources {
             PIMNoSourcesView(
                 kind: .calendar,
@@ -307,6 +289,9 @@ public struct CalendarRootView: View {
                     collectionFor: { model.collection(for: $0) },
                     selectedOccurrenceID: occurrenceSelection
                 )
+                #if os(iOS)
+                .refreshable { await syncNowWithReplay() }
+                #endif
             case .day:
                 CalendarDayView(
                     day: model.selectedDay,
@@ -391,55 +376,41 @@ public struct CalendarRootView: View {
             }
             .id(occurrence.id)
         } else {
-            #if os(macOS)
-            CalendarDayOverview(
-                day: model.selectedDay,
-                // The agenda already lists the days beside this pane.
-                events: model.viewMode == .agenda ? nil : model.events(onDay: model.selectedDay),
-                upcoming: model.viewMode == .agenda ? [] : Array(model.visibleOccurrences.lazy.filter { occurrence in
-                    CalendarEventPresentation.dayStart(for: occurrence, calendar: calendar)
-                        .map { $0 > model.selectedDay } ?? false
-                }.prefix(3)),
-                collectionFor: { model.collection(for: $0) },
-                onNewEvent: canAddEvent ? { _ = Task { await presentNewEvent() } } : nil,
-                onSelect: { model.selectedOccurrenceID = $0 }
-            )
-            #else
-            emptyDetail
-            #endif
+            if model.viewMode == .agenda {
+                // The agenda already lists the events, so its other half shows the time between them.
+                GeometryReader { proxy in
+                    if proxy.size.width >= CalendarComingWeekView.minimumWidth {
+                        CalendarComingWeekView(model: model, selectedOccurrenceID: occurrenceSelection)
+                            .id(model.selectedDay)
+                    } else {
+                        dayOverview
+                    }
+                }
+            } else {
+                dayOverview
+            }
         }
+    }
+
+    private var dayOverview: some View {
+        CalendarDayOverview(
+            day: model.selectedDay,
+            // The agenda already lists the days beside this pane.
+            events: model.viewMode == .agenda ? nil : model.events(onDay: model.selectedDay),
+            upcoming: model.viewMode == .agenda ? [] : Array(model.visibleOccurrences.lazy.filter { occurrence in
+                CalendarEventPresentation.dayStart(for: occurrence, calendar: calendar)
+                    .map { $0 > model.selectedDay } ?? false
+            }.prefix(3)),
+            collectionFor: { model.collection(for: $0) },
+            onNewEvent: canAddEvent ? { _ = Task { await presentNewEvent() } } : nil,
+            onSelect: { model.selectedOccurrenceID = $0 }
+        )
     }
 
     private var canAddEvent: Bool {
         guard let editing else { return false }
         return editing.canAuthor && editing.defaultTarget != nil
     }
-
-    #if os(iOS)
-    @ViewBuilder
-    private var emptyDetail: some View {
-        if hasSelectableEvents {
-            ContentUnavailableView(
-                String(localized: "No event selected", bundle: .module),
-                systemImage: "calendar",
-                description: Text(String(
-                    localized: "Select an event to see its details.",
-                    bundle: .module
-                ))
-            )
-            .foregroundStyle(theme.textSecondary.color)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
-        } else {
-            // The agenda can be entirely hidden on the inner display.
-            noEvents.toolbar {
-                if columnVisibility == .detailOnly {
-                    ToolbarItem(placement: .primaryAction) { syncButton }
-                }
-            }
-        }
-    }
-    #endif
 
     private func saveAction(
         for event: PIMEvent
@@ -553,90 +524,35 @@ public struct CalendarRootView: View {
             && request.resolved.attachment == request.attachment
     }
 
-    #if os(iOS)
-    private var hasSelectableEvents: Bool {
-        model.hasSources && !model.events.isEmpty
-    }
-    #endif
-
     // MARK: - Banners
 
-    /// Kept-cache warning: a failed/disconnected/auth-required source
-    /// still renders its last snapshot, flagged so the data's age is
-    /// never ambiguous (ADR-0072 staleness contract).
-    private var staleBanner: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            Image(systemName: "exclamationmark.triangle")
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                Text(String(
-                    localized: "Showing cached data",
-                    bundle: .module
-                ))
-                .brevFont(.subheadline)
-                if let lastSyncAt = model.lastSyncAt {
-                    Text(String(
-                        localized:
-                        "Last updated \(lastSyncAt.formatted(.relative(presentation: .named)))",
-                        bundle: .module
-                    ))
-                    .brevFont(.caption)
-                }
-            }
-            Spacer(minLength: BrevSpacing.sm)
-        }
-        .foregroundStyle(theme.warning.color)
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.sm)
-        .background(theme.bgSecondary.color)
-        .accessibilityElement(children: .combine)
-    }
-
-    private func errorBanner(
-        _ message: String,
-        onDismiss: (() -> Void)? = nil
-    ) -> some View {
-        HStack(spacing: BrevSpacing.sm) {
-            Image(systemName: "exclamationmark.circle")
-                .accessibilityHidden(true)
-            Text(message)
-                .brevFont(.caption)
-            Spacer(minLength: BrevSpacing.sm)
-            if let onDismiss {
-                Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                        .brevFont(.caption)
-                }
-                .buttonStyle(.borderless)
-                .help(String(localized: "Dismiss", bundle: .module))
-                .accessibilityLabel(String(localized: "Dismiss", bundle: .module))
-            }
-        }
-        .foregroundStyle(theme.danger.color)
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.sm)
-        .background(theme.bgSecondary.color)
-        // A dismissable banner keeps its button reachable on its own.
-        .accessibilityElement(children: onDismiss == nil ? .combine : .contain)
+    private var notices: some View {
+        PIMNotices(
+            isOutOfDate: !model.staleSources.isEmpty || model.hasRetainedCache,
+            lastSyncAt: model.lastSyncAt,
+            syncFailures: PIMProblem.syncFailures(of: model.sources, lastSyncAt: model.lastSyncAt),
+            onSync: model.canSyncAny ? { Task { await syncNowWithReplay() } } : nil,
+            errors: [model.lastError, editing?.lastError],
+            linkNotice: model.deepLinkNotice,
+            onDismissLinkNotice: model.dismissDeepLinkNotice
+        )
     }
 
     // MARK: - Empty state + toolbar
 
     private var noEvents: some View {
-        let message = model.searchText.isEmpty
-            ? String(
-                localized: "Synced events will appear here. Use Sync Now to refresh the cache.",
-                bundle: .module
-            )
-            : String(localized: "No events match your search.", bundle: .module)
-        return ContentUnavailableView(
-            String(localized: "No events", bundle: .module),
-            systemImage: "calendar",
-            description: Text(message)
+        let calendars = model.collectionsBySource.values.joined()
+        return PIMEmptyState(
+            symbol: "calendar",
+            title: String(localized: "No events", bundle: .module),
+            message: !calendars.isEmpty && calendars.allSatisfy { !$0.isVisible }
+                ? String(localized: "All your calendars are hidden.", bundle: .module)
+                : String(localized: "Nothing planned for \(model.rangeTitle).", bundle: .module),
+            searchText: model.searchText,
+            newTitle: canAddEvent ? String(localized: "New Event", bundle: .module) : nil,
+            onNew: { Task { await presentNewEvent() } },
+            onSync: model.canSyncAny ? { Task { await syncNowWithReplay() } } : nil
         )
-        .foregroundStyle(theme.textSecondary.color)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
     }
 
     /// Delete requires an existing grant, even when Edit can request one.
@@ -720,7 +636,7 @@ public struct CalendarRootView: View {
 
     private var syncButton: some View {
         PIMSyncButton(
-            label: String(localized: "Sync calendars now", bundle: .module),
+            label: String(localized: "Sync Calendars Now", bundle: .module),
             canSync: model.canSyncAny, syncing: !model.syncingSourceIDs.isEmpty,
             action: syncNowWithReplay
         )
@@ -746,38 +662,13 @@ public struct CalendarRootView: View {
     // MARK: - iOS chrome
 
     #if os(iOS)
-    /// The range title (month, week or day) while a date layout is active;
-    /// the surface name for the agenda.
+    /// The dates on show, also for the agenda. The bar shows the layout menu in their place.
     private var iOSNavigationTitle: String {
-        model.hasSources && model.showsDateNavigation
-            ? model.rangeTitle
-            : String(localized: "Calendar", bundle: .module)
+        model.hasSources ? model.rangeTitle : String(localized: "Calendar", bundle: .module)
     }
 
-    private var compactRangeTitle: String {
-        switch model.viewMode {
-        case .week:
-            let days = model.selectedWeekDays
-            guard let start = days.first, let end = days.last else { return model.rangeTitle }
-            var style = Date.IntervalFormatStyle().month(.abbreviated).day()
-            style.timeZone = calendar.timeZone
-            style.calendar = calendar
-            style.locale = calendar.locale ?? .current
-            return (start ..< end).formatted(style)
-        case .day:
-            return model.selectedDay.formatted(CalendarGridLayout.displayStyle(
-                .dateTime.weekday(.abbreviated).day().month(.abbreviated), calendar: calendar
-            ))
-        case .month:
-            return model.selectedDay.formatted(CalendarGridLayout.displayStyle(
-                .dateTime.month(.abbreviated).year(), calendar: calendar
-            ))
-        case .agenda:
-            return model.rangeTitle.replacingOccurrences(of: " – ", with: "–")
-        }
-    }
-
-    /// Keep sync beside the add action, as in Contacts and Tasks.
+    /// New Event stays in the bar. Which calendars show and Sync share the More menu, as in
+    /// Contacts and Tasks.
     @ToolbarContentBuilder
     private var iOSToolbarContent: some ToolbarContent {
         if model.hasSources {
@@ -800,28 +691,57 @@ public struct CalendarRootView: View {
                 )
             }
         }
+        if model.hasSources, !model.sidebarSections.isEmpty {
+            ToolbarItem(placement: .secondaryAction) { calendarsMenu }
+        }
         if model.hasSources {
-            PIMSyncItem(prominent: true) { syncButton }
+            PIMSyncItem { syncButton }
         }
     }
 
-    /// A floating bottom toolbar can obscure an event just above the mode switcher.
-    private var dateControls: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            Button {
-                model.goToToday()
-            } label: {
-                Text("Today", bundle: .module)
-                    .frame(minHeight: CalendarNavigationPresentation.minimumControlSize)
-                    .padding(.horizontal, BrevSpacing.sm)
-                    .contentShape(Rectangle())
+    /// Shows or hides each calendar, as the sidebar does on the Mac.
+    private var calendarsMenu: some View {
+        Menu {
+            ForEach(model.sidebarSections) { section in
+                Section(section.title) {
+                    ForEach(section.items) { item in
+                        Toggle(item.collection.displayName, isOn: Binding(
+                            get: { item.collection.isVisible },
+                            set: { isVisible in
+                                Task { await model.setVisible(isVisible, collection: item.collection) }
+                            }
+                        ))
+                    }
+                }
             }
-            Spacer()
+        } label: {
+            Label(String(localized: "Calendars", bundle: .module), systemImage: "calendar")
+        }
+        .menuActionDismissBehavior(.disabled)
+    }
+
+    /// The dates on show, with the buttons that change them at the end, as in the system's calendar.
+    private var dateHeader: some View {
+        HStack(spacing: 0) {
+            Text(verbatim: model.rangeTitle)
+                .brevFont(.headline)
+                .foregroundStyle(theme.textPrimary.color)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: BrevSpacing.sm)
             stepButton(
                 systemName: "chevron.left",
                 label: CalendarNavigationPresentation.previousLabel(for: model.viewMode),
                 action: model.goToPrevious
             )
+            Button {
+                model.goToToday()
+            } label: {
+                Text("Today", bundle: .module)
+                    .frame(minHeight: CalendarNavigationPresentation.minimumControlSize)
+                    .contentShape(Rectangle())
+            }
             stepButton(
                 systemName: "chevron.right",
                 label: CalendarNavigationPresentation.nextLabel(for: model.viewMode),
@@ -829,7 +749,8 @@ public struct CalendarRootView: View {
             )
         }
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-        .padding(.horizontal, BrevSpacing.md)
+        .padding(.leading, BrevSpacing.lg)
+        .padding(.trailing, BrevSpacing.xs)
         .background(BrevWindowSurfaceBackground(role: .content))
     }
 
@@ -846,23 +767,19 @@ public struct CalendarRootView: View {
                 }
             }
         } label: {
-            VStack(spacing: 0) {
-                Text(compactRangeTitle)
-                    .brevFont(.headline)
+            HStack(spacing: BrevSpacing.xs) {
+                Text(model.viewMode.title)
                     .foregroundStyle(theme.textPrimary.color)
-                    .minimumScaleFactor(0.72)
-                HStack(spacing: BrevSpacing.xs) {
-                    Text(model.viewMode.title)
-                    Image(systemName: "chevron.down").imageScale(.small)
-                }
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
+                Image(systemName: "chevron.down")
+                    .imageScale(.small)
+                    .foregroundStyle(theme.textSecondary.color)
             }
+            .brevFont(.headline)
             .fontWeight(.semibold)
             .lineLimit(1)
             .dynamicTypeSize(...DynamicTypeSize.xLarge)
             .frame(minHeight: CalendarNavigationPresentation.minimumControlSize)
-            .fixedSize(horizontal: false, vertical: true)
+            .fixedSize()
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -870,7 +787,7 @@ public struct CalendarRootView: View {
         .accessibilityLabel(
             String(localized: "Calendar layout", bundle: .module)
         )
-        .accessibilityValue("\(model.viewMode.title), \(model.rangeTitle)")
+        .accessibilityValue(model.viewMode.title)
     }
 
     private func stepButton(
@@ -898,7 +815,13 @@ public struct CalendarRootView: View {
     private var navigationHeader: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: BrevSpacing.md) {
-                layoutPicker.pickerStyle(.segmented).fixedSize()
+                BrevSegmentedControl(
+                    String(localized: "Calendar layout", bundle: .module), selection: Bindable(model).viewMode,
+                    segments: CalendarBrowsingModel.ViewMode.allCases.map { BrevSegment($0.title, value: $0) },
+                    // As tall as Today beside it.
+                    size: .compact
+                )
+                .fixedSize()
                 if model.showsDateNavigation {
                     dateControls
                     rangeTitle.fixedSize()
@@ -906,7 +829,7 @@ public struct CalendarRootView: View {
                 Spacer(minLength: 0)
             }
             HStack(spacing: BrevSpacing.sm) {
-                layoutPicker.pickerStyle(.menu).fixedSize()
+                layoutPicker.fixedSize()
                 if model.showsDateNavigation {
                     dateControls
                     rangeTitle.fixedSize()
@@ -914,7 +837,7 @@ public struct CalendarRootView: View {
                 Spacer(minLength: 0)
             }
             VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                layoutPicker.pickerStyle(.menu).fixedSize()
+                layoutPicker.fixedSize()
                 if model.showsDateNavigation {
                     HStack(spacing: BrevSpacing.sm) {
                         dateControls
@@ -937,28 +860,29 @@ public struct CalendarRootView: View {
     }
 
     private var dateControls: some View {
-        HStack(spacing: BrevSpacing.xxs) {
-            Button {
-                model.goToPrevious()
-            } label: {
-                Image(systemName: "chevron.left")
+        HStack(spacing: BrevSpacing.xs) {
+            Button(String(localized: "Today", bundle: .module)) { model.goToToday() }
+                .buttonStyle(BrevPushButtonStyle(.secondary, size: .compact))
+            HStack(spacing: 0) {
+                BrevIconButton(
+                    systemName: "chevron.left",
+                    accessibilityLabel: "Previous",
+                    bundle: .module,
+                    iconSize: 12,
+                    macHitSize: 24
+                ) {
+                    model.goToPrevious()
+                }
+                BrevIconButton(
+                    systemName: "chevron.right",
+                    accessibilityLabel: "Next",
+                    bundle: .module,
+                    iconSize: 12,
+                    macHitSize: 24
+                ) {
+                    model.goToNext()
+                }
             }
-            .accessibilityLabel(
-                String(localized: "Previous", bundle: .module)
-            )
-            Button {
-                model.goToToday()
-            } label: {
-                Text(String(localized: "Today", bundle: .module))
-            }
-            Button {
-                model.goToNext()
-            } label: {
-                Image(systemName: "chevron.right")
-            }
-            .accessibilityLabel(
-                String(localized: "Next", bundle: .module)
-            )
         }
         .fixedSize()
     }
@@ -989,15 +913,66 @@ public struct CalendarRootView: View {
                 Text(mode.title).tag(mode)
             }
         }
+        .brevMenuPicker()
         .labelsHidden()
         .accessibilityLabel(String(localized: "Calendar layout", bundle: .module))
     }
     #endif
 }
 
+/// The next seven days beside the agenda.
+private struct CalendarComingWeekView: View {
+    @Environment(\.calendar) private var calendar
+
+    /// The Mac always shows seven columns. iPhone and iPad show as many as fit.
+    #if os(macOS)
+    static let minimumWidth: CGFloat = 520
+    #else
+    static let minimumWidth: CGFloat = 320
+    #endif
+
+    let model: CalendarBrowsingModel
+    @Binding var selectedOccurrenceID: PIMEventOccurrence.ID?
+    /// The day in the middle where only a few fit. It leaves the agenda where it is.
+    @State private var focusedDay: Date?
+
+    var body: some View {
+        let days = (0 ..< 7).compactMap { calendar.date(byAdding: .day, value: $0, to: model.selectedDay) }
+        CalendarWeekView(
+            days: days,
+            allDayFor: { model.allDayEvents(onDay: $0) },
+            lanesFor: { model.timedLanes(onDay: $0) },
+            collectionFor: { model.collection(for: $0) },
+            selectedOccurrenceID: $selectedOccurrenceID,
+            onSelectDay: { day in
+                model.selectDay(day)
+                model.viewMode = .day
+            },
+            selectedDay: focusedDay ?? model.selectedDay,
+            onFocusDay: { day in
+                if days.contains(day) { focusedDay = day }
+            }
+        )
+        #if os(macOS)
+        .padding(.top, BrevSpacing.sm)
+        #else
+        .navigationTitle(title(from: days))
+        #endif
+        .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
+    }
+
+    #if os(iOS)
+    private func title(from days: [Date]) -> String {
+        guard let first = days.first, let last = days.last,
+              let end = calendar.date(byAdding: .day, value: 1, to: last) else { return "" }
+        return CalendarGridLayout.agendaTitle(covering: DateInterval(start: first, end: end), calendar: calendar)
+    }
+    #endif
+}
+
 #if os(iOS)
 private extension View {
-    /// Keep the range in the same place when a longer month or Dynamic Type would move it beside Search.
+    /// Keep the layout menu in the same place when Dynamic Type would move it beside Search.
     @ViewBuilder
     func centerCalendarTitle() -> some View {
         #if compiler(>=6.4.2)

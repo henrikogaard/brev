@@ -16,14 +16,22 @@ import Testing
 
 @Suite("SecurityKeyMaterialSettings")
 struct SecurityKeyMaterialSettingsTests {
-    @Test("settings default to local-only safe import and export preferences")
-    func defaultsUseSafeImportExportPreferences() {
-        let defaults = SecurityKeyMaterialSettings.defaults
+    @Test("there are no certificates until one is added")
+    func defaults() {
+        #expect(SecurityKeyMaterialSettings.defaults.records.isEmpty)
+    }
 
-        #expect(defaults.records.isEmpty)
-        #expect(defaults.importExport.smimeExportFormat == .pkcs12)
-        #expect(defaults.importExport.includePrivateMaterialInExport == false)
-        #expect(defaults.importExport.allowReplacingExistingMaterialOnImport == false)
+    @Test("a certificate that has expired signs and encrypts nothing")
+    func expired() {
+        var record = SecurityKeyMaterialSettings.Record(
+            id: "old", family: .smime, label: "Old", emailAddress: "work@example.com", fingerprint: "AA11",
+            algorithm: "RSA 2048", canSign: true, canEncrypt: true, hasPrivateMaterial: true, trust: .trusted,
+            importedAt: Date(timeIntervalSince1970: 0)
+        )
+        let now = Date(timeIntervalSince1970: 1_779_957_000)
+        #expect(record.isUsable(at: now))
+        record.expiresAt = now.addingTimeInterval(-60)
+        #expect(!record.isUsable(at: now))
     }
 
     @Test("records persist and trusted capability counts are derived")
@@ -67,94 +75,6 @@ struct SecurityKeyMaterialSettingsTests {
         #expect(restored.records.allSatisfy { $0.family == .smime })
         #expect(restored.trustedSigningRecordCount == 1)
         #expect(restored.trustedEncryptionRecordCount == 1)
-    }
-
-    @Test("bulk destructive actions require typed confirmation")
-    func bulkDestructiveActionsRequireTypedConfirmation() {
-        let removeOne = SecurityKeyMaterialConfirmationPolicy.confirmation(
-            for: .removeSelectedItem,
-            subjectLabel: "Work key"
-        )
-        let wipeAll = SecurityKeyMaterialConfirmationPolicy.confirmation(for: .removeAllMaterial)
-
-        #expect(removeOne.requiresTypedConfirmation == false)
-        #expect(removeOne.isSatisfied(by: nil))
-        #expect(wipeAll.requiresTypedConfirmation)
-        #expect(!wipeAll.isSatisfied(by: nil))
-        #expect(!wipeAll.isSatisfied(by: "delete"))
-        #expect(wipeAll.isSatisfied(by: "DELETE"))
-    }
-
-    @Test("bulk delete executor refuses empty or wrong confirmation input without deleting keys")
-    func bulkDeleteExecutorRefusesEmptyOrWrongInput() {
-        let record1 = SecurityKeyMaterialSettings.Record(
-            id: "smime-1",
-            family: .smime,
-            label: "Signing identity",
-            emailAddress: "work@example.com",
-            fingerprint: "AA11",
-            algorithm: "RSA",
-            canSign: true,
-            canEncrypt: true,
-            hasPrivateMaterial: true,
-            trust: .trusted,
-            importedAt: Date(timeIntervalSince1970: 0)
-        )
-        let record2 = SecurityKeyMaterialSettings.Record(
-            id: "smime-2",
-            family: .smime,
-            label: "Recipient cert",
-            emailAddress: "peer@example.com",
-            fingerprint: "BB22",
-            algorithm: "RSA",
-            canSign: false,
-            canEncrypt: true,
-            hasPrivateMaterial: false,
-            trust: .trusted,
-            importedAt: Date(timeIntervalSince1970: 1)
-        )
-        var settings = SecurityKeyMaterialSettings(records: [record1, record2], importExport: .defaults)
-
-        // Empty or mismatched confirmation MUST NOT delete any records.
-        #expect(
-            SecurityKeyMaterialConfirmationPolicy.apply(
-                action: .removeAllSMIME,
-                recordID: nil,
-                confirmationInput: "",
-                to: &settings
-            ) == nil
-        )
-        #expect(settings.records.count == 2)
-
-        #expect(
-            SecurityKeyMaterialConfirmationPolicy.apply(
-                action: .removeAllMaterial,
-                recordID: nil,
-                confirmationInput: "delete",
-                to: &settings
-            ) == nil
-        )
-        #expect(settings.records.count == 2)
-
-        // Single-record removal uses normal confirmation without typed phrase.
-        let singleRemoved = SecurityKeyMaterialConfirmationPolicy.apply(
-            action: .removeSelectedItem,
-            recordID: "smime-2",
-            confirmationInput: "",
-            to: &settings
-        )
-        #expect(singleRemoved == ["smime-2"])
-        #expect(settings.records.map(\.id) == ["smime-1"])
-
-        // Exact "DELETE" proceeds with bulk removal.
-        let bulkRemoved = SecurityKeyMaterialConfirmationPolicy.apply(
-            action: .removeAllSMIME,
-            recordID: nil,
-            confirmationInput: "DELETE",
-            to: &settings
-        )
-        #expect(bulkRemoved == ["smime-1"])
-        #expect(settings.records.isEmpty)
     }
 
     private static func makeDefaults() throws -> UserDefaults {

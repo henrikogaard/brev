@@ -32,6 +32,15 @@ enum FolderSidebarDestinationActivation {
     }
 }
 
+/// Menu items that open an editor or a page of Settings.
+private enum SidebarMenuTitle {
+    static let manageProfiles = String(localized: "Manage Profiles", bundle: .module).askingFirst
+    static let editFavorites = String(localized: "Edit Favorites", bundle: .module).askingFirst
+    static let addAccount = String(localized: "Add Account", bundle: .module).askingFirst
+    static let newSmartView = String(localized: "New Smart View", bundle: .module).askingFirst
+    static let manageSmartViews = String(localized: "Manage Smart Views", bundle: .module).askingFirst
+}
+
 /// Folder sidebar — drives folder selection in `MailNavigationState`.
 ///
 /// Renders each `Folder` as a compact themed sidebar row with role
@@ -114,7 +123,9 @@ public struct FolderSidebar: View {
     /// Mirrors the persisted saved-search store purely to trigger a re-render
     /// when the editor saves; actual data is read via `SmartMailboxSettings.load()`.
     @AppStorage(SmartMailboxSettings.storageKey) private var smartMailboxData = Data()
+    #if os(iOS)
     @State private var showsSmartViewSettings = false
+    #endif
     @State private var savedSearchEditorTarget: SavedSearchEditorTarget?
     #if os(macOS)
     /// Focus on the sidebar — while held, arrow keys drive the selection
@@ -132,11 +143,15 @@ public struct FolderSidebar: View {
     private let isSwitchingMailbox: Bool
     private let isMailboxSwitchBlocked: Bool
     private let capabilitiesForSource: (MailSourceID?) -> BackendCapabilities
+    /// Whether the account calls its folders labels (`.foldersAreLabels`).
+    private let foldersAreLabels: (MailSourceID?) -> Bool
     private let isFolderActionBlocked: Bool
     private let folderVisibility: FolderSidebarVisibilityPreferences
     private let folderAliasPreferences: FolderAliasPreferences
     private let onSelectProfile: ((MailProfile.ID) -> Void)?
     private let onManageProfiles: (() -> Void)?
+    /// Opens the Smart Views page in Settings on macOS. iOS has a sheet of its own.
+    private let onManageSmartViews: (() -> Void)?
     private let onSwitchMailbox: ((String) -> Void)?
     private let onDropMessages: (([String], Folder) -> Void)?
     private let onDropSourceMessages: (([String], MailSourceID, Folder) -> Void)?
@@ -155,15 +170,6 @@ public struct FolderSidebar: View {
     private let outboxPendingCount: Int
     private let onOpenOutbox: (() -> Void)?
     private let onOpenSettings: (() -> Void)?
-    /// Opens the Calendar browsing surface (ADR-0072). Nil hides the
-    /// footer entry — sessions without PIM wiring never show it.
-    private let onOpenCalendar: (() -> Void)?
-    /// Opens the Contacts browsing surface (ADR-0072). Nil hides the
-    /// footer entry — sessions without PIM wiring never show it.
-    private let onOpenContacts: (() -> Void)?
-    /// Opens the Tasks browsing surface (ADR-0072 #12). Nil hides the
-    /// footer entry — sessions without PIM wiring never show it.
-    private let onOpenTasks: (() -> Void)?
     private let onOpenMessages: (() -> Void)?
     /// "New Local Folder…" (ADR-0077) — always offered while a local backend
     /// exists, even when the local account is hidden for having no folders.
@@ -195,10 +201,12 @@ public struct FolderSidebar: View {
         isSwitchingMailbox: Bool = false,
         isMailboxSwitchBlocked: Bool = false,
         capabilitiesForSource: @escaping (MailSourceID?) -> BackendCapabilities = { _ in [] },
+        foldersAreLabels: @escaping (MailSourceID?) -> Bool = { _ in false },
         isFolderActionBlocked: Bool = false,
         folderAliasPreferences: FolderAliasPreferences = .defaults,
         onSelectProfile: ((MailProfile.ID) -> Void)? = nil,
         onManageProfiles: (() -> Void)? = nil,
+        onManageSmartViews: (() -> Void)? = nil,
         onSwitchMailbox: ((String) -> Void)? = nil,
         onDropMessages: (([String], Folder) -> Void)? = nil,
         onDropSourceMessages: (([String], MailSourceID, Folder) -> Void)? = nil,
@@ -216,9 +224,6 @@ public struct FolderSidebar: View {
         outboxPendingCount: Int = 0,
         onOpenOutbox: (() -> Void)? = nil,
         onOpenSettings: (() -> Void)? = nil,
-        onOpenCalendar: (() -> Void)? = nil,
-        onOpenContacts: (() -> Void)? = nil,
-        onOpenTasks: (() -> Void)? = nil,
         onOpenMessages: (() -> Void)? = nil,
         onNewLocalFolder: (() -> Void)? = nil,
         onNewFolder: ((MailSourceID?) -> Void)? = nil
@@ -234,10 +239,12 @@ public struct FolderSidebar: View {
         self.isSwitchingMailbox = isSwitchingMailbox
         self.isMailboxSwitchBlocked = isMailboxSwitchBlocked
         self.capabilitiesForSource = capabilitiesForSource
+        self.foldersAreLabels = foldersAreLabels
         self.isFolderActionBlocked = isFolderActionBlocked
         self.folderAliasPreferences = folderAliasPreferences
         self.onSelectProfile = onSelectProfile
         self.onManageProfiles = onManageProfiles
+        self.onManageSmartViews = onManageSmartViews
         self.onSwitchMailbox = onSwitchMailbox
         self.onDropMessages = onDropMessages
         self.onDropSourceMessages = onDropSourceMessages
@@ -255,9 +262,6 @@ public struct FolderSidebar: View {
         self.outboxPendingCount = outboxPendingCount
         self.onOpenOutbox = onOpenOutbox
         self.onOpenSettings = onOpenSettings
-        self.onOpenCalendar = onOpenCalendar
-        self.onOpenContacts = onOpenContacts
-        self.onOpenTasks = onOpenTasks
         self.onOpenMessages = onOpenMessages
         self.onNewLocalFolder = onNewLocalFolder
         self.onNewFolder = onNewFolder
@@ -299,8 +303,6 @@ public struct FolderSidebar: View {
     }
     #endif
 
-    @Environment(\.brevWorkspace) private var workspace
-
     public var body: some View {
         sidebarContent
             .scrollContentBackground(.hidden)
@@ -322,13 +324,13 @@ public struct FolderSidebar: View {
                         Button(action: onOpenSettings) {
                             Label(String(localized: "Settings", bundle: .module), systemImage: "gearshape")
                                 .labelStyle(.iconOnly)
-                                .foregroundStyle(theme.accent.color)
                                 .frame(
                                     minWidth: sidebarMetrics.profilePickerMinimumHeight,
                                     minHeight: sidebarMetrics.profilePickerMinimumHeight
                                 )
                                 .contentShape(Rectangle())
                         }
+                        .brevBarButton()
                         .accessibilityLabel(String(localized: "Settings", bundle: .module))
                     }
                 }
@@ -346,6 +348,7 @@ public struct FolderSidebar: View {
                         Button(String(localized: "Edit", bundle: .module)) {
                             showsFavoritesEditor = true
                         }
+                        .brevBarButton()
                         .accessibilityHint(String(localized: "Reorder or hide your favorites.", bundle: .module))
                     }
                 }
@@ -438,8 +441,9 @@ public struct FolderSidebar: View {
                 let styles = preferences.resolved(in: folders, sourceID: target.sourceID)
                 FolderAppearanceEditor(
                     title: displayName(for: folder, sourceID: target.sourceID),
+                    isLabel: foldersAreLabels(target.sourceID),
                     role: folder.role,
-                    symbol: systemImage(for: folder.role),
+                    symbol: folder.role.symbolName,
                     inherited: folder.parentID.flatMap { styles[$0] } ?? FolderAppearance(),
                     initial: preferences[target]
                 ) { updated in
@@ -455,9 +459,10 @@ public struct FolderSidebar: View {
         }
         .sheet(isPresented: $showsFavoritesEditor) {
             MailboxFavoritesEditor(data: $favoritesData, candidates: favoriteCandidates)
+                .brevSheetAppearance(theme)
         }
+        #if os(iOS)
         .sheet(isPresented: $showsSmartViewSettings) {
-            #if os(iOS)
             // A navigation-bar sheet with Done in the bar, like the
             // favorites editor, instead of an in-content button row.
             NavigationStack {
@@ -471,27 +476,18 @@ public struct FolderSidebar: View {
                     }
             }
             .tint(theme.accent.color)
-            #else
-            VStack(spacing: 0) {
-                SmartViewsSection(mailboxes: smartViewMailboxes)
-                HStack {
-                    Spacer()
-                    Button(String(localized: "Done", bundle: .module)) { showsSmartViewSettings = false }
-                        .keyboardShortcut(.defaultAction)
-                }
-                .padding(BrevSpacing.lg)
-            }
-            .background(theme.bgPrimary.color)
-            .frame(width: 680, height: 570)
-            #endif
         }
+        #endif
         .sheet(item: $savedSearchEditorTarget) { target in
-            switch target {
-            case .create:
-                SavedSearchEditorView(mailboxes: smartViewMailboxes, onFinished: finishSavedSearchEditor)
-            case .edit(let mailbox):
-                SavedSearchEditorView(editing: mailbox, mailboxes: smartViewMailboxes, onFinished: finishSavedSearchEditor)
+            Group {
+                switch target {
+                case .create:
+                    SavedSearchEditorView(mailboxes: smartViewMailboxes, onFinished: finishSavedSearchEditor)
+                case .edit(let mailbox):
+                    SavedSearchEditorView(editing: mailbox, mailboxes: smartViewMailboxes, onFinished: finishSavedSearchEditor)
+                }
             }
+            .brevSheetAppearance(theme)
         }
     }
 
@@ -603,11 +599,11 @@ public struct FolderSidebar: View {
     }
 
     #if os(macOS)
-    /// The Assistant row: always one glance from the top, like Inbox (#306).
+    /// The Ask Brev row: always one glance from the top, like Inbox (#306).
     private func assistantRow(_ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             sidebarActionRow(
-                title: String(localized: "Assistant", bundle: .module),
+                title: String(localized: "Ask Brev", bundle: .module),
                 isSelected: navigation.isAssistantSelected,
                 leading: {
                     Image(systemName: "sparkles")
@@ -701,65 +697,45 @@ public struct FolderSidebar: View {
 
     /// The Mailboxes screen as a borderless native sidebar: Favorites, Smart
     /// Views, and per-account collapsible sections using an Apple Mail two-rail
-    /// indent hierarchy, with Calendar/Contacts/Tasks anchored in a compact
-    /// bottom utility dock (#398).
+    /// indent hierarchy (#398). Calendar, Contacts and Tasks are in the window's switcher.
     private var mailboxesList: some View {
         let candidates = favoriteCandidates
         let favorites = MailboxFavorites(data: favoritesData).ordered(candidates, visibleOnly: true)
         let activeFavoriteID = activeSelectedFavorite(in: favorites)
-        // Give scrolling its own viewport. A safe-area inset still lets folder
-        // labels paint under the dock, especially on a short cover display.
-        return VStack(spacing: 0) {
-            List {
-                if !sourceSections.isEmpty {
-                    destinationRow(
-                        title: String(localized: "Home", bundle: .module),
-                        systemImage: "house",
-                        isSelected: navigation.isHomeSelected
-                    ) {
-                        selectedFavoriteID = nil
-                        activateDestination { navigation.selectHome() }
-                    }
-                    .accessibilityIdentifier("mail.home")
-                    favoritesListSection(favorites, hasCandidates: !candidates.isEmpty, activeFavoriteID: activeFavoriteID)
-                    if showsSmartViews,
-                       smartViewSettings.showInSidebar,
-                       smartViewSettings.orderedEntries.contains(where: \.isEnabled) {
-                        smartViewsListSection
-                    }
+        return List {
+            if !sourceSections.isEmpty {
+                destinationRow(
+                    title: String(localized: "Home", bundle: .module),
+                    systemImage: "house",
+                    isSelected: navigation.isHomeSelected
+                ) {
+                    selectedFavoriteID = nil
+                    activateDestination { navigation.selectHome() }
                 }
-                outboxListSection
-                if !FolderSidebarIOSPresentation.usesCompactUtilityDock {
-                    appsListSection
+                .accessibilityIdentifier("mail.home")
+                favoritesListSection(favorites, hasCandidates: !candidates.isEmpty, activeFavoriteID: activeFavoriteID)
+                if showsSmartViews,
+                   smartViewSettings.showInSidebar,
+                   smartViewSettings.orderedEntries.contains(where: \.isEnabled) {
+                    smartViewsListSection
                 }
-                accountListSections(activeFavoriteID: activeFavoriteID)
-                pluginListSection
             }
-            .listStyle(.sidebar)
-            .environment(\.defaultMinListRowHeight, sidebarMetrics.folderRowMinimumHeight)
-            .contentMargins(.horizontal, BrevSpacing.xs, for: .scrollContent)
-            .contentMargins(.top, 0, for: .scrollContent)
-            .scrollContentBackground(.hidden)
-            .listSectionSpacing(FolderSidebarIOSPresentation.sectionSpacing)
-            .brevIOSSoftScrollEdge()
-
-            if workspace == nil, FolderSidebarIOSPresentation.usesCompactUtilityDock, hasUtilityDockActions {
-                FolderSidebarUtilityDock(
-                    onOpenCalendar: onOpenCalendar,
-                    onOpenContacts: onOpenContacts,
-                    onOpenTasks: onOpenTasks
-                )
-            }
+            outboxListSection
+            accountListSections(activeFavoriteID: activeFavoriteID)
+            pluginListSection
         }
+        .listStyle(.sidebar)
+        .environment(\.defaultMinListRowHeight, sidebarMetrics.folderRowMinimumHeight)
+        .contentMargins(.horizontal, BrevSpacing.xs, for: .scrollContent)
+        .contentMargins(.top, 0, for: .scrollContent)
+        .scrollContentBackground(.hidden)
+        .listSectionSpacing(FolderSidebarIOSPresentation.sectionSpacing)
+        .brevIOSSoftScrollEdge()
         .sheet(item: $selectedPluginContribution) { definition in
             if let view = BrevPluginRegistry.shared.view(for: definition) {
                 view
             }
         }
-    }
-
-    private var hasUtilityDockActions: Bool {
-        onOpenCalendar != nil || onOpenContacts != nil || onOpenTasks != nil
     }
 
     private func listSectionHeader(_ title: String) -> some View {
@@ -983,10 +959,10 @@ public struct FolderSidebar: View {
                 trailing: FolderSidebarIOSPresentation.sectionHeaderLeadingInset
             ))
             .contextMenu {
-                Button(String(localized: "New Smart View", bundle: .module)) {
+                Button(SidebarMenuTitle.newSmartView) {
                     savedSearchEditorTarget = .create
                 }
-                Button(String(localized: "Manage Smart Views", bundle: .module)) {
+                Button(SidebarMenuTitle.manageSmartViews) {
                     showsSmartViewSettings = true
                 }
             }
@@ -1064,40 +1040,6 @@ public struct FolderSidebar: View {
                     isSelected: false
                 ) {
                     onOpenOutbox?()
-                }
-            }
-        }
-    }
-
-    /// Calendar, Contacts and Tasks sit above the accounts so they stay one
-    /// glance from the top however many folders an account expands to.
-    @ViewBuilder
-    private var appsListSection: some View {
-        if onOpenCalendar != nil || onOpenContacts != nil || onOpenTasks != nil {
-            Section {
-                if let onOpenCalendar {
-                    destinationRow(
-                        title: String(localized: "Calendar", bundle: .module),
-                        systemImage: "calendar",
-                        isSelected: false,
-                        action: onOpenCalendar
-                    )
-                }
-                if let onOpenContacts {
-                    destinationRow(
-                        title: String(localized: "Contacts", bundle: .module),
-                        systemImage: "person.crop.circle",
-                        isSelected: false,
-                        action: onOpenContacts
-                    )
-                }
-                if let onOpenTasks {
-                    destinationRow(
-                        title: String(localized: "Tasks", bundle: .module),
-                        systemImage: "checklist",
-                        isSelected: false,
-                        action: onOpenTasks
-                    )
                 }
             }
         }
@@ -1282,7 +1224,7 @@ public struct FolderSidebar: View {
         let selected = isSelected(folder, in: sourceID, activeFavoriteID: activeFavoriteID)
         return destinationRow(
             title: displayName(for: folder, sourceID: sourceID),
-            systemImage: appearance.icon?.rawValue ?? systemImage(for: folder.role),
+            systemImage: appearance.icon?.rawValue ?? folder.role.symbolName,
             iconTint: appearance.tint(in: theme) ?? FolderSidebarIconTint.folderColor(
                 for: folder.role, isSelected: selected, in: theme
             ),
@@ -1389,7 +1331,7 @@ public struct FolderSidebar: View {
                     Divider()
                 }
                 Button(action: onManageProfiles) {
-                    Label(String(localized: "Manage Profiles", bundle: .module), systemImage: "person.crop.rectangle.stack")
+                    Label(SidebarMenuTitle.manageProfiles, systemImage: "person.crop.rectangle.stack")
                 }
             }
         } label: {
@@ -1549,14 +1491,11 @@ public struct FolderSidebar: View {
                 .contentShape(Rectangle())
             }
             .contextMenu {
-                Button(String(localized: "Edit Favorites", bundle: .module)) { showsFavoritesEditor = true }
+                Button(SidebarMenuTitle.editFavorites) { showsFavoritesEditor = true }
                 if let onManageProfiles {
                     Divider()
                     Button(action: onManageProfiles) {
-                        Label(
-                            String(localized: "Manage Profiles", bundle: .module),
-                            systemImage: "person.crop.rectangle.stack"
-                        )
+                        Label(SidebarMenuTitle.manageProfiles, systemImage: "person.crop.rectangle.stack")
                     }
                 }
             }
@@ -1598,13 +1537,10 @@ public struct FolderSidebar: View {
                     return handleDrop(representations, on: destination.folder, sourceID: destination.sourceID)
                 }
                 .contextMenu {
-                    Button(String(localized: "Edit Favorites", bundle: .module)) { showsFavoritesEditor = true }
+                    Button(SidebarMenuTitle.editFavorites) { showsFavoritesEditor = true }
                     if let onManageProfiles {
                         Button(action: onManageProfiles) {
-                            Label(
-                                String(localized: "Manage Profiles", bundle: .module),
-                                systemImage: "person.crop.rectangle.stack"
-                            )
+                            Label(SidebarMenuTitle.manageProfiles, systemImage: "person.crop.rectangle.stack")
                         }
                     }
                     if let destination = favoriteFolder(favorite.id) {
@@ -1687,11 +1623,7 @@ public struct FolderSidebar: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
-                    .fill(isShowing ? theme.selection.color : theme.textPrimary.color.opacity(0.04))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
-                    .strokeBorder(theme.border.color.opacity(isShowing ? 0 : 0.6), lineWidth: 0.5)
+                    .fill(isShowing ? theme.selection.color : theme.groupFill)
             )
             .contentShape(RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous))
         }
@@ -1701,7 +1633,7 @@ public struct FolderSidebar: View {
         .accessibilityValue(
             FolderSidebarAccessibility.accountHeaderValue(isExpanded: isShowing, unreadCount: inboxUnread)
         )
-        .accessibilityHint(String(localized: "Shows only this account’s mailboxes", bundle: .module))
+        .accessibilityHint(String(localized: "Shows only this account's mailboxes", bundle: .module))
     }
 
     /// Calm collapsible account section header: renders each account directly
@@ -1748,9 +1680,8 @@ public struct FolderSidebar: View {
                             .accessibilityHidden(true)
                         Spacer(minLength: BrevSpacing.xs)
                         if section.loadError != nil {
-                            Image(systemName: "exclamationmark.triangle")
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(theme.warning.color)
+                            BrevStatusSymbol(.warning)
+                                .font(.system(size: 10))
                         } else if !isExpanded {
                             unreadBadge(inboxUnread)
                         }
@@ -1787,8 +1718,8 @@ public struct FolderSidebar: View {
                         )
                     )
                     .animation(.easeOut(duration: 0.14), value: isHovered || isAddFocused)
-                    .accessibilityLabel(String(localized: "Add account", bundle: .module))
-                    .help(String(localized: "Add account", bundle: .module))
+                    .accessibilityLabel(String(localized: "Add Account", bundle: .module))
+                    .help(String(localized: "Add Account", bundle: .module))
                 }
             }
             .padding(.leading, sidebarMetrics.macOSSectionHeaderLeadingInset)
@@ -1812,15 +1743,12 @@ public struct FolderSidebar: View {
             accountNewFolderButton(accountID: section.account.id, sourceID: section.id)
             if let onAddAccount {
                 Button(action: onAddAccount) {
-                    Label(String(localized: "Add account", bundle: .module), systemImage: "plus")
+                    Label(SidebarMenuTitle.addAccount, systemImage: "plus")
                 }
             }
             if let onManageProfiles {
                 Button(action: onManageProfiles) {
-                    Label(
-                        String(localized: "Manage Profiles", bundle: .module),
-                        systemImage: "person.crop.rectangle.stack"
-                    )
+                    Label(SidebarMenuTitle.manageProfiles, systemImage: "person.crop.rectangle.stack")
                 }
             }
             if let openAccountSettings = FolderSidebarAccountSettingsAction.resolve(
@@ -1938,11 +1866,11 @@ public struct FolderSidebar: View {
                 .accessibilityAddTraits(.isHeader)
 
                 Menu {
-                    Button(String(localized: "New Smart View", bundle: .module)) {
+                    Button(SidebarMenuTitle.newSmartView) {
                         savedSearchEditorTarget = .create
                     }
-                    Button(String(localized: "Manage Smart Views", bundle: .module)) {
-                        showsSmartViewSettings = true
+                    if let onManageSmartViews {
+                        Button(SidebarMenuTitle.manageSmartViews, action: onManageSmartViews)
                     }
                 } label: {
                     sidebarActionsLabel
@@ -1967,15 +1895,15 @@ public struct FolderSidebar: View {
             .contentShape(Rectangle())
         }
         .contextMenu {
-            Button(String(localized: "New Smart View", bundle: .module)) {
+            Button(SidebarMenuTitle.newSmartView) {
                 savedSearchEditorTarget = .create
             }
-            Button(String(localized: "Manage Smart Views", bundle: .module)) {
-                showsSmartViewSettings = true
+            if let onManageSmartViews {
+                Button(SidebarMenuTitle.manageSmartViews, action: onManageSmartViews)
             }
             if !showsDesktopFavoritesSection {
                 Divider()
-                Button(String(localized: "Edit Favorites", bundle: .module)) {
+                Button(SidebarMenuTitle.editFavorites) {
                     showsFavoritesEditor = true
                 }
             }
@@ -2249,7 +2177,8 @@ public struct FolderSidebar: View {
     ) -> some View {
         HStack(spacing: folderLabelSpacing) {
             if showSidebarIcons {
-                leading()
+                // A symbol with a checkmark would make VoiceOver call the row selected.
+                leading().accessibilityHidden(true)
             }
             Text(verbatim: title)
                 .brevFont(.body, desktopSize: sidebarType.folder)
@@ -2327,16 +2256,14 @@ public struct FolderSidebar: View {
 
     #if os(macOS)
     private var favoritesActions: some View {
-        Menu {
-            Button(String(localized: "Edit Favorites", bundle: .module)) {
-                showsFavoritesEditor = true
-            }
-        } label: {
-            sidebarActionsLabel
+        Button { showsFavoritesEditor = true } label: {
+            Image(systemName: "slider.horizontal.3")
+                .brevFont(.body, desktopSize: sidebarType.symbol)
+                .foregroundStyle(theme.textSecondary.color)
+                .frame(minWidth: sidebarMetrics.disclosureHitSize, minHeight: sidebarMetrics.disclosureHitSize)
+                .contentShape(Rectangle())
         }
-        .menuStyle(.button)
         .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .accessibilityLabel(String(localized: "Edit Favorites", bundle: .module))
         .help(String(localized: "Edit Favorites", bundle: .module))
     }
@@ -2863,6 +2790,7 @@ public struct FolderSidebar: View {
         let presentation = FolderSidebarPresentation.desktopContextMenu(
             folder: folder,
             capabilities: capabilitiesForSource(sourceID),
+            isLabel: foldersAreLabels(sourceID),
             isActionBlocked: isFolderActionBlocked,
             hasSourceIdentity: sourceID != nil,
             hasLocalAlias: hasLocalAlias(for: folder, sourceID: sourceID),
@@ -3009,6 +2937,7 @@ public struct FolderSidebar: View {
            let action = FolderSidebarPresentation.accountCreateFolderAction(
                accountID: accountID,
                capabilities: capabilitiesForSource(sourceID),
+               isLabel: foldersAreLabels(sourceID),
                isActionBlocked: isFolderActionBlocked
            ) {
             if dividerBefore { Divider() }
@@ -3080,12 +3009,8 @@ public struct FolderSidebar: View {
                 .fixedSize(horizontal: false, vertical: true)
             if let actionTitle = status.actionTitle,
                let onRetryLoad {
-                Button(action: onRetryLoad) {
-                    Text(verbatim: actionTitle)
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(theme.accent.color)
-                .folderSidebarTouchTarget(minHeight: 44)
+                BrevButton(verbatim: actionTitle, style: .secondary, size: .compact, action: onRetryLoad)
+                    .padding(.top, BrevSpacing.xs)
             }
         }
         .padding(.horizontal, BrevSpacing.xs)
@@ -3095,7 +3020,7 @@ public struct FolderSidebar: View {
     #if os(macOS)
     @ViewBuilder
     private func roleIcon(for role: FolderRole, appearance: FolderAppearance, isSelected: Bool) -> some View {
-        Image(systemName: appearance.icon?.rawValue ?? systemImage(for: role))
+        Image(systemName: appearance.icon?.rawValue ?? role.symbolName)
             .foregroundStyle(appearance.tint(in: theme) ?? FolderSidebarIconTint.folderColor(
                 for: role, isSelected: isSelected, in: theme
             ))
@@ -3108,7 +3033,7 @@ public struct FolderSidebar: View {
     @ViewBuilder
     private func unreadBadge(_ count: Int, isSelected: Bool = false) -> some View {
         if count > 0 {
-            Text(verbatim: "\(count)")
+            Text(count, format: .number)
                 .brevFont(.caption, desktopSize: sidebarType.folderCount)
                 .fontWeight(isSelected ? .medium : .regular)
                 .foregroundStyle(FolderSidebarSectionHeaderStyle.unreadCountColor(isSelected: isSelected, in: theme))
@@ -3121,22 +3046,6 @@ public struct FolderSidebar: View {
         }
     }
     #endif
-
-    private func systemImage(for role: FolderRole) -> String {
-        switch role {
-        case .inbox: return "tray"
-        case .sent: return "paperplane"
-        case .drafts: return "doc.text"
-        case .trash: return "trash"
-        case .spam: return "exclamationmark.octagon"
-        case .archive: return "archivebox"
-        case .snoozed: return "clock"
-        case .scheduled: return "calendar.badge.clock"
-        case .starred: return "flag"
-        case .allMail: return "tray.full"
-        case .custom: return "folder"
-        }
-    }
 
     #if os(macOS)
 
@@ -3526,6 +3435,8 @@ private struct MailboxListRow<Accessory: View>: View {
                     .brevFont(.body)
                     .foregroundStyle(iconTint)
                     .frame(width: iconWidth)
+                    // A symbol with a checkmark would make VoiceOver call the row selected.
+                    .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 Text(verbatim: title)
@@ -3568,81 +3479,6 @@ private struct MailboxListRow<Accessory: View>: View {
 #endif
 
 #if os(iOS)
-/// Compact bottom utility dock hosting Calendar, Contacts, and Tasks inside
-/// the iOS/iPadOS folder sidebar so the sidebar list stays 100% Mail (#398).
-private struct FolderSidebarUtilityDock: View {
-    @Environment(\.brevTheme) private var theme
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    let onOpenCalendar: (() -> Void)?
-    let onOpenContacts: (() -> Void)?
-    let onOpenTasks: (() -> Void)?
-
-    var body: some View {
-        HStack(spacing: BrevSpacing.xxs) {
-            if let onOpenCalendar {
-                dockButton(
-                    title: String(localized: "Calendar", bundle: .module),
-                    systemImage: "calendar",
-                    action: onOpenCalendar
-                )
-            }
-            if let onOpenContacts {
-                dockButton(
-                    title: String(localized: "Contacts", bundle: .module),
-                    systemImage: "person.crop.circle",
-                    action: onOpenContacts
-                )
-            }
-            if let onOpenTasks {
-                dockButton(
-                    title: String(localized: "Tasks", bundle: .module),
-                    systemImage: "checklist",
-                    action: onOpenTasks
-                )
-            }
-        }
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.xs)
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(theme.separator.color.opacity(0.6))
-                .frame(height: 0.5)
-        }
-    }
-
-    private func dockButton(
-        title: String,
-        systemImage: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Group {
-                if dynamicTypeSize.isAccessibilitySize {
-                    Image(systemName: systemImage)
-                        .brevFont(.headline)
-                } else {
-                    VStack(spacing: 2) {
-                        Image(systemName: systemImage)
-                            .brevFont(.body)
-                        Text(verbatim: title)
-                            .brevFont(.caption)
-                            .fontWeight(.medium)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                    }
-                }
-            }
-            .foregroundStyle(theme.semanticAccent.color)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .contentShape(RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .help(title)
-    }
-}
-
 private struct MailboxUnreadCount: View {
     @Environment(\.brevTheme) private var theme
     let count: Int
@@ -3738,8 +3574,7 @@ private struct MailboxDisclosureRow<Accessory: View>: View {
                     }
                     Spacer(minLength: BrevSpacing.xs)
                     if showsWarning {
-                        Image(systemName: "exclamationmark.triangle")
-                            .foregroundStyle(theme.warning.color)
+                        BrevStatusSymbol(.warning)
                     } else if !isExpanded, collapsedCount > 0, !dynamicTypeSize.isAccessibilitySize {
                         MailboxUnreadCount(count: collapsedCount, isSelected: false)
                     }

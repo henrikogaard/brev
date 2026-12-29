@@ -20,7 +20,7 @@ struct ComposeImageImport: Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .unreadable: String(localized: "Couldn’t read this image. Check the file and try again.", bundle: .module)
+            case .unreadable: String(localized: "Couldn't read this image. Check the file and try again.", bundle: .module)
             case .unsupported: ComposeInlineImagePolicy.unsupportedFormatMessage
             case .tooLarge: ComposeInlineImagePolicy.sizeLimitExceededMessage
             }

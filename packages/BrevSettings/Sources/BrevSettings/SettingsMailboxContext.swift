@@ -43,6 +43,9 @@ public struct SettingsMailbox: Equatable, Sendable, Identifiable {
         self.folders = folders
     }
 
+    /// For a page that needs a mailbox before the mail window has loaded any.
+    static let notLoadedText = String(localized: "Brev hasn't loaded your mailboxes yet.", bundle: .module)
+
     /// Display names stay short in a menu; the address is only used when two
     /// mailboxes would otherwise read the same.
     static func pickerTitle(_ item: SettingsMailbox, among mailboxes: [SettingsMailbox]) -> String {

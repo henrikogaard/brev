@@ -58,7 +58,7 @@ struct BrevLiquidGlassTests {
     }
 
     @Test(
-        "glass container, surfaces, capsules, and button styles lay out cleanly in light and dark themes",
+        "glass container, surfaces and capsules lay out cleanly in light and dark themes",
         arguments: [false, true]
     )
     @MainActor
@@ -75,16 +75,6 @@ struct BrevLiquidGlassTests {
                         .padding(.horizontal, BrevSpacing.md)
                         .padding(.vertical, BrevSpacing.xs)
                         .brevGlassCapsule(interactive: true, tint: theme.accent.color)
-
-                    Button(action: {}) {
-                        Image(systemName: "arrow.up")
-                    }
-                    .brevGlassButtonStyle(prominent: true, tint: theme.accent.color)
-
-                    Button(action: {}) {
-                        Image(systemName: "xmark")
-                    }
-                    .brevGlassButtonStyle(prominent: false)
                 }
             }
             .padding(BrevSpacing.md)

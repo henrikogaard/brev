@@ -24,34 +24,32 @@ extension SettingsFormSnapshotTests {
         let name: String
         let place: SettingsSubpage
         let height: CGFloat
-        /// The search result that led here, which opens the rows it is in.
-        let row: String?
         /// Whether the page loads everything anew each time it appears.
         let startsOver: Bool
 
         var testDescription: String { name }
 
-        init(
-            _ name: String, _ place: SettingsSubpage, _ height: CGFloat = 812, row: String? = nil, startsOver: Bool = false
-        ) {
+        init(_ name: String, _ place: SettingsSubpage, _ height: CGFloat = 812, startsOver: Bool = false) {
             self.name = name
             self.place = place
             self.height = height
-            self.row = row
             self.startsOver = startsOver
         }
     }
 
     @Test("a page behind another keeps the theme and leads back", arguments: [
         Subpage("account", .account("personal"), 1300),
-        Subpage("auto-reply", .autoReply("personal"), 1100),
+        Subpage("service", .service("dav"), 1100),
+        Subpage("auto-reply", .autoReply, 1100),
         Subpage("folders", .folders("personal"), 1300),
         Subpage("appearance-details", .appearanceDetails, 1300),
         Subpage("sidebar-folders", .sidebarFolders),
         Subpage("smart-views", .smartViews, 1100),
-        Subpage("signatures", .signatures, 900),
+        Subpage("profiles", .profiles),
+        Subpage("signatures", .signatures),
         Subpage("templates", .templates),
         Subpage("writing-details", .writingDetails),
+        Subpage("recent-recipients", .recentRecipients),
         Subpage("notification-accounts", .notificationAccounts),
         Subpage("mail-rules", .mailRules, 1000, startsOver: true),
         Subpage("follow-ups", .followUps),
@@ -59,8 +57,7 @@ extension SettingsFormSnapshotTests {
         Subpage("trusted-senders", .trustedSenders),
         Subpage("blocked-senders", .blockedSenders),
         Subpage("sender-images", .senderImages),
-        Subpage("encryption", .encryption, 1300),
-        Subpage("encryption-details", .encryption, 2000, row: SecuritySection.certificatesTitle),
+        Subpage("encryption", .encryption, 1000),
         Subpage("export-mail", .exportMail, startsOver: true),
         Subpage("backup", .backup),
         Subpage("storage-details", .storageDetails, 1300),
@@ -71,12 +68,12 @@ extension SettingsFormSnapshotTests {
         defer { sample.cleanUp() }
         try await sample.fillServer()
         try await loadedSnapshot(
-            sample.settings(at: SettingsPlace(page.place), theme: .brevPaper, row: page.row), "subpage-" + page.name,
-            height: page.height, startsOver: page.startsOver
+            sample.page(SettingsPlace(page.place)), "subpage-" + page.name, height: page.height,
+            startsOver: page.startsOver
         )
     }
 
-    @Test("a rule has the same form on this device and on the server, and a template has its own")
+    @Test("a rule has the same form in Brev and on the server, and a template has its own")
     func editors() async throws {
         let rule = ServerRule(
             id: "1", name: "Receipts", isEnabled: true,
@@ -91,11 +88,30 @@ extension SettingsFormSnapshotTests {
             draft: .newServerRule(), backend: MockBackend(), onSave: { _ in }, onClose: {}
         )
         try await loadedSnapshot(server, "rule-server", height: 812)
-        let template = TemplateEditorView(
+        let template = TemplateEditor(
             template: MessageTemplate(name: "Meeting", body: "Can we meet on Thursday?", subject: "Meeting"),
-            accounts: SettingsFixture.accounts, onSave: { _ in }, onClose: {}
+            isNew: false, accounts: SettingsFixture.accounts, onCancel: {}, onSave: { _ in }
         )
         try await loadedSnapshot(template, "template", height: 812)
+    }
+
+    @Test("a Smart View reads like a rule, and one for attachments asks for less")
+    func smartView() async throws {
+        let messages = SmartMailbox(id: "1", name: "Invoices", query: .init(
+            text: "",
+            conditions: [
+                SmartViewCondition(id: "a", field: .from, comparison: .contains, value: "shop@example.org"),
+                SmartViewCondition(id: "b", field: .received, comparison: .inLastDays, value: "30"),
+                SmartViewCondition(id: "c", field: .hasAttachments, comparison: .isTrue),
+                SmartViewCondition(id: "d", field: .subject, comparison: .doesNotContain)
+            ],
+            matchMode: .all, includeTrash: false, includeSent: true
+        ), isEnabled: true)
+        try await loadedSnapshot(SavedSearchEditorView(editing: messages, onFinished: {}), "smart-view", height: 1200)
+        let attachments = SmartMailbox(id: "2", name: "PDF", kind: .attachmentSearch, query: .init(text: "pdf"), isEnabled: true)
+        try await loadedSnapshot(
+            SavedSearchEditorView(editing: attachments, onFinished: {}), "smart-view-attachments", height: 812
+        )
     }
 
     enum AssistantPage: String, CaseIterable {

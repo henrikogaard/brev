@@ -186,7 +186,8 @@ public final class JMAPBackend: MailBackend,
                 .rawMessageSource,
                 .rawMessageBytes,
                 .cachedMessageHeaders,
-                .cachedConversations
+                .cachedConversations,
+                .deletesOnlyEmptyFolders
             ]
             if isConnected, !identities.isEmpty {
                 caps.insert(.serverAliases)

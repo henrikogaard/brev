@@ -15,121 +15,46 @@ import AppKit
 import BrevAI
 @testable import BrevSettings
 import BrevThemes
-import SnapshotTesting
 import SwiftUI
 import Testing
 
 @Suite("Privacy onboarding sheet macOS snapshots", .serialized)
 @MainActor
 struct PrivacyOnboardingSnapshotTests {
-    @Test("first-run walkthrough renders all-off defaults cleanly", arguments: ["light", "dark"])
-    func firstRunAllOffDefaults(_ mode: String) throws {
-        guard #available(macOS 26.0, *) else { return }
-
-        let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
-        let suite = "PrivacyOnboardingFirstRun-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-
-        let size = CGSize(width: 620, height: 860)
-        let view = PrivacyOnboardingSheet(
-            mode: .firstRun,
-            settingsStore: SettingsPersistenceStore(defaults: defaults),
-            appleIntelligenceAvailability: .available,
-            onAvatarPreferencesChanged: { _ in }
-        )
-        .frame(width: size.width, height: size.height)
-        .background(theme.bgPrimary.color)
-        .brevTheme(theme)
-        .tint(theme.accent.color)
-        .environment(\.colorScheme, theme.mode.colorScheme)
-        .environment(\.locale, Locale(identifier: "en_US"))
-        .defaultAppStorage(defaults)
-        .transaction { $0.animation = nil }
-
-        let host = NSHostingController(rootView: view)
-        host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
-        assertSnapshot(
-            of: Self.retinaImage(of: host, size: size),
-            as: .image(precision: 0.99),
-            named: "privacy-onboarding-first-run-\(mode)",
-            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
-        )
+    @Test("everything is off the first time", arguments: ["light", "dark"])
+    func firstRun(_ mode: String) async throws {
+        try await snapshot(mode, startsWith: .allOff, canUseAppleIntelligence: true, opensFrom: .firstRun)
     }
 
-    @Test("review from Settings reflects enabled choices and unavailable on-device AI", arguments: ["light", "dark"])
-    func reviewFromSettingsWithUnavailableAI(_ mode: String) throws {
-        guard #available(macOS 26.0, *) else { return }
+    @Test("opened from Settings, it shows what is on, and why Apple Intelligence can't be", arguments: ["light", "dark"])
+    func review(_ mode: String) async throws {
+        var choices = PrivacyOnboardingChoices.allOff
+        choices.useDomainAvatars = true
+        choices.allowRemoteContentForTrustedSenders = true
+        choices.iCloudPreferenceSyncEnabled = true
+        choices.backgroundIndexingEnabled = true
+        try await snapshot(mode, startsWith: choices, canUseAppleIntelligence: false, opensFrom: .reviewFromSettings)
+    }
 
-        let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
-        let suite = "PrivacyOnboardingReview-\(UUID().uuidString)"
+    private func snapshot(
+        _ mode: String, startsWith choices: PrivacyOnboardingChoices, canUseAppleIntelligence: Bool,
+        opensFrom origin: PrivacyOnboardingMode, testName: String = #function
+    ) async throws {
+        let suite = "PrivacyOnboardingSnapshotTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-
         let store = SettingsPersistenceStore(defaults: defaults)
-        var saved = PrivacyOnboardingChoices.allOff
-        saved.useDomainAvatars = true
-        saved.allowRemoteContentForTrustedSenders = true
-        saved.iCloudPreferenceSyncEnabled = true
-        saved.backgroundIndexingEnabled = true
-        saved.apply(
-            to: store,
-            relativeTo: .allOff,
-            appleIntelligenceAvailability: .deviceNotEligible
-        )
+        let availability: AppleIntelligenceAvailability = canUseAppleIntelligence ? .available : .deviceNotEligible
+        choices.apply(to: store, relativeTo: .allOff, appleIntelligenceAvailability: availability)
 
-        let size = CGSize(width: 620, height: 860)
-        let view = PrivacyOnboardingSheet(
-            mode: .reviewFromSettings,
-            settingsStore: store,
-            appleIntelligenceAvailability: .deviceNotEligible,
-            onAvatarPreferencesChanged: { _ in }
+        let sheet = PrivacyOnboardingSheet(
+            mode: origin, settingsStore: store, appleIntelligenceAvailability: availability, onAvatarPreferencesChanged: { _ in }
         )
-        .frame(width: size.width, height: size.height)
-        .background(theme.bgPrimary.color)
-        .brevTheme(theme)
-        .tint(theme.accent.color)
-        .environment(\.colorScheme, theme.mode.colorScheme)
-        .environment(\.locale, Locale(identifier: "en_US"))
-        .defaultAppStorage(defaults)
-        .transaction { $0.animation = nil }
-
-        let host = NSHostingController(rootView: view)
-        host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
-        assertSnapshot(
-            of: Self.retinaImage(of: host, size: size),
-            as: .image(precision: 0.99),
-            named: "privacy-onboarding-review-unavailable-ai-\(mode)",
-            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        let image = try await LoadedSettingsImage.capture(
+            SettingsFixture.host(sheet.defaultAppStorage(defaults), theme: mode == "dark" ? .brevMonoDark : .brevMonoLight),
+            size: CGSize(width: 560, height: 720), showing: "Load images from people I know"
         )
-    }
-
-    private static func retinaImage<Content: View>(
-        of host: NSHostingController<Content>,
-        size: CGSize
-    ) -> NSImage {
-        let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
-        )
-        window.isReleasedWhenClosed = false
-        window.contentViewController = host
-        window.layoutIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-        defer {
-            window.contentViewController = nil
-            window.close()
-        }
-        let view = host.view
-        view.frame = NSRect(origin: .zero, size: size)
-        view.layoutSubtreeIfNeeded()
-        let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
-        view.cacheDisplay(in: view.bounds, to: rep)
-        let image = NSImage(size: size)
-        image.addRepresentation(rep)
-        return image
+        LoadedSettingsImage.assert(image, named: mode, testName: testName)
     }
 }
 #endif

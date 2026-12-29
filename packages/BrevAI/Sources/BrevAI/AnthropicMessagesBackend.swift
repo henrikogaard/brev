@@ -41,7 +41,8 @@ public actor AnthropicMessagesBackend: AIBackend {
         let profilePart = profileID.map { "#\($0)" } ?? ""
         identifier = "anthropic-\(baseURL.absoluteString)#\(modelID)\(profilePart)"
         displayName = providerName
-        self.transparencyLabel = transparencyLabel ?? "Sent to: \(providerName)"
+        self.transparencyLabel = transparencyLabel
+            ?? String(localized: "Sent to: \(providerName)", bundle: .module)
         self.baseURL = baseURL
         self.apiKey = apiKey
         self.modelID = modelID
@@ -71,7 +72,7 @@ public actor AnthropicMessagesBackend: AIBackend {
             }
         }
         guard !collected.isEmpty else {
-            throw AIBackendError.serverError(statusCode: 200, message: "Empty response")
+            throw AIBackendError.answerCutOff(detail: "Empty response")
         }
         return AIResponse(text: collected)
     }
@@ -186,7 +187,7 @@ public actor AnthropicMessagesBackend: AIBackend {
         }
 
         guard AIProviderConfiguration.isAllowedEndpointURL(baseURL) else {
-            throw AIBackendError.unavailable("Remote AI endpoints require HTTPS; plaintext HTTP is only allowed for localhost.")
+            throw AIBackendError.unavailable(AIProviderModelDiscoveryError.insecureRemoteEndpoint.localizedDescription)
         }
         httpRequest.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
@@ -197,10 +198,7 @@ public actor AnthropicMessagesBackend: AIBackend {
                 let preview = await redacted(AIShortcutPromptText.readErrorPreview(from: bytes))
                 if status == 429 { throw AIBackendError.rateLimited }
                 if status == 401 || status == 403 {
-                    throw AIBackendError.serverError(
-                        statusCode: status,
-                        message: "Authorization failed. Check your Anthropic API key."
-                    )
+                    throw AIBackendError.credentialRejected
                 }
                 if AIBackendError.isAboutModel(modelID, status: status, detail: preview) {
                     throw AIBackendError.modelNotFound(modelID)
@@ -263,7 +261,7 @@ public actor AnthropicMessagesBackend: AIBackend {
                             ? "{}"
                             : finished.json
                         guard AIShortcutPromptText.isValidJSONObjectString(args) else {
-                            throw AIBackendError.networkError("Anthropic stream emitted truncated tool call arguments.")
+                            throw AIBackendError.answerCutOff(detail: "Truncated tool call arguments")
                         }
                         completedToolCalls.append(AIToolCall(
                             id: finished.id,
@@ -288,14 +286,14 @@ public actor AnthropicMessagesBackend: AIBackend {
             }
 
             guard sawMessageStop, activeToolBlocks.isEmpty else {
-                throw AIBackendError.networkError("Anthropic stream ended unexpectedly before message_stop.")
+                throw AIBackendError.answerCutOff(detail: "Stream ended before message_stop")
             }
             if let stopReason {
                 if stopReason == "refusal" {
                     throw AIBackendError.contentFiltered
                 }
                 guard ["end_turn", "tool_use", "stop_sequence"].contains(stopReason) else {
-                    throw AIBackendError.networkError("Anthropic stream ended with unsuccessful stop_reason: \(stopReason).")
+                    throw AIBackendError.answerCutOff(detail: "stop_reason: \(stopReason)")
                 }
             }
             for call in completedToolCalls {

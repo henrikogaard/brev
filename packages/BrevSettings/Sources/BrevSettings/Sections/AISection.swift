@@ -92,22 +92,19 @@ struct AISection: View {
     // MARK: - Assistants
 
     private var assistants: some View {
-        #if os(iOS)
-        SettingsGroup(title: Self.assistantsTitle) {
+        SettingsListGroup(
+            title: Self.assistantsTitle,
+            note: settingsText(mac: String(localized: "Found on this Mac", bundle: .module), phone: "")
+        ) {
             rows
-            addButton
+        } actions: {
+            SettingsButton(
+                String(localized: "Add Another…", bundle: .module), systemImage: SettingsButton.addSymbol
+            ) { sheet = .add }
         }
-        #else
-        VStack(alignment: .leading, spacing: BrevSpacing.md) {
-            SettingsGroup(title: Self.assistantsTitle, note: String(localized: "Found on this Mac", bundle: .module)) {
-                rows
-            }
-            addButton
-        }
-        #endif
     }
 
-    private static let assistantsTitle = String(localized: "Assistant", bundle: .module)
+    static let assistantsTitle = String(localized: "Assistant", bundle: .module)
 
     private var rows: some View {
         ForEach(model.entries) { entry in
@@ -120,14 +117,6 @@ struct AISection: View {
                 choose: { choose(entry) }
             )
             .disabled(model.busyID != nil && model.busyID != entry.id)
-        }
-    }
-
-    private var addButton: some View {
-        SettingsButton(
-            String(localized: "Add another", bundle: .module), systemImage: SettingsButton.addSymbol
-        ) {
-            sheet = .add
         }
     }
 
@@ -149,12 +138,18 @@ struct AISection: View {
         switch assistant {
         case .provider(let id):
             let isEditable = model.providers.first { $0.id == id }?.kind.isOnDevice == false
-            return (isEditable ? [.init(title: String(localized: "Edit", bundle: .module)) { sheet = .provider(id) }] : [])
-                + [.init(title: String(localized: "Remove", bundle: .module), isDestructive: true) { removal = entry }]
+            return (isEditable ? [
+                .init(title: String(localized: "Edit", bundle: .module).askingFirst) { sheet = .provider(id) }
+            ] :
+                [])
+                +
+                [.init(title: String(localized: "Remove", bundle: .module).askingFirst, isDestructive: true) {
+                    removal = entry
+                }]
         case .client(let clientID):
             #if os(macOS)
             guard entry.hasConnector else { return [] }
-            return [.init(title: String(localized: "Remove the connector", bundle: .module), isDestructive: true) {
+            return [.init(title: String(localized: "Remove Connector", bundle: .module), isDestructive: true) {
                 Task { await model.removeConnector(for: clientID) }
             }]
             #else
@@ -170,6 +165,11 @@ struct AISection: View {
 
     // MARK: - What it does and sees
 
+    static let draftingTitle = String(localized: "Write and improve drafts", bundle: .module)
+    static let summariesTitle = String(localized: "Summaries and priority", bundle: .module)
+    static let calendarTitle = String(localized: "Calendar in summaries", bundle: .module)
+    static let styleTitle = String(localized: "My writing style", bundle: .module)
+
     private var helpsWith: some View {
         SettingsGroup(
             title: String(localized: "Helps with", bundle: .module),
@@ -178,12 +178,12 @@ struct AISection: View {
             ))
         ) {
             SettingsToggleRow(
-                title: String(localized: "Write and improve drafts", bundle: .module),
+                title: Self.draftingTitle,
                 isOn: setting(\.isDraftingEnabled),
                 isEnabled: !model.isOff
             )
             SettingsToggleRow(
-                title: String(localized: "Summaries and priority", bundle: .module),
+                title: Self.summariesTitle,
                 subtitle: settingsText(
                     mac: String(localized: "Only with AI that runs on this Mac", bundle: .module),
                     phone: String(localized: "Only with AI that runs on this device", bundle: .module)
@@ -209,7 +209,7 @@ struct AISection: View {
                 to: .aiAccounts
             )
             SettingsToggleRow(
-                title: String(localized: "Calendar in summaries", bundle: .module),
+                title: Self.calendarTitle,
                 subtitle: String(
                     localized: "Only meetings that belong to the conversation, and whether the time is free.",
                     bundle: .module
@@ -218,7 +218,7 @@ struct AISection: View {
                 isEnabled: !model.isOff
             )
             SettingsToggleRow(
-                title: String(localized: "My writing style", bundle: .module),
+                title: Self.styleTitle,
                 subtitle: String(
                     localized: "Up to three short excerpts of your earlier mail to the same recipients, with private details removed.",
                     bundle: .module

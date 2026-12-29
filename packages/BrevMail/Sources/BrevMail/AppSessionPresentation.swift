@@ -29,7 +29,7 @@ enum AppSessionPresentation {
         }
         return localizedMessage(
             for: error,
-            fallback: String(localized: "Couldn't restore your session.", bundle: .module)
+            fallback: String(localized: "Brev couldn't sign you in again.", bundle: .module)
         )
     }
 
@@ -55,7 +55,7 @@ enum AppSessionPresentation {
         switch platform {
         case .macOS:
             return String(
-                localized: "Mac Keychain is locked. Unlock your Mac or disable automatic login, then restart Brev.",
+                localized: "The keychain on your Mac is locked. Unlock your Mac or turn off automatic login, then open Brev again.",
                 bundle: .module
             )
         case .iOS:

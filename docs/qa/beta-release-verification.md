@@ -12,7 +12,7 @@ clean Mac, live accounts or a physical iPhone.
 | Calendar, Contacts, Tasks and Drive | [pim-parity-matrix.md](pim-parity-matrix.md) | [#3](https://github.com/henrikogaard/brev/issues/3) |
 | Sign-in codes and links | Current builds on a Mac and an iPhone | [#239](https://github.com/henrikogaard/brev/issues/239) |
 | Rendered drafts, printing and dark mode | [results](results/) | [#278](https://github.com/henrikogaard/brev/issues/278) |
-| VoiceOver, keyboard and Dynamic Type | [desktop-smoke.md](desktop-smoke.md), [ios-ipados-surface-matrix.md](ios-ipados-surface-matrix.md) | [#281](https://github.com/henrikogaard/brev/issues/281) |
+| VoiceOver and keyboard | [desktop-smoke.md](desktop-smoke.md), [ios-ipados-surface-matrix.md](ios-ipados-surface-matrix.md) | [#281](https://github.com/henrikogaard/brev/issues/281) |
 | Upgrade from the last stable version | Install the last stable DMG with test accounts, then update | [Release runbook](../release.md) |
 | Clean install | New macOS user account, [desktop-smoke.md](desktop-smoke.md) | [Release runbook](../release.md) |
 

@@ -300,7 +300,8 @@ struct GoogleDriveComposeAttachTests {
         #expect(message.errorMessage == nil)
         await message.add(choice, files: files(Drive(.offline)))
 
-        #expect(message.errorMessage == GoogleDriveClient.DriveError.transportFailed.errorDescription)
+        let reason = GoogleDriveClient.DriveError.transportFailed.localizedDescription
+        #expect(message.errorMessage == "Couldn't attach “Budget.pdf”. \(reason)")
         #expect(message.attachments.isEmpty)
         #expect(message.body == "Hi")
     }
@@ -371,7 +372,7 @@ struct GoogleDriveComposeAttachTests {
         await model.start()
 
         #expect(model.step == .optIn)
-        #expect(model.errorMessage == "The Google picker is not configured in this build.")
+        #expect(model.errorMessage == "This version of Brev can't show your Google Drive files.")
     }
 
     @Test("a picker error is shown until the user picks a file")

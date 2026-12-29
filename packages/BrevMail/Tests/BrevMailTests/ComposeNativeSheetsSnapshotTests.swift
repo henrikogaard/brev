@@ -12,6 +12,7 @@
 
 #if canImport(UIKit)
 import BrevBackend
+import BrevDesign
 @testable import BrevMail
 import BrevSettings
 import BrevThemes
@@ -40,11 +41,12 @@ struct ComposeNativeSheetsSnapshotTests {
         testName: String = #function,
         line: UInt = #line
     ) {
+        // The app gives every sheet its colours this way.
         let host = UIHostingController(rootView: view
-            .environment(\.brevTheme, theme.withActionAccent)
+            .brevSheetAppearance(theme.withActionAccent)
+            .background(theme.bgPrimary.color.ignoresSafeArea())
             .environment(\.locale, Locale(identifier: "en_US"))
             .environment(\.timeZone, TimeZone(identifier: "UTC")!)
-            .tint(theme.withActionAccent.accent.color)
             .htmlBodyRenderTarget(.staticSnapshot))
         // A real window gives navigation bars and the searchable drawer their
         // normal appearance; a detached hosting view renders them washed out.
@@ -99,7 +101,48 @@ struct ComposeNativeSheetsSnapshotTests {
         )
     }
 
-    @Test("Schedule Send sheet is a scrolling form with a custom date picker")
+    @Test("Write from Description asks with an example and names the service")
+    func description() {
+        snapshot(
+            ComposeDescriptionSheet(
+                description: .constant("Thank Alex for the report and ask for the numbers behind page 4."),
+                serviceLabel: "Sent to: Snapshot AI",
+                onWrite: {},
+                onClose: {}
+            ),
+            named: "description"
+        )
+    }
+
+    @Test("an AI suggestion under a message on iPhone")
+    func suggestion() {
+        let preview = ComposeAIPreviewState(
+            id: 1,
+            action: .shortcut(.formal, scope: .wholeDraft),
+            request: ComposeAIShortcutRequest(
+                action: .formal, bodyText: "tuesday is fine, see you then", target: .wholeDraft
+            ),
+            providerLabel: "Sent to: Snapshot AI",
+            phase: .success("Tuesday suits me well. I look forward to seeing you then.")
+        )
+        snapshot(
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                BrevDivider()
+                ComposeAIPreviewPanel(preview: preview, isDocked: false, horizontalInset: BrevSpacing.xl) {
+                    ComposeAIPreviewActions(
+                        preview: preview, canReplace: true, canInsert: true, canRetry: true,
+                        onReplace: {}, onInsert: {}, onCopy: {}, onRetry: {}, onCancel: {}
+                    )
+                }
+                .background(BrevWindowSurfaceBackground(role: .utility))
+            },
+            named: "standard",
+            size: CGSize(width: 390, height: 700)
+        )
+    }
+
+    @Test("Schedule Send offers ready-made times and a page for a date of your own")
     func scheduleSendSheet() {
         let now = Date(timeIntervalSince1970: 1_779_960_600)
         var calendar = Calendar(identifier: .gregorian)
@@ -108,7 +151,8 @@ struct ComposeNativeSheetsSnapshotTests {
         let locale = Locale(identifier: "en_US")
         snapshot(
             ScheduleSendSheet(
-                initiallyScheduledDate: nil,
+                scheduledDate: nil,
+                unscheduled: .removesSchedule,
                 now: { now },
                 calendar: calendar,
                 locale: locale,
@@ -118,7 +162,9 @@ struct ComposeNativeSheetsSnapshotTests {
         )
         snapshot(
             ScheduleSendSheet(
-                initiallyScheduledDate: now.addingTimeInterval(60 * 60 * 30),
+                scheduledDate: now.addingTimeInterval(60 * 60 * 30),
+                unscheduled: .removesSchedule,
+                showsCustomDate: true,
                 now: { now },
                 calendar: calendar,
                 locale: locale,
@@ -148,10 +194,9 @@ struct ComposeNativeSheetsSnapshotTests {
         ])
         snapshot(
             TemplatePickerView(
-                templateSettings: .constant(settings),
+                templateSettings: settings,
                 accountID: nil,
-                currentSubject: "",
-                currentBody: "",
+                canSaveMessage: true,
                 onInsert: { _ in },
                 onSaveAsTemplate: { _ in }
             ),
@@ -159,10 +204,9 @@ struct ComposeNativeSheetsSnapshotTests {
         )
         snapshot(
             TemplatePickerView(
-                templateSettings: .constant(.defaults),
+                templateSettings: .defaults,
                 accountID: nil,
-                currentSubject: "",
-                currentBody: "",
+                canSaveMessage: false,
                 onInsert: { _ in },
                 onSaveAsTemplate: { _ in }
             ),

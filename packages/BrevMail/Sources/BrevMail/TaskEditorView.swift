@@ -17,25 +17,20 @@ import SwiftUI
 
 /// The task editor sheet (ADR-0072 #12).
 ///
-/// Create and edit share one form: title, notes, due date, status, and
-/// the target list picker (writable collections only). Saves go through
-/// TasksEditingModel so capability checks, provider dispatch, and
-/// conflict errors stay off the view.
+/// Create and edit share one form: title, notes, due date, and the target
+/// list picker (writable collections only). A task that exists has a status
+/// too. Saves go through TasksEditingModel so capability checks, provider
+/// dispatch, and conflict errors stay off the view.
 ///
 /// On iOS this is a standard form sheet: a navigation stack with Cancel and
 /// Add or Save in the bar (audit finding P4). macOS keeps its dialog layout.
 public struct TaskEditorView: View {
-    @Environment(\.brevTheme) private var theme
-
     @State private var draft: TaskDraft
-    @State private var includesDueDate: Bool
-    @State private var selectedDueDate: Date
-    /// Initial picker value derived from `task` so toggling due off/on without
-    /// changing the picker keeps floating date-only semantics intact.
-    private let initialPickerDueDate: Date
+    @State private var due: TaskDueChoice
     /// The task being edited; nil on create.
     private let editing: PIMTask?
     private let model: TasksEditingModel
+    private let calendar: Calendar
     private let onSaved: () async -> Void
     private let onClose: () -> Void
 
@@ -43,7 +38,7 @@ public struct TaskEditorView: View {
     ///   - model: The authoring model; its targets drive the list picker.
     ///   - task: The cached task to edit; nil creates a new task.
     ///   - defaultTargetID: Pre-selected list for a new task.
-    ///   - calendar: Calendar used to map a floating date-only due onto its local day in the picker.
+    ///   - calendar: The user's calendar. A due day without a time is shown as that day in it.
     ///   - onSaved: Called after a successful save so the caller reloads.
     ///   - onClose: Dismisses the sheet.
     public init(
@@ -55,6 +50,7 @@ public struct TaskEditorView: View {
         onClose: @escaping () -> Void = {}
     ) {
         self.model = model
+        self.calendar = calendar
         editing = task
         self.onSaved = onSaved
         self.onClose = onClose
@@ -62,34 +58,49 @@ public struct TaskEditorView: View {
         if task == nil {
             draft.targetID = defaultTargetID ?? model.defaultTarget?.id
         }
-        let pickerDate = TaskDraft.initialPickerDueDate(for: task, calendar: calendar)
-        initialPickerDueDate = pickerDate
+        let dueDate = draft.due.map { TaskDraft.initialPickerDueDate(for: task, calendar: calendar, defaultDate: $0) }
         _draft = State(initialValue: draft)
-        _includesDueDate = State(initialValue: draft.due != nil)
-        _selectedDueDate = State(initialValue: pickerDate)
+        _due = State(initialValue: TaskDueChoice(
+            date: dueDate, hasTime: dueDate != nil && !draft.resolvedDueIsDateOnly, calendar: calendar
+        ))
     }
 
     public var body: some View {
-        #if os(iOS)
-        nativeBody
-        #else
-        desktopBody
-        #endif
+        platformBody
+            .environment(\.calendar, calendar)
+            .onChange(of: due) { applyDue() }
+            .onChange(of: draft.targetID) { applyDue() }
     }
 
     private var availableTargets: [TaskWriteTarget] {
         model.availableTargets(for: editing)
     }
 
+    private var target: TaskWriteTarget? {
+        availableTargets.first { $0.id == draft.targetID }
+    }
+
     /// Whether the draft can be saved right now.
     private var canSave: Bool {
-        !model.isSaving && draft.isSaveEnabled && availableTargets.contains { $0.id == draft.targetID }
+        !model.isSaving && draft.isSaveEnabled && target != nil
+    }
+
+    private var title: String {
+        editing == nil ? String(localized: "New Task", bundle: .module) : String(localized: "Edit Task", bundle: .module)
+    }
+
+    /// Leaves a due date the user has not touched as the server sent it.
+    private func applyDue() {
+        guard due.isOn || draft.due != nil else { return }
+        draft.setDue(
+            due.isOn ? due.date : nil, hasTime: due.hasTime && target?.keepsDueTime ?? true, calendar: calendar
+        )
     }
 
     // MARK: - iOS
 
     #if os(iOS)
-    private var nativeBody: some View {
+    private var platformBody: some View {
         NavigationStack {
             Form {
                 if let lastError = model.lastError {
@@ -100,89 +111,41 @@ public struct TaskEditorView: View {
                     }
                     .brevSheetRow()
                 }
-
                 Section {
-                    TextField(
-                        String(localized: "Task title", bundle: .module),
-                        text: $draft.title
+                    BrevFormTextField(
+                        String(localized: "Task title", bundle: .module), text: $draft.title,
+                        name: String(localized: "Title", bundle: .module)
                     )
-                    .brevFont(.body)
-                    .accessibilityLabel(Text("Title", bundle: .module))
-                    Picker(selection: $draft.targetID) {
-                        ForEach(availableTargets) { target in
-                            Text(target.title).tag(target.id as String?)
-                        }
-                    } label: {
-                        Text("List", bundle: .module)
-                    }
-                    .brevFont(.body)
-                    Picker(selection: $draft.status) {
-                        ForEach(PIMTaskStatus.allCases, id: \.self) { status in
-                            Text(statusTitle(status)).tag(status)
-                        }
-                    } label: {
-                        Text("Status", bundle: .module)
-                    }
-                    .brevFont(.body)
+                    listPicker
                 }
                 .brevSheetRow()
-
-                Section {
-                    Toggle(isOn: $includesDueDate) {
-                        Text("Add due date", bundle: .module)
-                    }
-                    .onChange(of: includesDueDate) { _, newValue in
-                        draft.setDueEnabled(
-                            newValue,
-                            pickerDate: selectedDueDate,
-                            initialPickerDate: initialPickerDueDate
-                        )
-                    }
-                    if includesDueDate {
-                        DatePicker(
-                            String(localized: "Due date", bundle: .module),
-                            selection: $selectedDueDate,
-                            displayedComponents: [.date, .hourAndMinute]
-                        )
-                        .onChange(of: selectedDueDate) { _, newValue in
-                            draft.setDueFromPicker(newValue)
-                        }
-                    }
+                Section { TaskDueField(due: $due, keepsTime: target?.keepsDueTime ?? true) }
+                    .brevSheetRow()
+                if editing != nil {
+                    Section { statusPicker }
+                        .brevSheetRow()
                 }
-                .brevFont(.body)
-                .brevSheetRow()
-
                 Section {
-                    TextEditor(text: $draft.notes)
-                        .brevFont(.body)
-                        .foregroundStyle(theme.textPrimary.color)
-                        .frame(minHeight: 120)
-                        .accessibilityLabel(Text("Notes", bundle: .module))
-                } header: {
-                    Text("Notes", bundle: .module)
-                        .brevFont(.footnote)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .textCase(nil)
+                    BrevFormTextField(String(localized: "Notes", bundle: .module), text: $draft.notes, axis: .vertical)
+                        .lineLimit(4...)
                 }
                 .brevSheetRow()
             }
-            .navigationTitle(
-                Text(editing == nil ? LocalizedStringKey("New Task") : LocalizedStringKey("Edit Task"), bundle: .module)
-            )
+            .brevFont(.body)
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button {
-                        onClose()
-                    } label: {
-                        Text("Cancel", bundle: .module)
-                    }
+                    Button(String(localized: "Cancel", bundle: .module), action: onClose)
+                        .brevBarButton()
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button {
+                    Button(
+                        editing == nil
+                            ? String(localized: "Add", bundle: .module)
+                            : String(localized: "Save", bundle: .module)
+                    ) {
                         Task { await save() }
-                    } label: {
-                        Text(editing == nil ? LocalizedStringKey("Add") : LocalizedStringKey("Save"), bundle: .module)
                     }
                     .disabled(!canSave)
                 }
@@ -196,14 +159,35 @@ public struct TaskEditorView: View {
     // MARK: - macOS
 
     #if os(macOS)
-    private var desktopBody: some View {
-        BrevDialog(
-            editing == nil
-                ? String(localized: "New Task", bundle: .module)
-                : String(localized: "Edit Task", bundle: .module),
-            systemImage: "checklist"
-        ) {
-            form
+    private var platformBody: some View {
+        BrevDialog(title) {
+            VStack(alignment: .leading, spacing: BrevSpacing.lg) {
+                // Save failures surface at the top of the form so a
+                // conflict is visible without scrolling past Notes.
+                if let lastError = model.lastError {
+                    BrevInlineStatus(message: lastError, tone: .danger, lineLimit: nil)
+                }
+                BrevFormField(String(localized: "Title", bundle: .module)) {
+                    BrevTextField(String(localized: "Title", bundle: .module), text: $draft.title, prompt: "")
+                }
+                BrevFormField(String(localized: "List", bundle: .module)) {
+                    listPicker
+                        .labelsHidden()
+                        .brevFittedWidth()
+                }
+                TaskDueField(due: $due, keepsTime: target?.keepsDueTime ?? true)
+                if editing != nil {
+                    BrevFormField(String(localized: "Status", bundle: .module)) {
+                        statusPicker
+                            .labelsHidden()
+                            .brevFittedWidth()
+                    }
+                }
+                BrevFormField(String(localized: "Notes", bundle: .module)) {
+                    TextEditor(text: $draft.notes)
+                        .brevTextArea(String(localized: "Notes", bundle: .module), minHeight: 96)
+                }
+            }
         } footer: {
             BrevDialogActions(
                 cancelTitle: String(localized: "Cancel", bundle: .module),
@@ -216,87 +200,36 @@ public struct TaskEditorView: View {
                 Task { await save() }
             }
         }
-        .frame(minWidth: 380, idealWidth: 460, minHeight: 400, idealHeight: 520)
-        .presentationDetents([.medium, .large])
-    }
-
-    private var form: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-            // Save failures surface at the top of the form so a
-            // conflict is visible without scrolling past Notes.
-            if let lastError = model.lastError {
-                BrevInlineStatus(message: lastError, tone: .danger)
-            }
-            BrevFormField(String(localized: "Title", bundle: .module)) {
-                BrevTextField(
-                    String(localized: "Task title", bundle: .module),
-                    text: $draft.title
-                )
-            }
-
-            BrevFormField(String(localized: "List", bundle: .module)) {
-                Picker(
-                    String(localized: "List", bundle: .module),
-                    selection: $draft.targetID
-                ) {
-                    ForEach(availableTargets) { target in
-                        Text(target.title).tag(target.id as String?)
-                    }
-                }
-                .labelsHidden()
-            }
-
-            BrevFormField(String(localized: "Status", bundle: .module)) {
-                Picker(
-                    String(localized: "Status", bundle: .module),
-                    selection: $draft.status
-                ) {
-                    ForEach(PIMTaskStatus.allCases, id: \.self) { status in
-                        Text(statusTitle(status)).tag(status)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-            }
-
-            BrevFormField(String(localized: "dueDate.title", bundle: .module)) {
-                Toggle(
-                    String(localized: "Add due date", bundle: .module),
-                    isOn: $includesDueDate
-                )
-                .onChange(of: includesDueDate) { _, newValue in
-                    draft.setDueEnabled(
-                        newValue,
-                        pickerDate: selectedDueDate,
-                        initialPickerDate: initialPickerDueDate
-                    )
-                }
-                if includesDueDate {
-                    DatePicker(
-                        String(localized: "Due date", bundle: .module),
-                        selection: $selectedDueDate,
-                        displayedComponents: [.date, .hourAndMinute]
-                    )
-                    .onChange(of: selectedDueDate) { _, newValue in
-                        draft.setDueFromPicker(newValue)
-                    }
-                }
-            }
-
-            BrevFormField(String(localized: "Notes", bundle: .module)) {
-                TextEditor(text: $draft.notes)
-                    .brevTextArea(String(localized: "Notes", bundle: .module), minHeight: 120)
-            }
-        }
+        .brevDialogSize(width: 460)
     }
     #endif
 
     // MARK: - Shared
 
+    private var listPicker: some View {
+        Picker(String(localized: "List", bundle: .module), selection: $draft.targetID) {
+            ForEach(availableTargets) { target in
+                Text(verbatim: target.title).tag(target.id as String?)
+            }
+        }
+        .brevMenuPicker()
+    }
+
+    /// The states the list can store, and the one the task has now.
+    private var statusPicker: some View {
+        let offered = target?.statuses ?? PIMTaskStatus.allCases
+        return Picker(String(localized: "Status", bundle: .module), selection: $draft.status) {
+            ForEach(PIMTaskStatus.allCases.filter { offered.contains($0) || $0 == draft.status }, id: \.self) { status in
+                Text(verbatim: statusTitle(status)).tag(status)
+            }
+        }
+        .brevMenuPicker()
+    }
+
     private func statusTitle(_ status: PIMTaskStatus) -> String {
         switch status {
         case .needsAction:
-            String(localized: "Needs action", bundle: .module)
+            String(localized: "Not started", bundle: .module)
         case .inProcess:
             String(localized: "In progress", bundle: .module)
         case .completed:

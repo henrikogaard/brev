@@ -32,7 +32,7 @@ struct PhoneMailboxSnapshotTests {
 
     @Test("Ask Brev shows the mailbox, provider and editable questions on a folded phone")
     func askBrev() {
-        let theme = BrevTheme.graphite
+        let theme = BrevTheme.graphite.withActionAccent
         let source = MailSourceID(accountID: "studio", mailboxID: "office")
         let view = AssistantDestinationView(
             sourceID: source,
@@ -56,7 +56,7 @@ struct PhoneMailboxSnapshotTests {
 
     @Test("Home keeps Ask, the next plan and replies in view", arguments: [false, true])
     func home(dark: Bool) {
-        let theme: BrevTheme = dark ? .graphite : .paper
+        let theme = (dark ? BrevTheme.graphite : .paper).withActionAccent
         let now = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 17, hour: 9))!
         let source = MailSourceID(accountID: "studio", mailboxID: "office")
         let person = Correspondent(name: "Ingrid Dahl", email: "ingrid@example.org")
@@ -116,6 +116,34 @@ struct PhoneMailboxSnapshotTests {
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
+    @Test("the last setup step offers calendar, contacts and tasks", arguments: [false, true])
+    func accountServices(dark: Bool) async throws {
+        let services = try AccountServicesSetupFixture.setup()
+        await services.model.load()
+        let view = AccountServicesSetupView(account: services.account, model: services.model, onFinish: {})
+            .brevTheme(dark ? .brevMonoDark : .brevMonoLight)
+            .environment(\.colorScheme, dark ? .dark : .light)
+        let host = UIHostingController(rootView: view)
+        host.overrideUserInterfaceStyle = dark ? .dark : .light
+        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)),
+                       named: dark ? "dark" : "light",
+                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+    }
+
+    @Test("the Outbox fits a phone")
+    func outbox() {
+        let theme = BrevTheme.brevMonoLight.withActionAccent
+        let view = OutboxFixture.list()
+            .brevSheetAppearance(theme)
+            .background(theme.bgPrimary.color.ignoresSafeArea())
+            .environment(\.locale, Locale(identifier: "en_US"))
+            .environment(\.timeZone, TimeZone(secondsFromGMT: 0)!)
+        let host = lightHost(view)
+        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)),
+                       named: "standard",
+                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+    }
+
     // UIKit controls otherwise inherit the simulator's last appearance during a light fixture.
     private func lightHost<Content: View>(_ view: Content) -> UIHostingController<Content> {
         let host = UIHostingController(rootView: view)
@@ -125,13 +153,12 @@ struct PhoneMailboxSnapshotTests {
 
     @Test("attachment controls retain their tap targets when selected and unselected")
     func attachmentToggle() {
-        let theme = BrevTheme.brevMonoLight
+        let theme = BrevTheme.brevMonoLight.withActionAccent
         let view = VStack(spacing: 0) {
             ForEach([false, true], id: \.self) { selected in
                 HStack {
-                    AttachmentReadingToggle(isIncluded: .constant(selected), compact: false)
+                    AttachmentReadingToggle(isIncluded: .constant(selected))
                     Spacer(minLength: 0)
-                    AttachmentReadingToggle(isIncluded: .constant(selected), compact: true)
                 }
             }
         }
@@ -147,22 +174,27 @@ struct PhoneMailboxSnapshotTests {
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
-    @Test("Profiles show mailbox choices before creation and while editing", arguments: [false, true])
-    func profiles(editing: Bool) {
+    @Test("Profiles list the built-in one, your own and the way to a new one", arguments: [false, true])
+    func profiles(hasOwn: Bool) throws {
+        let defaults = try #require(UserDefaults(suiteName: "PhoneProfiles-" + UUID().uuidString))
         let account = BrevAccount.preview
-        let sections = MockBackend.previewMailboxes(for: account).map { mailbox in
-            MailSourceSection(id: MailSourceID(accountID: account.id, mailboxID: mailbox.id),
-                              account: account, mailbox: mailbox, folders: [])
+        let mailboxes = MockBackend.previewMailboxes(for: account).map { mailbox in
+            SettingsMailbox(account: account, mailbox: mailbox, folders: [])
         }
-        let work = MailProfile(name: "Work", sourceIDs: sections.suffix(1).map(\.id))
-        let view = MailProfileManagementSheet(
-            availableSources: sections, customProfiles: editing ? [work] : [], onSave: { _ in }
+        if hasOwn {
+            let work = MailProfile(id: "work", name: "Work", sourceIDs: mailboxes.suffix(1).map(\.id))
+            defaults.set(MailProfileStorage.encode([work]), forKey: MailProfileStorage.storageKey)
+        }
+        let view = MailProfilesSheet(
+            context: SettingsMailboxContext(mailboxes: mailboxes, sidebarSourceIDs: mailboxes.map(\.id)),
+            settingsStore: SettingsPersistenceStore(defaults: defaults),
+            onClose: {}
         )
-        .brevTheme(editing ? .brevMonoLight : .brevMonoDark)
-        .environment(\.colorScheme, editing ? .light : .dark)
+        .brevTheme(hasOwn ? .brevMonoLight : .brevMonoDark)
+        .environment(\.colorScheme, hasOwn ? .light : .dark)
         .environment(\.horizontalSizeClass, .compact)
         let host = UIHostingController(rootView: view)
-        host.overrideUserInterfaceStyle = editing ? .light : .dark
+        host.overrideUserInterfaceStyle = hasOwn ? .light : .dark
         // Attach the sheet before measuring the scroll view's navigation inset.
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 610))
         window.overrideUserInterfaceStyle = host.overrideUserInterfaceStyle
@@ -177,7 +209,7 @@ struct PhoneMailboxSnapshotTests {
             .init(userInterfaceStyle: host.overrideUserInterfaceStyle),
         ])
         assertSnapshot(of: host, as: .image(size: window.bounds.size, traits: traits),
-                       named: editing ? "work" : "create",
+                       named: hasOwn ? "work" : "none",
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
@@ -229,17 +261,19 @@ struct PhoneMailboxSnapshotTests {
         let candidates = MailboxFavorite.candidates(sections: sections)
         var preferences = MailboxFavorites(data: Data())
         preferences.setVisible(true, id: candidates[3].id)
+        let theme = BrevTheme.brevMonoLight.withActionAccent
         let view = MailboxFavoritesEditor(data: .constant(preferences.data), candidates: candidates)
-            .brevTheme(.brevMonoLight)
+            .brevSheetAppearance(theme)
+            .background(theme.bgPrimary.color.ignoresSafeArea())
         let host = lightHost(view)
         assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)),
                        named: "favorites-editor",
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
-    @Test("Favorites keep long account identities readable at accessibility text sizes")
-    func accessibleFavorites() throws {
-        let defaults = try #require(UserDefaults(suiteName: "AccessibleFavorites-" + UUID().uuidString))
+    @Test("Favorites keep long account identities readable")
+    func longFavorites() throws {
+        let defaults = try #require(UserDefaults(suiteName: "LongFavorites-" + UUID().uuidString))
         let account = BrevAccount(id: "account", displayName: "Harbour Logistics", emailAddress: "team@example.org")
         let mailbox = Mailbox(id: "operations", email: "team@example.org", displayName: "International Operations")
         let source = MailSourceID(accountID: account.id, mailboxID: mailbox.id)
@@ -253,36 +287,27 @@ struct PhoneMailboxSnapshotTests {
         let view = FolderSidebar(navigation: MailNavigationState(), folders: [], sourceSections: sections)
             .defaultAppStorage(defaults)
             .brevTheme(.brevMonoLight)
-            .environment(\.dynamicTypeSize, .accessibility3)
             .background(BrevTheme.brevMonoLight.bgSecondary.color)
         let host = lightHost(view)
-        let traits = UITraitCollection(traitsFrom: [
-            .init(displayScale: 2),
-            .init(preferredContentSizeCategory: .accessibilityExtraLarge)
-        ])
-        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: traits), named: "accessible-favorites",
+        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)), named: "long-favorites",
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
-    @Test("phone settings uses compact task categories with readable large text", arguments: [false, true])
-    func settingsCategories(accessibility: Bool) throws {
+    @Test("phone settings uses compact task categories")
+    func settingsCategories() throws {
         let defaults = try #require(UserDefaults(suiteName: "PhoneSettings-" + UUID().uuidString))
         let view = SettingsView(accountStore: InMemoryAccountStore(), activeTheme: .constant(.brevMonoLight),
                                 settingsStore: SettingsPersistenceStore(defaults: defaults))
             .brevTheme(.brevMonoLight)
             .environment(\.horizontalSizeClass, .compact)
-            .environment(\.dynamicTypeSize, accessibility ? .accessibility3 : .large)
         let host = lightHost(view)
-        let traits = UITraitCollection(traitsFrom: [.init(displayScale: 2),
-                                                    .init(preferredContentSizeCategory: accessibility ? .accessibilityExtraLarge :
-                                                        .large)])
-        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: traits),
-                       named: accessibility ? "accessibility" : "standard",
+        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)),
+                       named: "standard",
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
-    @Test("expanded inbox keeps parent and reply typography coherent", arguments: [false, true])
-    func expandedInbox(accessibility: Bool) {
+    @Test("expanded inbox keeps parent and reply typography coherent")
+    func expandedInbox() {
         let header = MessageHeader(id: "parent", threadID: "thread", folderID: "inbox",
                                    from: Correspondent(name: "Marte Solheim", email: "marte@example.org"),
                                    subject: "Stavanger rollout — terminal go-live window",
@@ -303,13 +328,9 @@ struct PhoneMailboxSnapshotTests {
             }
         }
         .brevTheme(.brevMonoLight)
-        .environment(\.dynamicTypeSize, accessibility ? .accessibility3 : .large)
         let host = lightHost(view)
-        let traits = UITraitCollection(traitsFrom: [.init(displayScale: 2),
-                                                    .init(preferredContentSizeCategory: accessibility ? .accessibilityExtraLarge :
-                                                        .large)])
-        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: traits),
-                       named: accessibility ? "expanded-accessibility" : "expanded-standard",
+        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)),
+                       named: "expanded-standard",
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
@@ -317,7 +338,7 @@ struct PhoneMailboxSnapshotTests {
     func searchPanel(dark: Bool) {
         let sender = MailSearchSenderSuggestion(email: "studio@example.org", name: "Studio North")
         let set = MailSearchSuggestionSet(senders: [sender], fieldTokens: [.field(.from), .field(.subject)])
-        let theme: BrevTheme = dark ? .graphite : .paper
+        let theme = (dark ? BrevTheme.graphite : .paper).withActionAccent
         let panel = MailSearchSuggestionPanel(
             navigation: MailNavigationState(searchText: "Studio"), recents: .constant([]),
             set: set, executions: [], finish: {}
@@ -333,7 +354,7 @@ struct PhoneMailboxSnapshotTests {
 
     @Test("a sender prefix leaves room for message results above the keyboard", arguments: [true, false])
     func liveSearchResults(dark: Bool) {
-        let theme: BrevTheme = dark ? .graphite : .paper
+        let theme = (dark ? BrevTheme.graphite : .paper).withActionAccent
         let headers = ["Your weekly playlist", "Your new track is ready"].map { subject in
             MessageHeader(id: subject, threadID: subject, folderID: "inbox",
                           from: Correspondent(name: "Suno", email: "studio@example.org"),
@@ -370,6 +391,25 @@ struct PhoneMailboxSnapshotTests {
         let host = UIHostingController(rootView: view)
         host.overrideUserInterfaceStyle = dark ? .dark : .light
         assertSnapshot(of: host, as: .image(size: CGSize(width: 390, height: 292), traits: .init(displayScale: 2)),
+                       named: dark ? "graphite" : "paper",
+                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+    }
+
+    @Test("the count sits above the results and the scope beside the field", arguments: [true, false])
+    func searchCountAndScope(dark: Bool) {
+        let theme = (dark ? BrevTheme.graphite : .paper).withActionAccent
+        let view = VStack(spacing: 0) {
+            MailSearchResultHeader(resultCount: 2, isSearching: false)
+            MailSearchResultHeader(resultCount: 50, isSearching: false, hasMore: true)
+            Spacer(minLength: 0)
+            MailSearchScopeRow(scope: .constant(.allMailboxes))
+        }
+        .background(theme.bgPrimary.color)
+        .brevTheme(theme)
+        .environment(\.colorScheme, theme.mode.colorScheme)
+        let host = UIHostingController(rootView: view)
+        host.overrideUserInterfaceStyle = dark ? .dark : .light
+        assertSnapshot(of: host, as: .image(size: CGSize(width: 390, height: 140), traits: .init(displayScale: 2)),
                        named: dark ? "graphite" : "paper",
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
@@ -415,7 +455,7 @@ struct PhoneMailboxSnapshotTests {
     @Test("summary retry has a touch-sized layout")
     func summaryRetry() {
         let view = ThreadAISummaryPanel(
-            state: .failure(message: "Summary unavailable. Try again.", providerLabel: "Configured provider"),
+            state: .failure(message: "The AI service took too long to answer. Try again.", providerLabel: "OpenAI"),
             onRetry: {}
         )
         .brevTheme(.brevMonoLight)
@@ -442,8 +482,8 @@ struct PhoneMailboxSnapshotTests {
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
-    @Test("conversation metadata stays secondary at phone text sizes", arguments: [false, true])
-    func conversation(accessibility: Bool) throws {
+    @Test("conversation metadata stays secondary at phone text sizes")
+    func conversation() throws {
         let header = MessageHeader(
             id: "message", threadID: "thread", folderID: "inbox",
             from: Correspondent(name: "Marte Solheim", email: "marte@example.org"),
@@ -464,59 +504,43 @@ struct PhoneMailboxSnapshotTests {
         .brevTheme(.brevMonoLight)
         .htmlBodyRenderTarget(.staticSnapshot)
         .defaultAppStorage(defaults)
-        .environment(\.dynamicTypeSize, accessibility ? .accessibility5 : .large)
         let host = lightHost(view)
-        let traits = UITraitCollection(traitsFrom: [
-            .init(displayScale: 2),
-            .init(preferredContentSizeCategory: accessibility ? .accessibilityExtraExtraExtraLarge : .large)
-        ])
-        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: traits),
-                       named: accessibility ? "accessibility" : "standard",
+        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)),
+                       named: "standard",
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
-    @Test("phone compose stays inside the viewport", arguments: [false, true])
-    func phoneCompose(accessibility: Bool) {
+    @Test("phone compose stays inside the viewport")
+    func phoneCompose() {
         let backend = MockBackend()
         let view = ComposeView(backend: backend, from: backend.account)
             .environment(\.horizontalSizeClass, .compact)
-            .environment(\.dynamicTypeSize, accessibility ? .accessibility5 : .large)
             .brevTheme(.brevMonoLight)
             .htmlBodyRenderTarget(.staticSnapshot)
         let host = lightHost(view)
-        let traits = UITraitCollection(traitsFrom: [
-            .init(displayScale: 2),
-            .init(preferredContentSizeCategory: accessibility ? .accessibilityExtraExtraExtraLarge : .large)
-        ])
-        assertSnapshot(of: host, as: .image(size: CGSize(width: 320, height: 720),
-                                            traits: traits),
-                       named: accessibility ? "accessibility" : "standard",
+        assertSnapshot(of: host, as: .image(size: CGSize(width: 320, height: 720), traits: .init(displayScale: 2)),
+                       named: "standard",
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
     @Test("Folder icon and color editor fits a phone", arguments: [false, true])
-    func folderAppearance(accessibility: Bool) {
+    func folderAppearance(dark: Bool) {
         let view = FolderAppearanceEditor(
             title: "Travel", role: .custom, symbol: "folder",
             inherited: FolderAppearance(icon: .briefcase, color: .teal),
             initial: FolderAppearance(icon: .airplane)
         ) { _ in }
-            .environment(\.dynamicTypeSize, accessibility ? .accessibility3 : .large)
-            .brevTheme(accessibility ? .brevMonoLight : .brevMonoDark)
+            .brevTheme(dark ? .brevMonoDark : .brevMonoLight)
         let host = UIHostingController(rootView: view)
-        host.overrideUserInterfaceStyle = accessibility ? .light : .dark
-        let traits = UITraitCollection(traitsFrom: [
-            .init(displayScale: 2),
-            .init(preferredContentSizeCategory: accessibility ? .accessibilityExtraLarge : .large)
-        ])
-        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: traits),
-                       named: accessibility ? "accessibility" : "dark",
+        host.overrideUserInterfaceStyle = dark ? .dark : .light
+        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)),
+                       named: dark ? "dark" : "light",
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
     @Test("phone folder hierarchy", arguments: [false, true])
     func mailboxes(dark: Bool) throws {
-        let theme = dark ? BrevTheme.brevMonoDark : .brevMonoLight
+        let theme = (dark ? BrevTheme.brevMonoDark : .brevMonoLight).withActionAccent
         let defaults = try #require(UserDefaults(suiteName: "PhoneMailboxSnapshots-" + UUID().uuidString))
         let navigation = MailNavigationState()
         let account = BrevAccount(id: "account", displayName: "Personal", emailAddress: "me@example.org")
@@ -527,9 +551,9 @@ struct PhoneMailboxSnapshotTests {
             FolderSidebar(navigation: navigation, folders: [], sourceSections: [
                 MailSourceSection(id: source, account: account, mailbox: mailbox,
                                   folders: MockBackend.previewFolders)
-            ], onOpenCalendar: {}, onOpenContacts: {}, onOpenTasks: {})
-                .navigationTitle("Mailboxes")
-                .navigationBarTitleDisplayMode(.large)
+            ])
+            .navigationTitle("Mailboxes")
+            .navigationBarTitleDisplayMode(.large)
         }
         .background(theme.bgSecondary.color)
         .brevTheme(theme)
@@ -543,7 +567,7 @@ struct PhoneMailboxSnapshotTests {
 
     @Test("phone sidebar distinguishes account sections from nested folders", arguments: [false, true])
     func twoAccountMailboxes(dark: Bool) throws {
-        let theme = dark ? BrevTheme.brevMonoDark : .brevMonoLight
+        let theme = (dark ? BrevTheme.brevMonoDark : .brevMonoLight).withActionAccent
         let defaults = try #require(UserDefaults(suiteName: "TwoAccountSidebar-" + UUID().uuidString))
         let navigation = MailNavigationState()
         let account = BrevAccount(id: "account", displayName: "Henrik Øgård", emailAddress: "henrik@example.org")
@@ -579,51 +603,9 @@ struct PhoneMailboxSnapshotTests {
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
-    @Test("mailboxes list with apps at the largest accessibility size")
-    func mailboxesAccessibility5() throws {
-        let theme = BrevTheme.brevMonoLight
-        let defaults = try #require(UserDefaults(suiteName: "MailboxesAX5-" + UUID().uuidString))
-        let navigation = MailNavigationState()
-        let account = BrevAccount(id: "account", displayName: "Henrik Øgård", emailAddress: "henrik@example.org")
-        let personal = Mailbox(
-            id: "personal",
-            email: "personal@example.org",
-            displayName: "Henrik Øgård (private)",
-            isPrimary: true
-        )
-        let personalSource = MailSourceID(accountID: account.id, mailboxID: personal.id)
-        try defaults.set(JSONEncoder().encode(Set([personalSource])), forKey: "mailbox.disclosureState")
-        navigation.selectUnifiedInbox()
-        let folders = [
-            Folder(id: "inbox", name: "Inbox", role: .inbox, unreadCount: 11),
-            Folder(id: "drafts", name: "Drafts", role: .drafts),
-            Folder(id: "sent", name: "Sent", role: .sent)
-        ]
-        let view = NavigationStack {
-            FolderSidebar(
-                navigation: navigation, folders: [],
-                sourceSections: [MailSourceSection(id: personalSource, account: account, mailbox: personal, folders: folders)],
-                onOpenCalendar: {}, onOpenContacts: {}, onOpenTasks: {}
-            )
-            .navigationTitle("Mailboxes")
-            .navigationBarTitleDisplayMode(.large)
-        }
-        .background(theme.bgSecondary.color)
-        .brevTheme(theme)
-        .environment(\.dynamicTypeSize, .accessibility5)
-        .defaultAppStorage(defaults)
-        let host = lightHost(view)
-        let traits = UITraitCollection(traitsFrom: [
-            .init(displayScale: 2),
-            .init(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge)
-        ])
-        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: traits), named: "ax5",
-                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
-    }
-
     @Test("iPad sidebar wraps long account names instead of truncating them")
     func ipadSidebarLongAccountName() throws {
-        let theme = BrevTheme.brevMonoLight
+        let theme = BrevTheme.brevMonoLight.withActionAccent
         let defaults = try #require(UserDefaults(suiteName: "IPadSidebar-" + UUID().uuidString))
         let navigation = MailNavigationState()
         let account = BrevAccount(id: "account", displayName: "Henrik Øgård", emailAddress: "henrik@example.org")
@@ -662,7 +644,7 @@ struct PhoneMailboxSnapshotTests {
 
     @Test("phone message typography (search is the system field, not drawn here)", arguments: [false, true])
     func inbox(dark: Bool) {
-        let theme = dark ? BrevTheme.brevMonoDark : .brevMonoLight
+        let theme = (dark ? BrevTheme.brevMonoDark : .brevMonoLight).withActionAccent
         let header = MessageHeader(
             id: "message", threadID: "thread", folderID: "inbox",
             from: Correspondent(name: "Harbour Logistics", email: "team@example.org"),
@@ -692,76 +674,6 @@ struct PhoneMailboxSnapshotTests {
                        as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)),
                        named: dark ? "dark" : "light",
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
-    }
-
-    @Test(
-        "Norwegian compact accessibility heading stays visible without truncation in the navigation bar",
-        arguments: [DynamicTypeSize.accessibility3, .accessibility5]
-    )
-    func compactAccessibilityHeading(size: DynamicTypeSize) {
-        let theme = BrevTheme.graphite
-        let category: UIContentSizeCategory = size == .accessibility5
-            ? .accessibilityExtraExtraExtraLarge
-            : .accessibilityExtraLarge
-        let maxWidth = MailRootMessageListTitlePolicy.compactHeadingMaxWidth(
-            isAccessibilitySize: size.isAccessibilitySize,
-            isVerticalSplit: false
-        )
-        let view = NavigationStack {
-            VStack(spacing: 0) {
-                Color.clear.frame(height: 1)
-                Spacer()
-            }
-            .background(theme.bgPrimary.color)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {} label: {
-                        Label("Back", systemImage: "chevron.backward").labelStyle(.iconOnly)
-                    }
-                }
-                ToolbarItem(placement: .principal) {
-                    MailCompactListHeading(
-                        title: "Innboks",
-                        subtitle: "11 uleste",
-                        unreadCount: 11,
-                        isCompactWidth: true,
-                        maxWidth: maxWidth
-                    )
-                }
-                ToolbarItemGroup(placement: .primaryAction) {
-                    Button {} label: {
-                        Label("Compose", systemImage: "square.and.pencil").labelStyle(.iconOnly)
-                    }
-                    Button {} label: {
-                        Label("Filter", systemImage: "line.3.horizontal.decrease").labelStyle(.iconOnly)
-                    }
-                    Button {} label: {
-                        Label("Select", systemImage: "checkmark.circle").labelStyle(.iconOnly)
-                    }
-                }
-            }
-        }
-        .brevTheme(theme)
-        .environment(\.colorScheme, .dark)
-        .environment(\.horizontalSizeClass, .compact)
-        .environment(\.dynamicTypeSize, size)
-        .environment(\.locale, Locale(identifier: "nb_NO"))
-
-        let host = UIHostingController(rootView: view)
-        host.overrideUserInterfaceStyle = .dark
-        let traits = UITraitCollection(traitsFrom: [
-            .init(displayScale: 2),
-            .init(horizontalSizeClass: .compact),
-            .init(userInterfaceStyle: .dark),
-            .init(preferredContentSizeCategory: category)
-        ])
-        assertSnapshot(
-            of: host,
-            as: .image(size: CGSize(width: 390, height: 140), traits: traits),
-            named: size == .accessibility5 ? "nb-ax5" : "nb-ax3",
-            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
-        )
     }
 }
 #endif

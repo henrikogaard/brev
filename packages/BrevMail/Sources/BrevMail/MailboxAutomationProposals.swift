@@ -26,12 +26,12 @@ public enum MailboxAutomationProposalError: Error, LocalizedError, Equatable, Se
         case .emptyName:
             return String(localized: "Enter a name for the proposed rule or smart view.", bundle: .module)
         case .emptyConditions:
-            return String(localized: "At least one match condition is required.", bundle: .module)
+            return String(localized: "Add at least one condition.", bundle: .module)
         case .emptyActions:
-            return String(localized: "At least one non-destructive rule action is required.", bundle: .module)
+            return String(localized: "Choose at least one action that doesn't delete mail.", bundle: .module)
         case .destructiveActionNotAllowed:
             return String(
-                localized: "Assistant cannot propose rules that permanently delete or auto-forward mail.",
+                localized: "Ask Brev can't suggest rules that delete mail for good or forward it automatically.",
                 bundle: .module
             )
         }
@@ -62,21 +62,32 @@ public struct MailboxRuleProposal: Identifiable, Equatable, Sendable {
         rule.actions.map(Self.actionLabel(for:))
     }
 
+    /// The same descriptions with a folder's name in place of its ID.
+    /// - Parameter folderName: Finds the name of a folder; the ID is shown when there is none.
+    public func actionLabels(folderName: (String) -> String?) -> [String] {
+        rule.actions.map { action in
+            if case .moveToFolder(let id) = action, let name = folderName(id) {
+                return String(localized: "Move to \(name)", bundle: .module)
+            }
+            return Self.actionLabel(for: action)
+        }
+    }
+
     /// Formats a single `ServerRuleCondition` for confirmation review UI.
     public static func conditionLabel(for condition: ServerRuleCondition) -> String {
         switch condition {
         case .senderContains(let value):
-            String(localized: "Sender contains \"\(value)\"", bundle: .module)
+            String(localized: "Sender contains “\(value)”", bundle: .module)
         case .recipientContains(let value):
-            String(localized: "Recipient contains \"\(value)\"", bundle: .module)
+            String(localized: "Recipient contains “\(value)”", bundle: .module)
         case .subjectContains(let value):
-            String(localized: "Subject contains \"\(value)\"", bundle: .module)
+            String(localized: "Subject contains “\(value)”", bundle: .module)
         case .hasAttachment:
             String(localized: "Has attachment", bundle: .module)
         case .isUnread:
             String(localized: "Is unread", bundle: .module)
         case .providerPredicate(let value):
-            String(localized: "Matches \"\(value)\"", bundle: .module)
+            String(localized: "Matches “\(value)”", bundle: .module)
         }
     }
 
@@ -88,9 +99,9 @@ public struct MailboxRuleProposal: Identifiable, Equatable, Sendable {
         case .archive:
             String(localized: "Archive", bundle: .module)
         case .markRead:
-            String(localized: "Mark as Read", bundle: .module)
+            String(localized: "ruleAction.markAsRead", defaultValue: "Mark as read", bundle: .module)
         case .markUnread:
-            String(localized: "Mark as Unread", bundle: .module)
+            String(localized: "ruleAction.markAsUnread", defaultValue: "Mark as unread", bundle: .module)
         case .flag:
             String(localized: "Flag", bundle: .module)
         case .delete:
@@ -115,6 +126,31 @@ public struct MailboxSmartMailboxProposal: Identifiable, Equatable, Sendable {
         self.mailbox = mailbox
         self.humanSummary = humanSummary
         self.matchingCachedCount = matchingCachedCount
+    }
+
+    /// Localized, user-verifiable descriptions of everything the view searches for.
+    public var conditionLabels: [String] {
+        let query = mailbox.query
+        var labels: [String] = []
+        if !query.text.isEmpty { labels.append(String(localized: "Contains “\(query.text)”", bundle: .module)) }
+        if let from = query.from { labels.append(MailboxRuleProposal.conditionLabel(for: .senderContains(from))) }
+        if let to = query.to { labels.append(MailboxRuleProposal.conditionLabel(for: .recipientContains(to))) }
+        switch query.hasAttachment {
+        case true?: labels.append(MailboxRuleProposal.conditionLabel(for: .hasAttachment))
+        case false?: labels.append(String(localized: "Has no attachment", bundle: .module))
+        case nil: break
+        }
+        switch query.isUnread {
+        case true?: labels.append(MailboxRuleProposal.conditionLabel(for: .isUnread))
+        case false?: labels.append(String(localized: "Is read", bundle: .module))
+        case nil: break
+        }
+        switch query.isStarred {
+        case true?: labels.append(String(localized: "Is flagged", bundle: .module))
+        case false?: labels.append(String(localized: "Is not flagged", bundle: .module))
+        case nil: break
+        }
+        return labels
     }
 }
 

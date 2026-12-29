@@ -96,7 +96,7 @@ struct WaitingAndFollowUpSnapshotTests {
                 )
                 Divider()
                 Toggle(
-                    String(localized: "Remind me if no reply in 3 days", bundle: .module),
+                    String(localized: "Remind Me If No Reply in 3 Days", bundle: .module),
                     isOn: .constant(true)
                 )
                 .padding(.horizontal, BrevSpacing.md)

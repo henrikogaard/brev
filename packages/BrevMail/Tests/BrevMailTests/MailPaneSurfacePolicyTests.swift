@@ -156,6 +156,17 @@ struct MailPaneSurfacePolicyTests {
         }
     }
 
+    @Test("a single message on iPad starts where a conversation does, whatever the list's density")
+    func iPadReaderStartsWhereAConversationDoes() {
+        for density in MailboxListDensity.allCases {
+            let layout = MessageReaderLayoutPolicy.layout(platform: .iPad, density: density)
+            #expect(layout.outerHorizontalPadding == 0)
+            #expect(layout.contentPadding == BrevSpacing.lg)
+            #expect(layout.outerVerticalPadding == 0)
+            #expect(layout.contentTopPadding == BrevSpacing.xs)
+        }
+    }
+
     @Test("phone reader stays edge efficient")
     func phoneReaderStaysEdgeEfficient() {
         let layout = MessageReaderLayoutPolicy.layout(

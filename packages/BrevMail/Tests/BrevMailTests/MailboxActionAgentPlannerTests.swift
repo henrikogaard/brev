@@ -160,9 +160,9 @@ struct MailboxActionAgentPlannerTests {
         #expect(plan.matchingMessageIDs == ["m-1", "m-3"])
         #expect(plan.confirmationChallenge.prompt == "Mark 2 messages from alerts@example.com as read?")
         #expect(plan.authorization(with: .init(planID: fixedPlanID, phrase: "MARK READ 2")) == .authorized)
-        #expect(presentation.title == "Confirm Mark Read")
-        #expect(presentation.message == "There are 2 messages from alerts@example.com. Mark them as read?")
-        #expect(presentation.confirmButtonTitle == "Mark Read 2 Messages")
+        #expect(presentation.title == "Mark 2 messages from alerts@example.com as read?")
+        #expect(presentation.message == nil)
+        #expect(presentation.confirmButtonTitle == "Mark as Read")
         #expect(presentation.requiredPhrase == "MARK READ 2")
         #expect(presentation.warningMessage == nil)
     }
@@ -221,9 +221,9 @@ struct MailboxActionAgentPlannerTests {
         #expect(plan.matchingMessageIDs == ["m-1", "m-3"])
         #expect(plan.confirmationChallenge.prompt == "Flag 2 messages from alerts@example.com?")
         #expect(plan.authorization(with: .init(planID: fixedPlanID, phrase: "FLAG 2")) == .authorized)
-        #expect(presentation.title == "Confirm Flag")
-        #expect(presentation.message == "There are 2 messages from alerts@example.com. Flag them?")
-        #expect(presentation.confirmButtonTitle == "Flag 2 Messages")
+        #expect(presentation.title == "Flag 2 messages from alerts@example.com?")
+        #expect(presentation.message == nil)
+        #expect(presentation.confirmButtonTitle == "Flag")
         #expect(presentation.requiredPhrase == "FLAG 2")
         #expect(presentation.warningMessage == nil)
     }
@@ -283,9 +283,9 @@ struct MailboxActionAgentPlannerTests {
         #expect(plan.matchingMessageIDs == ["m-1", "m-3"])
         #expect(plan.confirmationChallenge.prompt == "Archive 2 messages from alerts@example.com?")
         #expect(plan.authorization(with: .init(planID: fixedPlanID, phrase: "ARCHIVE 2")) == .authorized)
-        #expect(presentation.title == "Confirm Archive")
-        #expect(presentation.message == "There are 2 messages from alerts@example.com. Archive them?")
-        #expect(presentation.confirmButtonTitle == "Archive 2 Messages")
+        #expect(presentation.title == "Archive 2 messages from alerts@example.com?")
+        #expect(presentation.message == nil)
+        #expect(presentation.confirmButtonTitle == "Archive")
         #if os(macOS)
         // One Undo covers the batch, so the button is enough.
         #expect(presentation.requiredPhrase == nil)
@@ -683,14 +683,14 @@ struct MailboxActionAgentPlannerTests {
 
         let presentation = MailboxActionAgentReviewPresentation.review(for: plan)
 
-        #expect(presentation.title == "Confirm Delete")
-        #expect(presentation.message == "Delete 2 messages from invoices@example.com?")
-        #expect(presentation.confirmButtonTitle == "Delete 2 Messages")
+        #expect(presentation.title == "Delete 2 messages from invoices@example.com?")
+        #expect(presentation.message == nil)
+        #expect(presentation.confirmButtonTitle == "Delete")
         #expect(presentation.cancelButtonTitle == "Cancel")
         #expect(presentation.requiredPhrase == "DELETE 2")
         #expect(presentation.isDestructive)
         #expect(presentation.canConfirm)
-        #expect(presentation.warningMessage == "This cannot be undone from Brev once it reaches the server.")
+        #expect(presentation.warningMessage == "This cannot be undone.")
     }
 
     @Test("delete confirmation says when messages skip Trash", arguments: [
@@ -714,7 +714,7 @@ struct MailboxActionAgentPlannerTests {
         ))
         #expect(plan.confirmationChallenge.prompt == "\(question) \(warning)")
         let presentation = MailboxActionAgentReviewPresentation.review(for: plan)
-        #expect(presentation.message == question)
+        #expect(presentation.title == question)
         #expect(presentation.warningMessage == warning)
         #expect(presentation.isDestructive)
     }
@@ -730,15 +730,12 @@ struct MailboxActionAgentPlannerTests {
 
         let presentation = MailboxActionAgentReviewPresentation.review(for: plan)
 
-        #expect(presentation.title == "Confirm Move")
-        #expect(presentation.message == LocalizationCatalogTestSupport.english(
-            "There is 1 message from support@example.com. Move it to Receipts?",
-            uncompiled: "There are 1 messages from support@example.com. Move them to Receipts?"
+        #expect(presentation.title == LocalizationCatalogTestSupport.english(
+            "Move 1 message from support@example.com to Receipts?",
+            uncompiled: "Move 1 messages from support@example.com to Receipts?"
         ))
-        #expect(presentation.confirmButtonTitle == LocalizationCatalogTestSupport.english(
-            "Move 1 Message",
-            uncompiled: "Move 1 Messages"
-        ))
+        #expect(presentation.message == nil)
+        #expect(presentation.confirmButtonTitle == "Move")
         #expect(presentation.cancelButtonTitle == "Cancel")
         #expect(presentation.requiredPhrase == "MOVE 1")
         #expect(!presentation.isDestructive)
@@ -782,8 +779,8 @@ struct MailboxActionAgentPlannerTests {
         ])
     }
 
-    @Test("confirmation presentation includes representative sample rows")
-    func confirmationPresentationIncludesRepresentativeSampleRows() throws {
+    @Test("confirmation presentation names a few of the messages")
+    func confirmationPresentationNamesAFewOfTheMessages() throws {
         let plan = try #require(Self.planned(
             request: "delete all mails from sender invoices@example.com",
             headers: [
@@ -794,20 +791,12 @@ struct MailboxActionAgentPlannerTests {
 
         let presentation = MailboxActionAgentReviewPresentation.review(for: plan)
 
-        #expect(presentation.sampleRows == [
-            MailboxActionAgentReviewSampleRow(
-                title: "Invoice 1",
-                subtitle: "invoices@example.com"
-            ),
-            MailboxActionAgentReviewSampleRow(
-                title: "Invoice 2",
-                subtitle: "invoices@example.com"
-            )
-        ])
+        #expect(presentation.sampleSubjects == ["Invoice 1", "Invoice 2"])
+        #expect(presentation.messageCount == 2)
     }
 
-    @Test("confirmation presentation includes criteria source and matched folders")
-    func confirmationPresentationIncludesCriteriaSourceAndMatchedFolders() throws {
+    @Test("confirmation presentation says which mailbox and folders")
+    func confirmationPresentationSaysWhichMailboxAndFolders() throws {
         let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
         let archive = Folder(id: "archive", name: "Archive", role: .archive)
         let plan = try #require(Self.planned(
@@ -835,10 +824,8 @@ struct MailboxActionAgentPlannerTests {
         #expect(plan.sourceID == sourceID)
         #expect(plan.matchedFolderNames == ["Inbox", "Archive"])
         #expect(presentation.detailRows == [
-            MailboxActionAgentReviewDetailRow(title: "Criteria", value: "From invoices@example.com"),
-            MailboxActionAgentReviewDetailRow(title: "Mailbox", value: "Work - Primary (me@example.com)"),
-            MailboxActionAgentReviewDetailRow(title: "Matched folders", value: "Inbox, Archive"),
-            MailboxActionAgentReviewDetailRow(title: "Action", value: "Delete matched messages")
+            MailboxActionAgentReviewDetailRow(title: "Mailbox", value: "me@example.com"),
+            MailboxActionAgentReviewDetailRow(title: "Folders", value: "Inbox, Archive")
         ])
     }
 
@@ -876,10 +863,7 @@ struct MailboxActionAgentPlannerTests {
         #expect(plan.matchingMessageIDs == ["m-1"])
         #expect(plan.matchedFolderNames == ["Inbox"])
         #expect(presentation.detailRows.contains(
-            MailboxActionAgentReviewDetailRow(
-                title: "Criteria",
-                value: "From invoices@example.com; Folder Inbox"
-            )
+            MailboxActionAgentReviewDetailRow(title: "Folders", value: "Inbox")
         ))
     }
 
@@ -925,10 +909,7 @@ struct MailboxActionAgentPlannerTests {
         #expect(plan.matchingMessageIDs == ["m-1"])
         #expect(plan.matchedFolderNames == ["Inbox"])
         #expect(presentation.detailRows.contains(
-            MailboxActionAgentReviewDetailRow(
-                title: "Criteria",
-                value: "From invoices@example.com; Folder Inbox"
-            )
+            MailboxActionAgentReviewDetailRow(title: "Folders", value: "Inbox")
         ))
     }
 
@@ -972,35 +953,7 @@ struct MailboxActionAgentPlannerTests {
         ))
         #expect(plan.matchingMessageIDs == ["m-old"])
         #expect(presentation.detailRows.contains(
-            MailboxActionAgentReviewDetailRow(
-                title: "Criteria",
-                value: "From invoices@example.com; Older than 30 days"
-            )
-        ))
-    }
-
-    @Test("move confirmation detail rows include the target folder")
-    func moveConfirmationDetailRowsIncludeTheTargetFolder() throws {
-        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
-        let receipts = Folder(id: "receipts", name: "Receipts", role: .custom)
-        let plan = try #require(Self.planned(
-            request: "move all mails from sender support@example.com to Receipts",
-            headers: [
-                Self.header(
-                    id: "m-1",
-                    from: "support@example.com",
-                    subject: "Ticket",
-                    folderID: "inbox"
-                )
-            ],
-            folders: [inbox, receipts],
-            sourceScope: sourceScope
-        ))
-
-        let presentation = MailboxActionAgentReviewPresentation.review(for: plan)
-
-        #expect(presentation.detailRows.contains(
-            MailboxActionAgentReviewDetailRow(title: "Action", value: "Move to Receipts")
+            MailboxActionAgentReviewDetailRow(title: "Age", value: "Older than 30 days")
         ))
     }
 
@@ -1029,7 +982,7 @@ struct MailboxActionAgentPlannerTests {
         ))
 
         #expect(plan.undoPlan(folders: [inbox, archive, receipts]) == MailboxActionAgentUndoPlan(
-            description: "Moved 2 messages to Receipts",
+            description: "Moved to Receipts",
             steps: [
                 .move(messageIDs: ["m-1"], to: inbox),
                 .move(messageIDs: ["m-2"], to: archive)
@@ -1062,7 +1015,7 @@ struct MailboxActionAgentPlannerTests {
         ))
 
         #expect(plan.undoPlan(folders: [inbox, receipts, archive]) == MailboxActionAgentUndoPlan(
-            description: "Archived 2 messages",
+            description: "Archived",
             steps: [
                 .move(messageIDs: ["m-1"], to: inbox),
                 .move(messageIDs: ["m-2"], to: receipts)
@@ -1082,7 +1035,7 @@ struct MailboxActionAgentPlannerTests {
         ))
 
         #expect(plan.undoPlan(folders: []) == MailboxActionAgentUndoPlan(
-            description: "Marked 3 messages as Read",
+            description: "Marked as Read",
             steps: [
                 .setRead(false, messageIDs: ["m-1", "m-3"]),
                 .setRead(true, messageIDs: ["m-2"])
@@ -1102,7 +1055,7 @@ struct MailboxActionAgentPlannerTests {
         ))
 
         #expect(plan.undoPlan(folders: []) == MailboxActionAgentUndoPlan(
-            description: "Unflagged 3 messages",
+            description: "Unflagged",
             steps: [
                 .setFlagged(true, messageIDs: ["m-1", "m-3"]),
                 .setFlagged(false, messageIDs: ["m-2"])
@@ -1263,7 +1216,7 @@ struct MailboxActionAgentPlannerTests {
         #expect(presentation.requiredPhrase == nil)
         #expect(!presentation.canConfirm)
         #expect(!MailboxActionAgentReviewInputPolicy.canConfirm("", presentation: presentation))
-        #expect(presentation.sampleRows.isEmpty)
+        #expect(presentation.sampleSubjects.isEmpty)
         #expect(presentation.detailRows.isEmpty)
         #expect(presentation.warningMessage == nil)
     }
@@ -1288,7 +1241,7 @@ struct MailboxActionAgentPlannerTests {
         )
         #expect(
             MailboxActionAgentClarificationPresentation.message(for: .unsupportedRequest) ==
-                "I can only prepare sender-scoped delete, move, read-state, and flag actions right now."
+                "I can delete, move, archive, flag or mark mail as read, for one sender at a time."
         )
     }
 

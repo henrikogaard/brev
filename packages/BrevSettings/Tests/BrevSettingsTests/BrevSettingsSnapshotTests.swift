@@ -24,13 +24,12 @@ struct BrevSettingsSnapshotTests {
     @MainActor
     func davConnectSheetRendersSubmissionError() throws {
         let view = PIMSourceConnectSheet(
-            title: PIMSourceSetupCopy.davTitle,
-            submitTitle: PIMSourceSetupCopy.connectAndSync,
-            showsEndpointFields: true,
+            kind: .calendar,
+            accountAddress: "kari@example.org",
             isSubmitting: false,
-            connectError: "The server rejected these credentials. Check the username and password.",
-            didAttemptSubmit: true,
-            onSubmit: { _ in true }
+            connectError: "The server didn't accept the username and password.",
+            hasSubmitted: true,
+            onSubmit: { _ in }
         )
         .frame(width: 420, height: 760)
         .background(BrevTheme.brevPaper.bgPrimary.color)

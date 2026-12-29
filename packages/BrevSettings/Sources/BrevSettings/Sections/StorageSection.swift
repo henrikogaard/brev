@@ -52,7 +52,10 @@ struct StorageSection: View {
                 SettingsGroup {
                     SettingsNavigationRow(
                         SettingsSubpage.storageDetails.title,
-                        subtitle: String(localized: "Search index, download everything and reset local mail", bundle: .module),
+                        subtitle: String(
+                            localized: "Search in older mail, room for each account, downloading everything again",
+                            bundle: .module
+                        ),
                         to: .storageDetails
                     )
                 }
@@ -72,20 +75,15 @@ struct StorageSection: View {
     /// Also on each account's page, and the name search finds it by.
     static let retentionTitle = settingsText(
         mac: String(localized: "Keep mail on this Mac", bundle: .module),
-        phone: String(localized: "Keep mail on this device", bundle: .module)
+        phone: String(localized: "Keep mail", bundle: .module)
     )
 
     static let retentionNote = String(
         localized: "Older mail stays on the server and opens when you need it.", bundle: .module
     )
-    static let attachmentNote = settingsText(
-        mac: String(
-            localized: "Indexes text from attachments already on this Mac; nothing is downloaded for it.", bundle: .module
-        ),
-        phone: String(
-            localized: "Attachment search reads only files already on this device; nothing is downloaded for it.",
-            bundle: .module
-        )
+    static let attachmentTitle = String(localized: "Search inside attachments", bundle: .module)
+    static let attachmentNote = String(
+        localized: "Reads attachments that are already on this device. Nothing is sent anywhere.", bundle: .module
     )
 
     private var mailGroup: some View {
@@ -102,7 +100,7 @@ struct StorageSection: View {
             }
             if !attachmentAccountIDs.isEmpty {
                 SettingsToggleRow(
-                    title: String(localized: "Search inside attachments", bundle: .module),
+                    title: Self.attachmentTitle,
                     subtitle: Self.attachmentNote,
                     isOn: Binding(
                         get: { searchesAttachments },
@@ -145,7 +143,7 @@ struct StorageSection: View {
             #if os(macOS)
             SettingsNavigationRow(
                 SettingsSubpage.importMail.title,
-                subtitle: String(localized: "From an MBOX file or a Maildir folder", bundle: .module),
+                subtitle: String(localized: "From an MBOX file, an EML file or a Maildir folder", bundle: .module),
                 to: .importMail
             )
             #endif
@@ -156,7 +154,7 @@ struct StorageSection: View {
             )
             SettingsNavigationRow(
                 SettingsSubpage.backup.title,
-                subtitle: String(localized: "Settings, accounts and local folders", bundle: .module),
+                subtitle: String(localized: "Settings, list of accounts and local folders", bundle: .module),
                 to: .backup
             )
         }
@@ -193,7 +191,7 @@ private struct StorageUsageRow: View {
                     phone: String(localized: "Mail on this device", bundle: .module)
                 ),
                 value: usage.map { MailStorageInfo.formattedSize($0.totalBytes) }
-                    ?? String(localized: "Calculating...", bundle: .module)
+                    ?? String(localized: "Measuring…", bundle: .module)
             )
             if parts.count > 1 {
                 bar

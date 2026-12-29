@@ -69,7 +69,7 @@ public extension BrevTheme {
     /// `bgSecondary` and `selection`, since a selected sidebar row keeps its
     /// icon colour (WCAG 1.4.11 for graphical objects).
     func categoryColor(_ category: BrevCategoryColor) -> BrevColor {
-        CategoryColorCache.shared.color(for: category, role: .icon, in: self) {
+        DerivedColorCache.shared.color(.icon(category), in: self) {
             let tone = mode == .dark ? category.darkTone : category.lightTone
             return tone.adjustedToward(categoryContrastTarget, reaching: 3.0, on: [bgPrimary, bgSecondary, selection])
         }
@@ -77,7 +77,7 @@ public extension BrevTheme {
 
     /// The tinted background of a category chip (label chips).
     func categoryChipFill(_ category: BrevCategoryColor) -> BrevColor {
-        CategoryColorCache.shared.color(for: category, role: .chipFill, in: self) {
+        DerivedColorCache.shared.color(.chipFill(category), in: self) {
             categoryColor(category).mixed(with: bgSecondary, amount: mode == .dark ? 0.78 : 0.86)
         }
     }
@@ -85,7 +85,7 @@ public extension BrevTheme {
     /// Category-coloured text: at least 4.5:1 on `bgPrimary`, `bgSecondary`
     /// and the category's own chip fill.
     func readableCategoryColor(_ category: BrevCategoryColor) -> BrevColor {
-        CategoryColorCache.shared.color(for: category, role: .text, in: self) {
+        DerivedColorCache.shared.color(.text(category), in: self) {
             categoryColor(category).adjustedToward(
                 categoryContrastTarget,
                 reaching: 4.5,
@@ -124,42 +124,39 @@ extension BrevColor {
     }
 }
 
-/// Category colours are read once per list row, so the contrast search runs
-/// once per theme and hue rather than on every render.
-private final class CategoryColorCache: @unchecked Sendable {
+/// Category colours and button titles are read once per list row or button, so
+/// the contrast search runs once per theme and role rather than on every render.
+final class DerivedColorCache: @unchecked Sendable {
     enum Role: Hashable {
-        case icon
-        case chipFill
-        case text
+        case icon(BrevCategoryColor)
+        case chipFill(BrevCategoryColor)
+        case text(BrevCategoryColor)
+        /// A text colour on fills of `textPrimary` that lie on top of each other.
+        case ink(BrevColor, on: [Double])
     }
 
     private struct Key: Hashable {
-        let category: BrevCategoryColor
         let role: Role
         let mode: BrevThemeMode
         let bgPrimary: String
         let bgSecondary: String
         let selection: String
+        let textPrimary: String
     }
 
-    static let shared = CategoryColorCache()
+    static let shared = DerivedColorCache()
 
     private let lock = NSLock()
     private var colors: [Key: BrevColor] = [:]
 
-    func color(
-        for category: BrevCategoryColor,
-        role: Role,
-        in theme: BrevTheme,
-        compute: () -> BrevColor
-    ) -> BrevColor {
+    func color(_ role: Role, in theme: BrevTheme, compute: () -> BrevColor) -> BrevColor {
         let key = Key(
-            category: category,
             role: role,
             mode: theme.mode,
             bgPrimary: theme.bgPrimary.hex,
             bgSecondary: theme.bgSecondary.hex,
-            selection: theme.selection.hex
+            selection: theme.selection.hex,
+            textPrimary: theme.textPrimary.hex
         )
         lock.lock()
         if let cached = colors[key] {

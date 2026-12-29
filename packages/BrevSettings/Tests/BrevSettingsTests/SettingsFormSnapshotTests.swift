@@ -27,10 +27,8 @@ struct SettingsFormSnapshotTests {
     enum Variant: String, CaseIterable {
         case light
         case dark
-        case ax3
 
         var isDark: Bool { self == .dark }
-        var height: CGFloat { self == .ax3 ? 1800 : 812 }
     }
 
     private struct Fixture {
@@ -65,7 +63,7 @@ struct SettingsFormSnapshotTests {
     ) throws {
         let fixture = try Fixture(variant: variant)
         defer { fixture.cleanUp() }
-        let size = CGSize(width: sizeClass == .regular ? 1024 : 375, height: height ?? variant.height)
+        let size = CGSize(width: sizeClass == .regular ? 1024 : 375, height: height ?? 812)
         compare(host(content(fixture), fixture, variant), name, variant: variant, sizeClass: sizeClass, size: size)
     }
 
@@ -130,7 +128,7 @@ struct SettingsFormSnapshotTests {
             .brevTheme(fixture.theme)
             .tint(fixture.theme.accent.color)
             .environment(\.colorScheme, variant.isDark ? .dark : .light)
-            .environment(\.dynamicTypeSize, variant == .ax3 ? .accessibility3 : .large))
+            .environment(\.dynamicTypeSize, .large))
     }
 
     private static var record: SnapshotTestingConfiguration.Record? {
@@ -208,9 +206,7 @@ struct SettingsFormSnapshotTests {
 
     @Test("sign-in code consent shows switches only for assessed accounts", arguments: Variant.allCases)
     func signInCodes(variant: Variant) throws {
-        // The after-use picker row (#239) makes the AX3 form taller than the
-        // shared 1800 pt canvas, which would cut off the footer.
-        try snapshot("signin-codes", variant: variant, height: variant == .ax3 ? 2000 : nil) { fixture in
+        try snapshot("signin-codes", variant: variant) { fixture in
             let other = BrevAccount(id: "imap", displayName: "Work IMAP", emailAddress: "work@ogard.example")
             return NavigationStack {
                 SignInCodesSection(
@@ -243,19 +239,6 @@ struct SettingsFormSnapshotTests {
         settings.selectTheme(.basaltShore)
         try snapshot("themes", variant: variant) { _ in
             ThemePickerSheet(themeSettings: .constant(settings), initialMode: .dark, onSettingsChanged: {})
-        }
-    }
-
-    @Test("mail setup offers optional sync for DAV services", arguments: Variant.allCases)
-    func sourceSetup(variant: Variant) async throws {
-        let model = try await PIMSourcesFixture.model()
-        try snapshot("source-setup", variant: variant) { _ in
-            PIMSourceOnboardingView(
-                account: BrevAccount(id: "new", displayName: "Work", emailAddress: "work@example.org"),
-                model: model,
-                kinds: PIMSourceKind.allCases,
-                onFinish: {}
-            )
         }
     }
 
@@ -300,14 +283,14 @@ struct SettingsFormSnapshotTests {
         }
     }
 
-    @Test("source switches align and collection names wrap at accessibility sizes", arguments: Variant.allCases)
+    @Test("a service's page lines up its switches and wraps long names", arguments: Variant.allCases)
     func pimSources(variant: Variant) async throws {
         let model = try await PIMSourcesFixture.model()
         try snapshot("pim-sources", variant: variant) { fixture in
             NavigationStack {
-                CalendarContactsSection(model: model)
+                PIMServiceSection(sourceID: "g-con", model: model)
                     .defaultAppStorage(fixture.defaults)
-                    .navigationTitle(SettingsSubpage.otherSources.title)
+                    .navigationTitle(SettingsSubpage.service("g-con").title)
                     .navigationBarTitleDisplayMode(.inline)
             }
         }

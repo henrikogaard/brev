@@ -69,7 +69,7 @@ public struct DeveloperSettings: Codable, Equatable, Sendable {
     /// Whether the built-in Example Plugin should be exposed in Settings and
     /// mail extension slots. Disabled by default so normal/production Settings
     /// stays uncluttered; enabled only in developer builds with an explicit
-    /// opt-in (`BREV_SHOW_EXAMPLE_PLUGIN=1` or Developer → Show Example Plugin).
+    /// opt-in (`BREV_SHOW_EXAMPLE_PLUGIN=1` or Developer → Example extension).
     public static func isExamplePluginEnabled(
         environment: [String: String] = ProcessInfo.processInfo.environment,
         defaults: UserDefaults = .standard,

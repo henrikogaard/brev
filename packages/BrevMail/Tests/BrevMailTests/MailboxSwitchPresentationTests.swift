@@ -19,9 +19,9 @@ struct MailboxSwitchPresentationTests {
     @Test("switch errors include retry action and localized message")
     func switchErrorsIncludeRetryActionAndLocalizedMessage() {
         #expect(MailboxSwitchPresentation.switchErrorStatus(
-            for: MailBackendError.notFound(id: "mbx-work")
+            for: MailBackendError.network(underlying: "The connection was lost.")
         ) == MailRootStatus(
-            message: "Couldn't find mbx-work.",
+            message: "Couldn't switch mailboxes. The connection was lost.",
             actionTitle: "Try Again"
         ))
     }

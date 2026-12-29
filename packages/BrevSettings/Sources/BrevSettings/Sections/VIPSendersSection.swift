@@ -13,91 +13,90 @@
 import BrevDesign
 import SwiftUI
 
-/// The senders whose mail also shows in the VIP smart view.
+/// The senders whose mail is gathered in the VIP Smart View.
 struct VIPSendersSection: View {
     @StoredSettings private var settings: VIPSenderSettings
-    @State private var newAddress = ""
     @State private var isAdding = false
-    @State private var errorMessage: String?
-    @FocusState private var isAddressFocused: Bool
 
     init(settingsStore: SettingsPersistenceStore = .standard) {
         _settings = StoredSettings(settingsStore)
     }
 
+    static let addTitle = String(localized: "addVIPSender.action", defaultValue: "Add VIP Sender…", bundle: .module)
+
     var body: some View {
         SectionScaffold(title: SettingsSubpage.vipSenders.title) {
-            SettingsGroupStack {
-                SettingsGroup(subtitle: String(
-                    localized: "Their mail shows in the VIP smart view. You can also add a sender from the message header.",
-                    bundle: .module
-                )) {
-                    if settings.senders.isEmpty, !isAdding {
-                        SettingsEmptyRow(String(localized: "No VIP senders yet.", bundle: .module))
-                    }
-                    SettingsList(settings.senders) { sender in
-                        SettingsSenderRow(
-                            title: sender.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? sender.email,
-                            detail: sender.displayName?.isEmpty == false ? sender.email : "",
-                            removeLabel: String(localized: "Remove \(sender.email)", bundle: .module)
-                        ) {
-                            $settings.update { $0.remove(email: sender.email) }
-                        }
-                    }
-                    if isAdding { addressRow }
+            SettingsListGroup(subtitle: String(
+                localized: "Their mail is gathered in the VIP Smart View. You can also add a sender from a message.",
+                bundle: .module
+            )) {
+                if settings.senders.isEmpty {
+                    SettingsEmptyRow(String(localized: "No VIP senders yet.", bundle: .module))
                 }
-                if !isAdding {
-                    SettingsButtonRow {
-                        SettingsButton(
-                            String(localized: "Add VIP sender", bundle: .module), systemImage: SettingsButton.addSymbol
-                        ) {
-                            isAdding = true
-                            isAddressFocused = true
-                        }
-                    }
+                SettingsList(settings.senders) { sender in
+                    let name = sender.displayName ?? ""
+                    SettingsItemRow(
+                        title: name.isEmpty ? sender.email : name,
+                        detail: name.isEmpty ? "" : sender.email,
+                        deleteTitle: String(localized: "Remove", bundle: .module),
+                        onDelete: { $settings.update { $0.remove(email: sender.email) } }
+                    )
                 }
+            } actions: {
+                SettingsButton(Self.addTitle, systemImage: SettingsButton.addSymbol) { isAdding = true }
+            }
+        }
+        .settingsForm(isPresented: $isAdding) { isPushed in
+            VIPSenderEditor(isPushed: isPushed) { isAdding = false } onSave: { sender in
+                $settings.update { $0.add(sender) }
+                isAdding = false
             }
         }
     }
+}
 
-    @ViewBuilder
-    private var addressRow: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            SettingsTextField(
-                String(localized: "Email address", bundle: .module), text: $newAddress, prompt: "email@example.com"
-            )
-            .focused($isAddressFocused)
-            .onSubmit(add)
-            #if os(iOS)
+/// The form that adds one VIP sender.
+struct VIPSenderEditor: View {
+    @State private var email = ""
+    @State private var name = ""
+    let isPushed: Bool
+    let onCancel: () -> Void
+    let onSave: (VIPSender) -> Void
+
+    private var address: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var isAddress: Bool {
+        let parts = address.split(separator: "@", omittingEmptySubsequences: false)
+        return parts.count == 2 && parts.allSatisfy { !$0.isEmpty } && !address.contains(where: \.isWhitespace)
+    }
+
+    var body: some View {
+        SettingsEditorFrame(
+            title: String(localized: "Add VIP Sender", bundle: .module),
+            width: 420,
+            canSave: isAddress,
+            isPushed: isPushed,
+            onCancel: onCancel,
+            onSave: {
+                let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                onSave(VIPSender(email: address, displayName: name.isEmpty ? nil : name))
+            }
+        ) {
+            SettingsEditorField(String(localized: "Email address", bundle: .module)) {
+                SettingsEditorTextField(
+                    label: String(localized: "Email address", bundle: .module),
+                    text: $email,
+                    prompt: "name@example.com"
+                )
+                #if os(iOS)
                 .keyboardType(.emailAddress)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            #endif
-            SettingsButton(String(localized: "Add", bundle: .module), action: add)
-            SettingsButton(String(localized: "Cancel", bundle: .module), style: .tertiary, action: stopAdding)
+                #endif
+            }
+            SettingsEditorField(String(localized: "Name (optional)", bundle: .module)) {
+                SettingsEditorTextField(label: String(localized: "Name", bundle: .module), text: $name)
+            }
         }
-        if let errorMessage {
-            SettingsInfoCallout(symbolName: "exclamationmark.triangle", message: errorMessage, tone: .warning)
-        }
-    }
-
-    private func add() {
-        let address = newAddress.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !address.isEmpty else {
-            errorMessage = String(localized: "Email address cannot be empty.", bundle: .module)
-            return
-        }
-        guard address.contains("@") else {
-            errorMessage = String(localized: "Enter a valid email address.", bundle: .module)
-            return
-        }
-        $settings.update { $0.add(VIPSender(email: address)) }
-        stopAdding()
-    }
-
-    private func stopAdding() {
-        newAddress = ""
-        errorMessage = nil
-        isAdding = false
     }
 }

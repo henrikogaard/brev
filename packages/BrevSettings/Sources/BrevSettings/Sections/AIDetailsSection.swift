@@ -51,13 +51,15 @@ struct AIDetailsSection: View {
 
     // MARK: - Own command
 
+    static let ownCommandTitle = String(localized: "Your own command", bundle: .module)
+
     private static let ownCommandID = AIAssistantsModel.Entry.ID.assistant(
         .client(LocalAssistantSettings.customClientID)
     )
 
     private var ownCommand: some View {
-        SettingsGroup(
-            title: String(localized: "Your own command", bundle: .module),
+        SettingsListGroup(
+            title: Self.ownCommandTitle,
             subtitle: String(
                 localized: "For an AI app that isn't in the list and speaks ACP, the Agent Client Protocol. Brev starts it with the same limits as the others.",
                 bundle: .module
@@ -65,14 +67,12 @@ struct AIDetailsSection: View {
         ) {
             field(String(localized: "Command", bundle: .module), text: $command, prompt: "my-agent")
             field(String(localized: "Arguments", bundle: .module), text: $arguments, prompt: "acp")
-            HStack(spacing: BrevSpacing.sm) {
-                ownCommandStatus
-                Spacer(minLength: 0)
-                SettingsButton(String(localized: "Use", bundle: .module)) {
-                    Task { await model.useOwnCommand(command, arguments: arguments) }
-                }
-                .disabled(model.busyID != nil || command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            ownCommandStatus
+        } actions: {
+            SettingsButton(String(localized: "Use This Command", bundle: .module)) {
+                Task { await model.useOwnCommand(command, arguments: arguments) }
             }
+            .disabled(model.busyID != nil || command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
     }
 
@@ -81,7 +81,8 @@ struct AIDetailsSection: View {
         if model.busyID == Self.ownCommandID {
             SettingsProgressRow(String(localized: "Starting…", bundle: .module))
         } else if let problem = model.problem, problem.id == Self.ownCommandID {
-            SettingsInfoCallout(symbolName: "exclamationmark.triangle", message: problem.message, tone: .warning)
+            BrevInlineStatus(message: problem.message, tone: .warning, lineLimit: nil)
+                .settingsStatusPlacement()
         } else if model.current == .client(LocalAssistantSettings.customClientID) {
             SettingsEmptyRow(String(localized: "In use", bundle: .module))
         }
@@ -126,21 +127,22 @@ private struct DownloadedModelsGroup: View {
             )
         ) {
             if !model.canRunDownloadedModels {
-                HStack(spacing: BrevSpacing.sm) {
-                    SettingsInfoCallout(
-                        symbolName: "exclamationmark.triangle",
-                        message: String(
-                            localized: "Downloaded models run in llama.cpp, which isn't installed on this Mac.", bundle: .module
-                        ),
-                        tone: .warning
-                    )
-                    SettingsButton(String(localized: "Get llama.cpp", bundle: .module)) {
+                BrevInlineStatus(
+                    message: String(
+                        localized: "Downloaded models run in llama.cpp, which isn't installed on this Mac.", bundle: .module
+                    ),
+                    tone: .warning,
+                    actionTitle: String(localized: "Get llama.cpp", bundle: .module),
+                    onAction: {
                         if let website = URL(string: "https://github.com/ggml-org/llama.cpp") { openURL(website) }
-                    }
-                }
+                    },
+                    lineLimit: nil
+                )
+                .settingsStatusPlacement()
             }
             if let problem {
-                SettingsInfoCallout(symbolName: "exclamationmark.triangle", message: problem, tone: .warning)
+                BrevInlineStatus(message: problem, tone: .danger, lineLimit: nil)
+                    .settingsStatusPlacement()
             }
             ForEach(LocalModelCatalog.curatedModels) { row(for: $0) }
         }
@@ -198,7 +200,7 @@ private struct DownloadedModelsGroup: View {
             SettingsButton(
                 state == .notDownloaded
                     ? String(localized: "Download", bundle: .module)
-                    : String(localized: "Try again", bundle: .module)
+                    : String(localized: "Try Again", bundle: .module)
             ) { download(descriptor) }
                 .disabled(!policy.canDownload)
         case .downloading:

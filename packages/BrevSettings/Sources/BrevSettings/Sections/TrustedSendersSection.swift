@@ -29,18 +29,13 @@ struct TrustedSendersSection: View {
                 bundle: .module
             )) {
                 if !policy.hasAllowlistEntries {
-                    SettingsEmptyRow(String(
-                        localized: "No senders or domains are allowed to load remote content automatically.",
-                        bundle: .module
-                    ))
+                    SettingsEmptyRow(String(localized: "No trusted senders yet.", bundle: .module))
                 }
                 SettingsList(policy.allowedSenderEntries, id: \.self) { sender in
-                    row(sender, detail: String(localized: "Sender", bundle: .module)) {
-                        $policy.update { $0.revoke(senderEmail: sender) }
-                    }
+                    row(sender) { $policy.update { $0.revoke(senderEmail: sender) } }
                 }
                 SettingsList(policy.allowedDomainEntries, id: \.self) { domain in
-                    row(domain, detail: String(localized: "Domain", bundle: .module)) {
+                    row(domain, detail: String(localized: "Everyone at this domain", bundle: .module)) {
                         $policy.update { $0.revoke(domain: domain) }
                     }
                 }
@@ -51,12 +46,9 @@ struct TrustedSendersSection: View {
         }
     }
 
-    private func row(_ title: String, detail: String, remove: @escaping () -> Void) -> some View {
-        SettingsSenderRow(
-            title: title,
-            detail: detail,
-            removeLabel: String(localized: "Stop allowing images from \(title)", bundle: .module),
-            remove: remove
+    private func row(_ title: String, detail: String = "", remove: @escaping () -> Void) -> some View {
+        SettingsItemRow(
+            title: title, detail: detail, deleteTitle: String(localized: "Remove", bundle: .module), onDelete: remove
         )
     }
 }

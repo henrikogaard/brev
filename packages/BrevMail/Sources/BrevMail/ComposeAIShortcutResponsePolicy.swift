@@ -17,27 +17,48 @@ struct ComposeAIShortcutRequest: Equatable, Sendable {
     let inputText: String
     let bodyTextSnapshot: String
     let target: ComposeAIShortcutTarget
+    /// What the person wrote, apart from the signature and the quoted message.
+    /// `nil` takes the whole body as written.
+    let written: ComposeWrittenText?
 
     init(action: AIShortcutAction, inputText: String) {
         self.action = action
         self.inputText = inputText
         bodyTextSnapshot = inputText
         target = .wholeDraft
+        written = nil
     }
 
     init(
         action: AIShortcutAction,
         bodyText: String,
-        target: ComposeAIShortcutTarget
+        target: ComposeAIShortcutTarget,
+        written: ComposeWrittenText? = nil
     ) {
         self.action = action
         bodyTextSnapshot = bodyText
         self.target = target
+        self.written = written
         switch target {
         case .wholeDraft:
-            inputText = bodyText
+            inputText = written?.text ?? bodyText
         case .selection(let selection):
             inputText = selection.selectedText
+        }
+    }
+
+    /// Whether there was anything to replace when the request started.
+    var hasWrittenText: Bool {
+        !(written?.text ?? bodyTextSnapshot).allSatisfy(\.isWhitespace)
+    }
+
+    /// The body with `responseText` in place of the text the request covers.
+    fileprivate func body(applying responseText: String, to currentBodyText: String) -> String? {
+        switch target {
+        case .wholeDraft:
+            written?.replacingText(with: responseText) ?? responseText
+        case .selection(let selection):
+            selection.replacingSelection(in: currentBodyText, with: responseText)
         }
     }
 }
@@ -108,12 +129,7 @@ enum ComposeAIShortcutResponsePolicy {
         ) else {
             return nil
         }
-        switch request.target {
-        case .wholeDraft:
-            return responseText
-        case .selection(let selection):
-            return selection.replacingSelection(in: currentBodyText, with: responseText)
-        }
+        return request.body(applying: responseText, to: currentBodyText)
     }
 
     static func appliedPreviewText(
@@ -129,11 +145,6 @@ enum ComposeAIShortcutResponsePolicy {
         ) else {
             return nil
         }
-        switch request.target {
-        case .wholeDraft:
-            return responseText
-        case .selection(let selection):
-            return selection.replacingSelection(in: currentBodyText, with: responseText)
-        }
+        return request.body(applying: responseText, to: currentBodyText)
     }
 }

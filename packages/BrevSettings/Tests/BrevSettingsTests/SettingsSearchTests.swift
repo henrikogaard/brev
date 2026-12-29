@@ -34,29 +34,30 @@ struct SettingsSearchTests {
 
     @Test("the words people use lead to the setting", .enabled(if: Self.hasSearchTerms), arguments: [
         ("gmail", SettingsPlace(.accounts), "Accounts"),
-        ("fetch schedule", SettingsPlace(.accounts), "Check for new mail"),
-        ("vacation", SettingsPlace(.autoReply(nil)), "Auto-Reply"),
-        ("caldav", SettingsPlace(.otherSources), "Calendars, contacts and tasks"),
+        ("fetch schedule", SettingsPlace(.accounts), "Check for mail"),
+        ("vacation", SettingsPlace(.autoReply), "Auto-Reply"),
+        ("caldav", SettingsPlace(.accounts), "Calendars, contacts and tasks"),
         ("dark mode", SettingsPlace(.appearance), "Appearance"),
         ("font size", SettingsPlace(.appearance), "Text size"),
         ("compact", SettingsPlace(.appearance), "Density"),
-        ("font", SettingsPlace(.appearanceDetails), "Fonts"),
+        ("font", SettingsPlace(.appearanceDetails), "Font"),
         ("threading", SettingsPlace(.mailboxes), "Group conversations"),
         ("saved search", SettingsPlace(.smartViews), "Smart Views"),
         ("Undo send", SettingsPlace(.writing), "Undo send"),
         ("canned reply", SettingsPlace(.templates), "Templates"),
         ("do not disturb", SettingsPlace(.notifications), "Quiet hours"),
-        ("sieve", SettingsPlace(.mailRules), "Rules"),
+        ("sieve", SettingsPlace(.mailRules), "Mail rules"),
         ("spam", SettingsPlace(.blockedSenders), "Blocked senders"),
         ("claude", SettingsPlace(.ai), "AI"),
         ("codex", SettingsPlace(.ai), "AI"),
         ("opencode", SettingsPlace(.ai), "AI"),
         ("mistral vibe", SettingsPlace(.ai), "AI"),
         ("ollama", SettingsPlace(.ai), "AI"),
-        ("remote images", SettingsPlace(.privacy), "Load images in mail"),
-        ("gravatar", SettingsPlace(.senderImages), "Use Gravatar"),
-        ("s/mime", SettingsPlace(.encryption), "Enable S/MIME"),
+        ("remote images", SettingsPlace(.privacy), PrivacySection.loadImagesTitle),
+        ("gravatar", SettingsPlace(.senderImages), "Gravatar"),
+        ("s/mime", SettingsPlace(.encryption), "Use S/MIME"),
         ("offline", SettingsPlace(.storage), "Storage"),
+        ("background", SettingsPlace(.storageDetails), RecentMailSearchGroup.switchTitle),
         ("24-hour", SettingsPlace(.general), "Time format"),
         ("open source", SettingsPlace(.about), "About Brev"),
     ])
@@ -71,7 +72,7 @@ struct SettingsSearchTests {
         #expect(find("Themes").first?.title == "Themes")
         #expect(find("Memory").first?.place == SettingsPlace(.aiMemory))
         #expect(find("Privacy").first?.isPage == true)
-        #expect(find("Fonts").first?.title == "Fonts")
+        #expect(find("Font").first?.title == "Font")
     }
 
     @Test("nothing is found for nonsense or an empty field")
@@ -79,6 +80,15 @@ struct SettingsSearchTests {
         #expect(find("zz-no-setting").isEmpty)
         #expect(find("").isEmpty)
         #expect(find(" - ").isEmpty)
+    }
+
+    @Test("the licenses are only found where About Brev has them")
+    func macRows() {
+        #if os(macOS)
+        #expect(!find(AboutSection.licensesTitle).isEmpty)
+        #else
+        #expect(find(AboutSection.licensesTitle).isEmpty)
+        #endif
     }
 
     @Test("an account is found by its name and its address")
@@ -144,20 +154,20 @@ struct SettingsSearchTests {
         func titles(_ build: SettingsSectionAvailability) -> Set<String> {
             Set(SettingsSearch.entries(availability: build).map(\.title))
         }
-        #expect(titles(.allVisible).contains("Demo mailbox mode"))
-        #expect(!titles(.macOSDirectDownload).contains("Demo mailbox mode"))
+        #expect(titles(.allVisible).contains("Demo mailbox"))
+        #expect(!titles(.macOSDirectDownload).contains("Demo mailbox"))
         #expect(!titles(.v1Default).contains("Look for updates"))
         let macOnly = [
             "Open Brev at login", "Check mail when the window is closed", "Single-key shortcuts", "Transparency",
-            "Show new-mail drop-down panel", "Import mail", "Downloaded models", "Number on the Dock icon",
+            "Panel at the top of the screen", "Import mail", "Downloaded models", "Unread count on the Dock icon",
         ]
         let found = titles(.v1Default)
         #if os(macOS)
         #expect(found.isSuperset(of: macOnly))
-        #expect(!found.contains("Number on app icon"))
+        #expect(!found.contains("Unread count on the app icon"))
         #else
         #expect(found.isDisjoint(with: macOnly))
-        #expect(found.contains("Number on app icon"))
+        #expect(found.contains("Unread count on the app icon"))
         #endif
     }
 
@@ -167,7 +177,7 @@ struct SettingsSearchTests {
         #expect(Set(entries.map(\.id)).count == entries.count)
         let page = try #require(entries.first { $0.place == SettingsPlace(.privacy) && $0.isPage })
         #expect(page.trail.isEmpty)
-        let fonts = try #require(entries.first { $0.title == "Fonts" })
+        let fonts = try #require(entries.first { $0.title == "Font" })
         #expect(fonts.trail == "Appearance › Advanced")
         let signatures = try #require(entries.first { $0.place == SettingsPlace(.signatures) })
         #expect(signatures.trail == "Writing")

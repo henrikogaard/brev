@@ -41,7 +41,7 @@ struct SettingsMailPreview: View {
                 Text(String(sender.prefix(1)))
                     .brevFont(.body)
                     .frame(width: avatarSize, height: avatarSize)
-                    .background(theme.bgTertiary.color, in: Circle())
+                    .background(theme.neutralFill(), in: Circle())
             }
             VStack(alignment: .leading, spacing: settings.listDensity == .compact ? BrevSpacing.xxs : BrevSpacing.xs) {
                 Text(sender)
@@ -62,12 +62,16 @@ struct SettingsMailPreview: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, BrevSpacing.md)
         .padding(.vertical, verticalPadding)
-        .background(selected ? theme.selection.color : theme.bgPrimary.color)
-        .overlay(alignment: .leading) {
+        .background {
+            // The shape of a selected row in the list itself.
             if selected {
-                Rectangle().fill(theme.textPrimary.color).frame(width: 2)
+                RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
+                    .fill(theme.selection.color)
+                    .padding(.horizontal, BrevSpacing.xs)
+                    .padding(.vertical, BrevSpacing.xxs)
             }
         }
+        .background(theme.bgPrimary.color)
         .listRowInsets(EdgeInsets())
     }
 

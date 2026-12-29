@@ -272,6 +272,19 @@ public final class PIMSourceSettingsModel {
         }
     }
 
+    /// Looks for new calendars, groups or lists on the server and then syncs
+    /// their items. What “Sync Now” does.
+    public func refreshAndSync(sourceID: PIMSource.ID) async {
+        await refreshCollections(sourceID: sourceID)
+        guard lastError == nil else { return }
+        await syncNow(sourceID: sourceID)
+    }
+
+    /// Forgets the last failure, once its message has been read.
+    public func dismissError() {
+        lastError = nil
+    }
+
     // MARK: - Collections
 
     /// Re-discovers a source's collections from the provider. Explicitly
@@ -504,7 +517,7 @@ public final class PIMSourceSettingsModel {
             else {
                 lastError = String(
                     localized:
-                    "Editing is unavailable in this session.",
+                    "Brev can't turn on editing right now. Restart Brev and try again.",
                     bundle: .module
                 )
                 return

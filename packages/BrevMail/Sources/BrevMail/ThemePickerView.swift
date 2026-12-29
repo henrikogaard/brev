@@ -125,13 +125,9 @@ private struct ThemeRow: View {
             if isSelected {
                 content
                     .background(theme.selection.color)
-                    .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: BrevRadius.sm)
-                            .stroke(theme.border.color.opacity(0.45), lineWidth: 1)
-                    }
+                    .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
             } else {
-                content.brevQuietSurface(cornerRadius: BrevRadius.sm)
+                content.brevQuietSurface(cornerRadius: BrevRadius.md)
             }
         }
     }

@@ -756,6 +756,8 @@ struct MicrosoftGraphBackendTests {
         #expect(backend.capabilities.contains(.sharedMailboxes))
         #expect(backend.extendedCapabilities.contains(.rawMessageSource))
         #expect(backend.extendedCapabilities.contains(.cachedConversations))
+        // Outlook's categories are labels, but its folders are folders.
+        #expect(!backend.extendedCapabilities.contains(.foldersAreLabels))
 
         let folders = try await backend.folders()
         let inbox = try #require(folders.first(where: { $0.role == .inbox }))

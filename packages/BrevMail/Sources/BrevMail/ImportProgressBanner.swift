@@ -16,185 +16,118 @@ import SwiftUI
 
 /// Non-blocking import/sync affordance for the mailbox workspace chrome.
 struct ImportProgressBanner: View {
+    #if os(macOS)
     @Environment(\.brevTheme) private var theme
+    #endif
 
     let presentation: ImportProgressBannerPresentation
     let onAction: (() -> Void)?
-    /// Inset card chrome for placements beneath floating navigation bars.
-    var inset = false
 
     var body: some View {
         Group {
             #if os(macOS)
-            compactMacOSBody
+            band
             #else
-            standardBody
+            notice
             #endif
         }
         .modifier(BannerAccessibility(presentation: presentation))
     }
 
-    private var compactMacOSBody: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: BrevSpacing.sm) {
-                if presentation.showsDeterminateProgress, presentation.progressFraction == nil {
-                    ProgressView()
-                        .controlSize(.small)
-                        .accessibilityHidden(true)
+    #if os(macOS)
+    /// A band across the window.
+    @ViewBuilder
+    private var band: some View {
+        if let action = presentation.action, let onAction {
+            BrevInlineStatus(
+                message: [presentation.title, presentation.message].compactMap(\.self).joined(separator: ". "),
+                tone: tone,
+                actionTitle: actionTitle(for: action),
+                onAction: onAction
+            )
+        } else {
+            HStack(spacing: BrevSpacing.sm) {
+                Group {
+                    if let fraction = presentation.progressFraction {
+                        ProgressView(value: min(max(fraction, 0), 1)).progressViewStyle(.circular)
+                    } else {
+                        ProgressView()
+                    }
                 }
-
+                .controlSize(.small)
+                .tint(theme.accent.color)
                 Text(presentation.title)
-                    .brevFont(.caption)
-                    .fontWeight(.medium)
                     .foregroundStyle(theme.textPrimary.color)
-                    .lineLimit(1)
-
+                    .fixedSize()
                 if let message = presentation.message {
                     Text(message)
-                        .brevFont(.caption)
                         .foregroundStyle(theme.textSecondary.color)
-                        .lineLimit(1)
                         .truncationMode(.tail)
                 }
-
                 Spacer(minLength: 0)
-
-                if let action = presentation.action, let onAction {
-                    Button(actionTitle(for: action), action: onAction)
-                        .buttonStyle(.borderless)
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.accent.color)
-                } else if let completed = presentation.progressCompleted,
-                          let total = presentation.progressTotal,
-                          total > 0 {
+                if let completed = presentation.progressCompleted, let total = presentation.progressTotal, total > 0 {
                     Text(verbatim: "\(completed)/\(total)")
-                        .brevFont(.caption)
                         .monospacedDigit()
                         .foregroundStyle(theme.textSecondary.color)
                 }
             }
+            .lineLimit(1)
+            .brevFont(.callout)
             .padding(.horizontal, BrevSpacing.md)
-            .padding(.vertical, BrevSpacing.xs)
-
-            if presentation.showsDeterminateProgress, let fraction = presentation.progressFraction {
-                ProgressView(value: fraction)
-                    .progressViewStyle(.linear)
-                    .tint(theme.accent.color)
-                    .frame(height: 3)
-                    .padding(.horizontal, BrevSpacing.md)
-                    .padding(.bottom, BrevSpacing.xs)
-            }
-        }
-        .background(backgroundColor)
-        .overlay(alignment: .bottom) {
-            BrevDivider()
+            .padding(.vertical, 6)
+            .background(theme.groupFill)
+            .background(theme.bgPrimary.color)
+            .overlay(alignment: .bottom) { BrevDivider() }
         }
     }
 
-    private var standardBody: some View {
-        VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                HStack(alignment: .center, spacing: BrevSpacing.sm) {
-                    if presentation.showsDeterminateProgress, presentation.progressFraction == nil {
-                        ProgressView()
-                            .controlSize(.small)
-                            .accessibilityHidden(true)
-                    }
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(presentation.title)
-                            .brevFont(.footnote)
-                            .foregroundStyle(theme.textPrimary.color)
-
-                        if let message = presentation.message {
-                            Text(message)
-                                .brevFont(.footnote)
-                                .foregroundStyle(theme.textSecondary.color)
-                                // A repair message must be read in full.
-                                .lineLimit(presentation.action == nil ? 2 : nil)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    // Title and message read as one element so the repair
-                    // button after them stays separately focusable.
-                    .accessibilityElement(children: .combine)
-
-                    Spacer(minLength: 0)
-
-                    if let action = presentation.action, let onAction {
-                        Button(actionTitle(for: action), action: onAction)
-                            .buttonStyle(.borderless)
-                            .brevFont(.callout)
-                            .foregroundStyle(theme.accent.color)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                }
-
-                if presentation.showsDeterminateProgress, let fraction = presentation.progressFraction {
-                    ProgressView(value: fraction)
-                        .progressViewStyle(.linear)
-                        .tint(theme.accent.color)
-
-                    if let completed = presentation.progressCompleted,
-                       let total = presentation.progressTotal,
-                       total > 0 {
-                        Text(verbatim: "\(completed)/\(total)")
-                            .brevFont(.caption)
-                            .monospacedDigit()
-                            .foregroundStyle(theme.textSecondary.color)
-                    }
-                }
+    #else
+    /// The same notice as everywhere else in the app.
+    @ViewBuilder
+    private var notice: some View {
+        if let action = presentation.action, let onAction {
+            BrevNotice(presentation.title, detail: presentation.message, tone: tone) {
+                BrevButton(verbatim: actionTitle(for: action), style: .secondary, size: .compact, action: onAction)
             }
-            .padding(.horizontal, BrevSpacing.md)
-            .padding(.vertical, BrevSpacing.xs)
-            .background {
-                if inset {
-                    RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                        .fill(backgroundColor)
-                } else {
-                    Rectangle().fill(backgroundColor)
-                }
-            }
-            .overlay(alignment: .bottom) {
-                if !inset {
-                    BrevDivider()
-                }
-            }
-            .padding(.horizontal, inset ? BrevSpacing.sm : 0)
-            .padding(.top, inset ? BrevSpacing.xxs : 0)
+        } else {
+            BrevNotice(
+                presentation.title,
+                detail: presentation.message,
+                systemImage: "arrow.down.circle",
+                tone: tone,
+                isBusy: presentation.showsDeterminateProgress && presentation.progressFraction == nil,
+                progress: presentation.showsDeterminateProgress ? presentation.progressFraction : nil
+            )
+        }
+    }
+
+    #endif
+
+    private var tone: BrevInlineStatusTone {
+        switch presentation.style {
+        case .info: .info
+        case .warning: .warning
+        case .error: .danger
         }
     }
 
     private func actionTitle(for action: ImportProgressBannerAction) -> String {
         switch action {
         case .retry:
-            return String(localized: "Retry", bundle: .module)
+            return String(localized: "Try Again", bundle: .module)
         case .reauthenticate:
-            return String(localized: "Sign in again", bundle: .module)
-        }
-    }
-
-    private var backgroundColor: Color {
-        switch presentation.style {
-        case .info:
-            return theme.info.color.opacity(0.08)
-        case .warning:
-            return theme.warning.color.opacity(0.08)
-        case .error:
-            return theme.danger.color.opacity(0.08)
+            return String(localized: "Sign In Again", bundle: .module)
         }
     }
 }
 
 /// Groups the banner for VoiceOver. A banner with a repair button keeps the
 /// button a separate element (`.combine` would swallow it); informational
-/// banners read as a single labelled element. macOS keeps the combined form.
+/// banners read as a single labelled element.
 private struct BannerAccessibility: ViewModifier {
     let presentation: ImportProgressBannerPresentation
 
     func body(content: Content) -> some View {
-        #if os(iOS)
         switch presentation.accessibilityGrouping {
         case .combine:
             content
@@ -204,10 +137,5 @@ private struct BannerAccessibility: ViewModifier {
             content
                 .accessibilityElement(children: .contain)
         }
-        #else
-        content
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(presentation.accessibilityLabel)
-        #endif
     }
 }

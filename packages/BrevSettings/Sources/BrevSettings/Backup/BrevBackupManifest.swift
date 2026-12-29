@@ -102,13 +102,13 @@ public enum BackupError: LocalizedError, Equatable {
         switch self {
         case .unsupportedVersion(let version):
             String(
-                localized: "This backup uses a newer format (version \(version)) that this version of Brev cannot read.",
+                localized: "This backup was made with a newer version of Brev (format \(version)). Update Brev to open it.",
                 bundle: .module
             )
         case .corrupted(let payload):
-            String(localized: "The backup payload “\(payload)” is missing or corrupted.", bundle: .module)
+            String(localized: "This backup is incomplete. “\(payload)” is missing or damaged.", bundle: .module)
         case .missingManifest:
-            String(localized: "This backup is missing its manifest and cannot be verified.", bundle: .module)
+            String(localized: "This backup is missing its list of contents, so Brev can't check it.", bundle: .module)
         case .notABackup:
             String(localized: "The selected item is not a Brev backup.", bundle: .module)
         }

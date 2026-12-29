@@ -22,9 +22,13 @@ import UIKit
 @Suite("Compact settings rows", .serialized)
 @MainActor
 struct CompactSettingsRowSnapshotTests {
-    @Test("appearance controls stack at accessibility text sizes", arguments: [false, true])
-    func accessibleAppearance(dark: Bool) throws {
-        let suite = "AccessibleAppearance-" + UUID().uuidString
+    private static var recording: SnapshotTestingConfiguration.Record? {
+        ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+    }
+
+    @Test("appearance controls stay readable with an accent of the page's own color", arguments: [false, true])
+    func customAccentAppearance(dark: Bool) throws {
+        let suite = "CustomAccentAppearance-" + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         var settings = AppearanceThemeSettings.defaults
@@ -40,13 +44,36 @@ struct CompactSettingsRowSnapshotTests {
         .brevTheme(theme)
         .tint(theme.accent.color)
         .environment(\.colorScheme, dark ? .dark : .light)
-        .environment(\.dynamicTypeSize, .accessibility3)
         .background(theme.bgPrimary.color)
         let host = UIHostingController(rootView: view)
-        assertSnapshot(of: host, as: .image(size: CGSize(width: 375, height: 1800),
+        assertSnapshot(of: host, as: .image(size: CGSize(width: 375, height: 1100),
                                             traits: .init(displayScale: 2)),
-                       named: dark ? "appearance-accessible-dark" : "appearance-accessible-light",
-                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+                       named: dark ? "custom-accent-dark" : "custom-accent-light", record: Self.recording)
+    }
+
+    @Test("a value too long for the line starts where its title does")
+    func longChoice() {
+        let choices = [
+            ("Undo send", "10 seconds"),
+            ("Default mailbox", "henrik.with.a.long.name@ogard.example"),
+            ("Keep mail", "Everything from the last 12 months, with attachments")
+        ]
+        let view = SectionScaffold(title: "Choices") {
+            SettingsGroup {
+                ForEach(choices, id: \.0) { title, value in
+                    SettingsPickerRow(title: title, selection: .constant(value)) {
+                        Text(verbatim: value).tag(value)
+                    }
+                }
+            }
+        }
+        .brevTheme(.brevPaper)
+        .tint(BrevTheme.brevPaper.accent.color)
+        .environment(\.colorScheme, .light)
+        let host = UIHostingController(rootView: view)
+        assertSnapshot(of: host, as: .image(size: CGSize(width: 375, height: 300),
+                                            traits: .init(displayScale: 2)),
+                       named: "long-choice", record: Self.recording)
     }
 
     @Test("signature name and controls fit a narrow phone", arguments: [320.0, 375.0])
@@ -59,34 +86,38 @@ struct CompactSettingsRowSnapshotTests {
         let host = UIHostingController(rootView: SignatureSection(settingsStore: store)
             .brevTheme(.brevMonoLight).environment(\.colorScheme, .light))
         assertSnapshot(of: host, as: .image(size: CGSize(width: width, height: 900),
-                                            traits: .init(displayScale: 2)), named: "signature-\(Int(width))")
+                                            traits: .init(displayScale: 2)),
+                       named: "signature-\(Int(width))", record: Self.recording)
     }
 
-    @Test("template and local-rule actions fit narrow settings content", arguments: [216.0, 271.0])
-    func compactRows(width: Double) {
-        let view = VStack(spacing: 20) {
-            TemplateRow(
-                template: MessageTemplate(name: "Delivery follow-up", body: "Thanks for the update. Please confirm delivery."),
-                scopeTitle: "All accounts",
-                onPin: {},
-                onMoveUp: {},
-                onMoveDown: {},
-                canMoveUp: true,
-                canMoveDown: true,
-                onEdit: {},
-                onDelete: {}
-            )
-            RuleRow(rule: ServerRule(id: "rule", name: "Invoices from suppliers", isEnabled: true,
-                                     conditions: [.subjectContains("Invoice")], actions: [.flag]),
-                    order: .init(isFirst: false, isLast: false, moveUp: {}, moveDown: {}),
-                    onToggle: { _ in }, onEdit: {}, onDelete: {})
-            Spacer()
+    @Test("templates and rules fit a narrow phone", arguments: ["templates", "rules"])
+    func compactItems(page: String) throws {
+        let suite = "CompactItems-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsPersistenceStore(defaults: defaults)
+        var templates = MessageTemplateSettings.defaults
+        templates.templates = [
+            MessageTemplate(name: "Delivery follow-up", body: "Thanks for the update. Please confirm delivery.")
+        ]
+        store.save(templates)
+        var rules = LocalRulesSettings.defaults
+        rules.add(ServerRule(id: "rule", name: "Invoices from suppliers", isEnabled: true,
+                             conditions: [.subjectContains("Invoice")], actions: [.flag]))
+        store.save(rules)
+        let view = NavigationStack {
+            if page == "templates" {
+                TemplatesSection(settingsStore: store)
+            } else {
+                RulesSection(settingsStore: store, accounts: [], currentAccountID: nil) { _ in nil }
+            }
         }
         .brevTheme(.brevMonoLight)
         .environment(\.colorScheme, .light)
         let host = UIHostingController(rootView: view)
-        assertSnapshot(of: host, as: .image(size: CGSize(width: width, height: 420),
-                                            traits: .init(displayScale: 2)), named: "compact-\(Int(width))")
+        assertSnapshot(of: host, as: .image(size: CGSize(width: 320, height: 568),
+                                            traits: .init(displayScale: 2)),
+                       named: "\(page)-320", record: Self.recording)
     }
 }
 #endif

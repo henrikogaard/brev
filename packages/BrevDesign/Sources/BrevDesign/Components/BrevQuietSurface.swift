@@ -13,10 +13,11 @@
 import BrevThemes
 import SwiftUI
 
-/// Shared "quiet card" inset surface: a faint secondary fill with a hairline
-/// border, used for grouped content that needs a boundary but not the full
-/// `BrevCard` glass treatment. One canonical recipe keeps the ~15 call sites
-/// from drifting on opacity values.
+/// The one surface for something set apart on a page: a card, a group of rows or a callout.
+///
+/// It is a faint neutral fill without an outline, like the groups in the system's own settings and sheets. A
+/// ``BrevInlineStatus`` on it shows only its symbol and text, so there is never a box in a box. Increase Contrast
+/// adds an edge that can be seen.
 public struct BrevQuietSurface: ViewModifier {
     @Environment(\.brevTheme) private var theme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -24,31 +25,29 @@ public struct BrevQuietSurface: ViewModifier {
     private let cornerRadius: CGFloat
 
     /// Creates a quiet inset surface with the supplied corner radius.
-    public init(cornerRadius: CGFloat = BrevRadius.md) {
+    public init(cornerRadius: CGFloat = BrevRadius.group) {
         self.cornerRadius = cornerRadius
     }
 
-    /// Applies the shared fill, rounded boundary and hairline border.
+    /// Puts the fill behind the content and cuts both to the rounded shape.
     public func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         content
-            .background(theme.bgSecondary.color.opacity(0.42))
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+            .brevInlineStatusPlacement(.row)
+            .background(theme.groupFill)
+            .clipShape(shape)
             .overlay {
-                // The hairline is deliberately faint; Increase Contrast asks
-                // for a boundary you can see.
-                RoundedRectangle(cornerRadius: cornerRadius)
-                    .stroke(
-                        contrast == .increased ? theme.controlBorder.color : theme.border.color.opacity(0.45),
-                        lineWidth: 1
-                    )
+                if contrast == .increased {
+                    shape.strokeBorder(theme.controlBorder.color, lineWidth: 1).allowsHitTesting(false)
+                }
             }
     }
 }
 
 public extension View {
-    /// Applies the shared quiet inset-surface recipe (faint secondary fill +
-    /// hairline border). Prefer this over hand-rolled background/stroke pairs.
-    func brevQuietSurface(cornerRadius: CGFloat = BrevRadius.md) -> some View {
+    /// Sets the content apart from the page, as a card, a group of rows or a callout. Prefer this over a
+    /// hand-made background and outline.
+    func brevQuietSurface(cornerRadius: CGFloat = BrevRadius.group) -> some View {
         modifier(BrevQuietSurface(cornerRadius: cornerRadius))
     }
 }

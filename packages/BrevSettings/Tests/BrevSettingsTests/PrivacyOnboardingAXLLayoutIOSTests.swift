@@ -105,7 +105,7 @@ struct PrivacyOnboardingAXLLayoutIOSTests {
         )
 
         let horizontalOffenders = allViews.filter { subview in
-            guard !subview.isHidden, subview.alpha > 0 else { return false }
+            guard !subview.isHidden, subview.alpha > 0, !isClearSectionBackground(subview) else { return false }
             let frame = subview.convert(subview.bounds, to: window)
             guard frame.width > 0, frame.height > 0 else { return false }
             return frame.minX < -0.5 || frame.maxX > layoutCase.viewport.width + 0.5
@@ -115,6 +115,12 @@ struct PrivacyOnboardingAXLLayoutIOSTests {
             print("AXL OVERFLOW \(type(of: offender)) \(frame)")
         }
         #expect(horizontalOffenders.isEmpty)
+    }
+
+    /// The list's own background of a section reaches past both edges. It is clear, so nothing of it shows.
+    private func isClearSectionBackground(_ view: UIView) -> Bool {
+        String(describing: type(of: view)) == "_UICollectionViewListLayoutSectionBackgroundColorDecorationView"
+            && view.backgroundColor?.cgColor.alpha == 0
     }
 
     private func descendants(of view: UIView) -> [UIView] {

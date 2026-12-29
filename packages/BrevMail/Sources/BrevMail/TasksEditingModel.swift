@@ -11,6 +11,7 @@
  */
 
 import BrevCalendar
+import BrevDesign
 import Foundation
 import Observation
 
@@ -107,6 +108,14 @@ public struct TaskWriteTarget: Sendable, Hashable, Identifiable {
     /// "List · account" for the target picker.
     public var title: String {
         collection.displayName + " · " + source.displayName
+    }
+
+    /// Whether the list keeps the time of a due date. Google Tasks only keeps the day.
+    var keepsDueTime: Bool { source.provider != .google }
+
+    /// The states the list can store. Google Tasks only knows open and completed.
+    var statuses: [PIMTaskStatus] {
+        source.provider == .google ? [.needsAction, .completed] : PIMTaskStatus.allCases
     }
 }
 
@@ -231,10 +240,8 @@ public final class TasksEditingModel {
             )
             lastError = nil
         } catch {
-            lastError = String(
-                localized: "The change could not be discarded. \(error.localizedDescription)",
-                bundle: .module
-            )
+            lastError = String(localized: "The change couldn't be discarded.", bundle: .module)
+                .explained(by: error)
         }
         await refreshOfflineQueueState()
     }
@@ -283,7 +290,7 @@ public final class TasksEditingModel {
             }
             targets = resolved
         } catch {
-            lastError = error.localizedDescription
+            lastError = String(localized: "Couldn't load your tasks.", bundle: .module).explained(by: error)
         }
         await refreshOfflineQueueState()
     }
@@ -343,8 +350,7 @@ public final class TasksEditingModel {
             await refreshOfflineQueueState()
             return stored
         } catch {
-            lastError = (error as? LocalizedError)?.errorDescription
-                ?? error.localizedDescription
+            lastError = PIMProblem.saving(String(localized: "Couldn't save the task.", bundle: .module), error)
             await refreshOfflineQueueState()
             throw error
         }
@@ -395,8 +401,7 @@ public final class TasksEditingModel {
             await refreshOfflineQueueState()
             return result
         } catch {
-            lastError = (error as? LocalizedError)?.errorDescription
-                ?? error.localizedDescription
+            lastError = PIMProblem.saving(String(localized: "Couldn't save the task.", bundle: .module), error)
             await refreshOfflineQueueState()
             throw error
         }
@@ -419,8 +424,7 @@ public final class TasksEditingModel {
             lastError = nil
             await refreshOfflineQueueState()
         } catch {
-            lastError = (error as? LocalizedError)?.errorDescription
-                ?? error.localizedDescription
+            lastError = PIMProblem.saving(String(localized: "Couldn't delete the task.", bundle: .module), error)
             await refreshOfflineQueueState()
             throw error
         }

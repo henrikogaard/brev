@@ -110,7 +110,7 @@ struct MessageListSearchDebouncePolicyTests {
         let enValue = ((localizations["en"] as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] as? String
         let nbValue = ((localizations["nb"] as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] as? String
         #expect(enValue == "Search mail or ask…")
-        #expect(nbValue == "Søk i e-post eller spør…")
+        #expect(nbValue == "Søk i e-post eller spør …")
     }
 
     @Test("category chrome preserves native platform density")
@@ -414,9 +414,9 @@ struct MessageListSearchDebouncePolicyTests {
 
     @Test("search execution chips label local auto and server distinctly")
     func searchExecutionChipsLabelLocalAutoAndServerDistinctly() {
-        #expect(SearchExecution.cacheOnly.messageListTitle == "Local")
-        #expect(SearchExecution.cacheThenServer.messageListTitle == "Auto")
-        #expect(SearchExecution.serverOnly.messageListTitle == "Server")
+        #expect(SearchExecution.cacheOnly.messageListTitle == "On this device")
+        #expect(SearchExecution.cacheThenServer.messageListTitle == "Automatic")
+        #expect(SearchExecution.serverOnly.messageListTitle == "On the server")
         #expect(SearchExecution.cacheOnly.messageListSymbolName == "internaldrive")
         #expect(SearchExecution.cacheThenServer.messageListSymbolName == "arrow.triangle.2.circlepath")
         #expect(SearchExecution.serverOnly.messageListSymbolName == "network")

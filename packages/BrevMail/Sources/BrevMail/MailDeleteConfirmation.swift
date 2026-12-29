@@ -26,6 +26,8 @@ struct MailDeleteConfirmation: Equatable, Sendable {
     private(set) var inTrash = 0
     /// Messages in a source without Trash.
     private(set) var withoutTrash = 0
+    /// The subject, when it covers one message.
+    private(set) var subject: String?
 
     init() {}
 
@@ -35,6 +37,7 @@ struct MailDeleteConfirmation: Equatable, Sendable {
 
     /// Counts one more message, with the folders of the account that owns it.
     mutating func add(_ header: MessageHeader, from folderID: Folder.ID, folders: [Folder]) {
+        subject = total == 0 ? header.subject : nil
         total += 1
         if header.isOnlyOnThisDevice {
             onlyOnThisDevice += 1
@@ -50,22 +53,41 @@ struct MailDeleteConfirmation: Equatable, Sendable {
         onlyOnThisDevice + inTrash + withoutTrash
     }
 
-    /// Alert text for a delete with at least one permanent part.
+    /// The question before the delete. It says how many, and when it is for good.
+    var question: String {
+        let count = max(total, 1)
+        return if permanent < count {
+            String(localized: "Delete \(count) messages?", bundle: .module)
+        } else if onlyOnThisDevice == count {
+            String(localized: "Delete \(count) drafts for good?", bundle: .module)
+        } else {
+            String(localized: "Delete \(count) messages for good?", bundle: .module)
+        }
+    }
+
+    /// What happens to the messages, under the question.
     var message: String {
         switch total {
-        case onlyOnThisDevice where total > 0:
+        case onlyOnThisDevice where total == 1:
             String(
-                localized: """
-                Permanently delete \(total) drafts? They exist only on this device and will not be moved to Trash.
-                """,
+                localized: "It exists only on this device, so it can't be moved to Trash. This cannot be undone.",
+                bundle: .module
+            )
+        case onlyOnThisDevice where total > 1:
+            String(
+                localized: "They exist only on this device, so they can't be moved to Trash. This cannot be undone.",
                 bundle: .module
             )
         case inTrash:
-            MailUndoableDelete.permanentDeleteMessage(count: total, hasTrash: true)
+            String(localized: "This cannot be undone.", bundle: .module)
         case withoutTrash:
-            MailUndoableDelete.permanentDeleteMessage(count: total, hasTrash: false)
+            String(localized: "There is no Trash here, so this cannot be undone.", bundle: .module)
         default:
-            outcome
+            if total == 1, let subject, !subject.isEmpty {
+                String(localized: "“\(subject)” will be moved to Trash.", bundle: .module)
+            } else {
+                outcome
+            }
         }
     }
 

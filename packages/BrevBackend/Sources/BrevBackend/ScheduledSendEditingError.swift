@@ -18,20 +18,23 @@ enum ScheduledSendEditingError: Error, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .busy: String(
-                localized: "A scheduled message is being updated or delivered. Try again when it finishes.",
+                localized: "Another scheduled message is being sent or changed. Try again in a moment.",
                 bundle: .module
             )
-        case .notFound: String(localized: "This scheduled message is no longer available.", bundle: .module)
+        case .notFound: String(localized: "This message is no longer scheduled.", bundle: .module)
         case .stagingUnavailable: String(
-                localized: "The draft could not be saved locally. Try again.",
+                localized: "Brev couldn't save the message on this device. Try again.",
                 bundle: .module
             )
         case .draftChanged: String(
-                localized: "The scheduled draft could not be verified. Cancel the schedule and review the draft before sending.",
+                localized: "This message changed after it was scheduled. Move it to Drafts, look it over and send it again.",
                 bundle: .module
             )
-        case .invalidDate: String(localized: "Choose a valid scheduled send date.", bundle: .module)
-        case .sessionChanged: String(localized: "The mailbox session changed. Start this operation again.", bundle: .module)
+        case .invalidDate: String(localized: "Choose another time.", bundle: .module)
+        case .sessionChanged: String(
+                localized: "The account was signed in again in the meantime. Try once more.",
+                bundle: .module
+            )
         }
     }
 }

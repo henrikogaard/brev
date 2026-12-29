@@ -11,6 +11,7 @@
  */
 
 import BrevBackend
+import BrevCalendar
 import BrevThemes
 import Foundation
 
@@ -88,15 +89,17 @@ enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
 enum SettingsSubpage: Hashable, Sendable {
     /// Everything about one account.
     case account(BrevAccount.ID)
-    /// Automatic replies, for one account or with a choice of account.
-    case autoReply(BrevAccount.ID?)
+    /// Calendars, contacts or tasks from one account or server.
+    case service(PIMSource.ID)
+    /// What an account's server refused.
+    case failedChanges(BrevAccount.ID)
+    /// Automatic replies for all accounts. Each account's page has its own switch.
+    case autoReply
     /// Which folders sync and for how long, for one account or with a choice of mailbox.
     case folders(BrevAccount.ID?)
-    /// Calendars, contacts and tasks, also from sources without a mail account.
-    case otherSources
     case appearanceDetails
     case sidebarFolders, smartViews, profiles
-    case signatures, templates, writingDetails
+    case signatures, templates, writingDetails, recentRecipients
     case notificationAccounts, signInCodes
     case mailRules, followUps, vipSenders, trustedSenders, blockedSenders
     case aiAccounts, aiMemory, agentAccess, aiDetails
@@ -107,10 +110,10 @@ enum SettingsSubpage: Hashable, Sendable {
     /// The page this one is reached from, unless another subpage opened it.
     var page: SettingsPage {
         switch self {
-        case .account, .autoReply, .folders, .otherSources: .accounts
+        case .account, .service, .failedChanges, .autoReply, .folders: .accounts
         case .appearanceDetails: .appearance
         case .sidebarFolders, .smartViews, .profiles: .mailboxes
-        case .signatures, .templates, .writingDetails: .writing
+        case .signatures, .templates, .writingDetails, .recentRecipients: .writing
         case .notificationAccounts, .signInCodes: .notifications
         case .mailRules, .followUps, .vipSenders, .trustedSenders, .blockedSenders: .rules
         case .aiAccounts, .aiMemory, .agentAccess, .aiDetails: .ai
@@ -123,20 +126,21 @@ enum SettingsSubpage: Hashable, Sendable {
     /// The account the page belongs to, when it belongs to one.
     var accountID: BrevAccount.ID? {
         switch self {
-        case .account(let id): id
-        case .autoReply(let id), .folders(let id): id
+        case .account(let id), .failedChanges(let id): id
+        case .folders(let id): id
         default: nil
         }
     }
 
     /// The heading above the page. `SettingsView` names an account's page
-    /// after the account.
+    /// after the account, and a service's page after the service.
     var title: String {
         switch self {
         case .account: String(localized: "Account", bundle: .module)
         case .autoReply: String(localized: "Auto-Reply", bundle: .module)
         case .folders: String(localized: "Folders", bundle: .module)
-        case .otherSources: String(localized: "Calendars, contacts and tasks", bundle: .module)
+        case .service: String(localized: "Calendars, contacts and tasks", bundle: .module)
+        case .failedChanges: FailedChangesSection.title
         case .appearanceDetails, .writingDetails, .aiDetails, .storageDetails:
             String(localized: "Advanced", bundle: .module)
         case .sidebarFolders: String(localized: "Folders in the sidebar", bundle: .module)
@@ -144,9 +148,10 @@ enum SettingsSubpage: Hashable, Sendable {
         case .profiles: String(localized: "Profiles", bundle: .module)
         case .signatures: String(localized: "Signatures", bundle: .module)
         case .templates: String(localized: "Templates", bundle: .module)
+        case .recentRecipients: String(localized: "Recent recipients", bundle: .module)
         case .notificationAccounts: String(localized: "Choices per account", bundle: .module)
         case .signInCodes: String(localized: "Sign-in codes and links", bundle: .module)
-        case .mailRules: String(localized: "Rules", bundle: .module)
+        case .mailRules: String(localized: "Mail rules", bundle: .module)
         case .followUps: String(localized: "Follow-up reminders", bundle: .module)
         case .vipSenders: String(localized: "VIP senders", bundle: .module)
         case .trustedSenders: String(localized: "Trusted senders", bundle: .module)
@@ -189,9 +194,8 @@ extension SettingsSection {
     /// links, the command palette and saved requests keep working.
     var place: SettingsPlace {
         switch self {
-        case .accounts: SettingsPlace(.accounts)
-        case .calendarContacts: SettingsPlace(.otherSources)
-        case .autoReply: SettingsPlace(.autoReply(nil))
+        case .accounts, .calendarContacts: SettingsPlace(.accounts)
+        case .autoReply: SettingsPlace(.autoReply)
         case .folderSync: SettingsPlace(.folders(nil))
         case .appearance: SettingsPlace(.appearance)
         case .mailboxView: SettingsPlace(.mailboxes)
@@ -227,7 +231,6 @@ extension SettingsSectionAvailability {
     /// Whether this app offers a subpage. Most follow their page.
     func contains(_ subpage: SettingsSubpage) -> Bool {
         switch subpage {
-        case .profiles: contains(SettingsSection.profiles)
         case .agentAccess: contains(SettingsSection.agentAccess)
         #if os(iOS)
         // Nothing on it works without a Mac.

@@ -22,7 +22,7 @@ struct SmartViewDisplayTests {
             .init(id: "custom", name: "Invoices", query: .init(text: "invoice"), isEnabled: true)
         ])
         let customIndex = try #require(settings.orderedEntries.firstIndex { $0.id == "custom:custom" })
-        settings.moveEntry(id: "custom:custom", by: -customIndex)
+        settings.moveEntries(from: IndexSet(integer: customIndex), to: 0)
         #expect(settings.orderedEntries.first?.id == "custom:custom")
         let first = try #require(settings.orderedEntries.first)
         settings.setEntry(first, isEnabled: false)

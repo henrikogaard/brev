@@ -14,6 +14,7 @@
  */
 
 import BrevBackend
+import BrevDesign
 import Foundation
 
 enum MailRootSourceLoadResult: Sendable {
@@ -57,19 +58,11 @@ enum MailRootSourceLoadPresentation {
 
         if summary.failures.count == 1, let failure = summary.failures.first {
             let account = failure.accountEmail.trimmingCharacters(in: .whitespacesAndNewlines)
-            let detail = failure.message.trimmingCharacters(in: .whitespacesAndNewlines)
-            let message: String
-            if account.isEmpty, detail.isEmpty {
-                message = String(localized: "Couldn't load one mailbox account.", bundle: .module)
-            } else if account.isEmpty {
-                message = String(localized: "Couldn't load one mailbox account: \(detail)", bundle: .module)
-            } else if detail.isEmpty {
-                message = String(localized: "Couldn't load mailboxes for \(account).", bundle: .module)
-            } else {
-                message = String(localized: "Couldn't load mailboxes for \(account): \(detail)", bundle: .module)
-            }
+            let summary = account.isEmpty
+                ? String(localized: "Couldn't load one of your accounts.", bundle: .module)
+                : String(localized: "Couldn't load mailboxes for \(account).", bundle: .module)
             return MailRootStatus(
-                message: message,
+                message: summary.explained(by: failure.message),
                 tone: .warning,
                 actionTitle: String(localized: "Try Again", bundle: .module)
             )

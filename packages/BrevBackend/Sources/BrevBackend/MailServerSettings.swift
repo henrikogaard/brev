@@ -103,9 +103,9 @@ public enum MailAccountAutodiscoveryError: Error, Equatable, LocalizedError, Sen
     public var errorDescription: String? {
         switch self {
         case .invalidEmailAddress:
-            String(localized: "The email address is not valid.", bundle: .module)
+            String(localized: "The email address isn't valid.", bundle: .module)
         case .networkFailure(let message):
-            String(localized: "Settings discovery failed: \(message)", bundle: .module)
+            String(localized: "Brev couldn't find the server settings. \(message)", bundle: .module)
         }
     }
 }

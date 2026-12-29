@@ -33,7 +33,7 @@ struct AISettingsSnapshotTests {
         let model = fixture.assistants()
         await model.refresh()
         try await snapshot(
-            .init(.ai), named: mode, height: 1140, showing: "What you have asked Brev to remember",
+            .init(.ai), named: mode, showing: "What you have asked Brev to remember",
             in: fixture, model: model
         )
     }
@@ -45,7 +45,7 @@ struct AISettingsSnapshotTests {
         let model = fixture.assistants(clients: [], servers: [], availability: .deviceNotEligible)
         await model.refresh()
         #expect(model.isOff)
-        try await snapshot(.init(.ai), named: "light", height: 740, showing: "AI is off", in: fixture, model: model)
+        try await snapshot(.init(.ai), named: "light", showing: "AI is off", in: fixture, model: model)
     }
 
     @Test("what can't be used says why, and the one in use stays", arguments: ["light", "dark"])
@@ -60,7 +60,7 @@ struct AISettingsSnapshotTests {
         await model.use(.assistant(.client("opencode")))
         #expect(model.current == .client("codex"))
         try await snapshot(
-            .init(.ai), named: mode, height: 640, showing: "opencode isn't signed in", in: fixture, model: model
+            .init(.ai), named: mode, showing: "opencode isn't signed in", in: fixture, model: model
         )
     }
 
@@ -68,7 +68,7 @@ struct AISettingsSnapshotTests {
     func accounts() async throws {
         let fixture = try SettingsFixture()
         defer { fixture.cleanUp() }
-        try await snapshot(.init(.aiAccounts), named: "light", height: 210, showing: "If an assistant stops", in: fixture)
+        try await snapshot(.init(.aiAccounts), named: "light", showing: "If an assistant stops", in: fixture)
     }
 
     @Test("memory shows what Brev remembers, with a search field when there is much", arguments: ["light", "empty", "many"])
@@ -77,14 +77,14 @@ struct AISettingsSnapshotTests {
         defer { fixture.cleanUp() }
         if name == "many" { fixture.projectFacts = 6 }
         let text = fixture.isEmpty ? "Nothing yet" : "Kim Dahl is the contact"
-        try await snapshot(.init(.aiMemory), named: name, height: name == "many" ? 790 : 430, showing: text, in: fixture)
+        try await snapshot(.init(.aiMemory), named: name, showing: text, in: fixture)
     }
 
     @Test("AI apps outside Brev have a page of their own", arguments: ["light", "dark"])
     func otherApps(_ mode: String) async throws {
         let fixture = try SettingsFixture()
         defer { fixture.cleanUp() }
-        try await snapshot(.init(.agentAccess), named: mode, height: 1060, showing: "archive_messages", in: fixture)
+        try await snapshot(.init(.agentAccess), named: mode, showing: "claude-code", in: fixture)
     }
 
     @Test("downloaded models need llama.cpp", arguments: ["light", "missing-program"])
@@ -93,17 +93,17 @@ struct AISettingsSnapshotTests {
         defer { fixture.cleanUp() }
         let model = fixture.assistants(canRunDownloadedModels: name == "light")
         try await snapshot(
-            .init(.aiDetails), named: name, height: 610, showing: "Downloaded models", in: fixture, model: model
+            .init(.aiDetails), named: name, showing: "Downloaded models", in: fixture, model: model
         )
     }
 
     /// Draws a page as wide as it is in the window, without the sidebar.
     private func snapshot(
-        _ place: SettingsPlace, named name: String, height: CGFloat, showing text: String,
+        _ place: SettingsPlace, named name: String, showing text: String,
         in fixture: SettingsFixture, model: AIAssistantsModel? = nil, testName: String = #function
     ) async throws {
         let image = try await fixture.picture(
-            of: place, theme: name == "dark" ? .brevMonoDark : .brevMonoLight, model: model, height: height, showing: text
+            of: place, theme: name == "dark" ? .brevMonoDark : .brevMonoLight, model: model, showing: text
         )
         LoadedSettingsImage.assert(image, named: name, testName: testName)
     }

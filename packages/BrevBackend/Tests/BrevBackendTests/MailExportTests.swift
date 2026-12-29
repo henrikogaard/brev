@@ -188,7 +188,7 @@ struct MBOXExporterTests {
             )
             Issue.record("Expected directory export destination to throw.")
         } catch let error as MailExportError {
-            #expect(error.localizedDescription.contains("Cannot open file"))
+            #expect(error.localizedDescription == "Brev couldn't create “\(directory.lastPathComponent)”.")
         } catch {
             Issue.record("Unexpected error type: \(error)")
         }

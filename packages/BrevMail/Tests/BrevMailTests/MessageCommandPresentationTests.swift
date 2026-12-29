@@ -109,12 +109,12 @@ struct MessageCommandPresentationTests {
             currentFolder: inbox,
             capabilities: [],
             folders: [inbox, spam]
-        ) == "Report Junk")
+        ) == "Report Spam")
         #expect(MessageCommandPresentation.junkActionTitle(
             currentFolder: spam,
             capabilities: [],
             folders: [inbox, spam]
-        ) == "Not Junk")
+        ) == "Not Spam")
         #expect(MessageCommandPresentation.junkActionTitle(
             currentFolder: inbox,
             capabilities: [],
@@ -185,7 +185,7 @@ struct MessageCommandPresentationTests {
             canOpenInNewWindow: true,
             canArchive: true,
             canMove: true,
-            junkActionTitle: "Report Junk",
+            junkActionTitle: "Report Spam",
             canBlockSender: true,
             canDelete: true,
             canPrint: true,
@@ -213,11 +213,20 @@ struct MessageCommandPresentationTests {
         #expect(menu.action(.saveAs) == nil)
         #expect(menu.action(.showHeaders) == nil)
         #expect(menu.action(.viewSource) == nil)
-        #expect(menu.action(.createMeeting)?.title == "Create Meeting from Message…")
-        #expect(menu.action(.createRule)?.title == "Create Rule from Message…")
+        #expect(menu.action(.createMeeting)?.title == LocalizationCatalogTestSupport.english(
+            "Create Meeting…",
+            uncompiled: "createMeeting.menu"
+        ))
+        #expect(menu.action(.createRule)?.title == LocalizationCatalogTestSupport.english(
+            "Create Rule…",
+            uncompiled: "createRule.menu"
+        ))
         #expect(menu.action(.addNote)?.title == "Add Note…")
         #expect(menu.action(.downloadOffline)?.title == "Keep Offline")
-        #expect(menu.action(.followUp)?.title == String(localized: "setFollowUpReminder.menu", bundle: .module))
+        #expect(menu.action(.followUp)?.title == LocalizationCatalogTestSupport.english(
+            "Follow Up…",
+            uncompiled: "followUp.menu"
+        ))
     }
 
     @Test("Add Note toggles its title when the message already has a local note")
@@ -234,7 +243,7 @@ struct MessageCommandPresentationTests {
                 canOpenInNewWindow: true,
                 canArchive: true,
                 canMove: true,
-                junkActionTitle: "Report Junk",
+                junkActionTitle: "Report Spam",
                 canBlockSender: true,
                 canDelete: true
             ).action(.addNote)?.title
@@ -258,7 +267,7 @@ struct MessageCommandPresentationTests {
                 canOpenInNewWindow: true,
                 canArchive: true,
                 canMove: true,
-                junkActionTitle: "Report Junk",
+                junkActionTitle: "Report Spam",
                 canBlockSender: true,
                 canDelete: true
             ).action(.downloadOffline)?.title
@@ -485,7 +494,7 @@ struct MessageCommandPresentationTests {
             canArchive: true,
             canMove: true,
             canFileLocally: true,
-            junkActionTitle: "Report Junk",
+            junkActionTitle: "Report Spam",
             canBlockSender: true,
             canDelete: true,
             canPrint: true,
@@ -581,9 +590,9 @@ struct MessageCommandPresentationTests {
     @Test("mutation errors include a refresh action and localized message")
     func mutationErrorsIncludeRefreshActionAndLocalizedMessage() {
         #expect(MessageCommandPresentation.mutationErrorStatus(
-            for: MailBackendError.network(underlying: "offline")
+            for: MailBackendError.network(underlying: "The connection was lost.")
         ) == MailRootStatus(
-            message: "Network error: offline",
+            message: "The connection was lost.",
             actionTitle: "Refresh"
         ))
     }

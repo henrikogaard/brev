@@ -11,112 +11,69 @@
  */
 
 import BrevDesign
-import BrevThemes
 import SwiftUI
-
-#if canImport(Contacts)
-import Contacts
-#endif
 
 /// Where the quoted text goes, and the names Brev suggests while someone fills in To, Cc and Bcc.
 struct WritingDetailsSection: View {
     @StoredSettings private var settings: ComposeSettings
     @StoredSettings private var suggestions: RecipientSuggestionSettings
-    @State private var recentRecipients: [RecentRecipient]
-    @State private var showsRecentRecipients = false
+    @State private var recentCount = 0
+    @State private var contacts: ContactsAccess
 
-    private let recentRecipientStore: RecentRecipientStore
+    private let recentRecipients: RecentRecipientStore
 
-    init(settingsStore: SettingsPersistenceStore = .standard) {
-        let recentRecipientStore = RecentRecipientStore(defaults: settingsStore.defaults)
-        self.recentRecipientStore = recentRecipientStore
+    /// - Parameter contacts: Whether the system lets Brev read Contacts; tests give a fixed answer.
+    init(settingsStore: SettingsPersistenceStore = .standard, contacts: ContactsAccess? = nil) {
+        recentRecipients = RecentRecipientStore(defaults: settingsStore.defaults)
         _settings = StoredSettings(settingsStore)
         _suggestions = StoredSettings(settingsStore)
-        _recentRecipients = State(initialValue: recentRecipientStore.allRecipients())
+        _contacts = State(initialValue: contacts ?? ContactsAccess())
     }
+
+    // Shared with settings search, which scrolls to a row by its title.
+    static let quoteTitle = String(localized: "Quoted text", bundle: .module)
+    static let contactsTitle = String(localized: "Suggest people from Contacts", bundle: .module)
 
     var body: some View {
         SectionScaffold(title: SettingsSubpage.writingDetails.title) {
             SettingsGroupStack {
                 SettingsGroup {
                     SettingsPickerRow(
-                        title: String(localized: "Quoted text", bundle: .module),
+                        title: Self.quoteTitle,
                         subtitle: String(localized: "Where the original message goes in a reply.", bundle: .module),
                         selection: $settings.quotePlacement
                     ) {
-                        ForEach(ComposeQuotePlacement.allCases, id: \.self) { placement in
-                            Text(placement.title).tag(placement)
-                        }
+                        ForEach(ComposeQuotePlacement.allCases, id: \.self) { Text(verbatim: $0.title).tag($0) }
                     }
                 }
-                suggestionsGroup
+                peopleGroup
             }
         }
-        .onAppear { recentRecipients = recentRecipientStore.allRecipients() }
+        // The page below this one changes the count.
+        .onAppear { recentCount = recentRecipients.allRecipients().count }
+        .onReturnToApp { contacts.refresh() }
     }
 
-    private var suggestionsGroup: some View {
+    private static let contactsNote = String(
+        localized: "Brev reads the Contacts app but never changes it.", bundle: .module
+    )
+
+    private var peopleGroup: some View {
         SettingsGroup(
-            title: String(localized: "Recipient suggestions", bundle: .module),
-            subtitle: settingsText(
-                mac: String(
-                    localized: "Recent recipients are stored only in Brev on this device. Removing one never changes the Contacts app.",
-                    bundle: .module
-                ),
-                phone: String(
-                    localized: "Brev reads Apple Contacts but never changes them. Recent recipients are stored only in Brev on this device.",
-                    bundle: .module
-                )
-            )
+            title: String(localized: "Suggested recipients", bundle: .module), subtitle: settingsPhoneNote(Self.contactsNote)
         ) {
             SettingsToggleRow(
-                title: String(localized: "Use Contacts app", bundle: .module),
-                subtitle: String(localized: "Brev reads Apple Contacts but never changes them.", bundle: .module),
-                isOn: $suggestions.useAppleContacts.onSet { if $0 { requestContactsAccess() } }
-            )
-            SettingsDisclosureRow(
-                title: String(localized: "Recent recipients", bundle: .module),
-                count: recentRecipients.count,
-                isExpanded: $showsRecentRecipients
-            )
-            .disabled(recentRecipients.isEmpty)
-            if showsRecentRecipients, !recentRecipients.isEmpty {
-                SettingsList(recentRecipients) { recipient in
-                    recentRecipientRow(recipient)
+                title: Self.contactsTitle,
+                subtitle: Self.contactsNote,
+                // Only the switch asks for access, never the composer.
+                isOn: $suggestions.useAppleContacts.onSet { isOn in
+                    if isOn { Task { await contacts.request() } }
                 }
-                SettingsButton(
-                    String(localized: "Clear recent recipients", bundle: .module), style: .destructive
-                ) {
-                    recentRecipientStore.removeAll()
-                    recentRecipients = []
-                }
-            }
-        }
-    }
-
-    private func recentRecipientRow(_ recipient: RecentRecipient) -> some View {
-        HStack(spacing: BrevSpacing.sm) {
-            SettingsRowLabel(
-                title: recipient.displayName ?? recipient.email,
-                subtitle: recipient.displayName == nil ? "" : recipient.email
             )
-            .frame(maxWidth: .infinity, alignment: .leading)
-            SettingsIconButton(
-                systemName: "trash",
-                label: String(localized: "Remove \(recipient.email) from recent recipients", bundle: .module),
-                isDestructive: true
-            ) {
-                recentRecipientStore.remove(email: recipient.email)
-                recentRecipients = recentRecipientStore.allRecipients()
-            }
+            if suggestions.useAppleContacts { ContactsAccessNotice(access: contacts) }
+            SettingsNavigationRow(
+                SettingsSubpage.recentRecipients.title, value: settingsCount(recentCount), to: .recentRecipients
+            )
         }
-    }
-
-    /// Only the switch asks for access, never the composer.
-    private func requestContactsAccess() {
-        #if canImport(Contacts)
-        guard CNContactStore.authorizationStatus(for: .contacts) == .notDetermined else { return }
-        Task { _ = try? await CNContactStore().requestAccess(for: .contacts) }
-        #endif
     }
 }

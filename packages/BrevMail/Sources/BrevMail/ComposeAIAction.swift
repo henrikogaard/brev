@@ -61,7 +61,7 @@ enum ComposeAIAction: Equatable, Identifiable, Sendable {
     var title: String {
         switch self {
         case .draftFromPrompt:
-            return String(localized: "Draft from Prompt", bundle: .module)
+            return String(localized: "Write from Description", bundle: .module)
         case .shortcut(let action, _):
             return Self.shortcutTitle(action)
         case .draftReply:
@@ -73,17 +73,15 @@ enum ComposeAIAction: Equatable, Identifiable, Sendable {
         }
     }
 
-    /// `AIShortcutAction` lives in BrevAI, so its English `displayLabel`
-    /// stays a model token and this layer owns the localized words.
-    private static func shortcutTitle(_ action: AIShortcutAction) -> String {
+    static func shortcutTitle(_ action: AIShortcutAction) -> String {
         switch action {
         case .shorten: String(localized: "Shorten", bundle: .module)
         case .expand: String(localized: "Expand", bundle: .module)
-        case .formal: String(localized: "Make formal", bundle: .module)
-        case .casual: String(localized: "Make casual", bundle: .module)
-        case .friendly: String(localized: "Make friendly", bundle: .module)
-        case .improveWriting: String(localized: "Improve writing", bundle: .module)
-        case .fixSpelling: String(localized: "Fix spelling & grammar", bundle: .module)
+        case .formal: String(localized: "Make Formal", bundle: .module)
+        case .casual: String(localized: "Make Casual", bundle: .module)
+        case .friendly: String(localized: "Make Friendly", bundle: .module)
+        case .improveWriting: String(localized: "Improve Writing", bundle: .module)
+        case .fixSpelling: String(localized: "Fix Spelling & Grammar", bundle: .module)
         case .translate: String(localized: "Translate", bundle: .module)
         }
     }
@@ -186,25 +184,23 @@ enum ComposeAIActionDisabledReason: Equatable, Sendable {
     var title: String {
         switch self {
         case .missingBackend:
-            return String(localized: "No AI assistant for this account.", bundle: .module)
-        case .notEnabled:
+            return AIWriterDisclosure.noServiceMessage
+        case .notEnabled, .consentRequired:
             return String(localized: "AI is turned off.", bundle: .module)
-        case .consentRequired:
-            return String(localized: "AI needs your consent before it can send text.", bundle: .module)
         case .busy:
-            return String(localized: "Finish the current compose action first.", bundle: .module)
+            return String(localized: "Finish what is running first.", bundle: .module)
         case .requestInFlight:
-            return String(localized: "AI Writer is already working.", bundle: .module)
+            return String(localized: "A text is already being written.", bundle: .module)
         case .bodyTextRequired:
-            return String(localized: "Write draft text before using this action.", bundle: .module)
+            return String(localized: "Write something first.", bundle: .module)
         case .selectedTextRequired:
-            return String(localized: "Select text before using this action.", bundle: .module)
+            return String(localized: "Select some text first.", bundle: .module)
         case .promptRequired:
-            return String(localized: "Enter a prompt before using this action.", bundle: .module)
+            return String(localized: "Say what to write first.", bundle: .module)
         case .replyContextRequired:
-            return String(localized: "Open this from a reply compose window.", bundle: .module)
+            return String(localized: "This works in a reply.", bundle: .module)
         case .subjectTargetRequired:
-            return String(localized: "Open a compose window with an editable subject.", bundle: .module)
+            return String(localized: "The subject can't be changed here.", bundle: .module)
         }
     }
 }

@@ -118,7 +118,7 @@ struct LocalMailTransferTests {
         #expect(result.copiedIDs == ["local:kept"])
         #expect(result.removedSourceIDs.isEmpty)
         #expect(result.failures.count == 1)
-        #expect(result.failures[0].error.contains("could not be removed"))
+        #expect(result.failures[0].error.contains("couldn't be removed"))
     }
 
     @Test("a failing local write prevents the source delete")
@@ -209,13 +209,26 @@ struct MailUndoableDeletePermanenceTests {
         ))
     }
 
-    @Test("copy explains the no-Trash permanence and pluralizes")
+    @Test("the question says that a delete is for good, and why")
     func permanentCopy() {
-        let single = MailUndoableDelete.permanentDeleteMessage(count: 1, hasTrash: false)
-        #expect(single.contains("1 message"))
-        #expect(single.contains("no Trash"))
-        let many = MailUndoableDelete.permanentDeleteMessage(count: 3, hasTrash: true)
-        #expect(many.contains("3 messages"))
-        #expect(many.contains("already in Trash"))
+        func confirmation(_ count: Int, in folder: Folder, of folders: [Folder]) -> MailDeleteConfirmation {
+            MailDeleteConfirmation(headers: (0 ..< count).map { index in
+                MessageHeader(
+                    id: "\(index)", threadID: "\(index)", folderID: folder.id, from: Correspondent(email: "ada@example.org"),
+                    subject: "Report", snippet: "", date: .distantPast
+                )
+            }, folders: folders)
+        }
+        let withoutTrash = confirmation(2, in: Self.inbox, of: [Self.inbox])
+        #expect(withoutTrash.question == "Delete 2 messages for good?")
+        #expect(withoutTrash.message == "There is no Trash here, so this cannot be undone.")
+        let inTrash = confirmation(3, in: Self.trash, of: [Self.inbox, Self.trash])
+        #expect(inTrash.question == "Delete 3 messages for good?")
+        #expect(inTrash.message == "This cannot be undone.")
+        let moved = confirmation(1, in: Self.inbox, of: [Self.inbox, Self.trash])
+        #expect(moved.question == LocalizationCatalogTestSupport.english(
+            "Delete this message?", uncompiled: "Delete 1 messages?"
+        ))
+        #expect(moved.message == "“Report” will be moved to Trash.")
     }
 }

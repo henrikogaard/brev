@@ -12,6 +12,8 @@
 
 #if os(macOS)
 import BrevBackend
+import BrevDesign
+import BrevSettings
 import SwiftUI
 
 /// Immutable snapshot of the background-mail status shown in the menu bar
@@ -51,6 +53,7 @@ public struct BackgroundMailStatusPresentation: Equatable, Sendable {
             isRefreshing: coordinator.isRefreshing,
             isManualSchedule: coordinator.isManualSchedule
         )
+        timeLocale = CalendarClockFormat.displayLocale()
         showsCounts = coordinator.menu.showsCounts
         inboxes = coordinator.menu.inboxes
         meetings = coordinator.menu.meetings
@@ -63,13 +66,10 @@ public struct BackgroundMailStatusPresentation: Equatable, Sendable {
             return String(localized: "Checking…", bundle: .module)
         }
         if let lastFailureSummary {
-            return String(localized: "Last check failed: \(lastFailureSummary)", bundle: .module)
+            return String(localized: "The last check failed.", bundle: .module).explained(by: lastFailureSummary)
         }
         if isManualSchedule {
-            return String(
-                localized: "Manual mode — listening for server pushes only",
-                bundle: .module
-            )
+            return String(localized: "Automatic checking is off", bundle: .module)
         }
         if let lastSuccessfulRefresh {
             let time = lastSuccessfulRefresh.formatted(.dateTime.hour().minute().locale(timeLocale))
@@ -160,7 +160,7 @@ public struct BackgroundMailStatusView: View {
                 }
             }
         }
-        Button(String(localized: "Check now", bundle: .module), action: onCheckNow)
+        Button(String(localized: "Check Now", bundle: .module), action: onCheckNow)
         Button(String(localized: "Open Brev", bundle: .module), action: onOpenBrev)
         Divider()
         Button(String(localized: "Quit Brev", bundle: .module), action: onQuitBrev)

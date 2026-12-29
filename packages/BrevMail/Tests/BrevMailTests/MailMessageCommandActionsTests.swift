@@ -60,7 +60,7 @@ struct MailMessageCommandActionsTests {
         #expect(state.canToggleFlag)
         #expect(state.canArchive)
         #expect(state.canMove)
-        #expect(state.junkActionTitle == "Report Junk")
+        #expect(state.junkActionTitle == "Report Spam")
         #expect(state.canSetJunk)
         #expect(state.canDelete)
     }
@@ -74,7 +74,7 @@ struct MailMessageCommandActionsTests {
             composePresentationAvailable: true
         )
 
-        #expect(state.junkActionTitle == "Not Junk")
+        #expect(state.junkActionTitle == "Not Spam")
         #expect(state.canSetJunk)
     }
 

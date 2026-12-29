@@ -37,22 +37,22 @@ public enum ManageSieveClientError: Error, Sendable, Equatable, LocalizedError {
         switch self {
         case .commandRejected(let command, let message):
             if let message {
-                String(localized: "ManageSieve \(command) was rejected: \(message)", bundle: .module)
+                String(localized: "The server for mail rules turned this down (\(command): \(message)).", bundle: .module)
             } else {
-                String(localized: "ManageSieve \(command) was rejected.", bundle: .module)
+                String(localized: "The server for mail rules turned this down (\(command)).", bundle: .module)
             }
         case .authenticationFailed(let message):
             if let message {
-                String(localized: "ManageSieve authentication failed: \(message)", bundle: .module)
+                String(localized: "The server for mail rules didn't accept your sign-in: \(message)", bundle: .module)
             } else {
-                String(localized: "ManageSieve authentication failed.", bundle: .module)
+                String(localized: "The server for mail rules didn't accept your sign-in.", bundle: .module)
             }
         case .startTLSUnavailable:
-            String(localized: "The ManageSieve server does not offer STARTTLS.", bundle: .module)
+            String(localized: "The server for mail rules doesn't offer a secure connection.", bundle: .module)
         case .unexpectedDisconnect:
-            String(localized: "The ManageSieve server closed the connection unexpectedly.", bundle: .module)
+            String(localized: "The server for mail rules closed the connection.", bundle: .module)
         case .transport(let detail):
-            String(localized: "ManageSieve connection error: \(detail)", bundle: .module)
+            String(localized: "Couldn't reach the server for mail rules. \(detail)", bundle: .module)
         }
     }
 }

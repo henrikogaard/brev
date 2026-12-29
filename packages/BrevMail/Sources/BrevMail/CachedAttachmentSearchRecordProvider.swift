@@ -94,8 +94,7 @@ struct CachedAttachmentSearchRecordProvider: AttachmentSearchRecordProviding {
                             header: item.header,
                             folderName: item.folderName,
                             attachment: attachment,
-                            bodyCacheState: .cached,
-                            contentIndexState: .notIndexed
+                            bodyCacheState: .cached
                         )
                     }
             }

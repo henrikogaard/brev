@@ -46,7 +46,7 @@ public struct VacationResponderSchedule: Sendable, Hashable, Codable {
 public struct VacationResponderSettings: Sendable, Hashable, Identifiable, Codable {
     public let id: String
     public let name: String
-    public let isEnabled: Bool
+    public var isEnabled: Bool
     public let message: String
     public let schedule: VacationResponderSchedule
     public let excludedRecipients: [String]

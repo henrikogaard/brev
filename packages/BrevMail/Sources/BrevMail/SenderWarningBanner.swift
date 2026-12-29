@@ -12,90 +12,38 @@
 
 import BrevBackend
 import BrevDesign
-import BrevThemes
 import SwiftUI
 
-/// The same disclosure sits above the body in the single reader and expanded conversation cards.
+/// Warns about a sender who may not be who they say. Both readers show it above the message.
 struct SenderWarningBanner: View {
     @Environment(\.senderWarningHistory) private var history
     let header: MessageHeader
     let authenticationResults: String?
-    let initiallyExpanded: Bool
-
-    init(
-        header: MessageHeader,
-        authenticationResults: String?,
-        initiallyExpanded: Bool = false
-    ) {
-        self.header = header
-        self.authenticationResults = authenticationResults
-        self.initiallyExpanded = initiallyExpanded
-    }
 
     var body: some View {
         if let warning = MessageHeaderAnalyzer.warning(
             for: header, authenticationResults: authenticationResults,
             writtenAddresses: history?.written ?? [], knownDomains: history?.knownDomains ?? []
         ), history != nil || MessageHeaderAnalyzer.hasDMARCFail(in: authenticationResults) {
-            SenderWarningBannerCard(
-                header: header,
-                warning: warning,
-                initiallyExpanded: initiallyExpanded
+            BrevNotice(
+                title(for: warning),
+                detail: explanation(for: warning) + "\n"
+                    + String(localized: "Sender address: \(header.from.email)", bundle: .module),
+                systemImage: "exclamationmark.shield",
+                tone: .warning
             )
-            .id(header.id)
         }
-    }
-}
-
-private struct SenderWarningBannerCard: View {
-    @Environment(\.brevTheme) private var theme
-    let header: MessageHeader
-    let warning: SenderAuthWarning
-    @State private var isExpanded: Bool
-
-    init(header: MessageHeader, warning: SenderAuthWarning, initiallyExpanded: Bool) {
-        self.header = header
-        self.warning = warning
-        _isExpanded = State(initialValue: initiallyExpanded)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            Label {
-                Text(verbatim: title(for: warning))
-                    .foregroundStyle(theme.textPrimary.color)
-                    .fixedSize(horizontal: false, vertical: true)
-            } icon: {
-                Image(systemName: "exclamationmark.shield")
-                    .foregroundStyle(theme.warning.color)
-            }
-            .brevFont(.headline)
-            DisclosureGroup(isExpanded: $isExpanded) {
-                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                    Text(verbatim: explanation(for: warning))
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(verbatim: String(localized: "Sender address: \(header.from.email)", bundle: .module))
-                }
-                .foregroundStyle(theme.textSecondary.color)
-                .textSelection(.enabled)
-            } label: {
-                Text("Show sender details", bundle: .module)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(BrevSpacing.md)
-        .brevQuietSurface(cornerRadius: BrevRadius.sm)
     }
 
     private func title(for warning: SenderAuthWarning) -> String {
         switch warning {
         case .dmarcFail, .dmarcFailAndDisplayNameMismatch:
-            return String(localized: "The sender’s domain could not be verified", bundle: .module)
+            return String(localized: "The sender couldn't be confirmed", bundle: .module)
         case .displayNameMismatch:
-            return String(localized: "The name and sender domain don’t match", bundle: .module)
+            return String(localized: "The sender's name and address don't match", bundle: .module)
         case .lookAlikeDomain(let expected):
             let actual = String(header.from.email.split(separator: "@").last ?? "")
-            return String(localized: "This message came from \(actual), which may be impersonating \(expected).", bundle: .module)
+            return String(localized: "This came from \(actual). It may pretend to be \(expected).", bundle: .module)
         }
     }
 
@@ -103,14 +51,14 @@ private struct SenderWarningBannerCard: View {
         switch warning {
         case .dmarcFail, .dmarcFailAndDisplayNameMismatch:
             String(
-                localized: "The authentication header reports a DMARC failure. Check the address before replying.",
+                localized: "This mail may not come from the address it shows. Check the address before you reply.",
                 bundle: .module
             )
         case .displayNameMismatch:
-            String(localized: "The display name mentions a different domain from the sender’s address.", bundle: .module)
+            String(localized: "The name mentions another domain than the sender's address.", bundle: .module)
         case .lookAlikeDomain:
             String(
-                localized: "The name or domain resembles a familiar sender. Check the spelling before replying.",
+                localized: "The name or address looks like someone you know. Check the spelling before you reply.",
                 bundle: .module
             )
         }

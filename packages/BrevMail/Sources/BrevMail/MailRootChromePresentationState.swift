@@ -292,21 +292,28 @@ struct MailRootTopChromeStatusRail: View {
 
     @ViewBuilder
     private var railContent: some View {
-        let chrome = MailRootChromeStatusPolicy.resolve(
+        if let chrome = MailRootChromeStatusPolicy.resolve(
             rootStatus: statusBannerState.rootStatus,
             isOnline: monitor.isOnline,
             importHealth: statusBannerState.importSyncHealth,
             folderSyncProgress: statusBannerState.syncProgress,
             heldSends: statusBannerState.heldSends
-        )
-        // iOS presents the rail as an inset card so the banner doesn't read
-        // as part of the navigation bar it sits directly beneath; macOS keeps
-        // the full-width band inside the workspace chrome.
-        #if os(iOS)
-        let isInsetBanner = true
-        #else
-        let isInsetBanner = false
-        #endif
+        ) {
+            // iPhone and iPad show a notice, so it doesn't read as part of the
+            // navigation bar above it. The Mac has a band across the window.
+            #if os(iOS)
+            strip(chrome)
+                .brevInlineStatusPlacement(.form)
+                .padding(.horizontal, BrevSpacing.sm)
+                .padding(.vertical, BrevSpacing.xxs)
+            #else
+            strip(chrome)
+            #endif
+        }
+    }
+
+    @ViewBuilder
+    private func strip(_ chrome: MailRootTopChrome) -> some View {
         switch chrome {
         case .rootStatus(let status):
             BrevInlineStatus(
@@ -314,17 +321,14 @@ struct MailRootTopChromeStatusRail: View {
                 tone: status.tone.inlineStatusTone,
                 actionTitle: status.actionTitle,
                 onAction: { actions?.retryRootStatus() },
-                onDismiss: { actions?.dismissRootStatus() },
-                inset: isInsetBanner
+                onDismiss: { actions?.dismissRootStatus() }
             )
         case .offline:
             BrevInlineStatus(
-                message: String(localized: "You're offline. Changes are queued.", bundle: .module),
+                message: String(localized: "You're offline. Brev sends your changes later.", bundle: .module),
                 tone: .warning,
-                actionTitle: String(localized: "Retry", bundle: .module),
-                onAction: { actions?.retryOffline() },
-                onDismiss: nil,
-                inset: isInsetBanner
+                actionTitle: String(localized: "Try Again", bundle: .module),
+                onAction: { actions?.retryOffline() }
             )
         case .heldSends(let notice):
             BrevInlineStatus(
@@ -332,8 +336,7 @@ struct MailRootTopChromeStatusRail: View {
                 tone: .warning,
                 actionTitle: String(localized: "Open Outbox", bundle: .module),
                 onAction: { actions?.reviewHeldSends() },
-                onDismiss: { statusBannerState.acknowledgeHeldSends() },
-                inset: isInsetBanner
+                onDismiss: { statusBannerState.acknowledgeHeldSends() }
             )
         case .importProgress(let notice) where notice.action == .retry && statusBannerState.retryAvailableAt != nil:
             if !statusBannerState.placesRetryInSidebar, let until = statusBannerState.retryAvailableAt {
@@ -341,7 +344,8 @@ struct MailRootTopChromeStatusRail: View {
                     .padding(.horizontal, BrevSpacing.md)
                     .padding(.vertical, BrevSpacing.xs)
             }
-        case .importProgress(let notice) where !isInsetBanner && notice.action == .retry:
+        #if os(macOS)
+        case .importProgress(let notice) where notice.action == .retry:
             if !statusBannerState.placesRetryInSidebar {
                 MailSyncRetryNotice(notice: notice, accountName: statusBannerState.accountName) {
                     actions?.performImportBannerAction(.retry)
@@ -349,17 +353,15 @@ struct MailRootTopChromeStatusRail: View {
                 .padding(.horizontal, BrevSpacing.md)
                 .padding(.vertical, BrevSpacing.xs)
             }
+        #endif
         case .importProgress(let presentation):
             ImportProgressBanner(
                 presentation: presentation,
                 onAction: presentation.action.map { action in
                     { actions?.performImportBannerAction(action) }
-                },
-                inset: isInsetBanner
+                }
             )
             .transition(.move(edge: .top).combined(with: .opacity))
-        case nil:
-            EmptyView()
         }
     }
 }
@@ -377,7 +379,7 @@ struct MailSyncPauseLabel: View {
             time: .shortened, locale: locale
         ))
         let title = String(localized: LocalizedStringResource(
-            "Retry after \(deadline)", locale: locale, bundle: .atURL(Bundle.module.bundleURL)
+            "Next try: \(deadline)", locale: locale, bundle: .atURL(Bundle.module.bundleURL)
         ))
         Label(title, systemImage: "clock")
             .brevFont(.caption)
@@ -388,11 +390,13 @@ struct MailSyncPauseLabel: View {
     }
 }
 
+#if os(macOS)
 /// A compact account status with a separate retry target and inspectable provider details.
 struct MailSyncRetryNotice: View {
     let notice: ImportProgressBannerPresentation
     let accountName: String?
     let onRetry: () -> Void
+    @Environment(\.brevTheme) private var theme
     @Environment(\.locale) private var locale
     @State private var showsDetails = false
 
@@ -401,9 +405,15 @@ struct MailSyncRetryNotice: View {
             Button {
                 showsDetails.toggle()
             } label: {
-                Label(notice.title, systemImage: "exclamationmark.triangle")
-                    .lineLimit(1)
+                HStack(spacing: BrevSpacing.xs) {
+                    BrevStatusSymbol(.warning)
+                    Text(notice.title)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .lineLimit(1)
+                }
+                .contentShape(Rectangle())
             }
+            .brevPlainButtonStyle()
             .popover(isPresented: $showsDetails) {
                 VStack(alignment: .leading, spacing: BrevSpacing.sm) {
                     Text(accountName ?? notice.title).brevFont(.headline)
@@ -415,16 +425,18 @@ struct MailSyncRetryNotice: View {
                 .frame(minWidth: 240, idealWidth: 280, maxWidth: 360)
             }
             Button(
-                String(localized: LocalizedStringResource("Retry", locale: locale, bundle: .atURL(Bundle.module.bundleURL))),
+                String(localized: LocalizedStringResource("Try Again", locale: locale, bundle: .atURL(Bundle.module.bundleURL))),
                 action: onRetry
             )
+            .buttonStyle(.borderless)
+            .foregroundStyle(theme.accent.color)
             .fixedSize()
             .layoutPriority(1)
         }
-        .buttonStyle(.borderless)
         .brevFont(.caption)
     }
 }
+#endif
 
 /// Bottom undo / ephemeral toast overlay isolated in its own child `View` so
 /// toast appearance, countdowns, and dismissal never re-evaluate `BrevMailRootView`.

@@ -119,19 +119,6 @@ struct MailboxChatScopeContext: Equatable, Sendable {
             return String(localized: "All folders", bundle: .module)
         }
     }
-
-    /// Tooltip on a disabled chip explaining what unlocks it — without it the
-    /// dimming reads as broken rather than as "not applicable here".
-    func chipDisabledHelp(for kind: MailboxChatScopeChipKind) -> String {
-        switch kind {
-        case .sender:
-            String(localized: "Select a message to search its sender.", bundle: .module)
-        case .folder:
-            String(localized: "Open a single folder to scope the search.", bundle: .module)
-        case .account:
-            String(localized: "View a single account to search all its folders.", bundle: .module)
-        }
-    }
 }
 
 /// Explicit retrieval intent for built-in Assistant starter prompts so clicking
@@ -253,18 +240,18 @@ enum MailboxChatScopeSearchPolicy {
         switch scope {
         case .sender(let email):
             return String(
-                localized: "I couldn't find cached messages from \(email) that answer that yet.",
+                localized: "I couldn't find any mail from \(email) on this device that answers that.",
                 bundle: .module
             )
         case .folder:
             let name = folderName ?? String(localized: "thisFolder.lower", bundle: .module)
             return String(
-                localized: "I couldn't find cached messages in \(name) that answer that yet.",
+                localized: "I couldn't find any mail in \(name) on this device that answers that.",
                 bundle: .module
             )
         case .account:
             return String(
-                localized: "I couldn't find cached messages across this account's folders that answer that yet.",
+                localized: "I couldn't find any mail on this device that answers that.",
                 bundle: .module
             )
         }

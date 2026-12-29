@@ -10,6 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevSettings
 import Foundation
 
 /// Where compose completion feedback should appear in the mail chrome.
@@ -66,18 +67,18 @@ enum ComposeCompletionPresentation {
             if result.warnings.contains(.queuedForRetry) {
                 return .topStatus(MailRootStatus(
                     message: String(
-                        localized: "Message queued in Outbox and will retry when the account is online.",
+                        localized: "The message is in the Outbox. Brev sends it when the account is online.",
                         bundle: .module
                     ),
                     tone: .warning
                 ))
             }
             guard let scheduledFor = result.scheduledFor else { return nil }
+            let time = ScheduleSendDateResolver.formattedScheduleDate(
+                scheduledFor, locale: CalendarClockFormat.displayLocale()
+            )
             return .toast(
-                message: String(
-                    localized: "Message scheduled for \(ScheduleSendDateResolver.formattedScheduleDate(scheduledFor)).",
-                    bundle: .module
-                ),
+                message: String(localized: "Message scheduled for \(time).", bundle: .module),
                 tone: .success
             )
         }

@@ -131,21 +131,27 @@ public enum MicrosoftGraphAccountConnectorError: Error, Sendable, Equatable, Loc
     public var errorDescription: String? {
         switch self {
         case .missingEmail:
-            return String(localized: "Microsoft did not provide an email address for this account.", bundle: .module)
+            return String(localized: "Microsoft didn't say which address this account has. Try again.", bundle: .module)
         case .unsupportedAccount:
-            return String(localized: "This account is not configured for Microsoft Graph access.", bundle: .module)
+            return String(localized: "Microsoft 365 isn't turned on for this account.", bundle: .module)
         case .missingToken:
-            return String(localized: "Microsoft 365 authorization is unavailable.", bundle: .module)
+            return String(
+                localized: "Brev can't use your Microsoft 365 sign-in right now. Sign in to the account again in Settings → Accounts.",
+                bundle: .module
+            )
         case .configurationMismatch:
-            return String(localized: "Saved Microsoft 365 account metadata does not match this account.", bundle: .module)
+            return String(
+                localized: "The settings for this Microsoft 365 account are damaged. Remove the account and add it again.",
+                bundle: .module
+            )
         case .removalCleanupFailed:
             return String(
-                localized: "Brev could not remove the Microsoft 365 account's local data. Try removing it again.",
+                localized: "Brev couldn't remove this account's mail from this device. Remove the account once more.",
                 bundle: .module
             )
         case .provisioningRollbackFailed:
             return String(
-                localized: "Brev could not restore the previous Microsoft 365 sign-in state. Try connecting the account again.",
+                localized: "Brev couldn't bring back your earlier Microsoft 365 sign-in. Connect the account again.",
                 bundle: .module
             )
         }

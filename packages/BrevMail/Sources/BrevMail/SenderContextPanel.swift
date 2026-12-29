@@ -102,56 +102,32 @@ struct SenderContextPanel: View {
     }
 
     private var idleState: some View {
-        ContentUnavailableView {
-            Label(MailContextColumnVisibility.idleTitle, systemImage: "mail.stack")
-                .foregroundStyle(theme.textPrimary.color)
-        } description: {
-            Text("Select a message to see sender details.", bundle: .module)
-                .foregroundStyle(theme.textSecondary.color)
-        }
+        BrevEmptyState(
+            title: MailContextColumnVisibility.idleTitle,
+            message: String(localized: "Select a message to see sender details.", bundle: .module),
+            systemImage: "mail.stack"
+        )
         .frame(maxWidth: .infinity, minHeight: 220)
     }
 
     private var loadingState: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            Text("Loading local sender history…", bundle: .module)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
-
-            // Use `bgTertiary` + subtle border so placeholders remain visible
-            // against the inspector's `bgSecondary` sidebar surface.
-            ForEach(0 ..< 3, id: \.self) { _ in
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(theme.bgTertiary.color)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 8)
-                            .strokeBorder(theme.border.color.opacity(0.45), lineWidth: 0.5)
-                    }
-                    .frame(height: 32)
-            }
-        }
+        BrevLoadingState(String(localized: "Loading sender history…", bundle: .module))
+            .frame(maxWidth: .infinity, minHeight: 120)
     }
 
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            Text("No local history yet", bundle: .module)
+            Text("No other messages", bundle: .module)
                 .brevFont(.headline)
                 .foregroundStyle(theme.textPrimary.color)
-            Text("This sender has no cached messages beyond the current selection.", bundle: .module)
+            Text("There is no other mail from this sender on this device.", bundle: .module)
                 .brevFont(.caption)
                 .foregroundStyle(theme.textSecondary.color)
         }
     }
 
     private func errorState(_ message: String) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            Text("Couldn’t load sender history", bundle: .module)
-                .brevFont(.headline)
-                .foregroundStyle(theme.textPrimary.color)
-            Text(message)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
-        }
+        BrevNotice(String(localized: "Couldn't load sender history", bundle: .module), detail: message, tone: .danger)
     }
 
     private func senderCard(for header: MessageHeader, snapshot: SenderContextSnapshot?) -> some View {
@@ -183,7 +159,7 @@ struct SenderContextPanel: View {
                 HStack(spacing: 6) {
                     SenderInspectorActionButton(
                         title: String(localized: "Reply", bundle: .module),
-                        systemImage: "envelope"
+                        systemImage: "arrowshape.turn.up.left"
                     ) {
                         composeActions.reply(header, sourceID: sourceID)
                     }
@@ -202,7 +178,7 @@ struct SenderContextPanel: View {
                     )
                     SenderInspectorActionButton(
                         title: String(localized: "Sender details", bundle: .module),
-                        systemImage: "ellipsis"
+                        systemImage: "info"
                     ) {
                         showsSenderDetails.toggle()
                     }
@@ -218,23 +194,25 @@ struct SenderContextPanel: View {
     }
 
     private func senderDetails(_ header: MessageHeader, snapshot: SenderContextSnapshot?) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            Text(header.from.email)
-                .brevFont(.headline)
-                .textSelection(.enabled)
-            if let snapshot {
-                ForEach(relationshipLines(for: snapshot), id: \.self) { line in
-                    Text(verbatim: line).foregroundStyle(theme.textSecondary.color)
+        VStack(alignment: .leading, spacing: BrevSpacing.md) {
+            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                Text(header.from.email)
+                    .brevFont(.headline)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .textSelection(.enabled)
+                if let snapshot {
+                    ForEach(relationshipLines(for: snapshot), id: \.self) { line in
+                        Text(verbatim: line)
+                            .brevFont(.callout)
+                            .foregroundStyle(theme.textSecondary.color)
+                    }
                 }
             }
-            Button {
+            BrevButton("Show All from Sender", systemImage: "magnifyingglass", style: .secondary, bundle: .module) {
                 showsSenderDetails = false
                 onShowAllFromSender(header.from.email)
-            } label: {
-                Label(String(localized: "Show all from sender", bundle: .module), systemImage: "magnifyingglass")
             }
         }
-        .foregroundStyle(theme.textPrimary.color)
         .padding(BrevSpacing.lg)
         .frame(maxWidth: 320, alignment: .leading)
         .background(BrevWindowSurfaceBackground(role: .content))
@@ -249,7 +227,7 @@ struct SenderContextPanel: View {
                 MailContextSectionHeader(title: String(localized: "Recent mail", bundle: .module))
                 BrevIconButton(
                     systemName: "magnifyingglass",
-                    verbatimLabel: String(localized: "Show all from sender", bundle: .module),
+                    verbatimLabel: String(localized: "Show All from Sender", bundle: .module),
                     macHitSize: 26
                 ) { onShowAllFromSender(sender) }
             }
@@ -350,7 +328,7 @@ private struct SenderContextRecentRow: View {
                     Text(item.subject)
                         .brevFont(.body, desktopSize: 14)
                         .fontWeight(item.isUnread ? .semibold : .regular)
-                        .foregroundStyle(theme.semanticAccent.color)
+                        .foregroundStyle(theme.textPrimary.color)
                         .multilineTextAlignment(.leading)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -365,11 +343,7 @@ private struct SenderContextRecentRow: View {
                             Image(systemName: "paperclip")
                                 .accessibilityLabel(String(localized: "Has attachments", bundle: .module))
                         }
-                        Text(formattedDate).layoutPriority(1)
-                        if let folderName = item.folderName {
-                            Text(verbatim: "•")
-                            Text(folderName)
-                        }
+                        FactPair(first: Text(formattedDate), second: item.folderName.map { Text(verbatim: $0) })
                     }
                     .brevFont(.callout, desktopSize: 13)
                     .foregroundStyle(theme.textSecondary.color)

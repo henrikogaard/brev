@@ -10,296 +10,243 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
-#if os(macOS)
-import AppKit
-#endif
 import BrevBackend
 import BrevDesign
 import BrevThemes
 import SwiftUI
 import UniformTypeIdentifiers
+#if os(macOS)
+import AppKit
+#endif
 
 /// Saves every message of a folder, with attachments, as files.
 struct ExportMailSection: View {
-    @Environment(\.brevTheme) private var theme
-    @State private var accountID: BrevAccount.ID?
-    @State private var exportMailboxes: [Mailbox] = []
-    @State private var exportMailboxAccountID: BrevAccount.ID?
-    @State private var exportMailboxID: Mailbox.ID?
-    @State private var exportFolders: [Folder] = []
-    @State private var exportFolderID: Folder.ID?
-    @State private var loadedExportSourceID: MailSourceID?
-    @State private var isLoadingExportFolders = false
-    @State private var exportFolderError: String?
-    @State private var exportReloadRevision = 0
-
-    private let accounts: [BrevAccount]
-    private let backendProvider: @MainActor (BrevAccount.ID) -> (any MailBackend)?
-    private let exportController: MailFolderExportController
-
+    @State private var list = SettingsFolderList()
+    @State private var selection: MailSourceID?
+    @State private var folderID: Folder.ID?
     #if os(iOS)
-    @State private var isChoosingExportFolder = false
-    @State private var mobileExportRequest: MobileExportRequest?
+    @State private var isChoosingDestination = false
+    /// What was asked for when the picker opened; the page may show another
+    /// mailbox by the time it closes.
+    @State private var pickedRequest: Request?
+    #endif
 
-    private struct MobileExportRequest: Sendable {
-        let id = UUID()
+    private let mailboxes: [SettingsMailbox]
+    private let hasAccounts: Bool
+    private let backendProvider: @MainActor (BrevAccount.ID) -> (any MailBackend)?
+    private let controller: MailFolderExportController
+    /// Another job works with the same mail.
+    private let isBlocked: Bool
+
+    /// Creates the page.
+    /// - Parameters:
+    ///   - mailboxes: The mailboxes to choose between.
+    ///   - hasAccounts: Whether there are accounts, also before their mailboxes are loaded.
+    ///   - initialSourceID: The one that is chosen first.
+    ///   - controller: Runs an export also after the page is left.
+    ///   - isBlocked: Whether mail is being imported at the moment.
+    init(
+        mailboxes: [SettingsMailbox],
+        hasAccounts: Bool,
+        initialSourceID: MailSourceID? = nil,
+        backendProvider: @escaping @MainActor (BrevAccount.ID) -> (any MailBackend)?,
+        controller: MailFolderExportController,
+        isBlocked: Bool = false
+    ) {
+        self.mailboxes = mailboxes
+        self.hasAccounts = hasAccounts
+        self.backendProvider = backendProvider
+        self.controller = controller
+        self.isBlocked = isBlocked
+        let hasInitial = mailboxes.contains { $0.id == initialSourceID }
+        _selection = State(initialValue: hasInitial ? initialSourceID : mailboxes.first?.id)
+    }
+
+    private var mailbox: SettingsMailbox? { mailboxes.first { $0.id == selection } ?? mailboxes.first }
+
+    private var scope: SettingsMailboxScope {
+        SettingsMailboxScope(
+            account: mailbox?.account,
+            backend: mailbox.flatMap { backendProvider($0.account.id) },
+            sourceID: mailbox?.id,
+            folders: mailbox?.folders ?? []
+        )
+    }
+
+    /// One export, complete enough to run after a file panel was open.
+    struct Request {
         let exporter: MailFolderExporter
         let title: String
         let folderName: String
-        let format: MailFolderExportFormat
         let sessionToken: MailFolderExportSessionToken
-    }
-    #endif
-
-    init(
-        accounts: [BrevAccount],
-        initialAccountID: BrevAccount.ID? = nil,
-        backendProvider: @escaping @MainActor (BrevAccount.ID) -> (any MailBackend)?,
-        exportController: MailFolderExportController
-    ) {
-        self.accounts = accounts
-        self.backendProvider = backendProvider
-        self.exportController = exportController
-        _accountID = State(initialValue: SettingsAccountPickerGroup.initialSelection(initialAccountID, among: accounts))
-    }
-
-    private var backend: (any MailBackend)? { accountID.flatMap(backendProvider) }
-
-    private struct LoadKey: Equatable {
-        let account: MailStorageReloadKey
-        let revision: Int
+        var format = MailFolderExportFormat.mbox
     }
 
     var body: some View {
-        #if os(iOS)
-        let pickerRequest = mobileExportRequest
-        #endif
-        SectionScaffold(title: SettingsSubpage.exportMail.title) {
-            SettingsGroupStack {
-                SettingsAccountPickerGroup(accounts: accounts, selection: $accountID)
-                exportGroup
-                SettingsFootnote(String(
-                    localized: "The files are written on this device. Brev may download messages from your mail service to get the originals.",
-                    bundle: .module
-                ), endsPage: true)
-            }
-        }
-        .task(id: LoadKey(
-            account: MailStorageReloadKey(accountID: accountID, backend: backend), revision: exportReloadRevision
-        )) {
-            await loadExportMailboxes()
-        }
-        .task(id: selectedExportSourceID) { await loadExportFolders() }
-        #if os(iOS)
-            .onChange(of: accounts.map(\.id)) { previous, current in
-                guard !Set(previous).isSubset(of: Set(current)) else { return }
-                mobileExportRequest = nil
-                isChoosingExportFolder = false
-            }
-            .fileImporter(isPresented: $isChoosingExportFolder, allowedContentTypes: [.folder]) { result in
-                guard let request = pickerRequest, mobileExportRequest?.id == request.id else { return }
-                mobileExportRequest = nil
-                let directory: URL
-                switch result {
-                case .success(let url): directory = url
-                case .failure(let error):
-                    if (error as? CocoaError)?.code != .userCancelled {
-                        exportController.reportSelectionFailure(error.localizedDescription, sourceTitle: request.title)
-                    }
-                    return
+        SectionScaffold(
+            title: SettingsSubpage.exportMail.title,
+            subtitle: String(
+                localized: "Saves every message in a folder with its attachments. Messages that aren't on this device are downloaded first.",
+                bundle: .module
+            )
+        ) {
+            SettingsListGroup {
+                if mailboxes.count > 1 { mailboxRow }
+                if let note {
+                    SettingsEmptyRow(note)
+                } else {
+                    folderRow
                 }
-                let target = request.format == .mbox
-                    ? MailFolderExporter.availableArchiveURL(in: directory, folderName: request.folderName) : directory
-                exportController.start(request.exporter, to: target, format: request.format, sourceTitle: request.title,
-                                       replacingExistingFile: false, accessing: directory, sessionToken: request.sessionToken)
+                problem
+            } actions: {
+                SettingsButton(String(localized: "Save as One File (MBOX)…", bundle: .module)) { export(.mbox) }
+                    .disabled(!canExport)
+                #if os(iOS)
+                    .fileImporter(isPresented: $isChoosingDestination, allowedContentTypes: [.folder]) { save(in: $0) }
+                #endif
+                SettingsButton(String(localized: "Save as Separate Files (EML)…", bundle: .module)) {
+                    export(.emlDirectory)
+                }
+                .disabled(!canExport)
             }
-        #endif
+        }
+        .task(id: scope.id) { await list.open(scope) }
+        .onChange(of: scope.folders) { _, folders in list.update(folders: folders) }
     }
 
-    private var exportGroup: some View {
-        SettingsGroup(subtitle: String(
-            localized: "Save the entire folder, including attachments. EML files are grouped in a new folder.",
-            bundle: .module
-        )) {
-            if exportMailboxes.count > 1 {
-                SettingsPickerRow(title: String(localized: "Mailbox", bundle: .module), selection: $exportMailboxID) {
-                    ForEach(exportMailboxes) { mailbox in
-                        Text(AccountMailboxSelectionPresentation.title(of: mailbox)).tag(Mailbox.ID?.some(mailbox.id))
-                    }
-                }
+    private var canExport: Bool { request != nil && !controller.isRunning && !isBlocked }
+
+    private var mailboxRow: some View {
+        SettingsPickerRow(
+            title: String(localized: "Mailbox", bundle: .module), selection: $selection, mailbox: mailbox
+        ) {
+            ForEach(mailboxes) {
+                Text(verbatim: SettingsMailbox.pickerTitle($0, among: mailboxes)).tag(Optional($0.id))
             }
-            SettingsPickerRow(title: String(localized: "Source folder", bundle: .module), selection: $exportFolderID) {
-                Text("Select folder…", bundle: .module).tag(Folder.ID?.none)
-                let aliases = FolderAliasPreferencesStorage.load()
-                ForEach(exportFolders) { folder in
-                    Text(folder.sidebarName(in: loadedExportSourceID, aliases: aliases)).tag(Folder.ID?.some(folder.id))
-                }
+        }
+    }
+
+    private var folderRow: some View {
+        SettingsPickerRow(
+            title: String(localized: "Folder", bundle: .module),
+            selection: Binding(get: { folder?.id }, set: { folderID = $0 })
+        ) {
+            ForEach(FolderSyncRows.make(list.folders)) { row in
+                Text(verbatim: name(of: row.folder)).tag(Optional(row.folder.id))
             }
-            .disabled(exportFolders.isEmpty || isLoadingExportFolders)
-            folderStatus
-            SettingsButtonRow {
-                SettingsButton("Export as MBOX…", bundle: .module) { startExportMBOX() }
-                SettingsButton("Export as EML…", bundle: .module) { startExportEML() }
-            }
-            .disabled(!canExport)
         }
     }
 
     @ViewBuilder
-    private var folderStatus: some View {
-        if isLoadingExportFolders {
-            SettingsProgressRow(String(localized: "Loading folders…", bundle: .module))
-        } else if let exportFolderError {
-            SettingsInfoCallout(symbolName: "exclamationmark.triangle", message: exportFolderError, tone: .warning)
-            SettingsButton(String(localized: "Retry", bundle: .module)) { exportReloadRevision &+= 1 }
-        } else if let backend, !backend.extendedCapabilities.contains(.rawMessageBytes) {
-            SettingsEmptyRow(String(
-                localized: "This account does not provide original message source for export.", bundle: .module
-            ))
-        } else if backend == nil {
-            SettingsEmptyRow(String(localized: "Sign in to an account to export mail.", bundle: .module))
+    private var problem: some View {
+        if let message = list.problem {
+            BrevInlineStatus(
+                message: message,
+                tone: .warning,
+                actionTitle: String(localized: "Try Again", bundle: .module),
+                onAction: { Task { await list.load() } },
+                lineLimit: nil
+            )
+            .settingsStatusPlacement()
         }
     }
 
-    private var canExport: Bool {
-        exportRequest != nil && !exportController.isRunning && !isLoadingExportFolders
+    /// Why there is no folder to choose.
+    private var note: String? {
+        guard let backend = list.scope.backend else {
+            return hasAccounts
+                ? SettingsMailbox.notLoadedText
+                : String(localized: "Add an account to export its mail.", bundle: .module)
+        }
+        guard backend.extendedCapabilities.contains(.rawMessageBytes) else {
+            return String(localized: "This account can't export complete messages.", bundle: .module)
+        }
+        guard list.folders.isEmpty, list.problem == nil else { return nil }
+        return list.isLoading
+            ? String(localized: "Loading folders…", bundle: .module) : String(localized: "No folders", bundle: .module)
     }
 
-    private var selectedExportSourceID: MailSourceID? {
-        guard let accountID, let exportMailboxID else { return nil }
-        return MailSourceID(accountID: accountID, mailboxID: exportMailboxID)
+    /// The chosen folder; the inbox until another is chosen.
+    private var folder: Folder? {
+        list.folders.first { $0.id == folderID } ?? list.folders.first { $0.role == .inbox } ?? list.folders.first
     }
 
-    private var exportRequest: (exporter: MailFolderExporter, title: String, folder: Folder,
-                                sessionToken: MailFolderExportSessionToken)? {
-        guard let source = selectedExportSourceID, loadedExportSourceID == source,
-              let folder = exportFolders.first(where: { $0.id == exportFolderID }),
-              let backend, backend.extendedCapabilities.contains(.rawMessageBytes) else { return nil }
-        let mailbox = exportMailboxes.first { $0.id == source.mailboxID }
-        let title = "\(folder.name) · \(mailbox?.displayName ?? backend.account.emailAddress)"
-        return (
-            MailFolderExporter(backend: backend, sourceID: source, folder: folder),
-            title,
-            folder,
-            exportController.sessionToken
+    private func name(of folder: Folder) -> String {
+        folder.sidebarName(in: list.scope.sourceID, aliases: FolderAliasPreferencesStorage.load())
+    }
+
+    private var request: Request? {
+        guard let backend = list.scope.backend, backend.extendedCapabilities.contains(.rawMessageBytes),
+              let sourceID = list.scope.sourceID, let folder else { return nil }
+        let mailbox = mailboxes.first { $0.id == sourceID }.map { SettingsMailbox.pickerTitle($0, among: mailboxes) }
+            ?? backend.account.emailAddress
+        return Request(
+            exporter: MailFolderExporter(backend: backend, sourceID: sourceID, folder: folder),
+            title: "\(name(of: folder)) · \(mailbox)",
+            folderName: folder.name,
+            sessionToken: controller.sessionToken
         )
     }
 
-    private func loadExportMailboxes() async {
-        let preferred = exportMailboxAccountID == accountID ? exportMailboxID : nil
-        exportMailboxes = []
-        exportMailboxID = nil
-        exportFolders = []
-        exportFolderID = nil
-        loadedExportSourceID = nil
-        exportFolderError = nil
-        isLoadingExportFolders = true
-        guard let backend else {
-            isLoadingExportFolders = false
-            return
+    #if os(macOS)
+    private func export(_ format: MailFolderExportFormat) {
+        guard let request else { return }
+        let destination: URL
+        switch format {
+        case .mbox:
+            let panel = NSSavePanel()
+            panel.message = String(localized: "Save every message in \(request.title)", bundle: .module)
+            panel.nameFieldStringValue = MailFolderExporter.suggestedArchiveName(for: request.folderName)
+            panel.allowedContentTypes = [UTType(filenameExtension: "mbox") ?? .data]
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            destination = url
+        case .emlDirectory:
+            let panel = NSOpenPanel()
+            panel.message = String(
+                localized: "Choose where to put a folder with the messages in \(request.title)",
+                bundle: .module
+            )
+            panel.prompt = String(localized: "Save Here", bundle: .module)
+            panel.canChooseDirectories = true
+            panel.canChooseFiles = false
+            panel.canCreateDirectories = true
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            destination = url
         }
-        do {
-            let mailboxes = try await backend.mailboxes()
-            let current = try await backend.currentMailbox()
-            guard !Task.isCancelled else { return }
-            exportMailboxes = mailboxes
-            exportMailboxAccountID = accountID
-            exportMailboxID = mailboxes.first { $0.id == preferred }?.id
-                ?? mailboxes.first { $0.id == current.id }?.id ?? mailboxes.first?.id
-            if exportMailboxID == nil {
-                exportFolderError = String(localized: "No mailboxes are available for this account.", bundle: .module)
-            }
-        } catch {
-            guard !Task.isCancelled else { return }
-            exportFolderError = error.localizedDescription
-        }
-        isLoadingExportFolders = false
-    }
-
-    private func loadExportFolders() async {
-        guard !Task.isCancelled else { return }
-        exportFolders = []
-        exportFolderID = nil
-        loadedExportSourceID = nil
-        guard let source = selectedExportSourceID, let backend else { return }
-        isLoadingExportFolders = true
-        exportFolderError = nil
-        do {
-            let loaded = try await backend.folders(in: source)
-            guard !Task.isCancelled else { return }
-            exportFolders = loaded
-            loadedExportSourceID = source
-            if loaded.isEmpty {
-                exportFolderError = String(localized: "No folders are available in this mailbox.", bundle: .module)
-            }
-        } catch {
-            guard !Task.isCancelled else { return }
-            exportFolderError = error.localizedDescription
-        }
-        isLoadingExportFolders = false
-    }
-
-    // MARK: - Export
-
-    private func startExportMBOX() {
-        #if os(macOS)
-        guard canExport, let request = exportRequest else { return }
-        let panel = NSSavePanel()
-        panel.title = String(localized: "exportAsMbox.action", bundle: .module)
-        panel.message = String(localized: "Export every message from \(request.title).", bundle: .module)
-        panel.nameFieldStringValue = MailFolderExporter.suggestedArchiveName(for: request.folder.name)
-        panel.allowedContentTypes = [.mboxArchive]
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        exportController.start(
+        controller.start(
             request.exporter,
-            to: url,
-            format: .mbox,
+            to: destination,
+            format: format,
             sourceTitle: request.title,
             sessionToken: request.sessionToken
         )
-        #elseif os(iOS)
-        chooseMobileExportFolder(format: .mbox)
-        #endif
+    }
+    #else
+    private func export(_ format: MailFolderExportFormat) {
+        pickedRequest = request
+        pickedRequest?.format = format
+        isChoosingDestination = pickedRequest != nil
     }
 
-    private func startExportEML() {
-        #if os(macOS)
-        guard canExport, let request = exportRequest else { return }
-        let panel = NSOpenPanel()
-        panel.title = String(localized: "Select Destination Folder for EML Files", bundle: .module)
-        panel.message = String(
-            localized: "A new folder will contain the exported messages from \(request.title).",
-            bundle: .module
-        )
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        exportController.start(
-            request.exporter,
-            to: url,
-            format: .emlDirectory,
-            sourceTitle: request.title,
-            sessionToken: request.sessionToken
-        )
-        #elseif os(iOS)
-        chooseMobileExportFolder(format: .emlDirectory)
-        #endif
-    }
-
-    #if os(iOS)
-    private func chooseMobileExportFolder(format: MailFolderExportFormat) {
-        guard canExport, let request = exportRequest else { return }
-        mobileExportRequest = MobileExportRequest(exporter: request.exporter, title: request.title,
-                                                  folderName: request.folder.name, format: format,
-                                                  sessionToken: request.sessionToken)
-        isChoosingExportFolder = true
+    private func save(in result: Result<URL, any Error>) {
+        guard let request = pickedRequest else { return }
+        pickedRequest = nil
+        switch result {
+        case .success(let directory):
+            controller.start(
+                request.exporter,
+                to: request.format == .mbox
+                    ? MailFolderExporter.availableArchiveURL(in: directory, folderName: request.folderName) : directory,
+                format: request.format,
+                sourceTitle: request.title,
+                replacingExistingFile: false,
+                accessing: directory,
+                sessionToken: request.sessionToken
+            )
+        case .failure(let error):
+            guard (error as? CocoaError)?.code != .userCancelled else { return }
+            controller.reportSelectionFailure(error.localizedDescription, sourceTitle: request.title)
+        }
     }
     #endif
 }
-
-#if os(macOS)
-private extension UTType {
-    static let mboxArchive = UTType(filenameExtension: "mbox") ?? .data
-}
-#endif

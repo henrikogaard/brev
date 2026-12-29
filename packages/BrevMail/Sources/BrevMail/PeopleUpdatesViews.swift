@@ -18,17 +18,8 @@ import SwiftUI
 
 /// Pill-style tabs for the two-way People / Updates / All inbox split (#295).
 struct PeopleUpdatesTabBar: View {
-    @Environment(\.brevTheme) private var theme
     @Binding var activeTab: InboxSplitTab
     let counts: PeopleUpdatesCounts
-
-    private var platform: MessageListSearchFieldPlatform {
-        #if os(iOS)
-        .iOS
-        #else
-        .macOS
-        #endif
-    }
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -39,16 +30,7 @@ struct PeopleUpdatesTabBar: View {
             }
             .padding(.horizontal, BrevSpacing.md)
         }
-        .frame(height: InboxCategoryBarPresentation.height(platform: platform))
-        #if os(iOS)
-            .background(BrevWindowSurfaceBackground(role: .content))
-        #endif
-            .overlay(alignment: .bottom) {
-                Rectangle()
-                    .fill(BrevSeparator.color(for: theme))
-                    .frame(height: 0.5)
-            }
-            .mailDenseListChromeDynamicType()
+        .inboxTabBar()
     }
 
     private func count(for tab: InboxSplitTab) -> Int {
@@ -65,38 +47,18 @@ struct PeopleUpdatesTabBar: View {
         return Button {
             activeTab = tab
         } label: {
-            #if os(macOS)
-            HStack(spacing: 4) {
+            HStack(spacing: BrevSpacing.xs) {
                 Text(verbatim: tab.title)
                     .fontWeight(.medium)
                 if tab != .all || tabCount > 0 {
-                    Text(verbatim: "\(tabCount)")
+                    Text(tabCount, format: .number)
                         .monospacedDigit()
                 }
             }
-            .brevFont(.caption)
+            .lineLimit(1)
+            .brevFont(InboxCategoryBarPresentation.font)
             .brevChip(selected: isSelected)
-            .contentShape(Capsule())
-            #else
-            HStack(spacing: 4) {
-                Text(verbatim: tab.title)
-                    .brevFont(.caption)
-                    .fontWeight(isSelected ? .semibold : .regular)
-                if tab != .all || tabCount > 0 {
-                    Text(verbatim: "\(tabCount)")
-                        .brevFont(.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(isSelected ? theme.textSecondary.color : theme.textTertiary.color)
-                }
-            }
-            .foregroundStyle(isSelected ? theme.textPrimary.color : theme.textSecondary.color)
-            .padding(.horizontal, BrevSpacing.sm)
-            .padding(.vertical, 4)
-            .background(
-                Capsule().fill(isSelected ? theme.bgTertiary.color : Color.clear)
-            )
-            .contentShape(Capsule())
-            #endif
+            .fixedSize(horizontal: true, vertical: false)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(tab.title), \(tabCount)")
@@ -140,43 +102,59 @@ struct UpdatesBundleRowView<ChildContent: View>: View {
                         .accessibilityHidden(true)
 
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: bundle.summaryLine(locale: locale))
-                                .brevFont(.callout)
-                                .fontWeight(bundle.unreadCount > 0 ? .semibold : .regular)
-                                .foregroundStyle(theme.textPrimary.color)
-                                .lineLimit(1)
+                            HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.xs) {
+                                Text(verbatim: bundle.senderName)
+                                    .brevFont(.callout)
+                                    .fontWeight(bundle.unreadCount > 0 ? .semibold : .regular)
+                                    .foregroundStyle(theme.textPrimary.color)
+                                    .lineLimit(1)
+                                Text(bundle.headers.count, format: .number)
+                                    .brevFont(.footnote)
+                                    .monospacedDigit()
+                                    .foregroundStyle(theme.textSecondary.color)
+                            }
                             Text(verbatim: bundle.latestHeader.subject)
-                                .brevFont(.caption)
+                                .brevFont(.footnote)
                                 .foregroundStyle(theme.textSecondary.color)
                                 .lineLimit(1)
                         }
                         Spacer(minLength: BrevSpacing.xs)
+                        if let newText = bundle.newText(locale: locale) {
+                            Text(verbatim: newText)
+                                .brevFont(.footnote)
+                                .foregroundStyle(theme.accent.color)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(Text(verbatim: bundle.spokenSummary(locale: locale)))
+                .accessibilityValue(
+                    isExpanded
+                        ? String(localized: "Expanded", bundle: .module)
+                        : String(localized: "Collapsed", bundle: .module)
+                )
 
                 if canArchive {
-                    Button(action: onArchiveBundle) {
-                        Image(systemName: "archivebox")
-                            .brevFont(.callout)
-                            .foregroundStyle(theme.textSecondary.color)
-                            .padding(BrevSpacing.xs)
-                    }
-                    .buttonStyle(.plain)
-                    .help(String(localized: "Archive bundle", bundle: .module))
-                    .accessibilityLabel(String(localized: "Archive bundle", bundle: .module))
+                    BrevIconButton(
+                        systemName: "archivebox",
+                        verbatimLabel: String(localized: "Archive all from \(bundle.senderName)", bundle: .module),
+                        macHitSize: 26,
+                        action: onArchiveBundle
+                    )
                 }
             }
             .padding(.vertical, BrevSpacing.xs)
             .contextMenu {
                 if canArchive {
                     Button(action: onArchiveBundle) {
-                        Label(String(localized: "Archive bundle", bundle: .module), systemImage: "archivebox")
+                        Label(String(localized: "Archive All", bundle: .module), systemImage: "archivebox")
                     }
                 }
                 Button(action: onMoveSenderToPeople) {
-                    Label(String(localized: "Move sender to People", bundle: .module), systemImage: "person.2")
+                    Label(String(localized: "Move Sender to People", bundle: .module), systemImage: "person.2")
                 }
             }
 

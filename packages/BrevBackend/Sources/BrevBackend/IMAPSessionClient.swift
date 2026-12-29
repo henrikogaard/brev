@@ -77,32 +77,35 @@ public enum IMAPClientError: Error, Equatable, LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .invalidServerKind:
-            String(localized: "IMAP client received non-IMAP server settings.", bundle: .module)
-        case .unsupportedTLSMode(let mode):
-            String(localized: "IMAP transport does not support \(mode.rawValue) yet.", bundle: .module)
-        case .unsupportedSearchCriterion(let criterion):
-            String(localized: "IMAP search does not support \(criterion) yet.", bundle: .module)
+            String(localized: "These settings aren't for an incoming mail server (IMAP).", bundle: .module)
+        case .unsupportedTLSMode:
+            String(localized: "Brev can't use the connection security chosen for this mail server.", bundle: .module)
+        case .unsupportedSearchCriterion:
+            String(localized: "The mail server can't search for this.", bundle: .module)
         case .connectionRejected(let response):
-            String(localized: "IMAP server rejected the connection: \(response)", bundle: .module)
+            String(localized: "The incoming mail server turned down the connection. (\(response))", bundle: .module)
         case .authenticationFailed:
-            String(localized: "IMAP authentication failed.", bundle: .module)
+            String(localized: "The incoming mail server didn't accept your sign-in.", bundle: .module)
         case .connectionLimitExceeded:
-            String(localized: "IMAP connection limit exceeded. Wait a moment and try again.", bundle: .module)
+            String(
+                localized: "Too many apps or devices are connected to this mailbox. Wait a moment and try again.",
+                bundle: .module
+            )
         case .commandFailed(let command, let response):
-            String(localized: "IMAP command \(command) failed: \(response)", bundle: .module)
+            String(localized: "The mail server answered with an error. (\(command): \(response))", bundle: .module)
         case .commandNotSupported(let command, let response):
-            String(localized: "IMAP command \(command) is not supported: \(response)", bundle: .module)
+            String(localized: "The mail server doesn't support this. (\(command): \(response))", bundle: .module)
         case .malformedResponse(let response):
-            String(localized: "IMAP server returned an unreadable response: \(response)", bundle: .module)
+            String(localized: "Brev couldn't read the mail server's answer. (\(response))", bundle: .module)
         case .transport(let message):
             String(
                 localized: "Couldn't reach the mail server. Check your internet connection and try again. (\(message))",
                 bundle: .module
             )
         case .serverBye(let reason):
-            String(localized: "IMAP server closed the connection: \(reason)", bundle: .module)
+            String(localized: "The mail server closed the connection. (\(reason))", bundle: .module)
         case .idleNotSupported(let response):
-            String(localized: "IMAP server does not support IDLE: \(response)", bundle: .module)
+            String(localized: "The mail server can't tell Brev about new mail right away. (\(response))", bundle: .module)
         }
     }
 
@@ -2680,7 +2683,7 @@ public actor IMAPSessionClient {
                                             force: expectedSourceUIDValidity != nil)
             if let expectedSourceUIDValidity, selected.uidValidity != expectedSourceUIDValidity {
                 throw MailBackendError.backendSpecific(message: String(
-                    localized: "This mailbox changed on the server. Refresh before undoing the move.", bundle: .module
+                    localized: "The mailbox changed on the server. Refresh it before you undo the move.", bundle: .module
                 ))
             }
             try Task.checkCancellation()

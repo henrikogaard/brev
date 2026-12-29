@@ -109,10 +109,13 @@ extension OutboundMessageSecurityError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .missingSigningIdentity(let senderEmail):
-            String(localized: "No trusted signing identity is available for \(senderEmail).", bundle: .module)
+            String(
+                localized: "You have no certificate for \(senderEmail), so the message can't be signed. Add it in Settings → Privacy, or turn off signing.",
+                bundle: .module
+            )
         case .missingEncryptionRecipients(let recipients):
             String(
-                localized: "No trusted encryption material is available for \(recipients.joined(separator: ", ")).",
+                localized: "There's no certificate for \(recipients.formatted(.list(type: .and))), so the message can't be encrypted. Add it in Settings → Privacy, or turn off encryption.",
                 bundle: .module
             )
         }

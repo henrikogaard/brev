@@ -35,19 +35,13 @@ struct LocalRulesSettingsTests {
         #expect(restored == settings)
     }
 
-    @Test("crud and ordering helpers mutate deterministic order")
-    func crudAndOrderingHelpersMutateDeterministicOrder() {
+    @Test("rules can be added, changed, switched off and removed")
+    func changingRules() {
         var settings = LocalRulesSettings.defaults
         let first = Self.rule(id: "rule-1", name: "First", action: .markRead)
         let second = Self.rule(id: "rule-2", name: "Second", action: .flag)
         settings.add(first)
         settings.add(second)
-
-        settings.moveUp(id: "rule-2")
-        #expect(settings.rules.map(\.id) == ["rule-2", "rule-1"])
-
-        settings.moveDown(id: "rule-2")
-        #expect(settings.rules.map(\.id) == ["rule-1", "rule-2"])
 
         var updated = first
         updated.name = "Updated name"

@@ -75,89 +75,161 @@ struct BulkActionIconButton: View {
 }
 
 #if os(iOS)
-/// Navigation-bar and bottom-bar items for the phone's selection mode (audit L1):
-/// Select All and Cancel at the top, Mark, Move, Archive and Delete at the bottom,
-/// as in iOS Mail. The lists inject their own item resolution through the closures.
-struct MailSelectionToolbar<MarkMenu: View>: ToolbarContent {
+/// Navigation-bar items for selection mode on iPhone and iPad (audit L1): Select All
+/// and Cancel around the count. `MailSelectionActionBar` holds what happens to the messages.
+struct MailSelectionToolbar: ToolbarContent {
     let selectionCount: Int
     let allSelected: Bool
     var canSelectAll = true
+    let isDisabled: Bool
+    let onToggleSelectAll: () -> Void
+    let onCancel: () -> Void
+
+    @ToolbarContentBuilder
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) { selectAll }
+        ToolbarItem(placement: .principal) { count }
+        ToolbarItem(placement: .topBarTrailing) { cancel }
+    }
+
+    /// The same controls as a row over the results. An open search on iPhone hides the navigation bar.
+    var searchRow: some View {
+        HStack(spacing: BrevSpacing.sm) {
+            selectAll.frame(maxWidth: .infinity, alignment: .leading)
+            count.layoutPriority(1)
+            cancel.frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .frame(minHeight: 44)
+    }
+
+    private var selectAll: some View {
+        Button(
+            allSelected
+                ? String(localized: "Deselect All", bundle: .module)
+                : String(localized: "Select All", bundle: .module),
+            action: onToggleSelectAll
+        )
+        .disabled(isDisabled || (!allSelected && !canSelectAll))
+        .brevBarButton()
+    }
+
+    private var count: some View {
+        Text(String(localized: "\(selectionCount) selected", bundle: .module))
+            .font(.headline)
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .accessibilityLabel(String(localized: "\(selectionCount) messages selected", bundle: .module))
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var cancel: some View {
+        Button(String(localized: "Cancel", bundle: .module), action: onCancel)
+            .brevBarButton()
+    }
+}
+
+/// Mark, Move, Archive and Delete for the selected messages. The bar takes the dock's
+/// place and shape, and every action has both an icon and its name. The lists inject
+/// their own item resolution through the closures.
+struct MailSelectionActionBar<MarkMenu: View>: View {
+    let selectionCount: Int
     let isDisabled: Bool
     /// When false the Archive button is omitted (a folder mailbox with no archive folder).
     let showsArchive: Bool
     let isArchiveEnabled: Bool
     let canMove: Bool
-    let onToggleSelectAll: () -> Void
-    let onCancel: () -> Void
     let onMove: () -> Void
     let onArchive: () -> Void
     let onDelete: () -> Void
     @ViewBuilder var markMenu: () -> MarkMenu
 
-    private var hasSelection: Bool { selectionCount > 0 }
+    @Environment(\.brevTheme) private var theme
 
-    @ToolbarContentBuilder
-    var body: some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) {
-            Button(
-                allSelected
-                    ? String(localized: "Deselect All", bundle: .module)
-                    : String(localized: "Select All", bundle: .module),
-                action: onToggleSelectAll
-            )
-            .disabled(isDisabled || (!allSelected && !canSelectAll))
+    private var canAct: Bool { selectionCount > 0 && !isDisabled }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            actions(labelled: true)
+            actions(labelled: false)
         }
-        ToolbarItem(placement: .principal) {
-            Text(String(localized: "\(selectionCount) selected", bundle: .module))
-                .font(.headline)
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .accessibilityLabel(String(localized: "\(selectionCount) messages selected", bundle: .module))
-                .accessibilityAddTraits(.isHeader)
-        }
-        ToolbarItem(placement: .topBarTrailing) {
-            Button(String(localized: "Cancel", bundle: .module), action: onCancel)
-        }
-        ToolbarItem(placement: .bottomBar) {
+        .padding(BrevSpacing.xs)
+        .background(Capsule().fill(theme.textPrimary.color.opacity(0.055)))
+        .frame(maxWidth: BrevSectionSwitcher.maximumWidth)
+        .padding(.horizontal, BrevSpacing.md)
+        .padding(.vertical, BrevSpacing.sm)
+        .frame(maxWidth: .infinity)
+        .background { BottomControlsSurface() }
+    }
+
+    private func actions(labelled: Bool) -> some View {
+        HStack(spacing: 0) {
             Menu {
                 markMenu()
             } label: {
-                Text("Mark", bundle: .module)
-            }
-            .disabled(!hasSelection || isDisabled)
-        }
-        ToolbarItem(placement: .bottomBar) {
-            Spacer()
-        }
-        ToolbarItem(placement: .bottomBar) {
-            Button(action: onMove) {
-                Text("Move", bundle: .module)
-            }
-            .disabled(!hasSelection || isDisabled || !canMove)
-        }
-        ToolbarItem(placement: .bottomBar) {
-            Spacer()
-        }
-        if showsArchive {
-            ToolbarItem(placement: .bottomBar) {
-                BulkActionIconButton(
-                    label: String(localized: "Archive", bundle: .module),
-                    systemImage: "archivebox",
-                    isDisabled: !hasSelection || isDisabled || !isArchiveEnabled,
-                    action: onArchive
+                MailSelectionActionLabel(
+                    title: String(localized: "Mark", bundle: .module), symbol: "envelope.badge", labelled: labelled
                 )
             }
-        }
-        ToolbarItem(placement: .bottomBar) {
-            BulkActionIconButton(
-                label: String(localized: "Delete", bundle: .module),
-                systemImage: "trash",
-                isDisabled: !hasSelection || isDisabled,
-                isDestructive: true,
-                action: onDelete
+            .disabled(!canAct)
+            actionButton(String(localized: "Move", bundle: .module), "folder", labelled, isEnabled: canMove, perform: onMove)
+            if showsArchive {
+                actionButton(
+                    String(localized: "Archive", bundle: .module), "archivebox", labelled,
+                    isEnabled: isArchiveEnabled, perform: onArchive
+                )
+            }
+            actionButton(
+                String(localized: "Delete", bundle: .module), "trash", labelled,
+                isDestructive: true, perform: onDelete
             )
         }
+        .buttonStyle(.plain)
+    }
+
+    private func actionButton(
+        _ title: String,
+        _ symbol: String,
+        _ labelled: Bool,
+        isEnabled: Bool = true,
+        isDestructive: Bool = false,
+        perform: @escaping () -> Void
+    ) -> some View {
+        Button(action: perform) {
+            MailSelectionActionLabel(title: title, symbol: symbol, labelled: labelled, isDestructive: isDestructive)
+        }
+        .disabled(!canAct || !isEnabled)
+    }
+}
+
+private struct MailSelectionActionLabel: View {
+    let title: String
+    let symbol: String
+    let labelled: Bool
+    var isDestructive = false
+
+    @Environment(\.brevTheme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        VStack(spacing: BrevSpacing.xxs) {
+            Image(systemName: symbol)
+                .font(.system(size: 19))
+                .frame(height: 21)
+            if labelled {
+                Text(verbatim: title)
+                    .font(.caption.weight(.medium))
+                    .fixedSize()
+                    .padding(.horizontal, BrevSpacing.xs)
+            }
+        }
+        .foregroundStyle(isDestructive ? theme.danger.color : theme.textPrimary.color)
+        .opacity(isEnabled ? 1 : 0.4)
+        .frame(minWidth: BrevHitTarget.minimum, maxWidth: .infinity, minHeight: BrevHitTarget.minimum)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: title))
+        .accessibilityShowsLargeContentViewer { Label(title, systemImage: symbol) }
     }
 }
 #endif

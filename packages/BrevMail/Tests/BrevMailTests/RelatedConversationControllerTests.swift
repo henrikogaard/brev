@@ -258,7 +258,7 @@ struct RelatedConversationControllerTests {
         await controller.awaitSettled()
         #expect(controller.remoteLoadDidFail)
 
-        controller.retry()
+        controller.loadRelatedMail()
         await controller.awaitSettled()
         #expect(!controller.remoteLoadDidFail)
         #expect(controller.snapshot?.coverage == .completeForScope)

@@ -31,21 +31,23 @@ public enum MicrosoftGraphAccountStoreError: Error, Sendable, Equatable, Localiz
     /// Safe user-facing localized error description.
     public var errorDescription: String? {
         switch self {
-        case .openFailed:
-            return String(localized: "Brev could not open the Microsoft 365 local cache.", bundle: .module)
-        case .unsupportedFutureSchemaVersion(let found, let supported):
+        case .openFailed, .migrationFailed:
             return String(
-                localized: "The Microsoft 365 local cache uses newer schema version \(found) (supported: \(supported)). Update Brev before opening it.",
+                localized: "Brev couldn't open the mail saved on this device. Restart Brev and try again.",
                 bundle: .module
             )
-        case .migrationFailed:
-            return String(localized: "Brev could not initialize the Microsoft 365 local cache schema.", bundle: .module)
+        case .unsupportedFutureSchemaVersion:
+            return String(
+                localized: "The mail on this device was saved by a newer version of Brev. Update Brev to open it.",
+                bundle: .module
+            )
         case .databaseFailure:
-            return String(localized: "Brev could not complete a Microsoft 365 local cache operation.", bundle: .module)
-        case .malformedStoredRecord:
-            return String(localized: "A cached Microsoft 365 mail record could not be read.", bundle: .module)
-        case .invalidIdentifier:
-            return String(localized: "A Microsoft 365 cache identifier was invalid.", bundle: .module)
+            return String(
+                localized: "Brev couldn't save mail on this device. Check that there is free space, and try again.",
+                bundle: .module
+            )
+        case .malformedStoredRecord, .invalidIdentifier:
+            return String(localized: "Some of the mail saved on this device can't be read.", bundle: .module)
         }
     }
 }

@@ -191,12 +191,18 @@ enum MailRootMessageListTitlePolicy {
     /// UIKit's inline navigation bar drops `.principal` views wider than ~64 pt
     /// alongside leading/trailing accessibility toolbar controls, so compact
     /// accessibility headings stay capped at 64 pt while vertical split panes
-    /// use 72 pt at standard text sizes.
+    /// use 72 pt at standard text sizes. With New Message beside the dock only
+    /// Filter is left at the trailing edge, and a phone that knows its width
+    /// gives the title what Back and Search leave free on both sides.
     static func compactHeadingMaxWidth(
         isAccessibilitySize: Bool,
-        isVerticalSplit: Bool
+        isVerticalSplit: Bool,
+        roomyContainerWidth: CGFloat? = nil
     ) -> CGFloat? {
-        if isAccessibilitySize { return 64 }
+        if isAccessibilitySize {
+            guard !isVerticalSplit, let roomyContainerWidth else { return 64 }
+            return min(200, max(64, roomyContainerWidth - 2 * 128))
+        }
         return isVerticalSplit ? 72 : nil
     }
 

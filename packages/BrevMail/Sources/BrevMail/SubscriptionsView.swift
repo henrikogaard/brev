@@ -35,36 +35,9 @@ struct SubscriptionSenderGroup: Identifiable, Equatable, Sendable {
 
     var messageCount: Int { headers.count }
 
-    /// Confirmation presentation describing the exact unsubscribe action before execution.
-    var primaryUnsubscribeAction: MessageListUnsubscribeActionPresentation? {
-        MessageListUnsubscribePresentation.resolve(options: unsubscribeOptions)?.actions.first
-    }
-
-    /// Plain-language explanation of what confirming Unsubscribe will do.
-    var confirmationSummary: String? {
-        guard let action = primaryUnsubscribeAction else { return nil }
-        switch action.method {
-        case .https(let url, _):
-            let host = url.host ?? url.absoluteString
-            // Brev opens HTTPS unsubscribe targets in the user's browser rather
-            // than issuing an automatic background POST (ADR-0006).
-            return String(
-                format: String(
-                    localized: "Brev will open %@ in your browser. The site may learn your IP address and request time.",
-                    bundle: .module
-                ),
-                host
-            )
-        case .mailto(let url):
-            let target = url.absoluteString.replacingOccurrences(of: "mailto:", with: "")
-            return String(
-                format: String(
-                    localized: "Brev will open an unsubscribe email draft addressed to %@. Nothing is sent until you press Send.",
-                    bundle: .module
-                ),
-                target
-            )
-        }
+    /// The question before leaving the list.
+    var unsubscribeQuestion: UnsubscribeQuestion? {
+        UnsubscribeQuestion(senderName: senderName, options: unsubscribeOptions)
     }
 }
 
@@ -209,8 +182,10 @@ struct SubscriptionsView: View {
     @Environment(\.locale) private var locale
     #if os(macOS)
     @ScaledMetric(relativeTo: .body) private var avatarSize: CGFloat = 36
+    private static let senderWidth: CGFloat = 280
     #else
     @ScaledMetric(relativeTo: .body) private var avatarSize: CGFloat = 30
+    private static let senderWidth: CGFloat = 190
     #endif
 
     let refreshKey: Int
@@ -251,26 +226,7 @@ struct SubscriptionsView: View {
             } else if groups.isEmpty {
                 emptyState
             } else {
-                ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(groups) { group in
-                            row(for: group)
-                                .padding(.horizontal, Self.horizontalPadding)
-                                .overlay(alignment: .bottom) {
-                                    Rectangle()
-                                        .fill(BrevSeparator.color(for: theme))
-                                        .frame(height: 0.5)
-                                }
-                        }
-                    }
-                    #if os(macOS)
-                    // Under the page's title, with the buttons near the sender they
-                    // belong to in a wide window.
-                    .frame(maxWidth: 820)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    #endif
-                }
-                .scrollContentBackground(.hidden)
+                list
             }
         }
         .background(theme.bgPrimary.color)
@@ -281,72 +237,110 @@ struct SubscriptionsView: View {
             groups = loaded
             isLoading = false
         }
-        .alert(
-            pendingConfirmationGroup?.primaryUnsubscribeAction?.confirmationTitle
-                ?? String(localized: "Unsubscribe", bundle: .module),
-            isPresented: Binding(
-                get: { pendingConfirmationGroup != nil },
-                set: { if !$0 { pendingConfirmationGroup = nil } }
-            )
-        ) {
-            if let group = pendingConfirmationGroup,
-               let action = group.primaryUnsubscribeAction {
-                Button(action.confirmButtonTitle, role: .destructive) {
-                    pendingConfirmationGroup = nil
-                    onConfirmedUnsubscribe(group, action.method)
-                }
-            }
-            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
-                pendingConfirmationGroup = nil
-            }
-        } message: {
-            if let summary = pendingConfirmationGroup?.confirmationSummary {
-                Text(verbatim: summary)
-            }
+        .unsubscribeAlert(for: $pendingConfirmationGroup, question: \.unsubscribeQuestion) { group, method in
+            onConfirmedUnsubscribe(group, method)
         }
     }
 
     #if os(macOS)
-    private static let horizontalPadding = BrevSpacing.lg
+    private var list: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                ForEach(groups) { group in
+                    row(for: group)
+                        .padding(.horizontal, BrevSpacing.lg)
+                        .overlay(alignment: .bottom) {
+                            Rectangle()
+                                .fill(BrevSeparator.color(for: theme))
+                                .frame(height: 0.5)
+                        }
+                        .contextMenu { menu(for: group) }
+                }
+            }
+            // Under the page's title, with the buttons near the sender they
+            // belong to in a wide window.
+            .frame(maxWidth: 820)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollContentBackground(.hidden)
+    }
     #else
-    private static let horizontalPadding = BrevSpacing.md
+    private var list: some View {
+        List(groups) { group in
+            row(for: group)
+                .listRowBackground(theme.bgPrimary.color)
+                .listRowSeparatorTint(theme.separator.color)
+                .listRowInsets(EdgeInsets(top: 0, leading: BrevSpacing.md, bottom: 0, trailing: BrevSpacing.xs))
+                // Lines start under the names, and none is needed under the bar.
+                .alignmentGuide(.listRowSeparatorLeading) { _ in avatarSize + BrevSpacing.md }
+                .listRowSeparator(group.id == groups.first?.id ? .hidden : .automatic, edges: .top)
+                .swipeActions(edge: .trailing) {
+                    if canArchive(group) {
+                        Button { archiveAll(group) } label: {
+                            Label(String(localized: "Archive All", bundle: .module), systemImage: "archivebox")
+                        }
+                        .tint(theme.accent.color)
+                    }
+                }
+                .contextMenu { menu(for: group) }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+    }
     #endif
 
-    private var emptyState: some View {
-        VStack(spacing: BrevSpacing.sm) {
-            Image(systemName: "newspaper")
-                .font(.system(size: 32, weight: .light))
-                .foregroundStyle(theme.textTertiary.color)
-                .accessibilityHidden(true)
-            Text("No subscriptions found", bundle: .module)
-                .brevFont(.headline)
-                .foregroundStyle(theme.textPrimary.color)
-            Text("Newsletters with List-Unsubscribe headers appear here automatically from your cached mail.", bundle: .module)
-                .brevFont(.callout)
-                .foregroundStyle(theme.textSecondary.color)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 320)
+    /// The dots say that a question follows.
+    private static var unsubscribeTitle: String {
+        String(localized: "unsubscribe.action", defaultValue: "Unsubscribe…", bundle: .module)
+    }
+
+    @ViewBuilder
+    private func menu(for group: SubscriptionSenderGroup) -> some View {
+        Button { pendingConfirmationGroup = group } label: {
+            Label(Self.unsubscribeTitle, systemImage: "hand.raised")
         }
-        .padding(BrevSpacing.xl)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .disabled(group.unsubscribeOptions.methods.isEmpty)
+        if canArchive(group) {
+            Button { archiveAll(group) } label: {
+                Label(String(localized: "Archive All", bundle: .module), systemImage: "archivebox")
+            }
+        }
+    }
+
+    private var emptyState: some View {
+        BrevEmptyState(
+            title: String(localized: "No subscriptions found", bundle: .module),
+            message: String(
+                localized: "Newsletters you can unsubscribe from appear here once their mail is on this device.",
+                bundle: .module
+            ),
+            systemImage: "newspaper"
+        )
     }
 
     private func row(for group: SubscriptionSenderGroup) -> some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
             ViewThatFits(in: .horizontal) {
+                // The same width for every name, so all rows get the same layout.
                 HStack(spacing: BrevSpacing.md) {
-                    sender(for: group).frame(minWidth: 280)
+                    sender(for: group)
+                        .frame(minWidth: Self.senderWidth, idealWidth: Self.senderWidth, maxWidth: .infinity)
                     actions(for: group)
                 }
                 VStack(alignment: .leading, spacing: BrevSpacing.xs) {
                     sender(for: group)
                     actions(for: group)
+                    #if os(macOS)
                         .padding(.leading, avatarSize + BrevSpacing.md)
+                    #else
+                        // The title, not the button's edge, lines up with the name.
+                        .padding(.leading, avatarSize)
+                    #endif
                 }
             }
             if archiveErrorGroupID == group.id {
                 Text("Couldn't archive all messages from this sender.", bundle: .module)
-                    .brevFont(.caption)
+                    .brevFont(.footnote)
                     .foregroundStyle(theme.danger.color)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.leading, avatarSize + BrevSpacing.md)
@@ -381,7 +375,7 @@ struct SubscriptionsView: View {
                         .foregroundStyle(theme.textPrimary.color)
                         .lineLimit(1)
                     Text(verbatim: subtitle(for: group))
-                        .brevFont(.caption, desktopSize: 13)
+                        .brevFont(.footnote, desktopSize: 13)
                         .foregroundStyle(theme.textSecondary.color)
                         .lineLimit(1)
                 }
@@ -392,30 +386,33 @@ struct SubscriptionsView: View {
         }
     }
 
+    /// Unsubscribing is what the page is for. Archiving stays beside it on the
+    /// Mac as a quiet symbol; iPhone and iPad have it as a swipe and in the menu.
     private func actions(for group: SubscriptionSenderGroup) -> some View {
-        HStack(spacing: BrevSpacing.xs) {
-            action("Unsubscribe") { pendingConfirmationGroup = group }
-                .disabled(group.primaryUnsubscribeAction == nil)
-            if canArchive(group) {
-                action("Archive all") { archiveAll(group) }
+        HStack(spacing: BrevSpacing.sm) {
+            #if os(macOS)
+            BrevButton(verbatim: Self.unsubscribeTitle, style: .secondary, size: .compact) {
+                pendingConfirmationGroup = group
             }
-        }
-    }
-
-    private func action(_ title: LocalizedStringKey, perform: @escaping () -> Void) -> some View {
-        #if os(macOS)
-        BrevButton(title, style: .secondary, size: .compact, bundle: .module, action: perform)
             .fixedSize()
-        #else
-        Button(action: perform) {
-            Text(title, bundle: .module)
-                .brevFont(.caption)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
+            .disabled(group.unsubscribeOptions.methods.isEmpty)
+            if canArchive(group) {
+                BrevIconButton(
+                    systemName: "archivebox",
+                    verbatimLabel: String(localized: "Archive all from \(group.senderName)", bundle: .module),
+                    macHitSize: 26
+                ) {
+                    archiveAll(group)
+                }
+            }
+            #else
+            BrevButton(verbatim: Self.unsubscribeTitle, style: .tertiary, size: .compact) {
+                pendingConfirmationGroup = group
+            }
+            .fixedSize()
+            .disabled(group.unsubscribeOptions.methods.isEmpty)
+            #endif
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-        #endif
     }
 
     private func archiveAll(_ group: SubscriptionSenderGroup) {

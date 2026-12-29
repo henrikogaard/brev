@@ -25,7 +25,10 @@ import Testing
 /// simulator the tests run on.
 @MainActor
 final class SettingsFixture {
-    static let personal = BrevAccount(id: "personal", displayName: "Personal", emailAddress: "robin@example.org")
+    static let personal = BrevAccount(
+        id: "personal", displayName: "Personal", emailAddress: "robin@example.org",
+        backendIdentifier: BrevAccount.gmailAPIBackendIdentifier, backendDisplayName: "Gmail"
+    )
     static let work = BrevAccount(id: "work", displayName: "Work", emailAddress: "robin@example.com")
     static let accounts = [personal, work]
 
@@ -46,6 +49,9 @@ final class SettingsFixture {
         Folder(id: "travel", name: "Travel", role: .custom, parentID: "receipts"),
     ]
 
+    /// The day the pages are shown on, where they tell how long something lasts.
+    static let now = Date(timeIntervalSince1970: 1_779_960_600)
+
     #if os(macOS)
     /// How much of the window the sidebar takes.
     private static let sidebarWidth: CGFloat = 236
@@ -60,7 +66,8 @@ final class SettingsFixture {
         .appendingPathComponent("mac-settings-\(UUID().uuidString)", isDirectory: true)
     private lazy var backends: [any MailBackend] = Self.accounts.map {
         MockBackend(
-            account: $0, extendedCapabilities: $0.id == "personal" ? [.localAttachmentIndex, .trustedSignInAssessment] : [],
+            account: $0, extendedCapabilities: $0.id == "personal"
+                ? [.localAttachmentIndex, .rawMessageBytes, .trustedSignInAssessment] : [],
             automaticDeliveryEnabled: false
         )
     } + [LocalMailBackend(store: LocalMaildirStore(rootURL: localRoot))]
@@ -75,22 +82,28 @@ final class SettingsFixture {
         }
     }
 
-    /// Puts an automatic reply and a rule on the server of the first account. The backends also
-    /// have their folders ready then, so no page is drawn while it waits for them.
+    /// Two changes the server of the work account refused.
+    func refuseChanges() async throws {
+        let backend = try #require(backends.first { $0.account.id == Self.work.id } as? MockBackend)
+        let mailbox = try await backend.currentMailbox()
+        for (hours, folder, change, reason) in [
+            (30.0, "Inbox", "Mark read", "The message no longer exists on the server."),
+            (2.0, "Sent", "Send draft", "The connection was lost while the message was on its way. It may have been delivered."),
+        ] {
+            try await backend.seedConflict(ReplayConflict(
+                id: UUID(), folderName: folder, operationDescription: change, failureReason: reason,
+                detectedAt: Self.now.addingTimeInterval(-hours * 3600)
+            ), mailboxID: mailbox.id)
+        }
+    }
+
+    /// Puts a rule on the server of the first account. The backends also have their folders ready
+    /// then, so no page is drawn while it waits for them.
     func fillServer() async throws {
         for backend in backends.prefix(2) {
             let source = MailSourceID(accountID: backend.account.id, mailboxID: backend.account.id)
             _ = try await backend.folders(in: source)
             guard backend.account.id == Self.personal.id else { continue }
-            let day = try Self.sampleDay
-            _ = try await #require(backend.extensionService(AutoReplyManaging.self)).saveVacationResponder(
-                VacationResponderDraft(
-                    name: "Away", isEnabled: true, message: "I am away and will reply when I am back.",
-                    startsAt: day, endsAt: day.addingTimeInterval(14 * 86400),
-                    excludedRecipients: ["kim@example.org"], subject: "Away until June"
-                ),
-                sourceID: source
-            )
             _ = try await #require(backend.extensionService(ServerRuleManaging.self)).saveServerRule(
                 ServerRule(
                     id: "s1", name: "Invoices from suppliers", isEnabled: true,
@@ -110,8 +123,7 @@ final class SettingsFixture {
     // MARK: - Pages
 
     /// All of Settings, open at one place.
-    /// - Parameter row: The row someone picked in the search results.
-    func settings(at place: SettingsPlace, theme: BrevTheme = .brevMonoLight, row: String? = nil) -> SettingsView {
+    func settings(at place: SettingsPlace, theme: BrevTheme = .brevMonoLight) -> SettingsView {
         let accounts = Self.accounts
         let sources = PIMSourcesFixture.services(accountID: Self.personal.id, email: Self.personal.emailAddress)
         let view = SettingsView(
@@ -129,25 +141,22 @@ final class SettingsFixture {
             backendProvider: { [backends] id in backends.first { $0.account.id == id } },
             pimSourceCoordinator: isEmpty ? nil : sources.coordinator,
             pimCollectionService: isEmpty ? nil : sources.collections,
+            pimEventSyncService: isEmpty ? nil : sources.events,
+            pimContactSyncService: isEmpty ? nil : sources.contacts,
+            pimTaskSyncService: isEmpty ? nil : sources.tasks,
+            onEnableGooglePIMFeature: { _, _, _ in },
+            onEnableGooglePIMWrite: { _, _ in },
+            onReauthorizeGooglePIMSource: { _, _ in },
             agentMemoryController: memory
         )
         view.navigation.go(to: place)
-        if let row {
-            view.navigation.open(SettingsSearchEntry(section: .accounts, place: place, title: row, row: row))
-        }
         return view
     }
 
-    #if os(macOS)
-    /// One page. Those that ask macOS or read shared files get sample answers.
-    /// - Parameters:
-    ///   - model: The assistants on the AI pages, when a test needs others than the usual ones.
-    ///   - row: The row someone picked in the search results.
-    func page(
-        _ place: SettingsPlace, theme: BrevTheme = .brevMonoLight, model: AIAssistantsModel? = nil, row: String? = nil
-    ) -> NSHostingController<some View> {
-        let model = model ?? assistants()
-        let page: AnyView? = switch place {
+    /// A page that asks the system, the Keychain or a mail server, with sample answers instead.
+    /// Nil for the pages that need none.
+    private func sampled(_ place: SettingsPlace, model: AIAssistantsModel) -> AnyView? {
+        switch place {
         case SettingsPlace(.notifications): AnyView(NotificationSection(
                 settingsStore: store, accounts: Self.accounts, authorizationStatus: { .authorized }
             ))
@@ -158,19 +167,62 @@ final class SettingsFixture {
                 attachmentConsentStore: AttachmentIndexConsentStore(defaults: store.defaults),
                 loadUsage: { MailStorageUsage(mailBytes: 1_250_000_000, localFolderBytes: 32_000_000) }
             ))
+        case SettingsPlace(.autoReply): AnyView(AutoReplySection(
+                settingsStore: store, accounts: Self.accounts, now: { Self.now }
+            ) { [isEmpty] id in
+                isEmpty ? nil : id == Self.personal.id ? SampleAutoReplyService(Self.reply) : SampleAutoReplyService()
+            })
+        case SettingsPlace(.encryption): AnyView(EncryptionSection(
+                settingsStore: store,
+                materialStore: SampleKeychain(["own": Data("sample".utf8), "ola": Data("sample".utf8)])
+            ))
         case SettingsPlace(.ai): AnyView(AISection(model: model, settingsStore: store, memoryController: memory))
         case SettingsPlace(.aiAccounts): AnyView(AIAccountsSection(model: model, accounts: Self.accounts))
+        #if os(macOS)
         case SettingsPlace(.aiDetails): AnyView(AIDetailsSection(model: model, modelStates: modelStates))
         case SettingsPlace(.agentAccess): AnyView(AgentAccessSection(
                 settingsStore: store, auditStore: auditLog, accounts: Self.accounts,
                 helperPath: "/Applications/Brev.app/Contents/Helpers/brev-mcp",
                 socketPath: "/Users/demo/Library/Group Containers/group.eu.brevmail.brev/mcp.sock"
             ))
+        #endif
         default: nil
         }
+    }
+
+    #if os(iOS)
+    /// One page as Settings shows it on iPhone.
+    func page(_ place: SettingsPlace) -> AnyView {
+        guard let page = sampled(place, model: assistants()) else { return AnyView(settings(at: place, theme: .brevPaper)) }
+        return AnyView(
+            NavigationStack {
+                page
+                    .navigationTitle(place.title)
+                    .navigationBarTitleDisplayMode(.inline)
+            }
+            .environment(SettingsNavigationState(selected: .accounts))
+            .defaultAppStorage(store.defaults)
+        )
+    }
+    #endif
+
+    #if os(macOS)
+    /// One page. Those that ask macOS or read shared files get sample answers.
+    /// - Parameters:
+    ///   - model: The assistants on the AI pages, when a test needs others than the usual ones.
+    ///   - row: The row someone picked in the search results.
+    func page(
+        _ place: SettingsPlace, theme: BrevTheme = .brevMonoLight, model: AIAssistantsModel? = nil, row: String? = nil
+    ) -> NSHostingController<some View> {
         // A page on its own leaves room for the sidebar, so it is as wide as in Settings.
-        let view = page.map { AnyView($0.padding(.leading, Self.sidebarWidth)) }
-            ?? AnyView(settings(at: place, theme: theme, row: row))
+        let view = sampled(place, model: model ?? assistants()).map { page in
+            AnyView(page
+                .padding(.leading, Self.sidebarWidth)
+                // Settings puts a way back above the title of a page that another one opens.
+                .environment(\.settingsBackLink, place.path.isEmpty ? nil : SettingsBackLink(
+                    title: place.page.title, action: {}
+                )))
+        } ?? AnyView(settings(at: place, theme: theme))
         return Self.host(view
             .environment(SettingsNavigationState(selected: .accounts, availability: .allVisible))
             .environment(\.settingsAccountSources, Self.mailboxes.map(\.id))
@@ -201,18 +253,31 @@ final class SettingsFixture {
         return host
     }
 
-    /// A picture of one page, without the sidebar next to it, once it shows `text`.
+    /// A picture of one page from top to bottom, without the sidebar next to it, once it shows `text`.
     func picture(
-        of place: SettingsPlace, theme: BrevTheme, model: AIAssistantsModel? = nil, row: String? = nil, height: CGFloat,
-        showing text: String
+        of place: SettingsPlace, theme: BrevTheme, model: AIAssistantsModel? = nil, showing text: String
     ) async throws -> NSImage {
-        // Settings is at least 600 points high. The picture of a shorter page leaves out the room below it.
+        // Higher than any page, so everything on it is in the picture.
         try await LoadedSettingsImage.capture(
-            page(place, theme: theme, model: model, row: row), size: CGSize(width: 1000, height: max(600, height)), showing: text
+            page(place, theme: theme, model: model), size: CGSize(width: 1000, height: 2400), showing: text
         ) { view in
             let start = Self.sidebarWidth + 1
-            return NSRect(x: start, y: 0, width: view.bounds.width - start, height: height)
+            return NSRect(x: start, y: 0, width: view.bounds.width - start, height: Self.end(of: view))
         }
+    }
+
+    /// Where the page to the right of the sidebar ends.
+    private static func end(of view: NSView) -> CGFloat {
+        var views = [view]
+        var end: CGFloat = 0
+        while let next = views.popLast() {
+            views += next.subviews
+            guard let page = next as? NSScrollView, let content = page.documentView else { continue }
+            let frame = page.convert(page.bounds, to: view)
+            // The list in the sidebar ends where the page begins. The page itself may reach under the sidebar.
+            if frame.maxX > sidebarWidth { end = max(end, frame.minY + content.frame.height) }
+        }
+        return min(end, view.bounds.height)
     }
     #endif
 
@@ -282,15 +347,46 @@ final class SettingsFixture {
         ))
         store.save(reminders)
 
+        RecentRecipientStore(defaults: store.defaults).record([
+            ("Nora Lind", "nora@example.org"), ("Ola Vik", "ola@example.com"), (nil, "billing@shop.example"),
+        ].enumerated().map { offset, person in
+            RecentRecipientObservation(
+                accountID: Self.personal.id, displayName: person.0, email: person.1,
+                date: day.addingTimeInterval(-Double(offset) * 86400), wasSentTo: true
+            )
+        })
+
         EncryptionSettings(smimeEnabled: true, preferSign: true, preferEncrypt: false).save(to: store.defaults)
+        // Far from the day the tests run, so the state of a certificate never changes.
+        let noon = day.addingTimeInterval(2.5 * 3600)
         SecurityKeyMaterialSettings(records: [
-            SecurityKeyMaterialSettings.Record(
-                id: "smime-1", family: .smime, label: "Work S/MIME Identity", emailAddress: "robin@example.com",
-                fingerprint: "SHA256:9F86D081884C7D65", algorithm: "RSA-2048", canSign: true, canEncrypt: true,
-                hasPrivateMaterial: true, trust: .trusted, importedAt: day
+            Self.certificate(
+                "own",
+                of: "Robin Berg",
+                "robin@example.com",
+                isOwn: true,
+                until: noon.addingTimeInterval(5000 * 86400)
             ),
-        ], importExport: .defaults).save(to: store.defaults)
+            Self.certificate("anna", of: "Anna Berg", "anna@example.org", until: noon.addingTimeInterval(-2000 * 86400)),
+            Self.certificate("ola", of: "Ola Vik", "ola@example.com", until: noon.addingTimeInterval(4000 * 86400)),
+        ]).save(to: store.defaults)
     }
+
+    static func certificate(
+        _ id: String, of name: String, _ address: String, isOwn: Bool = false, until end: Date
+    ) -> SecurityKeyMaterialSettings.Record {
+        SecurityKeyMaterialSettings.Record(
+            id: id, family: .smime, label: name, emailAddress: address, fingerprint: "9F86 D081 884C 7D65", algorithm: "RSA 2048",
+            canSign: isOwn, canEncrypt: true, hasPrivateMaterial: isOwn, trust: .trusted, importedAt: now, expiresAt: end
+        )
+    }
+
+    /// The reply of someone who is away for twelve more days.
+    static let reply = VacationResponderSettings(
+        id: "r1", name: "Reply", isEnabled: true,
+        message: "Hi,\n\nThank you for your message. I'm away until 9 June and will answer when I'm back.\n\nRobin",
+        schedule: VacationResponderSchedule(endsAt: now.addingTimeInterval(12 * 86400)), subject: "I'm away"
+    )
 
     var auditLog: AgentAccessAuditLogStore {
         let log = AgentAccessAuditLogStore(fileURL: nil, postsChangeNotification: false)

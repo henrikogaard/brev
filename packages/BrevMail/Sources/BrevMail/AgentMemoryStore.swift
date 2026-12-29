@@ -69,7 +69,7 @@ public enum AgentMemoryProvenance: String, Codable, Hashable, Sendable {
         case .userExplicit:
             String(localized: "You told Brev", bundle: .module)
         case .derivedLocalState:
-            String(localized: "Learned locally", bundle: .module)
+            String(localized: "From your accounts and settings", bundle: .module)
         case .approvedSuggestion:
             String(localized: "Approved suggestion", bundle: .module)
         }
@@ -129,38 +129,23 @@ public enum AgentMemoryWriteError: Error, LocalizedError, Equatable, Sendable {
     public var errorDescription: String? {
         switch self {
         case .emptyFact:
-            String(localized: "Enter a memory fact before saving.", bundle: .module)
+            String(localized: "Enter something to remember.", bundle: .module)
         case .factTooLong(let maxCharacters):
-            String(
-                format: String(localized: "Memory facts must be %d characters or fewer.", bundle: .module),
-                maxCharacters
-            )
+            String(localized: "A memory can have at most \(maxCharacters) characters.", bundle: .module)
         case .containsSensitiveSecret:
-            String(
-                localized: "Brev blocked saving this memory because it looks like a code, password, key, or financial identifier.",
-                bundle: .module
-            )
+            String(localized: "Brev doesn't remember codes, passwords, keys or account numbers.", bundle: .module)
         case .untrustedTurnRequiresApproval:
-            String(
-                localized: "Memory updates after reading email require your explicit approval.",
-                bundle: .module
-            )
+            String(localized: "Brev asks you before it remembers something from a message.", bundle: .module)
         case .paused:
-            String(localized: "Agent memory is currently paused in Settings.", bundle: .module)
+            String(localized: "Memory is turned off in Settings → AI.", bundle: .module)
         case .entryNotFound:
-            String(localized: "That memory item could not be found.", bundle: .module)
+            String(localized: "This memory isn't there any more.", bundle: .module)
         case .staleUndo:
-            String(
-                localized: "This memory item changed after it was saved, so Undo was skipped to avoid overwriting newer edits.",
-                bundle: .module
-            )
+            String(localized: "This memory has been changed since, so it was left as it is.", bundle: .module)
         case .capacityFull(let maxEntries):
             String(
-                format: String(
-                    localized: "Agent memory is full (%d pinned items). Unpin or delete an older item before saving another.",
-                    bundle: .module
-                ),
-                maxEntries
+                localized: "There's no room for more. Unpin or delete one of the \(maxEntries) pinned memories first.",
+                bundle: .module
             )
         }
     }

@@ -191,20 +191,6 @@ public enum AIShortcutAction: String, Sendable, Hashable, Codable, CaseIterable 
     case fixSpelling
     case translate
 
-    /// Label shown in the shortcut menu.
-    public var displayLabel: String {
-        switch self {
-        case .shorten: "Shorten"
-        case .expand: "Expand"
-        case .formal: "Make formal"
-        case .casual: "Make casual"
-        case .friendly: "Make friendly"
-        case .improveWriting: "Improve writing"
-        case .fixSpelling: "Fix spelling & grammar"
-        case .translate: "Translate"
-        }
-    }
-
     /// SF Symbol name for the menu item.
     public var symbolName: String {
         switch self {
@@ -519,6 +505,7 @@ enum AIShortcutPromptText {
 /// Errors that AI backends can throw.
 public enum AIBackendError: Error, LocalizedError, Sendable, Equatable {
     case notEnabled
+    /// The service couldn't be reached. The text is the system's own reason, shown as it is.
     case networkError(String)
     case serverError(statusCode: Int, message: String)
     case rateLimited
@@ -527,6 +514,12 @@ public enum AIBackendError: Error, LocalizedError, Sendable, Equatable {
     case contextWindowExceeded
     /// The service doesn't have the model, usually because it has been shut down.
     case modelNotFound(String)
+    /// The service turned down the key or the sign-in.
+    case credentialRejected
+    /// The saved ChatGPT sign-in is gone or can't be renewed.
+    case signInExpired
+    /// The answer stopped before it was finished, or can't be used. `detail` says how, in English. It is never shown.
+    case answerCutOff(detail: String)
 
     /// Whether a refusal means that the service doesn't have `model`. Each service says so in its own words, and a wrong
     /// address also answers 404, so the number alone isn't enough.
@@ -540,26 +533,38 @@ public enum AIBackendError: Error, LocalizedError, Sendable, Equatable {
         switch self {
         case .notEnabled:
             String(localized: "AI is off. Turn it on in Settings → AI.", bundle: .module)
+        case .networkError(""):
+            String(localized: "Couldn't connect to the AI service.", bundle: .module)
         case .networkError(let msg):
-            String(localized: "Network error: \(msg)", bundle: .module)
+            msg
+        case .serverError(let code, ""):
+            String(localized: "The AI service answered with an error (\(code)).", bundle: .module)
+        case .serverError(200, let msg):
+            String(localized: "The AI service reported a problem: \(msg)", bundle: .module)
         case .serverError(let code, let msg):
-            String(localized: "Server error (\(code)): \(msg)", bundle: .module)
+            String(localized: "The AI service answered with an error (\(code)): \(msg)", bundle: .module)
         case .rateLimited:
-            String(localized: "Too many requests. Please wait a moment and try again.", bundle: .module)
+            String(localized: "The AI service asked Brev to wait. Try again in a moment.", bundle: .module)
         case .contentFiltered:
-            String(localized: "The content was filtered by the AI provider.", bundle: .module)
+            String(localized: "The AI service declined to answer this.", bundle: .module)
         case .unavailable(let reason):
             reason
         case .contextWindowExceeded:
             String(
-                localized: "This message is too long for the on-device model. Try a shorter selection or thread.",
+                localized: "This is too long for the AI on this device. Try with less text.",
                 bundle: .module
             )
         case .modelNotFound(let model):
             String(
-                localized: "The service doesn’t have the model “\(model)”. Choose another one in Settings → AI.",
+                localized: "The service doesn't have the model “\(model)”. Choose another one in Settings → AI.",
                 bundle: .module
             )
+        case .credentialRejected:
+            String(localized: "The AI service didn't accept your key or sign-in. Check it in Settings → AI.", bundle: .module)
+        case .signInExpired:
+            String(localized: "The ChatGPT sign-in no longer works. Sign in again in Settings → AI.", bundle: .module)
+        case .answerCutOff:
+            String(localized: "The AI service stopped before the answer was finished. Try again.", bundle: .module)
         }
     }
 }

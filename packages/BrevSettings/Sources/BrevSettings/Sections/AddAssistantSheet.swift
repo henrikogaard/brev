@@ -71,7 +71,7 @@ struct AIAssistantOfferGroup: Identifiable {
                 AIAssistantOffer(name: $0.settingsDisplayName, detail: ownModels, action: .setUp($0))
             } + [AIAssistantOffer(
                 name: String(localized: "Downloaded models", bundle: .module),
-                detail: String(localized: "Brev fetches them", bundle: .module),
+                detail: String(localized: "Brev downloads them", bundle: .module),
                 action: .downloadedModels
             )]
         ))
@@ -81,7 +81,7 @@ struct AIAssistantOfferGroup: Identifiable {
 
     private static var hosted: [AIAssistantOffer] {
         let withKey = String(localized: "API key", bundle: .module)
-        let withSignIn = String(localized: "Sign in", bundle: .module)
+        let withSignIn = String(localized: "offer.signIn", defaultValue: "Sign-in", bundle: .module)
         let kinds: [AIProviderKind] = [.anthropic, .openAIResponses, .gemini, .mistral, .openRouter, .openCode]
             + (ChatGPTOAuthConfiguration.fromBundle().isConfigured ? [.chatGPTOAuth] : [])
         return kinds.map {
@@ -116,13 +116,16 @@ struct AddAssistantSheet: View {
     let model: AIAssistantsModel
     let isPushed: Bool
     let close: () -> Void
-    #if os(macOS)
     @State private var query = ""
-    #endif
     /// The provider being set up.
     @State private var kind: AIProviderKind?
 
+    private var groups: [AIAssistantOfferGroup] {
+        AIAssistantOfferGroup.matching(query, in: AIAssistantOfferGroup.all(for: model))
+    }
+
     private static let title = String(localized: "Add AI", bundle: .module)
+    private static let searchTitle = String(localized: "Search", bundle: .module)
 
     private func choose(_ offer: AIAssistantOffer) {
         switch offer.action {
@@ -140,19 +143,13 @@ struct AddAssistantSheet: View {
     }
 
     #if os(macOS)
-    private static let searchTitle = String(localized: "Search", bundle: .module)
-
-    private var groups: [AIAssistantOfferGroup] {
-        AIAssistantOfferGroup.matching(query, in: AIAssistantOfferGroup.all(for: model))
-    }
-
     var body: some View {
         if let kind {
             AIProviderEditor(kind: kind, assistants: model, isPushed: false, back: { self.kind = nil }, close: close)
         } else {
-            BrevDialog(Self.title, systemImage: "sparkles", scrolls: false, onClose: close) {
+            BrevDialog(Self.title, scrolls: false, onClose: close) {
                 VStack(alignment: .leading, spacing: 0) {
-                    BrevTextField(Self.searchTitle, text: $query)
+                    BrevSearchField(text: $query, prompt: Self.searchTitle)
                         .padding(BrevSpacing.lg)
                     ScrollView {
                         VStack(alignment: .leading, spacing: BrevSpacing.lg) {
@@ -195,8 +192,8 @@ struct AddAssistantSheet: View {
 
     private var list: some View {
         Form {
-            ForEach(AIAssistantOfferGroup.all(for: model)) { group in
-                SettingsGroup(title: group.title) {
+            ForEach(groups) { group in
+                Section {
                     ForEach(group.offers) { offer in
                         Button { choose(offer) } label: {
                             HStack(spacing: BrevSpacing.md) {
@@ -212,16 +209,22 @@ struct AddAssistantSheet: View {
                         }
                         .buttonStyle(.plain)
                     }
+                } header: {
+                    Text(verbatim: group.title).brevGroupCaption()
                 }
+                .listRowBackground(theme.bgPrimary.color)
+                .listRowSeparatorTint(theme.separator.color)
             }
         }
         .settingsFormChrome()
+        .searchable(text: $query, prompt: Self.searchTitle)
         .navigationTitle(Self.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if !isPushed {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "Cancel", bundle: .module), action: close)
+                        .brevBarButton()
                 }
             }
         }

@@ -21,9 +21,9 @@ public enum KeychainTokenStoreError: Error, LocalizedError, Sendable, Equatable 
     public var errorDescription: String? {
         switch self {
         case .encodingFailed:
-            return String(localized: "Couldn't encode the saved sign-in token.", bundle: .module)
+            return String(localized: "Brev couldn't save the sign-in.", bundle: .module)
         case .keychain:
-            return String(localized: "Couldn't save the sign-in token in Keychain.", bundle: .module)
+            return String(localized: "Brev couldn't save the sign-in in the keychain.", bundle: .module)
         }
     }
 }

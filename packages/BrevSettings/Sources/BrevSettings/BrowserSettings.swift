@@ -85,23 +85,6 @@ public enum BrowserChoice: String, CaseIterable, Identifiable, Sendable, Codable
         }
     }
 
-    public var subtitle: String {
-        switch self {
-        case .systemDefault:
-            return String(localized: "Use the default browser set in the operating system.", bundle: .module)
-        case .safari:
-            return String(localized: "Open links in Safari where the platform supports it.", bundle: .module)
-        case .chrome:
-            return String(localized: "Open links in Google Chrome.", bundle: .module)
-        case .firefox:
-            return String(localized: "Open links in Firefox.", bundle: .module)
-        case .edge:
-            return String(localized: "Open links in Microsoft Edge.", bundle: .module)
-        case .brave:
-            return String(localized: "Open links in Brave.", bundle: .module)
-        }
-    }
-
     public static var availableChoices: [BrowserChoice] {
         #if os(iOS)
         return allCases.filter { $0 != .safari }

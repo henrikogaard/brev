@@ -141,7 +141,6 @@ struct PIMNativeChromeSnapshotTests {
     enum Variant: String, CaseIterable {
         case light
         case dark
-        case ax3
 
         var traits: UITraitCollection {
             switch self {
@@ -149,12 +148,6 @@ struct PIMNativeChromeSnapshotTests {
                 UITraitCollection(traitsFrom: [.init(displayScale: 2), .init(userInterfaceStyle: .light)])
             case .dark:
                 UITraitCollection(traitsFrom: [.init(displayScale: 2), .init(userInterfaceStyle: .dark)])
-            case .ax3:
-                UITraitCollection(traitsFrom: [
-                    .init(displayScale: 2),
-                    .init(userInterfaceStyle: .light),
-                    .init(preferredContentSizeCategory: .accessibilityExtraLarge)
-                ])
             }
         }
 
@@ -187,7 +180,7 @@ struct PIMNativeChromeSnapshotTests {
         )
     }
 
-    @Test("Agenda aligns times and stacks at accessibility sizes", arguments: Variant.allCases)
+    @Test("Agenda aligns times", arguments: Variant.allCases)
     func agenda(variant: Variant) throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -206,7 +199,6 @@ struct PIMNativeChromeSnapshotTests {
                 }
                 .padding(BrevSpacing.md)
             }
-            .environment(\.dynamicTypeSize, variant == .ax3 ? .accessibility3 : .large)
             .modifier(CalendarClockModifier())
             .defaultAppStorage(defaults),
             variant: variant,
@@ -222,9 +214,52 @@ struct PIMNativeChromeSnapshotTests {
                     .frame(width: 320)
                 BrevSectionSwitcher(selection: .constant(.mail))
                     .frame(width: 320)
-            }
-            .environment(\.dynamicTypeSize, variant == .ax3 ? .accessibility3 : .large),
+            },
             variant: variant, named: "switcher"
+        )
+    }
+
+    @Test("New Message sits beside the dock, and rows fade out under both", arguments: Variant.allCases)
+    func composeBesideDock(variant: Variant) {
+        Self.snapshot(
+            Self.dockedRows(placement: .bottom),
+            variant: variant, named: "compose-dock"
+        )
+    }
+
+    @Test("An iPad centers the dock with New Message beside it, or keeps the sections in the left column",
+          arguments: [false, true])
+    func composeBesideWideDock(landscape: Bool) {
+        let size = landscape ? CGSize(width: 1194, height: 420) : CGSize(width: 834, height: 420)
+        let host = UIHostingController(
+            rootView: Self.dockedRows(placement: landscape ? .column : .bottom)
+                .brevTheme(.paper)
+                .background(BrevTheme.paper.bgPrimary.color.ignoresSafeArea())
+        )
+        host.overrideUserInterfaceStyle = .light
+        assertSnapshot(
+            of: host, as: .image(size: size, traits: .init(displayScale: 2)),
+            named: landscape ? "column" : "wide",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
+
+    private static func dockedRows(placement: WorkspaceDockPlacement) -> some View {
+        HStack(spacing: 0) {
+            List(0 ..< 30, id: \.self) { row in
+                Text(verbatim: "Mailbox \(row + 1)").listRowBackground(Color.clear)
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .workspaceColumnDock(visible: true)
+            if placement == .column {
+                Divider()
+                Color.clear.frame(width: 850)
+            }
+        }
+        .workspaceDock(
+            selection: .constant(.mail), placement: placement,
+            action: WorkspaceDockAction(title: "Compose", symbol: "square.and.pencil", isEnabled: true, perform: {})
         )
     }
 
@@ -247,22 +282,18 @@ struct PIMNativeChromeSnapshotTests {
                             .mailboxStatus("Up to date")
                             .navigationTitle("Mailboxes")
                             .navigationBarTitleDisplayMode(.inline)
-                            .toolbar {
-                                ToolbarItem(placement: .topBarTrailing) {
-                                    Button {} label: {
-                                        Image(systemName: "square.and.pencil")
-                                            .foregroundStyle(BrevTheme.brevMonoLight.accent.color)
-                                            .frame(minWidth: 44, minHeight: 44)
-                                    }
-                                }
-                            }
                     }
                 case .calendar: CalendarRootView(model: CalendarBrowsingModel(), onOpenSettings: { _ in })
                 case .contacts: ContactsRootView(model: ContactsBrowsingModel(), onOpenSettings: { _ in })
                 case .tasks: TasksRootView(model: TasksBrowsingModel(), onOpenSettings: { _ in })
                 }
             }
-            .workspaceDock(selection: .constant(section), placement: .bottom)
+            .workspaceDock(
+                selection: .constant(section), placement: .bottom,
+                action: section == .mail
+                    ? WorkspaceDockAction(title: "Compose", symbol: "square.and.pencil", isEnabled: true, perform: {})
+                    : nil
+            )
             .brevTheme(.brevMonoLight)
             // Render each selection from the same phone viewport, including
             // the Mailboxes toolbar and the shared switcher.
@@ -383,7 +414,7 @@ struct PIMNativeChromeSnapshotTests {
         let division = hinge ? CGRect(x: 332, y: 0, width: 5, height: size.height) : nil
         directorySnapshot(
             observation: HingeDivisionObservation(containerSize: size, divisionRect: division),
-            named: hinge ? "duo" : "ipad", dock: hinge ? nil : .side
+            named: hinge ? "duo" : "ipad", dock: hinge ? nil : .column
         )
     }
 

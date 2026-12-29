@@ -11,6 +11,7 @@
  */
 
 import BrevBackend
+import BrevDesign
 import Foundation
 import Observation
 import SwiftUI
@@ -21,12 +22,14 @@ import SwiftUI
 @MainActor
 final class GoogleDriveAttachModel {
     enum Step: Equatable {
+        /// Asking whether Drive is on for the account.
+        case starting
         case optIn
         case picking
         case chosen(GoogleDrivePick)
     }
 
-    private(set) var step: Step = .optIn
+    private(set) var step: Step = .starting
     /// The token the Google-hosted picker page needs.
     private(set) var accessToken: String?
     /// The last failure. The sheets show it on every step.
@@ -44,12 +47,15 @@ final class GoogleDriveAttachModel {
     /// can show it. Stays on the opt-in step otherwise.
     func start() async {
         errorMessage = nil
+        step = .starting
+        // Unless the picker opens, turning Drive on is the way forward.
+        defer { if step == .starting { step = .optIn } }
         guard await feature.isEnabled(accountID: accountID) else { return }
         guard await feature.canPresentPicker(accountID: accountID),
               let provider = feature.accessToken
         else {
             errorMessage = String(
-                localized: "The Google picker is not configured in this build.",
+                localized: "This version of Brev can't show your Google Drive files.",
                 bundle: .module
             )
             return
@@ -58,7 +64,8 @@ final class GoogleDriveAttachModel {
             accessToken = try await provider(accountID)
             step = .picking
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = (error as? LocalizedError)?.errorDescription
+                ?? String(localized: "Couldn't connect to Google Drive.", bundle: .module).explained(by: error)
         }
     }
 
@@ -69,6 +76,7 @@ final class GoogleDriveAttachModel {
             try await feature.enable(accountID: accountID)
         } catch {
             errorMessage = feature.lastError
+            step = .optIn
             return
         }
         await start()
@@ -128,6 +136,8 @@ final class GoogleDriveAttachModel {
             guard let files else { return }
             do {
                 let file = try await attachment(for: pick, export: export, files: files, accountID: accountID)
+                // The sheet was closed while the file was on its way.
+                guard !Task.isCancelled else { return }
                 guard file.data.count <= ComposeAttachmentImport.maxAttachmentByteCount
                     - (countsOtherFiles ? attachments.wrappedValue.reduce(0) { $0 + $1.data.count } : 0) else {
                     errorMessage.wrappedValue = ComposeAttachmentImport.attachmentBudgetExceededMessage(
@@ -137,8 +147,9 @@ final class GoogleDriveAttachModel {
                 }
                 attachments.wrappedValue.append(file)
             } catch {
-                errorMessage.wrappedValue = (error as? LocalizedError)?.errorDescription
-                    ?? error.localizedDescription
+                guard !Task.isCancelled, !(error is CancellationError) else { return }
+                errorMessage.wrappedValue = String(localized: "Couldn't attach “\(pick.name)”.", bundle: .module)
+                    .explained(by: error)
             }
         }
     }

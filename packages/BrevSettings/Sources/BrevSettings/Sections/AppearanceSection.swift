@@ -19,6 +19,7 @@ struct AppearanceSection: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Binding var activeTheme: BrevTheme
     @State private var themeSettings: AppearanceThemeSettings
     @StoredSettings private var mailbox: MailboxViewSettings
@@ -79,14 +80,10 @@ struct AppearanceSection: View {
 
     private var colorGroup: some View {
         SettingsGroup {
-            SettingsSegmentedRow(
-                title: String(localized: "Mode", bundle: .module),
-                selection: themeSettingsBinding(for: \.mode)
-            ) {
-                ForEach(AppearanceThemeMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            }
+            segmentedRow(
+                String(localized: "Mode", bundle: .module), selection: themeSettingsBinding(for: \.mode),
+                options: AppearanceThemeMode.allCases, name: \.title
+            )
 
             themePairRow
                 .id(String(localized: "Themes", bundle: .module))
@@ -97,39 +94,39 @@ struct AppearanceSection: View {
             accentRow
             #endif
 
-            sizeRow(
+            segmentedRow(
                 String(localized: "Text size", bundle: .module), selection: $mailbox.textSize,
                 options: MailboxTextSize.allCases, name: \.title
             )
-            sizeRow(
+            segmentedRow(
                 String(localized: "Density", bundle: .module), selection: $mailbox.listDensity,
                 options: MailboxListDensity.allCases, name: \.title
             )
         }
     }
 
-    private func sizeRow<Size: Hashable>(
+    private func segmentedRow<Choice: Hashable>(
         _ title: String,
-        selection: Binding<Size>,
-        options: [Size],
-        name: KeyPath<Size, String>
+        selection: Binding<Choice>,
+        options: [Choice],
+        name: KeyPath<Choice, String>
     ) -> some View {
         #if os(macOS)
-        // Both rows get one width, so their controls line up.
-        SettingsEqualWidthSegmentedRow(
-            title: title,
-            selection: selection,
-            segments: options.map { SettingsSegment(title: $0[keyPath: name], value: $0) },
-            controlWidth: SettingsLayout.segmentedControlWidth
-        )
+        // The rows get one width, so their controls line up.
+        let width: CGFloat? = SettingsLayout.segmentedControlWidth
         #else
-        SettingsSegmentedRow(title: title, selection: selection) {
-            ForEach(options, id: \.self) { Text($0[keyPath: name]).tag($0) }
-        }
+        let width: CGFloat? = nil
         #endif
+        return SettingsSegmentedRow(
+            title: title, selection: selection,
+            segments: options.map { BrevSegment($0[keyPath: name], value: $0) },
+            controlWidth: width
+        )
     }
 
     // MARK: - Message list
+
+    static let readingPaneTitle = String(localized: "Reading pane", bundle: .module)
 
     private var messageListGroup: some View {
         SettingsGroup(title: String(localized: "Message list", bundle: .module)) {
@@ -139,22 +136,21 @@ struct AppearanceSection: View {
             #endif
             SettingsSegmentedRow(
                 title: String(localized: "Preview lines", bundle: .module),
-                selection: $mailbox.previewLineCount
-            ) {
-                ForEach(MailboxPreviewLineCount.allCases) { count in
-                    Text(count.shortTitle).tag(count)
-                }
-            }
+                selection: $mailbox.previewLineCount,
+                segments: MailboxPreviewLineCount.allCases.map { BrevSegment($0.shortTitle, value: $0) }
+            )
             SettingsToggleRow(
                 title: String(localized: "Sender images", bundle: .module),
                 isOn: $mailbox.showSenderAvatars
             )
-            SettingsPickerRow(
-                title: String(localized: "Reading pane", bundle: .module),
-                selection: $mailbox.readingPanePlacement
-            ) {
-                ForEach(MailboxReadingPanePlacement.allCases) { placement in
-                    Text(placement.title).tag(placement)
+            if SettingsWindowPolicy.hasRoomForReadingPane {
+                SettingsPickerRow(
+                    title: Self.readingPaneTitle,
+                    selection: $mailbox.readingPanePlacement
+                ) {
+                    ForEach(MailboxReadingPanePlacement.allCases) { placement in
+                        Text(placement.title).tag(placement)
+                    }
                 }
             }
         }
@@ -163,8 +159,7 @@ struct AppearanceSection: View {
     // MARK: - Accent colour
 
     #if os(iOS)
-    /// Accent source as a native menu row; the custom color and the way back
-    /// to the theme accent follow as plain rows.
+    /// Accent source as a native menu row; a custom color follows as its own row.
     @ViewBuilder
     private var iOSAccentRows: some View {
         Picker(selection: accentSourceBinding) {
@@ -191,8 +186,7 @@ struct AppearanceSection: View {
                     .foregroundStyle(theme.textPrimary.color)
             }
         }
-        .pickerStyle(.menu)
-        .tint(theme.textSecondary.color)
+        .brevMenuPicker()
         .id(String(localized: "Accent color", bundle: .module))
         if AppearanceAccentChoice(themeSettings) == .source(.custom) {
             ColorPicker(
@@ -200,12 +194,6 @@ struct AppearanceSection: View {
                 selection: accentColorBinding,
                 supportsOpacity: false
             )
-        }
-        if themeSettings.accentSource != .theme {
-            Button(String(localized: "Follow theme", bundle: .module)) {
-                updateThemeSettings { $0.accentSource = .theme }
-            }
-            .foregroundStyle(theme.accent.color)
         }
     }
     #else
@@ -265,19 +253,16 @@ struct AppearanceSection: View {
 
     // MARK: - Themes
 
+    /// The two themes Brev switches between, as they look.
     private var themePairRow: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: BrevSpacing.md) {
-                themeChoice(.light)
-                themeChoice(.dark)
-            }
-
-            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                themeChoice(.light)
-                themeChoice(.dark)
-            }
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: BrevSpacing.lg))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: BrevSpacing.md))
+        return layout {
+            themeChoice(.light)
+            themeChoice(.dark)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, BrevSpacing.xs)
         // The line below spans both, not only from the name of the first.
         .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
     }
@@ -288,16 +273,28 @@ struct AppearanceSection: View {
             increasedContrast: colorSchemeContrast == .increased
         )
         return Button { pickerSlot = candidate } label: {
-            HStack(spacing: BrevSpacing.sm) {
-                SelectedThemeSummary(candidate: candidate)
-                Spacer(minLength: BrevSpacing.xs)
-                Image(systemName: "chevron.right")
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-                    .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                ThemeSwatch(candidate: candidate)
+                    .frame(height: 88)
+                HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.xs) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(candidate.mode.pickerLabel)
+                            .brevFont(.footnote)
+                            .foregroundStyle(theme.textSecondary.color)
+                        Text(candidate.name)
+                            .brevFont(.body)
+                            .foregroundStyle(theme.textPrimary.color)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: BrevSpacing.xs)
+                    Image(systemName: "chevron.right")
+                        .brevFont(.caption)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .accessibilityHidden(true)
+                }
             }
-            .frame(minHeight: 44)
             .contentShape(Rectangle())
+            .accessibilityElement(children: .combine)
         }
         .buttonStyle(.plain)
     }
@@ -425,29 +422,6 @@ private extension BrevThemeMode {
     }
 }
 
-private struct SelectedThemeSummary: View {
-    @Environment(\.brevTheme) private var theme
-    let candidate: BrevTheme
-
-    var body: some View {
-        HStack(spacing: BrevSpacing.xs) {
-            ThemeSwatch(candidate: candidate)
-                .frame(width: 58, height: 40)
-
-            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                Text(candidate.mode.pickerLabel)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-                Text(candidate.name)
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textPrimary.color)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-}
-
 /// Keep only edits in the sheet. Dismissal drops them and Apply preserves unrelated settings changes.
 struct ThemePickerDraft {
     var filter: BrevThemeMode?
@@ -511,6 +485,9 @@ struct ThemePickerSheet: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @Binding var themeSettings: AppearanceThemeSettings
     @State private var draft: ThemePickerDraft
+    #if os(iOS)
+    @FocusState private var isSearching: Bool
+    #endif
     let onSettingsChanged: () -> Void
 
     private var columns: [GridItem] {
@@ -531,109 +508,118 @@ struct ThemePickerSheet: View {
 
     private var preview: AppearanceThemeSettings { draft.applying(to: themeSettings) }
 
+    /// The slots a choice in the list below can change.
+    private var previewedModes: [BrevThemeMode] {
+        draft.filter.map { [$0] } ?? [.light, .dark]
+    }
+
     var body: some View {
+        #if os(macOS)
+        BrevDialog(String(localized: "All Themes", bundle: .module), scrolls: false) {
+            VStack(spacing: BrevSpacing.md) {
+                HStack(spacing: BrevSpacing.md) {
+                    modeFilter(expands: false)
+                    Spacer(minLength: 0)
+                    BrevSearchField(text: $draft.query, prompt: String(localized: "Search themes", bundle: .module))
+                        .frame(width: 220)
+                }
+                choices
+            }
+            .padding([.horizontal, .top], BrevSpacing.lg)
+        } footer: {
+            BrevDialogActions(
+                cancelTitle: String(localized: "Cancel", bundle: .module),
+                confirmTitle: String(localized: "Apply", bundle: .module),
+                canConfirm: themeSettings != preview,
+                onCancel: { dismiss() },
+                onConfirm: apply
+            )
+        }
+        .frame(width: 660)
+        .frame(minHeight: 480, idealHeight: 640, maxHeight: 720)
+        #else
         NavigationStack {
             VStack(spacing: BrevSpacing.sm) {
-                #if os(macOS)
-                BrevSearchField(text: $draft.query, prompt: String(localized: "Search themes", bundle: .module))
-                #else
-                HStack(spacing: BrevSpacing.sm) {
-                    Image(systemName: "magnifyingglass").accessibilityHidden(true)
-                    TextField(
-                        String(localized: "Search themes", bundle: .module), text: $draft.query,
-                        prompt: Text("Search themes", bundle: .module).foregroundStyle(theme.textSecondary.color)
-                    )
-                    .foregroundStyle(theme.textPrimary.color)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.search)
-                    if !draft.query.isEmpty {
-                        SettingsIconButton(
-                            systemName: "xmark.circle.fill",
-                            label: String(localized: "Clear search", bundle: .module)
-                        ) {
-                            draft.query = ""
-                        }
-                    }
-                }
-                .foregroundStyle(theme.textSecondary.color)
-                .padding(.leading, BrevSpacing.md)
-                .frame(minHeight: 44)
-                .background(theme.bgSecondary.color, in: RoundedRectangle(cornerRadius: BrevRadius.md))
-                #endif
-                Picker(String(localized: "Theme appearance", bundle: .module), selection: $draft.filter) {
-                    Text("Theme filter: All", bundle: .module).tag(BrevThemeMode?.none)
-                    Text("Light", bundle: .module).tag(BrevThemeMode?.some(.light))
-                    Text("Dark", bundle: .module).tag(BrevThemeMode?.some(.dark))
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-
-                GeometryReader { proxy in
-                    // Let both previews scroll away when the keyboard or large text needs the space.
-                    let wide = proxy.size.width >= 540 && !dynamicTypeSize.isAccessibilitySize
-                    let pinned = dynamicTypeSize <= .xLarge && proxy.size.height > (wide ? 240 : 380)
-                    VStack(spacing: BrevSpacing.sm) {
-                        if pinned { comparison(wide: wide) }
-                        ScrollView {
-                            if !pinned, draft.query.isEmpty { comparison(wide: wide) }
-                            themes
-                            if !pinned, !draft.query.isEmpty { comparison(wide: wide) }
-                        }
-                        .id(draft.filter)
-                        .id(draft.query)
-                        #if os(iOS)
-                            .scrollDismissesKeyboard(.interactively)
-                        #endif
-                    }
-                }
-                #if os(macOS)
-                HStack(spacing: BrevSpacing.sm) {
-                    Spacer()
-                    cancelButton
-                    applyButton
-                }
-                #endif
+                phoneSearch
+                modeFilter(expands: true)
+                choices
             }
             .padding(BrevSpacing.lg)
             .background(theme.bgPrimary.color.ignoresSafeArea())
             .tint(theme.semanticAccent.color)
             .navigationTitle(String(localized: "All Themes", bundle: .module))
-            #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { cancelButton }
-                    ToolbarItem(placement: .confirmationAction) { applyButton }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(String(localized: "Cancel", bundle: .module)) { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                        .brevBarButton()
                 }
-            #endif
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(String(localized: "Apply", bundle: .module), action: apply)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(themeSettings == preview)
+                }
+            }
         }
-        #if os(macOS)
-        .frame(minWidth: 620, minHeight: 520)
-        #else
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         #endif
     }
 
-    private var cancelButton: some View {
-        Button(String(localized: "Cancel", bundle: .module)) { dismiss() }
-            .keyboardShortcut(.cancelAction)
+    #if os(iOS)
+    private var phoneSearch: some View {
+        BrevSearchField(
+            text: $draft.query,
+            prompt: String(localized: "Search themes", bundle: .module),
+            isFocused: $isSearching
+        )
+    }
+    #endif
+
+    private func modeFilter(expands: Bool) -> some View {
+        BrevSegmentedControl(
+            String(localized: "Theme appearance", bundle: .module), selection: $draft.filter,
+            segments: [
+                .init(String(localized: "Theme filter: All", bundle: .module), value: BrevThemeMode?.none),
+                .init(String(localized: "Light", bundle: .module), value: .light),
+                .init(String(localized: "Dark", bundle: .module), value: .dark)
+            ],
+            expands: expands
+        )
     }
 
-    private var applyButton: some View {
-        Button(String(localized: "Apply", bundle: .module)) {
-            themeSettings = preview
-            onSettingsChanged()
-            dismiss()
+    private var choices: some View {
+        GeometryReader { proxy in
+            // Let the previews scroll away when the keyboard or large text needs the space.
+            let wide = proxy.size.width >= 540 && !dynamicTypeSize.isAccessibilitySize
+            let pinned = dynamicTypeSize <= .xLarge && proxy.size.height > (wide || previewedModes.count == 1 ? 240 : 380)
+            VStack(spacing: BrevSpacing.sm) {
+                if pinned { comparison(wide: wide) }
+                ScrollView {
+                    if !pinned, draft.query.isEmpty { comparison(wide: wide) }
+                    themes
+                    if !pinned, !draft.query.isEmpty { comparison(wide: wide) }
+                }
+                .id(draft.filter)
+                .id(draft.query)
+                #if os(iOS)
+                    .scrollDismissesKeyboard(.interactively)
+                #endif
+            }
         }
-        .keyboardShortcut(.defaultAction)
-        .disabled(themeSettings == preview)
+    }
+
+    private func apply() {
+        themeSettings = preview
+        onSettingsChanged()
+        dismiss()
     }
 
     private func comparison(wide: Bool) -> some View {
         let layout = wide ? AnyLayout(HStackLayout(spacing: BrevSpacing.md)) : AnyLayout(VStackLayout(spacing: BrevSpacing.sm))
         return layout {
-            ForEach([BrevThemeMode.light, .dark], id: \.self) { mode in
+            ForEach(previewedModes, id: \.self) { mode in
                 let current = preview.selectedTheme(for: mode)
                 let resetLabel = mode == .dark ? String(localized: "Reset dark theme", bundle: .module)
                     : String(localized: "Reset light theme", bundle: .module)
@@ -711,9 +697,7 @@ private struct ThemeMailPreview: View {
                     .fontWeight(.semibold)
                     .padding(BrevSpacing.sm)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(candidate.selection.color)
-                    .overlay(alignment: .leading) { candidate.accent.color.frame(width: 2) }
-                    .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
+                    .background(candidate.selection.color, in: RoundedRectangle(cornerRadius: BrevRadius.sm))
                 Text("Design team", bundle: .module)
                     .padding(.horizontal, BrevSpacing.sm)
             }
@@ -748,6 +732,7 @@ private struct ThemeMailPreview: View {
 
 private struct ThemeTile: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
     let candidate: BrevTheme
     let isSelected: Bool
 
@@ -775,8 +760,11 @@ private struct ThemeTile: View {
         .background(isSelected ? theme.selection.color : theme.bgSecondary.color)
         .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md))
         .overlay {
-            RoundedRectangle(cornerRadius: BrevRadius.md)
-                .strokeBorder(isSelected ? theme.semanticAccent.color : theme.border.color, lineWidth: isSelected ? 2 : 1)
+            if isSelected || contrast == .increased {
+                RoundedRectangle(cornerRadius: BrevRadius.md).strokeBorder(
+                    (isSelected ? theme.semanticAccent : theme.controlBorder).color, lineWidth: isSelected ? 2 : 1
+                )
+            }
         }
         .contentShape(RoundedRectangle(cornerRadius: BrevRadius.md))
     }
@@ -793,8 +781,7 @@ private struct ThemeSwatch: View {
                 VStack(spacing: unit) {
                     Capsule().fill(candidate.textPrimary.color)
                         .padding(unit * 0.6)
-                        .background(candidate.selection.color)
-                        .overlay(alignment: .leading) { accent.frame(width: 2) }
+                        .background(candidate.selection.color, in: RoundedRectangle(cornerRadius: unit * 0.6))
                     Capsule().fill(candidate.textSecondary.color.opacity(0.6))
                     Capsule().fill(candidate.textSecondary.color.opacity(0.6))
                 }

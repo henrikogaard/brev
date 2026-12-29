@@ -33,22 +33,22 @@ public enum PIMCollectionDiscoveryError: Error, Sendable, Hashable, LocalizedErr
         switch self {
         case .authenticationRequired:
             return String(
-                localized: "Google rejected the account's authorization. Reconnect the source to grant access again.",
+                localized: "Google no longer gives Brev access. Connect the account again in Settings → Accounts.",
                 bundle: .module
             )
         case .serviceDisabled:
             return String(
-                localized: "The Google API this source uses (Calendar, People, or Tasks) is not enabled for Brev's sign-in project. Enable it in Google Cloud Console — reconnecting cannot fix this.",
+                localized: "This Google service isn't turned on for this version of Brev. Connecting again won't help.",
                 bundle: .module
             )
         case .transportFailed:
             return String(
-                localized: "Google could not be reached. Check the connection and try again.",
+                localized: "Brev couldn't reach Google. Check the connection and try again.",
                 bundle: .module
             )
         case .invalidResponse:
             return String(
-                localized: "Google returned an unexpected response. Try refreshing again.",
+                localized: "Google sent an answer Brev didn't expect. Try again.",
                 bundle: .module
             )
         }

@@ -10,79 +10,83 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevBackend
 import BrevDesign
 import BrevThemes
 import SwiftUI
 
 /// The messages someone asked to be reminded about.
 struct FollowUpsSection: View {
+    @Environment(\.locale) private var locale
+    @Environment(\.timeZone) private var timeZone
     @StoredSettings private var settings: FollowUpSettings
+    /// The messages behind the reminders, read from the mail on this device.
+    @State private var messages: [FollowUpReminder.ID: MessageHeader] = [:]
+    private let backendProvider: @MainActor (BrevAccount.ID) -> (any MailBackend)?
 
-    init(settingsStore: SettingsPersistenceStore = .standard) {
+    init(
+        settingsStore: SettingsPersistenceStore = .standard,
+        backendProvider: @escaping @MainActor (BrevAccount.ID) -> (any MailBackend)? = { _ in nil }
+    ) {
         _settings = StoredSettings(settingsStore)
+        self.backendProvider = backendProvider
     }
 
     var body: some View {
         SectionScaffold(title: SettingsSubpage.followUps.title) {
             SettingsGroup(subtitle: String(
-                localized: "Set a reminder from an open message or its menu. Reminders are never sent to the mail server.",
+                localized: "You set a reminder from a message you want to come back to. Your mail server doesn't see them.",
                 bundle: .module
             )) {
-                let reminders = settings.activeReminders
-                if reminders.isEmpty {
-                    SettingsEmptyRow(String(localized: "No active follow-up reminders.", bundle: .module))
+                if settings.activeReminders.isEmpty {
+                    SettingsEmptyRow(String(localized: "No reminders.", bundle: .module))
                 }
-                SettingsList(reminders) { reminder in
-                    FollowUpReminderRow(reminder: reminder) {
-                        change { $0.complete(id: reminder.id) }
-                    } onDismiss: {
-                        change { $0.dismiss(id: reminder.id) }
+                SettingsList(settings.activeReminders) { reminder in
+                    SettingsItemRow(title: title(of: reminder), detail: detail(of: reminder)) {
+                        SettingsButton(String(localized: "Done", bundle: .module)) { complete(reminder) }
+                            .fixedSize()
                     }
                 }
             }
         }
+        .task(id: settings.activeReminders.map(\.id)) { await loadMessages() }
         .onReceive(NotificationCenter.default.publisher(for: .brevFollowUpDidChange)) { _ in $settings.reload() }
     }
 
-    private func change(_ change: (inout FollowUpSettings) -> Void) {
-        $settings.update(change)
+    private func complete(_ reminder: FollowUpReminder) {
+        $settings.update { $0.complete(id: reminder.id) }
         NotificationCenter.default.post(name: .brevFollowUpDidChange, object: nil)
     }
-}
 
-private struct FollowUpReminderRow: View {
-    @Environment(\.brevTheme) private var theme
-    @Environment(\.locale) private var locale
-    @Environment(\.timeZone) private var timeZone
-    let reminder: FollowUpReminder
-    let onComplete: () -> Void
-    let onDismiss: () -> Void
-
-    var body: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                // A reminder stores no subject, so the dates tell them apart.
-                Text(verbatim: text(for: reminder.dueAt, time: .shortened))
-                    .settingsListTitle()
-                    .foregroundStyle(reminder.isDue() ? theme.warning.color : theme.textPrimary.color)
-                Text(verbatim: detail)
-                    .settingsListDetail()
-                    .foregroundStyle(theme.textSecondary.color)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            SettingsButton(String(localized: "Done", bundle: .module), action: onComplete)
-            SettingsButton(String(localized: "Dismiss", bundle: .module), style: .tertiary, action: onDismiss)
-        }
-    }
-
-    private var detail: String {
-        let created = text(for: reminder.noReplyMetadata?.sentAt ?? reminder.createdAt, time: .omitted)
+    /// The message's subject, or what kind of reminder it is when the message
+    /// is not on this device.
+    private func title(of reminder: FollowUpReminder) -> String {
+        if let subject = messages[reminder.id]?.subject, !subject.isEmpty { return subject }
         return reminder.isAutomaticNoReply
-            ? String(localized: "No reply yet to a message you sent \(created)", bundle: .module)
-            : String(localized: "Reminder set \(created)", bundle: .module)
+            ? String(localized: "No reply yet", bundle: .module)
+            : String(localized: "Message to follow up", bundle: .module)
     }
 
-    private func text(for date: Date, time: Date.FormatStyle.TimeStyle) -> String {
-        date.formatted(Date.FormatStyle(date: .abbreviated, time: time, locale: locale, timeZone: timeZone))
+    /// When the reminder comes, and who the message is from.
+    private func detail(of reminder: FollowUpReminder) -> String {
+        let due = reminder.dueAt.formatted(
+            Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale, timeZone: timeZone)
+        )
+        guard let header = messages[reminder.id] else { return due }
+        let about = reminder.isAutomaticNoReply
+            ? String(localized: "No reply yet", bundle: .module)
+            : header.from.name.flatMap { $0.isEmpty ? nil : $0 } ?? header.from.email
+        return due + " · " + about
+    }
+
+    /// Reads only what is already on this device. A reminder does not store the
+    /// subject, because it can be synced through iCloud.
+    private func loadMessages() async {
+        for reminder in settings.activeReminders where messages[reminder.id] == nil {
+            guard let accountID = reminder.accountID, let folderID = reminder.folderID,
+                  let provider = backendProvider(accountID)?.extensionService(CachedMessageHeaderProviding.self)
+            else { continue }
+            messages[reminder.id] = await provider.cachedMessageHeader(messageID: reminder.messageID, folderID: folderID)
+        }
     }
 }

@@ -15,7 +15,7 @@ import Foundation
 
 enum CachedPDFClause {
     static let pattern = #"(?<!\S)(?:(?:with|has|med|har)\s+(?:(?:a|en)\s+)?)?pdf(?:s|-vedlegg)?(?=\s|$)"#
-    static var title: String { String(localized: "Has: PDF (cached)", bundle: .module) }
+    static var title: String { String(localized: "Has PDF, on this device", bundle: .module) }
 }
 
 /// File type is proven by cached attachment metadata, independently of the header's attachment hint.
@@ -24,7 +24,7 @@ enum CachedPDFSearch {
         case requiresLocalSearch
 
         var errorDescription: String? {
-            String(localized: "PDF search uses downloaded mail. Choose an on-device search.", bundle: .module)
+            String(localized: "Brev finds PDFs only in downloaded mail. Search on this device instead.", bundle: .module)
         }
     }
 

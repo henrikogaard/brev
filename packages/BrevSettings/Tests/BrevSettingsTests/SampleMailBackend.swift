@@ -30,12 +30,15 @@ final class SampleMailBackend: MailBackend, ServerRuleManaging, SyncConflictMana
     var unsyncedChanges = 0
     private(set) var openedMailboxID: Mailbox.ID?
 
+    var folderList: [Folder] = []
     var rules: [ServerRule] = []
     /// What the next changes to the rules run into, in this order. After that they succeed.
     var ruleFailures: [any Error] = []
     /// The ID a saved rule gets, when the service replaces a rule instead of changing it.
     var newRuleID: ServerRule.ID?
     private(set) var timesRulesWereLoaded = 0
+    /// Happens while the list of rules, a changed rule or a copy is on its way back.
+    var onTheWay: (() async -> Void)?
 
     init(
         _ account: BrevAccount = BrevAccount(id: "acct-1", displayName: "Me", emailAddress: "me@example.org"),
@@ -56,6 +59,11 @@ final class SampleMailBackend: MailBackend, ServerRuleManaging, SyncConflictMana
         return mailboxList
     }
 
+    func currentMailbox() async throws -> Mailbox {
+        guard let mailbox = mailboxList?.first else { throw Unreachable() }
+        return mailbox
+    }
+
     func switchMailbox(id: String) async throws { openedMailboxID = id }
     func unsyncedChangeCount() async -> Int { unsyncedChanges }
 
@@ -63,10 +71,19 @@ final class SampleMailBackend: MailBackend, ServerRuleManaging, SyncConflictMana
 
     func serverRules(for _: MailSourceID) async throws -> [ServerRule] {
         timesRulesWereLoaded += 1
-        return rules
+        let answer = rules
+        await passTime()
+        return answer
+    }
+
+    private func passTime() async {
+        let happens = onTheWay
+        onTheWay = nil
+        await happens?()
     }
 
     func saveServerRule(_ rule: ServerRule, sourceID _: MailSourceID) async throws -> ServerRule {
+        await passTime()
         if !ruleFailures.isEmpty { throw ruleFailures.removeFirst() }
         guard let newRuleID else { return rule }
         return ServerRule(
@@ -75,6 +92,7 @@ final class SampleMailBackend: MailBackend, ServerRuleManaging, SyncConflictMana
     }
 
     func deleteServerRule(id: String, sourceID _: MailSourceID) async throws {
+        await passTime()
         if !ruleFailures.isEmpty { throw ruleFailures.removeFirst() }
         rules.removeAll { $0.id == id }
     }
@@ -93,8 +111,7 @@ final class SampleMailBackend: MailBackend, ServerRuleManaging, SyncConflictMana
     func disconnect() async {}
     nonisolated func subscribeToChanges() -> AsyncStream<MailEvent> { AsyncStream { $0.finish() } }
     func replayOfflineMutations() async {}
-    func currentMailbox() async throws -> Mailbox { fatalError("unused") }
-    func folders() async throws -> [Folder] { fatalError("unused") }
+    func folders() async throws -> [Folder] { folderList }
     func refresh(folder _: Folder) async throws { fatalError("unused") }
     func createFolder(name _: String, parentID _: Folder.ID?) async throws -> Folder { fatalError("unused") }
     func renameFolder(id _: Folder.ID, name _: String) async throws -> Folder { fatalError("unused") }

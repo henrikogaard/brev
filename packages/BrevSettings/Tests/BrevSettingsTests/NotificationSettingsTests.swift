@@ -229,40 +229,21 @@ struct NotificationSettingsTests {
         #expect(restored.accountOverrides == settings.accountOverrides)
     }
 
-    @Test("quiet hours labels format correctly")
-    func quietHoursLabelsFormatCorrectly() throws {
-        let settings = NotificationSettings(
-            notificationsEnabled: false,
-            badgeEnabled: true,
-            badgePolicy: .inboxUnread,
-            soundEnabled: true,
-            showPreviews: true,
-            accountOverrides: [:],
-            quietHoursEnabled: false,
-            quietHoursStart: 0,
-            quietHoursEnd: 12
-        )
-
-        #expect(settings.quietHoursStartLabel == "12:00 AM")
-        #expect(settings.quietHoursEndLabel == "12:00 PM")
+    @Test("quiet hours follow the clock of the language, whatever time zone the device is in")
+    func quietHourLabels() {
+        let american = Locale(identifier: "en_US")
+        #expect([0, 12, 13, 23].map { NotificationSettings.hourLabel($0, locale: american) }.map(Self.plainSpaces) == [
+            "12:00 AM", "12:00 PM", "1:00 PM", "11:00 PM",
+        ])
+        let norwegian = Locale(identifier: "nb_NO")
+        #expect(NotificationSettings.hourLabel(22, locale: norwegian) == "22:00")
+        // Newer systems write the early hours without the zero.
+        #expect(["07:00", "7:00"].contains(NotificationSettings.hourLabel(7, locale: norwegian)))
     }
 
-    @Test("quiet hours labels format PM hours correctly")
-    func quietHoursLabelsFormatPMHoursCorrectly() throws {
-        let settings = NotificationSettings(
-            notificationsEnabled: false,
-            badgeEnabled: true,
-            badgePolicy: .inboxUnread,
-            soundEnabled: true,
-            showPreviews: true,
-            accountOverrides: [:],
-            quietHoursEnabled: false,
-            quietHoursStart: 13,
-            quietHoursEnd: 23
-        )
-
-        #expect(settings.quietHoursStartLabel == "1:00 PM")
-        #expect(settings.quietHoursEndLabel == "11:00 PM")
+    /// Dates have a narrow no-break space before AM and PM.
+    private static func plainSpaces(_ text: String) -> String {
+        text.replacingOccurrences(of: "\u{202F}", with: " ")
     }
 
     private static func makeDefaults() throws -> UserDefaults {

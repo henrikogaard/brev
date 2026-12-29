@@ -42,119 +42,96 @@ public struct SettingsUpdateActions {
     }
 }
 
-/// Looks for a new version now. A copy that cannot update itself reads the GitHub
-/// release feed instead, only when asked.
-struct UpdateCheckGroup: View {
-    @Environment(\.brevTheme) private var theme
-    @State private var githubUpdateState: GitHubUpdateState = .idle
+/// The version on this Mac, a check for a newer one, and where the other app is (ADR-0080).
+///
+/// A copy that cannot update itself reads the GitHub release feed, only when asked.
+struct UpdateGroup: View {
+    @Environment(\.openURL) private var openURL
+    @State private var check: GitHubUpdateState
 
-    let updateActions: SettingsUpdateActions
-    /// The installed app version, sourced from CFBundleShortVersionString.
-    var installedVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
+    private let updateActions: SettingsUpdateActions
+    private let ring: UpdateRing
+    private let installedVersion: String
 
-    var body: some View {
-        if updateActions.isManualCheckAvailable {
-            SettingsButtonRow {
-                SettingsButton(
-                    String(localized: "Check for Updates", bundle: .module), systemImage: "arrow.triangle.2.circlepath"
-                ) {
-                    updateActions.performManualCheckIfAvailable()
-                }
-            }
-        } else {
-            SettingsGroup(
-                title: String(localized: "Updates", bundle: .module),
-                subtitle: String(
-                    localized: "This copy of Brev can't update itself. The check asks api.github.com for the latest version and installs nothing.",
-                    bundle: .module
-                )
-            ) {
-                githubUpdateResult
-                SettingsButton(
-                    githubUpdateState == .checking
-                        ? String(localized: "Checking…", bundle: .module)
-                        : String(localized: "Check now", bundle: .module),
-                    systemImage: "arrow.triangle.2.circlepath"
-                ) {
-                    Task { await runGitHubCheck() }
-                }
-                .disabled(githubUpdateState == .checking)
-            }
-        }
+    /// - Parameters:
+    ///   - ring: Which of the two apps this is, Stable or Nightly.
+    ///   - installedVersion: The app's version, from CFBundleShortVersionString.
+    ///   - initialCheck: What the last check found; tests start with an answer.
+    init(
+        updateActions: SettingsUpdateActions,
+        ring: UpdateRing,
+        installedVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0",
+        initialCheck: GitHubUpdateState = .idle
+    ) {
+        self.updateActions = updateActions
+        self.ring = ring
+        self.installedVersion = installedVersion
+        _check = State(initialValue: initialCheck)
     }
 
-    @ViewBuilder
-    private var githubUpdateResult: some View {
-        switch githubUpdateState {
-        case .idle:
-            EmptyView()
-        case .checking:
-            HStack(spacing: BrevSpacing.sm) {
-                ProgressView().controlSize(.small)
-                Text("Checking for updates…", bundle: .module)
-                    .brevFont(.body)
-                    .foregroundStyle(theme.textSecondary.color)
-            }
-        case .upToDate(let version):
-            Label(String(localized: "Brev \(version) is up to date.", bundle: .module), systemImage: "checkmark.circle.fill")
-                .brevFont(.body)
-                .foregroundStyle(theme.success.color)
-        case .updateAvailable(let latest, let url, _):
-            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                Label(String(localized: "Brev \(latest) is available.", bundle: .module), systemImage: "arrow.down.circle.fill")
-                    .brevFont(.subheadline)
-                    .foregroundStyle(theme.semanticAccent.color)
-                if let url {
-                    Link(String(localized: "View release notes →", bundle: .module), destination: url)
-                        .brevFont(.body)
-                        .foregroundStyle(theme.semanticAccent.color)
-                }
-            }
-        case .failed(let message):
-            Label(message, systemImage: "exclamationmark.triangle")
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
-        }
-    }
-
-    private func runGitHubCheck() async {
-        guard githubUpdateState != .checking else { return }
-        githubUpdateState = .checking
-        let checker = GitHubReleaseChecker(repository: GitHubReleaseChecker.brevRepository)
-        let state = await checker.check(
-            installedVersion: installedVersion,
-            throttleInterval: 0
-        )
-        githubUpdateState = state
-    }
-}
-
-/// Which of the two apps this is, Stable or Nightly, and where to get the other (ADR-0080).
-struct VersionTypeGroup: View {
-    @Environment(\.brevTheme) private var theme
-    let ring: UpdateRing
+    private var other: UpdateRing { ring == .stable ? .nightly : .stable }
 
     var body: some View {
         SettingsGroup(
-            title: String(localized: "Version type", bundle: .module),
-            subtitle: String(
-                localized: "Stable and Nightly are separate apps. Download the other one to switch.",
-                bundle: .module
-            )
+            title: String(localized: "Updates", bundle: .module),
+            subtitle: updateActions.isManualCheckAvailable
+                ? ""
+                : String(
+                    localized: "This copy can't update itself. Check Now asks api.github.com for the newest version and installs nothing.",
+                    bundle: .module
+                )
         ) {
-            SettingsRowLabel(title: ring.title, subtitle: ring.subtitle)
-            Link(destination: ring.otherRingDownloadURL) {
-                Label(otherRingLinkTitle, systemImage: "arrow.down.circle")
-                    .brevFont(.body, desktopSize: SettingsLayout.rowTitleSize)
-                    .foregroundStyle(theme.semanticAccent.color)
+            SettingsValueRow(
+                title: String(localized: "Installed version", bundle: .module), value: "\(installedVersion) · \(ring.title)"
+            ) {
+                SettingsButton(
+                    check == .checking
+                        ? String(localized: "Checking…", bundle: .module)
+                        : String(localized: "Check Now", bundle: .module)
+                ) {
+                    if updateActions.isManualCheckAvailable {
+                        updateActions.performManualCheckIfAvailable()
+                    } else {
+                        Task { await checkGitHub() }
+                    }
+                }
+                .disabled(check == .checking)
             }
+            result
+            SettingsLinkRow(title: other.downloadTitle, subtitle: other.subtitle, destination: ring.otherRingDownloadURL)
         }
     }
 
-    private var otherRingLinkTitle: String {
-        switch ring {
-        case .stable: String(localized: "Get Brev Nightly", bundle: .module)
-        case .nightly: String(localized: "Get Brev Stable", bundle: .module)
+    /// What the check at GitHub found. A copy that updates itself shows this in its own window.
+    @ViewBuilder
+    private var result: some View {
+        switch check {
+        case .idle, .checking:
+            EmptyView()
+        case .upToDate:
+            BrevInlineStatus(message: String(localized: "This is the newest version.", bundle: .module), tone: .success)
+                .settingsStatusPlacement()
+        case .updateAvailable(let latest, let page, _):
+            BrevInlineStatus(
+                message: String(localized: "Brev \(latest) is available.", bundle: .module),
+                tone: .info,
+                actionTitle: page == nil ? nil : String(localized: "Open Download Page", bundle: .module),
+                onAction: page.map { page in { openURL(page) } }
+            )
+            .settingsStatusPlacement()
+        case .failed(let message):
+            BrevInlineStatus(
+                message: String(localized: "Couldn't check for updates. \(message)", bundle: .module), tone: .warning,
+                lineLimit: nil
+            )
+            .settingsStatusPlacement()
         }
+    }
+
+    private func checkGitHub() async {
+        guard check != .checking else { return }
+        check = .checking
+        check = await GitHubReleaseChecker(repository: GitHubReleaseChecker.brevRepository)
+            .check(installedVersion: installedVersion, throttleInterval: 0)
     }
 }

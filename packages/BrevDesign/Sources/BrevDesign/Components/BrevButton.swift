@@ -16,40 +16,30 @@ import SwiftUI
 
 /// Visual variant of `BrevButton`.
 public enum BrevButtonStyle: Sendable, Hashable {
-    /// Filled accent button — main CTAs (e.g. Send).
+    /// Filled with the accent: the one thing a page or dialog is there for (Send, Save).
     case primary
-    /// Outline button — secondary actions (Cancel, Save Draft).
+    /// A neutral fill: everything else that is pressed (Cancel, Try Again).
     case secondary
-    /// Borderless tinted-text button — tertiary actions in toolbars.
+    /// Only the title, in the accent, for an action that should stay in the background.
     case tertiary
-    /// Filled danger button — destructive confirmations.
+    /// Filled with the danger colour in a confirmation. In a row it is a neutral button with a red title.
     case destructive
 }
 
 /// How much room a `BrevButton` takes.
 public enum BrevButtonSize: Sendable, Hashable {
-    /// Dialogs, sheets and the reader's main actions.
+    /// Dialogs, sheets and the main action of a page.
     case regular
-    /// Beside other controls in a row, at about the height of a popup button.
-    /// Only `primary` is filled with a colour here; `destructive` is the
-    /// standard shape outlined and labelled in the danger colour, so a pane with several
-    /// buttons stays quiet (#405).
+    /// Beside other controls in a row, as tall as a pop-up button.
     case compact
 }
 
-/// Brev's primary button primitive.
+/// Brev's push button.
 ///
-/// Always pulls colors from the environment theme. Per ADR-0028
-/// invariant 3, views must not introduce literal colors — this
-/// component is the only sanctioned way to express "the button color"
-/// in user-facing surfaces.
+/// It has the shape, the height and the quiet fill of the system's own buttons, in the colours of the theme.
+/// Views never draw a button's fill, outline or shape themselves. A `Link`, a `ShareLink` or a picker that
+/// brings its own button gets the same look with ``BrevPushButtonStyle``.
 public struct BrevButton: View {
-    @Environment(\.brevTheme) private var theme
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.colorSchemeContrast) private var contrast
-    @ScaledMetric(relativeTo: .headline) private var scaledMinimumHeight: CGFloat = 44
-    @State private var isHovered = false
-
     private enum Title {
         case localized(LocalizedStringKey, bundle: Bundle?)
         case verbatim(String)
@@ -124,7 +114,7 @@ public struct BrevButton: View {
 
     public var body: some View {
         Button(action: action) {
-            HStack(spacing: BrevSpacing.xs) {
+            HStack(spacing: 5) {
                 if let systemImage {
                     Image(systemName: systemImage)
                         .imageScale(.small)
@@ -138,131 +128,156 @@ public struct BrevButton: View {
                 }
                 if let keyHint {
                     Text(verbatim: keyHint)
-                        .brevFont(.caption)
-                        .padding(.horizontal, BrevSpacing.xs)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous)
-                                .strokeBorder(foreground.opacity(0.45), lineWidth: 1)
-                        )
-                        .padding(.leading, BrevSpacing.xxs)
+                        .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                 }
             }
+        }
+        .buttonStyle(BrevPushButtonStyle(style, size: size, expands: expands))
+    }
+}
+
+/// The look of ``BrevButton`` for a control that draws its own button, such as `Link`, `ShareLink` or `PhotosPicker`.
+///
+/// Sizes, shapes and fills follow the system's own push buttons: a capsule on macOS 26 and iOS 26, a rounded
+/// rectangle on earlier systems and in rows on the Mac. Nothing has an outline until Increase Contrast asks for one.
+public struct BrevPushButtonStyle: ButtonStyle {
+    private let style: BrevButtonStyle
+    private let size: BrevButtonSize
+    private let expands: Bool
+
+    /// Creates the look.
+    /// - Parameters:
+    ///   - style: What the button is for.
+    ///   - size: How much room it takes.
+    ///   - expands: Fills the width it is offered.
+    public init(_ style: BrevButtonStyle = .primary, size: BrevButtonSize = .regular, expands: Bool = false) {
+        self.style = style
+        self.size = size
+        self.expands = expands
+    }
+
+    /// Draws the label on the button's fill.
+    public func makeBody(configuration: Configuration) -> some View {
+        BrevPushButtonFace(configuration: configuration, style: style, size: size, expands: expands)
+    }
+}
+
+/// The measures of the system's push buttons.
+struct BrevPushButtonMetrics {
+    let height: CGFloat
+    let padding: CGFloat
+    let cornerRadius: CGFloat
+
+    init(size: BrevButtonSize, controlSize: ControlSize, expands: Bool) {
+        #if os(iOS)
+        switch size {
+        case .regular:
+            (height, padding, cornerRadius) = (expands ? 50 : 44, 20, Self.capsule(orElse: BrevRadius.lg))
+        case .compact:
+            (height, padding, cornerRadius) = (34, 14, BrevRadius.pill)
+        }
+        #else
+        switch size {
+        case .regular where controlSize == .large || controlSize == .extraLarge:
+            (height, padding, cornerRadius) = (36, 18, Self.capsule(orElse: BrevRadius.md))
+        case .regular:
+            (height, padding, cornerRadius) = (28, 14, Self.capsule(orElse: 7))
+        case .compact:
+            (height, padding, cornerRadius) = (24, BrevSpacing.md, 6)
+        }
+        #endif
+    }
+
+    private static func capsule(orElse radius: CGFloat) -> CGFloat {
+        if #available(macOS 26, iOS 26, *) { BrevRadius.pill } else { radius }
+    }
+}
+
+private struct BrevPushButtonFace: View {
+    @Environment(\.brevTheme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.controlSize) private var controlSize
+    /// Grows with the text size on iOS.
+    @ScaledMetric(relativeTo: .headline) private var scale: CGFloat = 1
+    @State private var isHovered = false
+
+    let configuration: ButtonStyleConfiguration
+    let style: BrevButtonStyle
+    let size: BrevButtonSize
+    let expands: Bool
+
+    var body: some View {
+        let metrics = BrevPushButtonMetrics(size: size, controlSize: controlSize, expands: expands)
+        let shape = RoundedRectangle(cornerRadius: metrics.cornerRadius, style: .continuous)
+        configuration.label
             .modifier(BrevButtonLabelFont(size: size))
             .multilineTextAlignment(.center)
-            .padding(.horizontal, size == .compact ? BrevSpacing.md : BrevSpacing.lg)
-            .padding(.vertical, size == .compact ? BrevSpacing.xxs : BrevSpacing.sm)
-            // iOS keeps the 44 pt touch-target floor and grows with Dynamic Type;
-            // macOS stays compact.
-            .frame(maxWidth: expands ? .infinity : nil, minHeight: minimumHeight)
-            .background(background)
-            .foregroundStyle(foreground)
-            .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
-            .overlay(border)
-            .contentShape(RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
-        }
-        .brevPlainButtonStyle(disabledOpacity: disabledOpacity)
-        .onHover { isHovered = $0 && size == .compact }
-    }
-
-    /// macOS shows a filled button that cannot be pressed as a neutral shape. A
-    /// faded colour with a faded label on it could not be read.
-    private var showsNeutralFill: Bool {
-        #if os(macOS)
-        !isEnabled && (style == .primary || (style == .destructive && size == .regular))
-        #else
-        false
-        #endif
-    }
-
-    @ViewBuilder
-    private var background: some View {
-        switch (style, size) {
-        case _ where showsNeutralFill:
-            theme.textPrimary.color.opacity(
-                BrevStateOpacity.neutralFill(isHovered: false, increasedContrast: contrast == .increased)
-            )
-        case (.primary, _):
-            theme.accent.color
-        case (.destructive, .regular):
-            theme.danger.color
-        case (.secondary, .compact):
-            // Translucent, so the button also stands out on a tinted row.
-            theme.textPrimary.color.opacity(
-                BrevStateOpacity.neutralFill(isHovered: isHovered && isEnabled, increasedContrast: contrast == .increased)
-            )
-        case (.destructive, .compact):
-            // No resting fill: red text on grey is too faint in many themes.
-            theme.danger.color.opacity(
-                BrevStateOpacity.destructiveFill(isHovered: isHovered && isEnabled, increasedContrast: contrast == .increased)
-            )
-        case (.tertiary, .compact):
-            // The main window's row hover, so a quiet button answers the pointer.
-            theme.textPrimary.color.opacity(isHovered && isEnabled ? 0.08 : 0)
-        case (.secondary, .regular), (.tertiary, .regular):
-            Color.clear
-        }
-    }
-
-    /// The plain style already dims a disabled label on macOS; fading the
-    /// button as well made it too faint to read.
-    private var disabledOpacity: Double {
-        #if os(macOS)
-        1
-        #else
-        0.5
-        #endif
-    }
-
-    /// With Increase Contrast the pointer thickens the outline, because a
-    /// stronger fill takes contrast from the label.
-    private var outlineWidth: CGFloat {
-        contrast == .increased && isHovered && isEnabled ? 2 : 1
-    }
-
-    private var minimumHeight: CGFloat {
-        #if os(iOS)
-        BrevHitTarget.resolved(scaled: scaledMinimumHeight)
-        #else
-        size == .compact ? 24 : 32
-        #endif
-    }
-
-    private var foreground: Color {
-        if showsNeutralFill { return theme.textPrimary.color }
-        switch (style, size) {
-        case (.primary, _):
-            return theme.onAccent.color
-        case (.destructive, .regular):
-            return theme.bgPrimary.color
-        case (.destructive, .compact):
-            return theme.danger.color
-        case (.secondary, _):
-            return theme.textPrimary.color
-        case (.tertiary, .regular):
-            return theme.accent.color
-        case (.tertiary, .compact):
-            return theme.semanticAccent.color
-        }
-    }
-
-    @ViewBuilder
-    private var border: some View {
-        let shape = RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-        switch (style, size) {
-        case (.secondary, .regular):
-            shape.strokeBorder(theme.controlBorder.color, lineWidth: 1)
-        case (.secondary, .compact):
-            if contrast == .increased {
-                shape.strokeBorder(theme.controlBorder.color, lineWidth: outlineWidth)
-            } else {
-                shape.strokeBorder(theme.border.color.opacity(0.6), lineWidth: 0.5)
+            .foregroundStyle(ink)
+            .padding(.horizontal, metrics.padding)
+            .padding(.vertical, BrevSpacing.xs)
+            .frame(maxWidth: expands ? .infinity : nil, minHeight: metrics.height * max(1, scale))
+            .background(fill, in: shape)
+            .overlay {
+                if let outline {
+                    shape.strokeBorder(outline, lineWidth: isActive ? 2 : 1)
+                }
             }
-        case (.destructive, .compact):
-            shape.strokeBorder(theme.danger.color.opacity(contrast == .increased ? 1 : 0.5), lineWidth: outlineWidth)
-        case (.primary, _), (.destructive, .regular), (.tertiary, _):
-            EmptyView()
+            .contentShape(shape)
+        #if os(iOS)
+            // The button stays as small as it looks. Only the area that answers a finger is larger.
+            .frame(minHeight: BrevHitTarget.minimum)
+            .contentShape(Rectangle())
+        #endif
+            // Everything else shows its state with its own colours. This setting asks for a fade that keeps the label readable.
+            .opacity(isContrastIncreased && !isEnabled ? BrevStateOpacity.disabled(increasedContrast: true) : 1)
+            .onHover { isHovered = $0 }
+    }
+
+    private var isContrastIncreased: Bool { contrast == .increased }
+
+    /// Under the pointer or pressed.
+    private var isActive: Bool { isEnabled && (isHovered || configuration.isPressed) }
+
+    /// The colour the button is filled with and the one of its title, for the main action and a deletion. One that
+    /// cannot be used yet is as grey as any other button, so the colour only appears when there is something to press.
+    private var solid: (fill: BrevColor, title: BrevColor)? {
+        guard isEnabled || isContrastIncreased else { return nil }
+        return switch (style, size) {
+        case (.primary, _): (theme.accent, theme.onAccent)
+        case (.destructive, .regular): (theme.dangerFill, theme.titleOnDangerFill)
+        case (.secondary, _), (.tertiary, _), (.destructive, .compact): nil
         }
+    }
+
+    private var fill: Color {
+        if let solid {
+            return (configuration.isPressed ? theme.pressedFill(solid.fill, under: solid.title) : solid.fill).color
+        }
+        if style == .tertiary, !isActive { return .clear }
+        return theme.neutralFill(
+            !isEnabled ? .disabled : configuration.isPressed ? .pressed : isHovered ? .hovered : .normal,
+            increasedContrast: isContrastIncreased
+        )
+    }
+
+    private var ink: Color {
+        if let solid { return solid.title.color }
+        guard isEnabled || isContrastIncreased else {
+            return theme.textPrimary.color.opacity(BrevStateOpacity.disabled(increasedContrast: false))
+        }
+        return switch style {
+        case .primary, .secondary: theme.textOnNeutralFill.color
+        case .tertiary: theme.semanticAccent.color
+        case .destructive: theme.dangerOnNeutralFill.color
+        }
+    }
+
+    /// Increase Contrast asks for an edge you can see. Without it the fill is enough, as on the system's buttons.
+    private var outline: Color? {
+        guard isContrastIncreased, solid == nil, style != .tertiary else { return nil }
+        return (style == .destructive ? theme.danger : theme.controlBorder).color
     }
 }
 
@@ -270,9 +285,13 @@ private struct BrevButtonLabelFont: ViewModifier {
     let size: BrevButtonSize
 
     func body(content: Content) -> some View {
+        #if os(iOS)
         switch size {
         case .regular: content.brevFont(.headline)
-        case .compact: content.brevFont(.body).fontWeight(.medium)
+        case .compact: content.brevFont(.subheadline).fontWeight(.medium)
         }
+        #else
+        content.brevFont(.body).fontWeight(.medium)
+        #endif
     }
 }

@@ -38,6 +38,9 @@ enum FetchSchedulePresentation {
 }
 
 enum AccountsSectionPresentation {
+    static let signOutTitle = String(localized: "signOut.action", defaultValue: "Sign Out…", bundle: .module)
+    static let removeTitle = String(localized: "Remove Account…", bundle: .module)
+
     /// Human name first; the address only when the account has no display name.
     static func title(for account: BrevAccount) -> String {
         account.displayName.isEmpty ? account.emailAddress : account.displayName
@@ -47,9 +50,14 @@ enum AccountsSectionPresentation {
     static func detail(for account: BrevAccount, sources: [PIMSource]) -> String {
         let kinds = Set(sources.filter { $0.linkedAccountID == account.id && $0.syncEnabled }.map(\.kind))
         let uses = [String(localized: "Mail", bundle: .module)]
-            + PIMSourceKind.allCases.filter(kinds.contains).map(\.settingsTitle)
+            + PIMSourceKind.allCases.filter(kinds.contains).map(\.serviceTitle)
         let parts = account.displayName.isEmpty ? [] : [account.emailAddress]
         return (parts + [uses.joined(separator: ", ")]).joined(separator: " · ")
+    }
+
+    /// Why an account's mailboxes are missing.
+    static func mailboxProblem(_ reason: String) -> String {
+        String(localized: "Couldn't load the mailboxes. \(reason)", bundle: .module)
     }
 
     /// Removal-dialog copy. Lists linked PIM sources so the user sees what
@@ -59,16 +67,16 @@ enum AccountsSectionPresentation {
         guard !consequences.linkedSources.isEmpty else {
             return message(
                 String(
-                    localized: "Brev removes this account from the local app. Server mail is not deleted.",
+                    localized: "Brev removes this account and its mail from this device. Nothing is deleted from the server.",
                     bundle: .module
                 ),
                 consequences
             )
         }
-        let names = consequences.linkedSources.map(\.displayName).joined(separator: ", ")
+        let names = consequences.linkedSources.map(\.kind.serviceTitle).formatted(.list(type: .and))
         return message(
             String(
-                localized: "Brev removes this account from the local app. Server mail is not deleted. Linked sources: \(names). They and their unsent drafts are removed too; provider data is never deleted.",
+                localized: "Brev removes this account and its mail from this device. Nothing is deleted from the server. The account also has \(names). A copy you keep on this device stays readable but is no longer updated.",
                 bundle: .module
             ),
             consequences
@@ -134,7 +142,7 @@ struct AccountUnsyncedChanges: Equatable, Sendable {
             }
         } else {
             sentences.append(String(
-                localized: "Brev cannot count this account's unsynced mail right now. Drafts and changes that exist only on this device will be lost.",
+                localized: "Brev can't count this account's unsynced mail right now. Drafts and changes that exist only on this device will be lost.",
                 bundle: .module
             ))
         }
@@ -222,7 +230,7 @@ struct AccountsSection: View {
     private let settingsStore: SettingsPersistenceStore
     private let restoredStore: PendingRestoredAccountsStore
     @State private var restoredEntries: [AccountBackupEntry] = []
-    @State private var restoredEntryPendingRemoval: AccountBackupEntry?
+    @State private var connecting = PIMServiceConnecting()
     @State private var fetchSettings: FetchScheduleSettings
     @State private var gmailInstantPushEnabled: Bool
 
@@ -241,72 +249,43 @@ struct AccountsSection: View {
     }
 
     var body: some View {
+        if let sourceModel {
+            page
+                .connectsPIMServices($connecting.request, with: sourceModel)
+                .loadsPIMSources(sourceModel)
+        } else {
+            page
+        }
+    }
+
+    private var page: some View {
         SectionScaffold(title: SettingsPage.accounts.title) {
             SettingsGroupStack {
                 accountsGroup
                 restoredAccountsGroup
-                fetchGroup
-                if sourceModel != nil {
-                    SettingsGroup {
-                        SettingsNavigationRow(
-                            SettingsSubpage.otherSources.title,
-                            subtitle: String(
-                                localized: "Choose calendars and lists, or add a source without a mail account",
-                                bundle: .module
-                            ),
-                            to: .otherSources
-                        )
-                    }
-                }
+                otherServersGroup
+                newMailGroup
             }
         }
         .task(id: model.accounts.map(\.id)) { await model.load() }
-        .loadsPIMSources(sourceModel)
         .task { restoredEntries = restoredStore.entries() }
         // Dedicated store notification — a blanket UserDefaults observer
         // would re-decode the pending list on every unrelated defaults write.
         .onReceive(NotificationCenter.default.publisher(for: .brevPendingRestoredAccountsDidChange)) { _ in
             restoredEntries = restoredStore.entries()
         }
-        .confirmationDialog(
-            String(localized: "Remove restored account?", bundle: .module),
-            isPresented: Binding(
-                get: { restoredEntryPendingRemoval != nil },
-                set: { if !$0 { restoredEntryPendingRemoval = nil } }
-            ),
-            presenting: restoredEntryPendingRemoval
-        ) { entry in
-            Button(String(localized: "Remove \(entry.account.emailAddress)", bundle: .module), role: .destructive) {
-                restoredStore.remove(accountID: entry.account.id)
-            }
-            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-        } message: { _ in
-            Text("Brev forgets this restored account. You can add it again later.", bundle: .module)
-        }
     }
 
     // MARK: - Accounts
 
     private var accountsGroup: some View {
-        #if os(iOS)
-        SettingsGroup {
-            accountRows
-            addAccountButton
-        }
-        #else
-        VStack(alignment: .leading, spacing: BrevSpacing.md) {
-            SettingsGroup { accountRows }
-            addAccountButton
-        }
-        #endif
+        SettingsListGroup { accountRows } actions: { addAccountButton }
     }
 
     @ViewBuilder
     private var accountRows: some View {
         if model.accounts.isEmpty {
-            Text("No accounts signed in.", bundle: .module)
-                .brevFont(.body, desktopSize: SettingsLayout.rowTitleSize)
-                .foregroundStyle(theme.textSecondary.color)
+            SettingsEmptyRow(String(localized: "Add an account to read your mail here.", bundle: .module))
         } else {
             ForEach(model.accounts) { account in
                 SettingsNavigationRow(value: isDefault(account) ? Self.defaultTag : "", to: .account(account.id)) {
@@ -336,10 +315,8 @@ struct AccountsSection: View {
                 Text(verbatim: AccountsSectionPresentation.detail(for: account, sources: sourceModel?.sources ?? []))
                     .brevFont(.callout)
                     .foregroundStyle(theme.textSecondary.color)
-                if let conflicts = ConflictReviewPresentation.reviewButtonTitle(
-                    conflictCount: model.conflicts[account.id]?.count ?? 0
-                ) {
-                    Text(verbatim: conflicts)
+                if let failed = FailedChangesSection.summary(count: model.conflicts[account.id]?.count ?? 0) {
+                    Text(verbatim: failed)
                         .brevFont(.callout)
                         .foregroundStyle(theme.warning.color)
                 }
@@ -363,7 +340,7 @@ struct AccountsSection: View {
             SettingsButton(
                 model.isAdding
                     ? String(localized: "Adding…", bundle: .module)
-                    : String(localized: "Add account", bundle: .module),
+                    : String(localized: "Add Account…", bundle: .module),
                 systemImage: SettingsButton.addSymbol
             ) {
                 model.add()
@@ -387,63 +364,85 @@ struct AccountsSection: View {
         }
         if !entries.isEmpty {
             SettingsGroup(
-                title: String(localized: "Restored accounts — sign in to finish", bundle: .module),
+                title: String(localized: "Restored from a backup", bundle: .module),
                 subtitle: String(
-                    localized: "Backups never include passwords. Sign in to reconnect each account.",
+                    localized: "A backup never holds passwords. Sign in to use these accounts again.",
                     bundle: .module
                 )
             ) {
-                ForEach(entries) { restoredAccountRow($0) }
+                SettingsList(entries) { restoredAccountRow($0) }
             }
         }
     }
+
+    private func restoredAccountRow(_ entry: AccountBackupEntry) -> some View {
+        let address = entry.account.emailAddress
+        return SettingsItemRow(
+            title: AccountsSectionPresentation.title(for: entry.account),
+            detail: entry.account.displayName.isEmpty ? "" : address,
+            deleteTitle: String(localized: "Remove", bundle: .module),
+            deleteQuestion: String(localized: "Remove \(address) from the list?", bundle: .module),
+            onDelete: { restoredStore.remove(accountID: entry.account.id) },
+            trailing: {
+                SettingsButton(String(localized: "Sign In", bundle: .module)) { model.actions.signInRestored(entry) }
+            }
+        )
+    }
+
+    // MARK: - Servers without a mail account
+
+    static let connectServerTitle = String(
+        localized: "connectServer.action", defaultValue: "Connect a Server…", bundle: .module
+    )
 
     @ViewBuilder
-    private func restoredAccountRow(_ entry: AccountBackupEntry) -> some View {
-        let label = SettingsRowLabel(
-            title: AccountsSectionPresentation.title(for: entry.account),
-            subtitle: [entry.account.emailAddress, entry.account.backendDisplayName].joined(separator: " · ")
-        )
-        let signIn = SettingsButton(String(localized: "Sign in", bundle: .module)) {
-            model.actions.signInRestored(entry)
-        }
-        #if os(iOS)
-        label.accessibilityElement(children: .combine)
-        signIn
-        SettingsButton(String(localized: "Remove", bundle: .module), style: .destructive) {
-            restoredEntryPendingRemoval = entry
-        }
-        #else
-        HStack(spacing: BrevSpacing.sm) {
-            label.frame(maxWidth: .infinity, alignment: .leading)
-            signIn
-            SettingsDeleteButton(label: String(localized: "Remove \(entry.account.emailAddress)", bundle: .module)) {
-                restoredEntryPendingRemoval = entry
+    private var otherServersGroup: some View {
+        if let sourceModel, !sourceModel.supportedSyncKinds.isEmpty {
+            let sources = AccountServiceItem.otherSources(sourceModel.sources, accounts: model.accounts)
+            SettingsListGroup(
+                title: String(localized: "Other calendars and contacts", bundle: .module),
+                subtitle: String(
+                    localized: "For a server that isn't tied to a mail account, such as Nextcloud.",
+                    bundle: .module
+                )
+            ) {
+                if sources.isEmpty { SettingsEmptyRow(String(localized: "No servers yet.", bundle: .module)) }
+                ForEach(sources) {
+                    PIMServiceRow(title: $0.displayName, subtitle: $0.kind.serviceTitle, source: $0)
+                }
+            } actions: {
+                SettingsButton(Self.connectServerTitle, systemImage: SettingsButton.addSymbol) {
+                    connecting.start(PIMServiceRequest())
+                }
+                .disabled(sourceModel.isBusyConnecting)
             }
         }
-        #endif
     }
 
-    // MARK: - Fetching
+    // MARK: - New mail
+
+    static let fetchTitle = String(localized: "Check for mail", bundle: .module)
 
     private var hasGmail: Bool {
         model.accounts.contains { $0.backendIdentifier == BrevAccount.gmailAPIBackendIdentifier }
     }
 
-    private var fetchNote: String {
-        let interval = FetchSchedulePresentation.intervalSubtitle(fetchSettings.interval)
-        guard hasGmail else { return interval }
-        return interval + " " + String(
-            localized: "Instant Gmail push keeps a read-only connection to imap.gmail.com open with your Google sign-in, so mail arrives in 1–2 seconds instead of up to 20.",
-            bundle: .module
-        )
-    }
+    private static let instantGmailNote = String(
+        localized: "Keeps a read-only connection to imap.gmail.com open with your Google sign-in, so new mail arrives in a second or two.",
+        bundle: .module
+    )
 
-    private var fetchGroup: some View {
-        SettingsGroup(title: String(localized: "Fetching", bundle: .module), subtitle: settingsPhoneNote(fetchNote)) {
+    private var newMailGroup: some View {
+        let intervalNote = FetchSchedulePresentation.intervalSubtitle(fetchSettings.interval)
+        return SettingsGroup(
+            title: String(localized: "New mail", bundle: .module),
+            subtitle: settingsPhoneNote(
+                [intervalNote, hasGmail ? Self.instantGmailNote : nil].compactMap(\.self).joined(separator: " ")
+            )
+        ) {
             SettingsPickerRow(
-                title: String(localized: "Check for new mail", bundle: .module),
-                subtitle: FetchSchedulePresentation.intervalSubtitle(fetchSettings.interval),
+                title: Self.fetchTitle,
+                subtitle: intervalNote,
                 selection: Binding(
                     get: { fetchSettings.interval },
                     set: { interval in
@@ -459,11 +458,8 @@ struct AccountsSection: View {
 
             if hasGmail {
                 SettingsToggleRow(
-                    title: String(localized: "Instant Gmail push (IMAP IDLE)", bundle: .module),
-                    subtitle: String(
-                        localized: "Opens a direct read-only IDLE connection to imap.gmail.com using your Google sign-in for ~1–2 second delivery instead of 20-second API checks.",
-                        bundle: .module
-                    ),
+                    title: String(localized: "Instant delivery for Gmail", bundle: .module),
+                    subtitle: Self.instantGmailNote,
                     isOn: Binding(
                         get: { gmailInstantPushEnabled },
                         set: { isOn in

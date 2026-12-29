@@ -55,6 +55,21 @@ struct MailPrintDocumentTests {
         let view = MessagePrintExportRenderer.printableView(messages: [(header(subject: "Long note"), body)])
         #expect(view.bounds.height > 2 * 792)
     }
+
+    @Test("a PDF has the paper people use where they are", arguments: [
+        ("en_US", CGSize(width: 612, height: 792)), ("nb_NO", CGSize(width: 595, height: 842))
+    ])
+    @MainActor
+    func pdfPaper(locale: String, paper: CGSize) throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("paper-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let body = MessageBody(messageID: "m-test", plainText: "One line.")
+        try MessagePrintExportRenderer.exportPDF(
+            messages: [(header(subject: "Short note"), body)], to: url, locale: Locale(identifier: locale)
+        )
+        let page = try #require(CGPDFDocument(url as CFURL)?.page(at: 1))
+        #expect(page.getBoxRect(.mediaBox).size == paper)
+    }
     #endif
 
     @Test("plain-text entry includes subject, from, date, and body")

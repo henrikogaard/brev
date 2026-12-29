@@ -15,13 +15,17 @@ import Foundation
 
 extension SettingsSearch {
     /// Everything this build can find, in the order of the sidebar.
-    /// - Parameter accounts: The signed-in accounts, each found by its name and address.
+    /// - Parameters:
+    ///   - accounts: The signed-in accounts, each found by its name and address.
+    ///   - hasReadingPane: Whether the window has room for one. The page leaves the choice out otherwise.
     static func entries(
         availability: SettingsSectionAvailability,
-        accounts: [BrevAccount] = []
+        accounts: [BrevAccount] = [],
+        hasReadingPane: Bool = true
     ) -> [SettingsSearchEntry] {
-        (accounts.map(entry(for:)) + accountActions(accounts) + pageEntries)
-            .filter { availability.contains($0.section) }
+        (accounts.map(entry(for:)) + accountActions(accounts) + pageEntries).filter {
+            availability.contains($0.section) && (hasReadingPane || $0.title != AppearanceSection.readingPaneTitle)
+        }
     }
 
     private static func entry(for account: BrevAccount) -> SettingsSearchEntry {
@@ -41,12 +45,12 @@ extension SettingsSearch {
         let rows = [
             Row(String(localized: "Default mailbox", bundle: .module), isOnPage: false),
             Row(
-                String(localized: "Sign out", bundle: .module),
+                AccountsSectionPresentation.signOutTitle,
                 terms: String(localized: "search.terms.signOut", bundle: .module),
                 isOnPage: false
             ),
             Row(
-                String(localized: "Remove account", bundle: .module),
+                AccountsSectionPresentation.removeTitle,
                 terms: String(localized: "search.terms.removeAccount", bundle: .module),
                 isOnPage: false
             )
@@ -65,17 +69,23 @@ extension SettingsSearch {
     private static var accountPages: [[SettingsSearchEntry]] {
         [
             page(.accounts, terms: String(localized: "search.terms.accounts", bundle: .module), rows: [
-                Row(String(localized: "Add account", bundle: .module), isOnPage: false),
+                Row(String(localized: "Add Account…", bundle: .module), isOnPage: false),
                 Row(
-                    String(localized: "Check for new mail", bundle: .module),
+                    AccountsSection.fetchTitle,
                     terms: String(localized: "search.terms.fetch", bundle: .module)
-                )
-            ]),
-            page(.calendarContacts, terms: String(localized: "search.terms.sources", bundle: .module), rows: [
-                Row(String(localized: "Add DAV Source…", bundle: .module), isOnPage: false)
+                ),
+                Row(
+                    SettingsSection.calendarContacts.title,
+                    terms: String(localized: "search.terms.sources", bundle: .module),
+                    section: .calendarContacts,
+                    isOnPage: false
+                ),
+                Row(AccountsSection.connectServerTitle, section: .calendarContacts, isOnPage: false)
             ]),
             page(.autoReply, terms: String(localized: "search.terms.autoReply", bundle: .module)),
-            page(.folderSync, terms: String(localized: "search.terms.folders", bundle: .module))
+            page(.folderSync, terms: String(localized: "search.terms.folders", bundle: .module), rows: [
+                Row(FoldersSection.relatedTitle)
+            ])
         ]
     }
 
@@ -99,12 +109,12 @@ extension SettingsSearch {
                     terms: String(localized: "search.terms.avatars", bundle: .module)
                 ),
                 Row(
-                    String(localized: "Reading pane", bundle: .module),
+                    AppearanceSection.readingPaneTitle,
                     terms: String(localized: "search.terms.readingPane", bundle: .module)
                 )
             ]),
             page(.appearance, SettingsPlace(.appearanceDetails), rows: [
-                Row(String(localized: "Fonts", bundle: .module), terms: String(localized: "search.terms.fonts", bundle: .module)),
+                Row(FontSettingsRows.title, terms: String(localized: "search.terms.fonts", bundle: .module)),
                 Row(String(localized: "Show arrival time", bundle: .module)),
                 Row(String(localized: "Folder statistics", bundle: .module)),
                 Row(String(localized: "Sidebar icons", bundle: .module)),
@@ -119,7 +129,7 @@ extension SettingsSearch {
                     isMacOnly: true
                 ),
                 Row(String(localized: "Unified title bar", bundle: .module), isMacOnly: true),
-                Row(String(localized: "Reset to Defaults", bundle: .module), isOnPage: false)
+                Row(AppearanceDetailsSection.resetTitle, isOnPage: false)
             ])
         ]
     }
@@ -139,15 +149,15 @@ extension SettingsSearch {
                 Row(String(localized: "Sort by", bundle: .module)),
                 Row(String(localized: "Group by date", bundle: .module)),
                 Row(
-                    String(localized: "Inbox classification", bundle: .module),
+                    MailboxViewSection.tabsTitle,
                     terms: String(localized: "search.terms.classification", bundle: .module)
                 )
             ]),
             page(.smartViews, terms: String(localized: "search.terms.smartViews", bundle: .module), rows: [
-                Row(String(localized: "New Smart View", bundle: .module), isOnPage: false)
+                Row(SmartViewsSection.newTitle, isOnPage: false)
             ]),
             page(.profiles, terms: String(localized: "search.terms.profiles", bundle: .module), rows: [
-                Row(String(localized: "New Profile", bundle: .module), isOnPage: false)
+                Row(MailProfilesSection.newTitle, isOnPage: false)
             ]),
             page(
                 .mailboxView,
@@ -161,48 +171,53 @@ extension SettingsSearch {
         [
             page(.compose, terms: String(localized: "search.terms.writing", bundle: .module), rows: [
                 Row(
-                    String(localized: "Message format", bundle: .module),
+                    ComposeSection.formatTitle,
                     terms: String(localized: "search.terms.formatting", bundle: .module)
                 ),
-                Row(String(localized: "Check spelling while typing", bundle: .module)),
+                Row(ComposeSection.spellingTitle),
                 Row(
-                    String(localized: "Undo send", bundle: .module),
+                    ComposeSection.undoTitle,
                     terms: String(localized: "search.terms.undoSend", bundle: .module)
                 ),
-                Row(String(localized: "Remind me about attachments", bundle: .module)),
-                Row(String(localized: "Warn about external recipients", bundle: .module))
+                Row(ComposeSection.attachmentTitle),
+                Row(ComposeSection.domainTitle)
             ]),
-            page(.signature, terms: String(localized: "search.terms.signatures", bundle: .module)),
-            page(.templates, terms: String(localized: "search.terms.templates", bundle: .module)),
+            page(.signature, terms: String(localized: "search.terms.signatures", bundle: .module), rows: [
+                Row(SignatureSection.newTitle, isOnPage: false)
+            ]),
+            page(.templates, terms: String(localized: "search.terms.templates", bundle: .module), rows: [
+                Row(TemplatesSection.newTitle, isOnPage: false)
+            ]),
             page(.compose, SettingsPlace(.writingDetails), rows: [
                 Row(
-                    String(localized: "Quoted text", bundle: .module),
+                    WritingDetailsSection.quoteTitle,
                     terms: String(localized: "search.terms.quotedText", bundle: .module)
                 ),
-                Row(String(localized: "Use Contacts app", bundle: .module)),
-                Row(
-                    String(localized: "Recent recipients", bundle: .module),
-                    terms: String(localized: "search.terms.recipients", bundle: .module)
-                )
-            ])
+                Row(WritingDetailsSection.contactsTitle)
+            ]),
+            page(
+                .compose,
+                SettingsPlace(.recentRecipients),
+                terms: String(localized: "search.terms.recipients", bundle: .module)
+            )
         ]
     }
 
     private static var notificationPages: [[SettingsSearchEntry]] {
         [
             page(.notifications, terms: String(localized: "search.terms.notifications", bundle: .module), rows: [
-                Row(String(localized: "Enable notifications", bundle: .module)),
+                Row(NotificationSection.alertsTitle),
+                Row(NotificationSection.panelTitle, isMacOnly: true),
+                Row(NotificationSection.filterTitle),
+                Row(NotificationSection.soundTitle),
+                Row(NotificationSection.previewTitle),
                 Row(
-                    NotificationPanePresentation.badgeTitle(platform: .current),
-                    terms: String(localized: "search.terms.badge", bundle: .module)
-                ),
-                Row(String(localized: "Show new-mail drop-down panel", bundle: .module), isMacOnly: true),
-                Row(String(localized: "Alert for", bundle: .module)),
-                Row(String(localized: "Sound", bundle: .module)),
-                Row(String(localized: "Show message previews", bundle: .module)),
-                Row(
-                    String(localized: "Quiet hours", bundle: .module),
+                    NotificationSection.quietHoursTitle,
                     terms: String(localized: "search.terms.quietHours", bundle: .module)
+                ),
+                Row(
+                    NotificationSection.countTitle,
+                    terms: String(localized: "search.terms.badge", bundle: .module)
                 )
             ]),
             page(.notifications, SettingsPlace(.notificationAccounts)),
@@ -217,12 +232,14 @@ extension SettingsSearch {
     private static var rulePages: [[SettingsSearchEntry]] {
         [
             page(.rules, terms: String(localized: "search.terms.rules", bundle: .module), rows: [
-                Row(String(localized: "Local rules", bundle: .module)),
-                Row(String(localized: "Run local rules automatically", bundle: .module)),
-                Row(String(localized: "Server rules", bundle: .module))
+                Row(RulesSection.localTitle),
+                Row(RulesSection.automaticTitle, near: RulesSection.localTitle),
+                Row(RulesSection.serverTitle)
             ]),
             page(.followUps, terms: String(localized: "search.terms.followUps", bundle: .module)),
-            page(.vipAndReminders, terms: String(localized: "search.terms.vip", bundle: .module)),
+            page(.vipAndReminders, terms: String(localized: "search.terms.vip", bundle: .module), rows: [
+                Row(VIPSendersSection.addTitle, isOnPage: false)
+            ]),
             page(.trustedSenders, terms: String(localized: "search.terms.trusted", bundle: .module)),
             page(.blockedSenders, terms: String(localized: "search.terms.blocked", bundle: .module))
         ]
@@ -231,11 +248,11 @@ extension SettingsSearch {
     private static var aiPages: [[SettingsSearchEntry]] {
         [
             page(.aiWriter, terms: String(localized: "search.terms.ai", bundle: .module), rows: [
-                Row(String(localized: "Assistant", bundle: .module)),
-                Row(String(localized: "Write and improve drafts", bundle: .module)),
-                Row(String(localized: "Summaries and priority", bundle: .module)),
-                Row(String(localized: "Calendar in summaries", bundle: .module)),
-                Row(String(localized: "My writing style", bundle: .module))
+                Row(AISection.assistantsTitle),
+                Row(AISection.draftingTitle),
+                Row(AISection.summariesTitle),
+                Row(AISection.calendarTitle),
+                Row(AISection.styleTitle)
             ]),
             page(.aiWriter, SettingsPlace(.aiAccounts)),
             page(.aiWriter, SettingsPlace(.aiMemory)),
@@ -245,7 +262,7 @@ extension SettingsSearch {
             ]),
             page(.agentAccess, terms: String(localized: "search.terms.agentAccess", bundle: .module), rows: [
                 Row(String(localized: "Connect an app", bundle: .module), isOnPage: false),
-                Row(String(localized: "Activity log", bundle: .module), isOnPage: false)
+                Row(String(localized: "Activity", bundle: .module), isOnPage: false)
             ])
         ]
     }
@@ -254,36 +271,33 @@ extension SettingsSearch {
         [
             page(.privacy, terms: String(localized: "search.terms.privacy", bundle: .module), rows: [
                 Row(
-                    PrivacySection.imagesTitle,
+                    PrivacySection.loadImagesTitle,
                     terms: String(localized: "search.terms.remoteImages", bundle: .module)
                 ),
                 Row(
-                    String(localized: "Remove tracking", bundle: .module),
+                    PrivacySection.trackingTitle,
                     terms: String(localized: "search.terms.tracking", bundle: .module)
                 ),
-                Row(String(localized: "Find mail in Spotlight", bundle: .module)),
-                Row(String(localized: "Review your choices…", bundle: .module), isOnPage: false)
+                Row(PrivacySection.spotlightTitle),
+                Row(PrivacySection.reviewTitle, isOnPage: false)
             ]),
             page(
                 .privacy,
                 SettingsPlace(.senderImages),
                 terms: String(localized: "search.terms.avatars", bundle: .module),
                 rows: [
-                    Row(String(localized: "Use Contacts photos", bundle: .module)),
-                    Row(String(localized: "Use Gravatar", bundle: .module)),
-                    Row(String(localized: "Use BIMI logos", bundle: .module)),
-                    Row(String(localized: "Use domain favicons", bundle: .module)),
-                    Row(String(localized: "Clear cached avatars", bundle: .module), isOnPage: false)
+                    Row(SenderImagesSection.contactsTitle),
+                    Row(SenderImagesSection.gravatarTitle),
+                    Row(SenderImagesSection.logosTitle),
+                    Row(SenderImagesSection.websiteTitle),
+                    Row(SenderImagesSection.deleteTitle, isOnPage: false)
                 ]
             ),
             page(.security, terms: String(localized: "search.terms.encryption", bundle: .module), rows: [
-                Row(String(localized: "Enable S/MIME", bundle: .module)),
-                Row(String(localized: "Prefer signing", bundle: .module)),
-                Row(String(localized: "Prefer encryption", bundle: .module)),
-                Row(SecuritySection.certificatesTitle),
-                Row(String(localized: "S/MIME export format", bundle: .module)),
-                Row(SecuritySection.privateKeysTitle),
-                Row(SecuritySection.replaceTitle)
+                Row(EncryptionSection.switchTitle),
+                Row(EncryptionSection.signTitle, near: EncryptionSection.switchTitle),
+                Row(EncryptionSection.encryptTitle, near: EncryptionSection.switchTitle),
+                Row(EncryptionSection.certificatesTitle)
             ])
         ]
     }
@@ -292,7 +306,7 @@ extension SettingsSearch {
         [
             page(.mailStorage, terms: String(localized: "search.terms.storage", bundle: .module), rows: [
                 Row(StorageSection.retentionTitle, terms: String(localized: "search.terms.retention", bundle: .module)),
-                Row(String(localized: "Search inside attachments", bundle: .module))
+                Row(StorageSection.attachmentTitle)
             ]),
             page(
                 .importExport,
@@ -303,14 +317,14 @@ extension SettingsSearch {
             page(.importExport, SettingsPlace(.exportMail), terms: String(localized: "search.terms.export", bundle: .module)),
             page(.importExport, SettingsPlace(.backup), terms: String(localized: "search.terms.backup", bundle: .module)),
             page(.mailStorage, SettingsPlace(.storageDetails), rows: [
-                Row(String(localized: "Background indexing", bundle: .module)),
-                Row(String(localized: "Local data", bundle: .module)),
-                Row(String(localized: "Search index", bundle: .module)),
+                Row(RecentMailSearchGroup.switchTitle, terms: String(localized: "search.terms.recentMail", bundle: .module)),
+                Row(MailStoragePart.searchIndex.title, isOnPage: false),
+                Row(StorageDetailsSection.downloadTitle, isOnPage: false),
                 Row(
-                    String(localized: "Build again", bundle: .module),
-                    terms: String(localized: "search.terms.rebuild", bundle: .module)
-                ),
-                Row(String(localized: "Local folders", bundle: .module))
+                    StorageDetailsSection.resetTitle,
+                    terms: String(localized: "search.terms.rebuild", bundle: .module),
+                    isOnPage: false
+                )
             ])
         ]
     }
@@ -319,43 +333,43 @@ extension SettingsSearch {
         [
             page(.general, rows: [
                 Row(
-                    String(localized: "Open Brev at login", bundle: .module),
+                    GeneralSection.loginTitle,
                     terms: String(localized: "search.terms.login", bundle: .module),
                     isMacOnly: true
                 ),
                 Row(
-                    String(localized: "Check mail when the window is closed", bundle: .module),
+                    GeneralSection.backgroundTitle,
                     terms: String(localized: "search.terms.background", bundle: .module),
                     isMacOnly: true
                 ),
                 Row(
-                    String(localized: "Open links in", bundle: .module),
+                    GeneralSection.browserTitle,
                     terms: String(localized: "search.terms.browser", bundle: .module)
                 ),
                 Row(
-                    String(localized: "Single-key shortcuts", bundle: .module),
+                    GeneralSection.keysTitle,
                     terms: String(localized: "search.terms.keyboard", bundle: .module),
                     isMacOnly: true
                 ),
                 Row(CalendarClockFormat.settingTitle, terms: String(localized: "search.terms.clock", bundle: .module)),
                 Row(
-                    String(localized: "Same settings on all devices", bundle: .module),
+                    GeneralSection.syncTitle,
                     terms: String(localized: "search.terms.sync", bundle: .module),
                     section: .preferenceSync
                 ),
                 Row(
-                    String(localized: "Look for updates", bundle: .module),
+                    GeneralSection.updatesTitle,
                     terms: String(localized: "search.terms.updates", bundle: .module),
                     section: .updates
                 )
             ]),
             page(.about, terms: String(localized: "search.terms.about", bundle: .module), rows: [
-                Row(String(localized: "Report a Problem", bundle: .module), isOnPage: false),
-                Row(String(localized: "Third-Party Licenses", bundle: .module), isOnPage: false)
+                Row(AboutSection.reportTitle, isOnPage: false),
+                Row(AboutSection.licensesTitle, isOnPage: false, isMacOnly: true)
             ]),
             page(.developer, rows: [
-                Row(String(localized: "Demo mailbox mode", bundle: .module)),
-                Row(String(localized: "Show Example Plugin", bundle: .module))
+                Row(DeveloperSection.demoTitle),
+                Row(DeveloperSection.pluginTitle)
             ])
         ]
     }

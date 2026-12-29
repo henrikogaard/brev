@@ -28,9 +28,7 @@ import SwiftUI
 /// Edit / Delete affordances that run through ContactsEditingModel.
 public struct ContactsRootView: View {
     @Environment(\.brevTheme) private var theme
-    #if os(macOS)
     @Environment(\.calendar) private var calendar
-    #endif
 
     @State private var model: ContactsBrowsingModel
     /// Contact authoring; nil keeps the surface read-only.
@@ -107,9 +105,7 @@ public struct ContactsRootView: View {
             #endif
         } list: {
             listColumn
-                .navigationTitle(
-                    String(localized: "Contacts", bundle: .module)
-                )
+                .navigationTitle(navigationTitle)
         } detail: {
             detailColumn
         }
@@ -148,9 +144,7 @@ public struct ContactsRootView: View {
 
     private var listColumn: some View {
         VStack(spacing: 0) {
-            if !model.staleSources.isEmpty || model.hasRetainedCache {
-                staleBanner
-            }
+            notices
             if let editing {
                 PIMOfflineQueueBanner(
                     pendingCount: editing.pendingWriteCount,
@@ -175,15 +169,6 @@ public struct ContactsRootView: View {
                     }
                 )
             }
-            if let lastError = model.lastError {
-                errorBanner(lastError)
-            }
-            if let lastError = editing?.lastError {
-                errorBanner(lastError)
-            }
-            if let deepLinkNotice = model.deepLinkNotice {
-                errorBanner(deepLinkNotice)
-            }
             #if os(macOS)
             if model.hasSources {
                 PIMListHeader(title: listTitle, count: model.visibleContacts.count) {}
@@ -207,11 +192,7 @@ public struct ContactsRootView: View {
     private var content: some View {
         let sections = model.sections
         if model.isLoading, model.contacts.isEmpty {
-            ProgressView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityLabel(
-                    String(localized: "Loading contacts", bundle: .module)
-                )
+            PIMLoadingState(title: String(localized: "loading.contacts", defaultValue: "Loading contacts…", bundle: .module))
         } else if !model.hasSources {
             PIMNoSourcesView(
                 kind: .contacts,
@@ -219,28 +200,25 @@ public struct ContactsRootView: View {
                 onOpenSettings: onOpenSettings
             )
         } else if sections.isEmpty {
-            emptyState(
+            PIMEmptyState(
                 symbol: "person.crop.circle",
-                title: String(
-                    localized: "No contacts",
-                    bundle: .module
-                ),
-                message: model.searchText.isEmpty
-                    ? String(
-                        localized:
-                        "Synced contacts will appear here. Use Sync Now to refresh the cache.",
-                        bundle: .module
-                    )
-                    : String(
-                        localized: "No contacts match your search.",
-                        bundle: .module
-                    )
+                title: String(localized: "No contacts", bundle: .module),
+                message: model.selectedCollectionID == nil
+                    ? String(localized: "People you add in your accounts show up here.", bundle: .module)
+                    : String(localized: "This group is empty.", bundle: .module),
+                searchText: model.searchText,
+                newTitle: canAddContact ? String(localized: "New Contact", bundle: .module) : nil,
+                onNew: { Task { await presentNewContact() } },
+                onSync: model.canSyncAny ? { Task { await syncNowWithReplay() } } : nil
             )
         } else {
             ContactsListView(
                 sections: sections,
                 selectedContactID: Bindable(model).selectedContactID.showingPIMDetail(in: $preferredCompactColumn)
             )
+            #if os(iOS)
+            .refreshable { await syncNowWithReplay() }
+            #endif
         }
     }
 
@@ -277,7 +255,6 @@ public struct ContactsRootView: View {
             }
             .id(contact.id)
         } else {
-            #if os(macOS)
             ContactsOverview(
                 title: listTitle,
                 count: model.visibleContacts.count,
@@ -287,19 +264,6 @@ public struct ContactsRootView: View {
                 onNewContact: canAddContact ? { _ = Task { await presentNewContact() } } : nil,
                 onSelect: { model.selectedContactID = $0 }
             )
-            #else
-            ContentUnavailableView(
-                String(localized: "No contact selected", bundle: .module),
-                systemImage: "person.crop.circle",
-                description: Text(String(
-                    localized: "Pick a contact from the list.",
-                    bundle: .module
-                ))
-            )
-            .foregroundStyle(theme.textSecondary.color)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
-            #endif
         }
     }
 
@@ -308,13 +272,22 @@ public struct ContactsRootView: View {
         return editing.canAuthor && editing.defaultTarget != nil
     }
 
-    #if os(macOS)
     /// The chosen group, or everyone.
     private var listTitle: String {
-        model.allCollections.first { $0.id == model.selectedCollectionID }?.displayName
-            ?? String(localized: "All contacts", bundle: .module)
+        selectedGroupName ?? String(localized: "All contacts", bundle: .module)
     }
-    #endif
+
+    private var selectedGroupName: String? {
+        model.allCollections.first { $0.id == model.selectedCollectionID }?.displayName
+    }
+
+    /// The bar on iPhone and iPad names the chosen group, so it is clear why some people are missing.
+    private var navigationTitle: String {
+        #if os(iOS)
+        if let selectedGroupName { return selectedGroupName }
+        #endif
+        return String(localized: "Contacts", bundle: .module)
+    }
 
     /// Resolves a contact's group keys to display names from the
     /// source's discovered collections; unknown keys are dropped. Keys
@@ -387,67 +360,24 @@ public struct ContactsRootView: View {
 
     // MARK: - Banners
 
-    /// Kept-cache warning: a failed/disconnected/auth-required source
-    /// still renders its last snapshot, flagged so the data's age is
-    /// never ambiguous (ADR-0072 staleness contract).
-    private var staleBanner: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            Image(systemName: "exclamationmark.triangle")
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                Text(String(
-                    localized: "Showing cached data",
-                    bundle: .module
-                ))
-                .brevFont(.subheadline)
-                if let lastSyncAt = model.lastSyncAt {
-                    Text(String(
-                        localized:
-                        "Last updated \(lastSyncAt.formatted(.relative(presentation: .named)))",
-                        bundle: .module
-                    ))
-                    .brevFont(.caption)
-                }
-            }
-            Spacer(minLength: BrevSpacing.sm)
-        }
-        .foregroundStyle(theme.warning.color)
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.sm)
-        .background(theme.bgSecondary.color)
-        .accessibilityElement(children: .combine)
+    private func syncNowWithReplay() async {
+        await editing?.replayPendingWrites()
+        await model.syncAll()
     }
 
-    private func errorBanner(_ message: String) -> some View {
-        HStack(spacing: BrevSpacing.sm) {
-            Image(systemName: "exclamationmark.circle")
-                .accessibilityHidden(true)
-            Text(message)
-                .brevFont(.caption)
-            Spacer(minLength: BrevSpacing.sm)
-        }
-        .foregroundStyle(theme.danger.color)
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.sm)
-        .background(theme.bgSecondary.color)
-        .accessibilityElement(children: .combine)
-    }
-
-    // MARK: - Empty state + toolbar
-
-    private func emptyState(
-        symbol: String,
-        title: String,
-        message: String
-    ) -> some View {
-        ContentUnavailableView(
-            title,
-            systemImage: symbol,
-            description: Text(message)
+    private var notices: some View {
+        PIMNotices(
+            isOutOfDate: !model.staleSources.isEmpty || model.hasRetainedCache,
+            lastSyncAt: model.lastSyncAt,
+            syncFailures: PIMProblem.syncFailures(of: model.sources, lastSyncAt: model.lastSyncAt),
+            onSync: model.canSyncAny ? { Task { await syncNowWithReplay() } } : nil,
+            errors: [model.lastError, editing?.lastError],
+            linkNotice: model.deepLinkNotice,
+            onDismissLinkNotice: model.dismissDeepLinkNotice
         )
-        .foregroundStyle(theme.textSecondary.color)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+
+    // MARK: - Toolbar
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
@@ -525,12 +455,10 @@ public struct ContactsRootView: View {
         }
         PIMSyncItem {
             PIMSyncButton(
-                label: String(localized: "Sync contacts now", bundle: .module),
-                canSync: model.canSyncAny, syncing: !model.syncingSourceIDs.isEmpty
-            ) {
-                await editing?.replayPendingWrites()
-                await model.syncAll()
-            }
+                label: String(localized: "Sync Contacts Now", bundle: .module),
+                canSync: model.canSyncAny, syncing: !model.syncingSourceIDs.isEmpty,
+                action: syncNowWithReplay
+            )
         }
     }
 }

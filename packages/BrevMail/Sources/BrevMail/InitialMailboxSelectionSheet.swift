@@ -17,9 +17,19 @@ import SwiftUI
 
 enum InitialMailboxSelectionPresentation {
     static let guidanceText = String(
-        localized: "Select the mailboxes Brev should show, then choose the default mailbox for compose and first launch.",
+        localized: "Choose the mailboxes to show in Brev. You can change this later in Settings.",
         bundle: .module
     )
+
+    static let defaultMailboxNote = String(
+        localized: "Brev opens this one first and sends new messages from it.",
+        bundle: .module
+    )
+
+    /// The address under a mailbox's name, left out when it says the same.
+    static func detail(of section: MailSourceSection) -> String? {
+        section.subtitle.isEmpty || section.subtitle == section.title ? nil : section.subtitle
+    }
 
     struct SelectionState: Equatable, Sendable {
         var selectedSourceIDs: Set<MailSourceID>
@@ -142,151 +152,17 @@ struct InitialMailboxSelectionSheet: View {
         !selectionState.selectedSourceIDs.isEmpty && selectionState.defaultSourceID != nil
     }
 
-    #if os(iOS)
-    /// iOS: a standard sheet with Skip / Continue in the navigation bar, a
-    /// switch per mailbox and a checkmark list for the default mailbox.
-    private var nativeBody: some View {
-        NavigationStack {
-            List {
-                Section {
-                    ForEach(sourceSections) { section in
-                        nativeMailboxRow(section)
-                    }
-                } header: {
-                    Text(InitialMailboxSelectionPresentation.guidanceText)
-                        .brevFont(.footnote)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .textCase(nil)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Section {
-                    ForEach(sourceSections.filter { selectionState.selectedSourceIDs.contains($0.id) }) { section in
-                        nativeDefaultRow(section)
-                    }
-                } header: {
-                    Text("Default mailbox", bundle: .module)
-                        .brevFont(.footnote)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .textCase(nil)
-                }
-            }
-            .listStyle(.insetGrouped)
-            .navigationTitle(Text("Choose Mailboxes", bundle: .module))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button {
-                        onSkip()
-                    } label: {
-                        Text("Skip", bundle: .module)
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button {
-                        save()
-                    } label: {
-                        Text("Continue", bundle: .module)
-                    }
-                    .disabled(!canContinue)
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
+    private var selectedSections: [MailSourceSection] {
+        sourceSections.filter { selectionState.selectedSourceIDs.contains($0.id) }
     }
 
-    private func nativeMailboxRow(_ section: MailSourceSection) -> some View {
-        let isEnabled = selectionState.selectedSourceIDs.contains(section.id)
-        return Toggle(isOn: Binding(
-            get: { isEnabled },
-            set: { setEnabled($0, for: section.id) }
-        )) {
-            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                Text(section.title)
-                    .brevFont(.body)
-                    .foregroundStyle(theme.textPrimary.color)
-                Text(section.subtitle)
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .truncationMode(.middle)
+    private var defaultPicker: some View {
+        Picker(String(localized: "Default mailbox", bundle: .module), selection: defaultSelection) {
+            ForEach(selectedSections) { section in
+                Text(verbatim: menuTitle(section)).tag(Optional(section.id))
             }
         }
-        .disabled(isEnabled && selectionState.selectedSourceIDs.count == 1)
-        .brevSheetRow()
-    }
-
-    private func nativeDefaultRow(_ section: MailSourceSection) -> some View {
-        let isDefault = selectionState.defaultSourceID == section.id
-        return Button {
-            selectionState = InitialMailboxSelectionPresentation.makeDefault(
-                section.id,
-                in: selectionState
-            )
-        } label: {
-            HStack(spacing: BrevSpacing.md) {
-                Text(section.title)
-                    .brevFont(.body)
-                    .foregroundStyle(theme.textPrimary.color)
-                Spacer(minLength: BrevSpacing.sm)
-                if isDefault {
-                    Image(systemName: "checkmark")
-                        .foregroundStyle(theme.accent.color)
-                        .accessibilityHidden(true)
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .brevSheetRow()
-        .accessibilityLabel(
-            isDefault
-                ? section.title
-                : String(localized: "Make \(section.title) the default", bundle: .module)
-        )
-        .accessibilityValue(isDefault ? String(localized: "Default mailbox", bundle: .module) : "")
-        .accessibilityAddTraits(isDefault ? .isSelected : [])
-    }
-    #endif
-
-    #if os(macOS)
-    private var desktopBody: some View {
-        BrevDialog(String(localized: "Choose Mailboxes", bundle: .module), systemImage: "tray.2") {
-            VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-                Text(InitialMailboxSelectionPresentation.guidanceText)
-                    .brevFont(.body)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .fixedSize(horizontal: false, vertical: true)
-                BrevFormField(String(localized: "Show in Brev", bundle: .module)) {
-                    VStack(spacing: 0) {
-                        ForEach(sourceSections) { section in
-                            mailboxRow(section)
-                            if section.id != sourceSections.last?.id {
-                                BrevDivider().padding(.leading, BrevSpacing.md)
-                            }
-                        }
-                    }
-                    .brevQuietSurface()
-                }
-                BrevFormField(String(localized: "Default mailbox", bundle: .module)) {
-                    Picker(String(localized: "Default mailbox", bundle: .module), selection: defaultSelection) {
-                        ForEach(sourceSections.filter { selectionState.selectedSourceIDs.contains($0.id) }) { section in
-                            Text(verbatim: menuTitle(section)).tag(Optional(section.id))
-                        }
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-                }
-            }
-        } footer: {
-            BrevDialogActions(
-                cancelTitle: String(localized: "Skip", bundle: .module),
-                confirmTitle: String(localized: "Continue", bundle: .module),
-                canConfirm: canContinue,
-                onCancel: onSkip,
-                onConfirm: save
-            )
-        }
-        .frame(width: 480, height: min(560, 330 + CGFloat(sourceSections.count) * 56))
+        .brevMenuPicker()
     }
 
     private var defaultSelection: Binding<MailSourceID?> {
@@ -299,13 +175,14 @@ struct InitialMailboxSelectionSheet: View {
         )
     }
 
+    /// Two mailboxes can have the same name, so the address follows.
     private func menuTitle(_ section: MailSourceSection) -> String {
-        section.subtitle.isEmpty || section.subtitle == section.title
-            ? section.title
-            : section.title + " – " + section.subtitle
+        let hasTwin = sourceSections.contains { $0.id != section.id && $0.title == section.title }
+        guard hasTwin, let detail = InitialMailboxSelectionPresentation.detail(of: section) else { return section.title }
+        return section.title + " – " + detail
     }
 
-    private func mailboxRow(_ section: MailSourceSection) -> some View {
+    private func mailboxToggle(_ section: MailSourceSection) -> some View {
         let isEnabled = selectionState.selectedSourceIDs.contains(section.id)
         return Toggle(isOn: Binding(
             get: { isEnabled },
@@ -315,22 +192,108 @@ struct InitialMailboxSelectionSheet: View {
                 Text(section.title)
                     .brevFont(.body)
                     .foregroundStyle(theme.textPrimary.color)
-                    .lineLimit(1)
-                Text(section.subtitle)
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                if let detail = InitialMailboxSelectionPresentation.detail(of: section) {
+                    Text(verbatim: detail)
+                        .brevFont(.footnote)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
             }
             // Pushes the switch to the trailing edge.
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .toggleStyle(.switch)
-        .controlSize(.small)
-        .tint(theme.accent.color)
+        .brevSwitchStyle()
+        // One mailbox always stays on.
         .disabled(isEnabled && selectionState.selectedSourceIDs.count == 1)
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.sm)
+    }
+
+    #if os(iOS)
+    /// iOS: a standard sheet with Skip / Continue in the navigation bar.
+    private var nativeBody: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(sourceSections) { section in
+                        mailboxToggle(section).brevSheetRow()
+                    }
+                } header: {
+                    note(InitialMailboxSelectionPresentation.guidanceText)
+                        .padding(.bottom, BrevSpacing.xs)
+                }
+
+                if selectedSections.count > 1 {
+                    Section {
+                        defaultPicker
+                            .foregroundStyle(theme.textPrimary.color)
+                            .brevSheetRow()
+                    } footer: {
+                        note(InitialMailboxSelectionPresentation.defaultMailboxNote)
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle(Text("Choose Mailboxes", bundle: .module))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(String(localized: "Skip", bundle: .module), action: onSkip)
+                        .brevBarButton()
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(String(localized: "Continue", bundle: .module), action: save)
+                        .disabled(!canContinue)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(verbatim: text)
+            .brevGroupCaption()
+            .fixedSize(horizontal: false, vertical: true)
+    }
+    #else
+    private var desktopBody: some View {
+        BrevDialog(String(localized: "Choose Mailboxes", bundle: .module)) {
+            VStack(alignment: .leading, spacing: BrevSpacing.lg) {
+                Text(verbatim: InitialMailboxSelectionPresentation.guidanceText)
+                    .brevFont(.body)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                VStack(spacing: 0) {
+                    ForEach(sourceSections) { section in
+                        mailboxToggle(section)
+                            .controlSize(.small)
+                            .padding(.horizontal, BrevSpacing.md)
+                            .padding(.vertical, BrevSpacing.sm)
+                        if section.id != sourceSections.last?.id {
+                            BrevDivider().padding(.leading, BrevSpacing.md)
+                        }
+                    }
+                }
+                .brevQuietSurface()
+                if selectedSections.count > 1 {
+                    BrevFormField(
+                        String(localized: "Default mailbox", bundle: .module),
+                        note: InitialMailboxSelectionPresentation.defaultMailboxNote
+                    ) {
+                        defaultPicker.labelsHidden().brevFittedWidth()
+                    }
+                }
+            }
+        } footer: {
+            BrevDialogActions(
+                cancelTitle: String(localized: "Skip", bundle: .module),
+                confirmTitle: String(localized: "Continue", bundle: .module),
+                canConfirm: canContinue,
+                onCancel: onSkip,
+                onConfirm: save
+            )
+        }
+        .brevDialogSize(width: 460, maxHeight: 560)
     }
     #endif
 

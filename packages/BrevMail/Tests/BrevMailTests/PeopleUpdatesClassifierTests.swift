@@ -442,7 +442,7 @@ struct PeopleUpdatesClassifierTests {
         #expect(movedToUpdates.signal == .senderOverride(.updates))
     }
 
-    @Test("Updates bundler groups multiple messages per sender and formats summary line")
+    @Test("Updates bundler groups multiple messages per sender and speaks a summary")
     func updatesBundlerGroupsBySender() {
         let h1 = Self.header(
             id: "m1",
@@ -474,8 +474,9 @@ struct PeopleUpdatesClassifierTests {
         #expect(bundles[0].senderName == "Linear")
         #expect(bundles[0].headers.map(\.id) == ["m1", "m2"])
         #expect(bundles[0].unreadCount == 2)
-        #expect(bundles[0].additionalCount == 1)
-        #expect(bundles[0].summaryLine(locale: Locale(identifier: "en")) == "Linear 2 · 2 new · 1 more from Linear")
+        #expect(bundles[0].newText(locale: Locale(identifier: "en")) == "2 new")
+        #expect(bundles[0].spokenSummary(locale: Locale(identifier: "en")) == "Linear, 2 messages, 2 new, Issue #1")
+        #expect(bundles[1].newText(locale: Locale(identifier: "en")) == nil)
         #expect(bundles[1].senderName == "GitHub")
         #expect(bundles[1].headers.map(\.id) == ["m3"])
     }
@@ -538,7 +539,7 @@ struct PeopleUpdatesClassifierTests {
         #expect(groups[0].messageCount == 2)
         #expect(groups[0].lastReceived == h1.date)
         #expect(groups[0].unsubscribeOptions.requiresExplicitConfirmation)
-        #expect(groups[0].confirmationSummary != nil)
+        #expect(UnsubscribeQuestion(senderName: groups[0].senderName, options: groups[0].unsubscribeOptions) != nil)
 
         // Verify real cross-folder Archive all + Undo on MockBackend
         let inboxHeaders = try await backend.messages(in: inbox, pageToken: nil).headers
@@ -796,40 +797,18 @@ struct PeopleUpdatesClassifierTests {
         #expect(navigation.bulkSelection == Set([newer.id]))
     }
 
-    @Test("HTTPS unsubscribe confirmation states browser opening accurately even when one-click is advertised")
-    func unsubscribeConfirmationMatchesBrowserBehavior() {
-        let oneClick = ListUnsubscribeOptions.parse(
-            listUnsubscribe: "<https://lists.example.org/unsub>",
-            listUnsubscribePost: "List-Unsubscribe=One-Click"
-        )
-        let group = SubscriptionSenderGroup(
-            id: "g1",
-            sourceID: Self.source,
-            senderName: "Digest",
-            senderEmail: "digest@example.org",
-            headers: [],
-            lastReceived: Date(),
-            unsubscribeOptions: oneClick
-        )
-        let summary = group.confirmationSummary ?? ""
-        #expect(summary.contains("in your browser"))
-        #expect(!summary.contains("one-click"))
-    }
-
     @Test("People, Updates, and Subscriptions strings have Norwegian localizations")
     func norwegianCopy() throws {
         let catalog = try LocalizationCatalogTestSupport.loadCatalogStrings()
         let requiredKeys = [
             "Subscriptions",
             "Unsubscribe",
-            "Archive all",
-            "Move sender to People",
-            "Move sender to Updates",
+            "Archive All",
+            "Move Sender to People",
+            "Move Sender to Updates",
             "No subscriptions found",
-            "Archive bundle",
             "%lld messages",
             "%lld new",
-            "%lld more from %@",
         ]
         for key in requiredKeys {
             let entry = try #require(catalog[key] as? [String: Any], "Missing catalog key \(key)")

@@ -239,8 +239,10 @@ public extension BrevTheme {
         withReadableAccent().accent
     }
 
-    /// Border color for controls whose outline is the only cue to their
-    /// boundary (text fields, outlined buttons): WCAG 1.4.11 asks for 3:1.
+    /// The outline a control gets when Increase Contrast is on, or when the
+    /// outline is the only cue to its boundary: WCAG 1.4.11 asks for 3:1.
+    /// Fields and buttons normally use ``fieldEdge(increasedContrast:)`` and a
+    /// neutral fill, like the system's own.
     ///
     /// Returns `border` unchanged when it already reaches 3:1 on both
     /// `bgPrimary` and `bgSecondary`; otherwise mixes `border` toward
@@ -265,6 +267,31 @@ public extension BrevTheme {
             }
         }
         return border.mixed(with: textPrimary, amount: upper)
+    }
+
+    /// The tone for a placeholder in an empty field.
+    ///
+    /// Some palettes keep `textTertiary` close to `textPrimary`, which makes an
+    /// empty field look filled in. This is `textTertiary` faded toward the
+    /// field's own surface as far as it still reads at 4.5:1 on both
+    /// `bgPrimary` and `bgSecondary`.
+    var placeholderText: BrevColor {
+        let surfaces = [bgPrimary, bgSecondary]
+        func passes(_ color: BrevColor) -> Bool {
+            surfaces.allSatisfy { color.contrastRatio(against: $0) >= 4.5 }
+        }
+        guard passes(textTertiary) else { return textTertiary }
+        var lower = 0.0
+        var upper = 1.0
+        for _ in 0 ..< 24 {
+            let middle = (lower + upper) / 2
+            if passes(textTertiary.mixed(with: bgSecondary, amount: middle)) {
+                lower = middle
+            } else {
+                upper = middle
+            }
+        }
+        return textTertiary.mixed(with: bgSecondary, amount: lower)
     }
 
     /// Accent-coloured text for use on a surface tinted with the accent at

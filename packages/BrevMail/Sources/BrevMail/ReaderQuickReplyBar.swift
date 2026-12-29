@@ -16,12 +16,15 @@ import BrevThemes
 import SwiftUI
 
 enum ReaderQuickReplyLayoutPolicy {
-    /// Continuous corner radius for the expanding quick-reply glass capsule.
-    static let inputCornerRadius: CGFloat = 20
+    /// Continuous corner radius for the expanding quick-reply glass capsule. On macOS one line of text has round
+    /// ends, like the button beside it.
+    static func inputCornerRadius(isTouchPlatform: Bool) -> CGFloat {
+        isTouchPlatform ? 20 : 18
+    }
 
-    /// Diameter of the circular send button: 44 pt on iOS, 34 pt on macOS.
+    /// Diameter of the circular send button on iOS, and the height of a large push button on macOS.
     static func sendButtonSize(isTouchPlatform: Bool) -> CGFloat {
-        isTouchPlatform ? 44 : 34
+        isTouchPlatform ? 44 : 36
     }
 
     /// Touch/click target size for inline composer-expand buttons.
@@ -48,6 +51,9 @@ struct ReaderQuickReplyBottomFade: View {
     @Environment(\.brevTheme) private var theme
     #if os(macOS)
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    private static let fadeHeight = BrevSpacing.md
+    #else
+    private static let fadeHeight = BrevSpacing.xl
     #endif
 
     var body: some View {
@@ -64,26 +70,30 @@ struct ReaderQuickReplyBottomFade: View {
             // The iPhone reader folds the dock away. Its empty footer must not
             // leave a lone band of fade across the message.
             GeometryReader { proxy in
+                // The text is gone where the dock starts, so none of it shows between the glass controls.
                 LinearGradient(
-                    colors: [
-                        Color.clear,
-                        theme.bgPrimary.color.opacity(0.85)
+                    stops: [
+                        .init(color: Color.clear, location: 0),
+                        .init(
+                            color: theme.bgPrimary.color,
+                            location: min(1, Self.fadeHeight / max(1, proxy.size.height))
+                        )
                     ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                .opacity(proxy.size.height > BrevSpacing.md + 1 ? 1 : 0)
+                .opacity(proxy.size.height > Self.fadeHeight + 1 ? 1 : 0)
             }
             #endif
         }
-        .padding(.top, -BrevSpacing.md)
+        .padding(.top, -Self.fadeHeight)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 }
 
 /// Lives above the split view so switching displays keeps the current reply.
-/// A different account or message must never inherit the previous recipient’s text.
+/// A different account or message must never inherit the previous recipient's text.
 @MainActor
 @Observable
 final class ReaderReplyDraft {
@@ -459,8 +469,12 @@ struct ReaderQuickReplyBar: View {
         #endif
     }
 
-    /// Circular Send button diameter: 44 pt minimum target on iOS, 34 pt on macOS.
+    /// The height of the field and of Send beside it.
     private static let sendButtonSize: CGFloat = ReaderQuickReplyLayoutPolicy.sendButtonSize(
+        isTouchPlatform: isTouchPlatform
+    )
+
+    private static let inputCornerRadius = ReaderQuickReplyLayoutPolicy.inputCornerRadius(
         isTouchPlatform: isTouchPlatform
     )
 
@@ -486,7 +500,7 @@ struct ReaderQuickReplyBar: View {
         #if os(iOS)
         11
         #else
-        8
+        9
         #endif
     }()
 
@@ -494,7 +508,7 @@ struct ReaderQuickReplyBar: View {
         #if os(iOS)
         0
         #else
-        3
+        4
         #endif
     }()
 
@@ -559,6 +573,7 @@ struct ReaderQuickReplyBar: View {
             prompt: Text(placeholder).foregroundStyle(theme.textSecondary.color),
             axis: .vertical
         )
+        .accessibilityLabel(placeholder)
         .focused($isReplyFocused)
         .onChange(of: hiddenByDrawer) { _, hidden in
             if hidden { isReplyFocused = false }
@@ -641,7 +656,7 @@ struct ReaderQuickReplyBar: View {
             .padding(.horizontal, BrevSpacing.md)
             .padding(.vertical, BrevSpacing.xs)
             // The account's explanation can take several lines.
-            .brevGlassSurface(cornerRadius: ReaderQuickReplyLayoutPolicy.inputCornerRadius)
+            .brevGlassSurface(cornerRadius: Self.inputCornerRadius)
             .padding(.horizontal, BrevSpacing.md)
         } else if status == .stoppedInBackground {
             Text(ComposeDraftRecoveryNotice.sendStoppedInBackground.message)
@@ -747,10 +762,7 @@ struct ReaderQuickReplyBar: View {
                     .padding(.bottom, Self.expandInsetPadding)
                 }
                 .frame(minHeight: Self.sendButtonSize)
-                .brevGlassSurface(
-                    cornerRadius: Self.isTouchPlatform ? ReaderQuickReplyLayoutPolicy.inputCornerRadius : BrevRadius.lg,
-                    interactive: true
-                )
+                .brevGlassSurface(cornerRadius: Self.inputCornerRadius, interactive: true)
 
                 #if os(macOS)
                 BrevButton("Send", systemImage: "paperplane.fill", bundle: .module, action: beginSend)
@@ -758,17 +770,20 @@ struct ReaderQuickReplyBar: View {
                     .help(String(localized: "Send reply", bundle: .module))
                     .disabled(!canSend)
                     .keyboardShortcut(.return, modifiers: .command)
-                    .frame(minHeight: Self.sendButtonSize)
+                    // As tall as the field.
+                    .controlSize(.large)
                 #else
                 Button(action: beginSend) {
                     Image(systemName: "paperplane.fill")
                         .font(.system(size: sendGlyphSize, weight: .semibold))
                         .foregroundStyle(canSend ? theme.onAccent.color : theme.textTertiary.color)
+                        // As tall as the field. The glass button styles add a margin around this.
                         .frame(width: Self.sendButtonSize, height: Self.sendButtonSize)
+                        .background { if canSend { Circle().fill(theme.accent.color) } }
+                        .brevGlassCapsule(interactive: true)
                         .contentShape(Circle())
                 }
-                .buttonBorderShape(.circle)
-                .brevGlassButtonStyle(prominent: canSend, tint: theme.accent.color)
+                .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Send reply", bundle: .module))
                 .disabled(!canSend)
                 #endif

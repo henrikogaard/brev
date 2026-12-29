@@ -18,593 +18,511 @@ import SwiftUI
 
 // MARK: - RulesSection
 
-/// The rules that sort new mail: the ones Brev runs itself, then the ones the
-/// mail service runs before the mail gets here.
+/// The rules Brev runs itself and the ones an account's provider runs, on one
+/// page.
+///
+/// Rules on the server go through the account's `ServerRuleManaging` extension
+/// service, which the caller's `backendProvider` finds.
 public struct RulesSection: View {
-    @State private var accountID: BrevAccount.ID?
-    @State private var serverRules: ServerRulesModel?
-    private let settingsStore: SettingsPersistenceStore
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var localRules: LocalRulesModel
+    @State private var serverRules = ServerRulesModel()
+    @State private var serverAccountID: BrevAccount.ID?
+    @State private var editor: Editor?
+
     private let accounts: [BrevAccount]
-    private let mailboxes: [SettingsMailbox]
+    private let currentAccountID: BrevAccount.ID?
     private let backendProvider: @MainActor (BrevAccount.ID) -> (any MailBackend)?
+
+    /// The rule that is open for editing, and where it runs.
+    private enum Editor: Identifiable, Hashable {
+        case local(RuleEditorDraft)
+        case server(RuleEditorDraft)
+
+        var id: String {
+            switch self {
+            case .local(let draft): "local." + draft.id
+            case .server(let draft): "server." + draft.id
+            }
+        }
+
+        func hash(into hasher: inout Hasher) { hasher.combine(id) }
+    }
 
     /// Creates the page.
     /// - Parameters:
-    ///   - mailboxes: The folders the mail window has loaded, to name them in the list.
-    ///   - currentAccountID: The account whose rules show first.
-    ///   - backendProvider: Finds the connection that lists an account's folders and server rules.
+    ///   - settingsStore: Where the rules Brev runs are kept.
+    ///   - accounts: The signed-in accounts.
+    ///   - currentAccountID: The account whose rules on the server show first.
+    ///   - backendProvider: Finds an account's backend.
     public init(
         settingsStore: SettingsPersistenceStore,
         accounts: [BrevAccount],
-        mailboxes: [SettingsMailbox] = [],
         currentAccountID: BrevAccount.ID?,
         backendProvider: @escaping @MainActor (BrevAccount.ID) -> (any MailBackend)?
     ) {
-        self.settingsStore = settingsStore
+        _localRules = State(initialValue: LocalRulesModel(store: settingsStore, accountIDs: accounts.map(\.id)))
         self.accounts = accounts
-        self.mailboxes = mailboxes
+        self.currentAccountID = currentAccountID
         self.backendProvider = backendProvider
-        _accountID = State(initialValue: SettingsAccountPickerGroup.initialSelection(currentAccountID, among: accounts))
     }
 
     public var body: some View {
-        let backend = accountID.flatMap(backendProvider)
-        let folders = mailboxes.first { $0.account.id == accountID }?.folders ?? []
-        SectionScaffold(title: SettingsSubpage.mailRules.title) {
-            SettingsGroupStack {
-                SettingsAccountPickerGroup(accounts: accounts, selection: $accountID)
-                if let backend {
-                    LocalRulesPane(settingsStore: settingsStore, backend: backend, folders: folders)
-                        .id(backend.account.id)
-                    if let serverRules, serverRules.backend.account.id == backend.account.id {
-                        ServerRulesPane(model: serverRules, folders: folders)
-                    }
-                } else {
-                    SettingsGroup {
-                        SettingsEmptyRow(String(localized: "Sign in to an account to manage rules.", bundle: .module))
-                    }
-                }
-            }
-        }
-        // The page loads the list once. Rows load nothing, see `SettingsGroup`.
-        .task(id: backend?.account.id) {
-            guard let backend else { return serverRules = nil }
-            let model = ServerRulesModel(backend: backend)
-            serverRules = model
-            await model.load()
-        }
-    }
-}
-
-// MARK: - Server rules
-
-/// The rules one account's mail service runs, and the changes made to them.
-@MainActor
-@Observable
-final class ServerRulesModel {
-    /// A change that waits for a permission the account has not given Brev.
-    enum PendingChange {
-        case toggle(ServerRule, isEnabled: Bool)
-        case delete(ServerRule.ID)
-
-        var ruleID: ServerRule.ID {
-            switch self {
-            case .toggle(let rule, _): rule.id
-            case .delete(let ruleID): ruleID
-            }
-        }
-    }
-
-    let backend: any MailBackend
-    private(set) var rules: [ServerRule] = []
-    private(set) var isLoading: Bool
-    private(set) var errorMessage: String?
-    private(set) var pendingChange: PendingChange?
-    var permissionRequirement: AccountPermissionRequiredError?
-
-    init(backend: any MailBackend) {
-        self.backend = backend
-        isLoading = backend.capabilities.contains(.serverRules)
-    }
-
-    var isSupported: Bool { service != nil }
-
-    /// Whether the service lets a rule be off without deleting it. Gmail's filters cannot be.
-    var canTurnRulesOff: Bool { service?.ruleFeatures.contains(.disabling) ?? true }
-
-    private var service: (any ServerRuleManaging)? {
-        backend.capabilities.contains(.serverRules) ? backend.extensionService(ServerRuleManaging.self) : nil
-    }
-
-    private var sourceID: MailSourceID {
-        MailSourceID(accountID: backend.account.id, mailboxID: backend.account.id)
-    }
-
-    func load() async {
-        defer { isLoading = false }
-        guard let service else { return }
-        isLoading = true
-        do {
-            rules = try await service.serverRules(for: sourceID)
-            errorMessage = nil
-        } catch is CancellationError {
-            // The page closed or shows another account.
-        } catch {
-            errorMessage = String(localized: "Couldn't load server rules: \(error.localizedDescription)", bundle: .module)
-        }
-    }
-
-    /// Shows a rule the editor saved. Services without in-place edits answer with a new ID.
-    func replace(_ ruleID: ServerRule.ID?, with saved: ServerRule) {
-        errorMessage = nil
-        if let index = rules.firstIndex(where: { $0.id == ruleID || $0.id == saved.id }) {
-            rules[index] = saved
-        } else {
-            rules.append(saved)
-        }
-    }
-
-    func setEnabled(_ isEnabled: Bool, _ rule: ServerRule) {
-        Task { await setEnabled(isEnabled, rule, afterGrant: false) }
-    }
-
-    func delete(_ ruleID: ServerRule.ID) {
-        Task { await delete(ruleID, afterGrant: false) }
-    }
-
-    /// Makes the change that waited for a permission.
-    func retryPendingChange() async {
-        switch pendingChange {
-        case .toggle(let rule, let isEnabled): await setEnabled(isEnabled, rule, afterGrant: true)
-        case .delete(let ruleID): await delete(ruleID, afterGrant: true)
-        case nil: break
-        }
-    }
-
-    private func setEnabled(_ isEnabled: Bool, _ rule: ServerRule, afterGrant: Bool) async {
-        guard let service else { return }
-        var updated = rule
-        updated.isEnabled = isEnabled
-        do {
-            try await replace(rule.id, with: service.saveServerRule(updated, sourceID: sourceID))
-        } catch {
-            guard !asksForPermission(error, .toggle(rule, isEnabled: isEnabled), afterGrant: afterGrant) else { return }
-            errorMessage = String(localized: "Couldn't update rule: \(error.localizedDescription)", bundle: .module)
-        }
-    }
-
-    private func delete(_ ruleID: ServerRule.ID, afterGrant: Bool) async {
-        guard let service else { return }
-        do {
-            try await service.deleteServerRule(id: ruleID, sourceID: sourceID)
-            rules.removeAll { $0.id == ruleID }
-            errorMessage = nil
-        } catch {
-            guard !asksForPermission(error, .delete(ruleID), afterGrant: afterGrant) else { return }
-            errorMessage = String(localized: "Couldn't delete rule: \(error.localizedDescription)", bundle: .module)
-        }
-    }
-
-    /// Whether the change can go on once the account grants a permission. Asks only once.
-    private func asksForPermission(_ error: any Error, _ change: PendingChange, afterGrant: Bool) -> Bool {
-        guard !afterGrant, let requirement = AccountPermissionRetry.requirement(in: error) else { return false }
-        pendingChange = change
-        permissionRequirement = requirement
-        return true
-    }
-}
-
-private struct ServerRulesPane: View {
-    @Bindable var model: ServerRulesModel
-    let folders: [Folder]
-    @State private var editorDraft: RuleEditorDraft?
-    @State private var newRuleDraft: RuleEditorDraft?
-    @State private var pendingDeleteID: ServerRule.ID?
-
-    var body: some View {
-        SettingsGroupStack {
-            SettingsGroup(title: String(localized: "Server rules", bundle: .module), subtitle: subtitle) {
-                if !model.isSupported {
-                    SettingsEmptyRow(String(
-                        localized: "\(model.backend.account.emailAddress) does not let Brev manage rules on the server. Use local rules instead.",
-                        bundle: .module
-                    ))
-                } else if model.isLoading, model.rules.isEmpty {
-                    SettingsProgressRow(String(localized: "Loading server rules…", bundle: .module))
-                } else if model.rules.isEmpty, model.errorMessage == nil {
-                    SettingsEmptyRow(String(localized: "No rules yet.", bundle: .module))
-                }
-                SettingsList(model.rules) { row($0) }
-                if let errorMessage = model.errorMessage {
-                    SettingsInfoCallout(symbolName: "exclamationmark.triangle", message: errorMessage, tone: .warning)
-                }
-            }
-            if model.isSupported { actions }
-        }
-    }
-
-    private var subtitle: String {
-        guard model.isSupported else { return "" }
-        return settingsText(
-            mac: String(
-                localized: "\(model.backend.account.emailAddress) runs these before mail reaches this Mac, from top to bottom. Change the order on your provider's website.",
+        SectionScaffold(
+            title: SettingsSubpage.mailRules.title,
+            subtitle: String(
+                localized: "Sort new mail automatically, such as moving newsletters to a folder.",
                 bundle: .module
-            ),
-            phone: String(
-                localized: "Rules run from top to bottom. Change the order on your provider's website.", bundle: .module
             )
-        )
-    }
-
-    private func row(_ rule: ServerRule) -> some View {
-        RuleRow(
-            rule: rule,
-            folders: folders,
-            canTurnOff: model.canTurnRulesOff,
-            onToggle: { model.setEnabled($0, rule) },
-            onEdit: { editorDraft = RuleEditorDraft(rule: rule) },
-            onDelete: { pendingDeleteID = rule.id }
-        )
-        // Each rule presents its own editor and dialogs, see `SettingsGroup`.
-        .sheet(item: $editorDraft.forRule(rule.id)) { draft in
-            editor(for: draft) { editorDraft = nil }
-        }
-        .confirmationDialog(
-            String(localized: "Delete server rule?", bundle: .module),
-            isPresented: $pendingDeleteID.isRule(rule.id)
         ) {
-            Button(String(localized: "Delete rule", bundle: .module), role: .destructive) { model.delete(rule.id) }
-            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-        } message: {
-            Text("Server rule \"\(rule.name)\" will be removed. Local rules are not affected.", bundle: .module)
-        }
-        .accountPermissionPrompt(permissionBinding(for: rule)) { await model.retryPendingChange() }
-    }
-
-    private var actions: some View {
-        SettingsButtonRow {
-            SettingsButton(String(localized: "Add rule", bundle: .module), systemImage: SettingsButton.addSymbol) {
-                newRuleDraft = RuleEditorDraft.newServerRule()
+            SettingsGroupStack {
+                localGroup
+                if !localRules.senderMoves.isEmpty { senderMovesGroup }
+                if let backend = serverBackend { serverGroup(backend) }
             }
-            .sheet(item: $newRuleDraft) { draft in
-                editor(for: draft) { newRuleDraft = nil }
-            }
-            SettingsButton(String(localized: "Refresh", bundle: .module), style: .tertiary) {
-                Task { await model.load() }
-            }
-            .disabled(model.isLoading)
         }
-    }
-
-    private func editor(for draft: RuleEditorDraft, onClose: @escaping () -> Void) -> some View {
-        ServerRuleEditorView(
-            draft: draft,
-            backend: model.backend,
-            onSave: { model.replace(draft.id, with: $0) },
-            onClose: onClose
-        )
-    }
-
-    private func permissionBinding(for rule: ServerRule) -> Binding<AccountPermissionRequiredError?> {
-        Binding(
-            get: { model.pendingChange?.ruleID == rule.id ? model.permissionRequirement : nil },
-            set: { model.permissionRequirement = $0 }
-        )
-    }
-}
-
-// Each rule presents its own editor and dialogs, see `SettingsGroup`.
-
-private extension Binding where Value == RuleEditorDraft? {
-    /// The draft while it edits this rule.
-    func forRule(_ ruleID: ServerRule.ID) -> Binding<RuleEditorDraft?> {
-        Binding(get: { wrappedValue?.id == ruleID ? wrappedValue : nil }, set: { wrappedValue = $0 })
-    }
-}
-
-private extension Binding where Value == ServerRule.ID? {
-    /// Whether this rule is the one asked about.
-    func isRule(_ ruleID: ServerRule.ID) -> Binding<Bool> {
-        Binding<Bool>(get: { wrappedValue == ruleID }, set: { if !$0 { wrappedValue = nil } })
-    }
-}
-
-/// A rule in a list: its name, what it does in one sentence and what can be done with it.
-struct RuleRow: View {
-    /// Moves a rule, where Brev decides the order rules run in.
-    struct Order {
-        let isFirst: Bool
-        let isLast: Bool
-        let moveUp: () -> Void
-        let moveDown: () -> Void
-    }
-
-    @Environment(\.brevTheme) private var theme
-    let rule: ServerRule
-    /// The account's folders, to name the one a rule moves mail to.
-    var folders: [Folder] = []
-    var order: Order?
-    /// False when the provider's rules cannot be turned off (Gmail filters).
-    var canTurnOff = true
-    let onToggle: (Bool) -> Void
-    let onEdit: () -> Void
-    let onDelete: () -> Void
-
-    #if os(iOS)
-    var body: some View {
-        SettingsListRow(menuLabel: String(localized: "Rule actions", bundle: .module), edit: onEdit) {
-            details
-        } control: {
-            enabledControl
-        } actions: {
-            if let order {
-                Button(String(localized: "Move Rule Up", bundle: .module), action: order.moveUp)
-                    .disabled(order.isFirst)
-                Button(String(localized: "Move Rule Down", bundle: .module), action: order.moveDown)
-                    .disabled(order.isLast)
-            }
-            Button(String(localized: "Delete", bundle: .module), role: .destructive, action: onDelete)
+        .task(id: serverBackend?.account.id) { await serverRules.load(from: serverBackend) }
+        // The rules may have been changed on the provider's website meanwhile.
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            Task { await serverRules.load(from: serverBackend) }
         }
-    }
-    #else
-    var body: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            enabledControl
-            details
-            Spacer(minLength: BrevSpacing.sm)
-            if let order {
-                SettingsIconButton(
-                    systemName: "chevron.up",
-                    label: String(localized: "Move Rule Up", bundle: .module),
-                    action: order.moveUp
-                )
-                .disabled(order.isFirst)
-                SettingsIconButton(
-                    systemName: "chevron.down",
-                    label: String(localized: "Move Rule Down", bundle: .module),
-                    action: order.moveDown
-                )
-                .disabled(order.isLast)
-            }
-            SettingsButton(String(localized: "Edit", bundle: .module), style: .tertiary) { onEdit() }
-            SettingsDeleteButton(
-                label: String(localized: "Delete rule \(rule.name)", bundle: .module),
-                action: onDelete
-            )
-        }
-    }
-    #endif
-
-    @ViewBuilder
-    private var enabledControl: some View {
-        if canTurnOff {
-            SettingsSwitch(label: rule.name, isOn: Binding(get: { rule.isEnabled }, set: { onToggle($0) }))
-        }
+        #if os(iOS)
+        .refreshable { await serverRules.load(from: serverBackend) }
+        #endif
+        .onChange(of: localRules.settings.rules) { serverRules.forgetCopy() }
+        .onReceive(NotificationCenter.default.publisher(for: .brevLocalRulesDidChange)) { _ in localRules.reload() }
+        .settingsForm(item: $editor) { editor, isPushed in form(for: editor, isPushed: isPushed) }
+        .accountPermissionPrompt($serverRules.permission) { await serverRules.retry() }
     }
 
-    private var details: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            if !rule.name.isEmpty {
-                Text(rule.name)
-                    .settingsListTitle()
-                    .foregroundStyle(theme.textPrimary.color)
-            }
-            Text("\(conditionSummary) → \(actionSummary)", bundle: .module)
-                .settingsListDetail()
-                .foregroundStyle(theme.textSecondary.color)
-            #if os(macOS)
-                .lineLimit(1)
-            #endif
-        }
-    }
+    // MARK: Rules in Brev
 
-    private var conditionSummary: String {
-        if rule.conditions.isEmpty { return String(localized: "Always", bundle: .module) }
-        return rule.conditions
-            .map(ServerRuleConditionSummary.shortLabel(for:))
-            .joined(separator: " + ")
-    }
+    static let localTitle = String(localized: "Rules in Brev", bundle: .module)
+    static let automaticTitle = String(localized: "Run rules automatically", bundle: .module)
+    private static let emptyText = String(localized: "No rules yet.", bundle: .module)
 
-    private var actionSummary: String {
-        if rule.actions.isEmpty { return String(localized: "No action", bundle: .module) }
-        return rule.actions
-            .map { ServerRuleActionSummary.shortLabel(for: $0, folders: folders) }
-            .joined(separator: " + ")
-    }
-}
-
-// MARK: - Local rules
-
-private struct LocalRulesPane: View {
-    @Environment(\.brevTheme) private var theme
-    let settingsStore: SettingsPersistenceStore
-    let backend: any MailBackend
-    let folders: [Folder]
-
-    @State private var senderMoves: [SenderMoveRule]
-    @StoredSettings private var settings: LocalRulesSettings
-    @State private var editorDraft: RuleEditorDraft?
-    @State private var newRuleDraft: RuleEditorDraft?
-    @State private var pendingDeleteID: ServerRule.ID?
-    @State private var isSyncing = false
-    @State private var syncResult: String?
-    @State private var syncError: String?
-
-    init(settingsStore: SettingsPersistenceStore, backend: any MailBackend, folders: [Folder]) {
-        self.settingsStore = settingsStore
-        self.backend = backend
-        self.folders = folders
-        _senderMoves = State(initialValue: SenderMoveRule.load(accountID: backend.account.id, store: settingsStore))
-        _settings = StoredSettings(settingsStore)
-    }
-
-    var body: some View {
-        SettingsGroupStack {
-            SettingsGroup(
-                title: String(localized: "Local rules", bundle: .module),
-                subtitle: String(
-                    localized: "Brev runs these on this device while it is open, from top to bottom. Every rule that matches applies, until one deletes the message.",
-                    bundle: .module
-                )
-            ) {
+    private var localGroup: some View {
+        SettingsListGroup(
+            title: Self.localTitle,
+            subtitle: String(localized: "Brev runs these from top to bottom while it is open.", bundle: .module)
+        ) {
+            if localRules.settings.rules.isEmpty {
+                SettingsEmptyRow(Self.emptyText)
+            } else {
                 SettingsToggleRow(
-                    title: String(localized: "Run local rules automatically", bundle: .module),
-                    subtitle: String(localized: "Apply enabled local rules whenever a folder reloads.", bundle: .module),
-                    isOn: Binding(
-                        get: { settings.isAutomaticExecutionEnabled },
-                        set: { isEnabled in change { $0.isAutomaticExecutionEnabled = isEnabled } }
+                    title: Self.automaticTitle,
+                    isOn: $localRules.settings.isAutomaticExecutionEnabled
+                )
+                SettingsList(localRules.settings.rules, onMove: { localRules.move(from: $0, to: $1) }) { rule in
+                    RuleRow(
+                        rule: rule,
+                        onToggle: { localRules.settings.setEnabled($0, id: rule.id) },
+                        onEdit: { editor = .local(RuleEditorDraft(rule: rule)) },
+                        onDelete: { localRules.settings.remove(id: rule.id) }
                     )
-                )
-                // Rules change elsewhere too, such as from a message or the chat.
-                .onReceive(NotificationCenter.default.publisher(for: .brevLocalRulesDidChange)) { _ in reload() }
-                if settings.rules.isEmpty {
-                    SettingsEmptyRow(String(
-                        localized: "No rules yet. A rule looks at the sender, recipient or subject and then moves, archives, flags or marks the message.",
-                        bundle: .module
-                    ))
                 }
-                SettingsList(settings.rules) { row($0) }
             }
-            actions
-            if !senderMoves.isEmpty { senderMovesGroup }
-        }
-    }
-
-    private func row(_ rule: ServerRule) -> some View {
-        RuleRow(
-            rule: rule,
-            folders: folders,
-            order: RuleRow.Order(
-                isFirst: rule.id == settings.rules.first?.id,
-                isLast: rule.id == settings.rules.last?.id,
-                moveUp: { change { $0.moveUp(id: rule.id) } },
-                moveDown: { change { $0.moveDown(id: rule.id) } }
-            ),
-            onToggle: { isEnabled in change { $0.setEnabled(isEnabled, id: rule.id) } },
-            onEdit: { editorDraft = RuleEditorDraft(rule: rule) },
-            onDelete: { pendingDeleteID = rule.id }
-        )
-        .sheet(item: $editorDraft.forRule(rule.id)) { draft in
-            editor(for: draft) { editorDraft = nil }
-        }
-        .confirmationDialog(
-            String(localized: "Delete local rule?", bundle: .module),
-            isPresented: $pendingDeleteID.isRule(rule.id)
-        ) {
-            Button(String(localized: "Delete rule", bundle: .module), role: .destructive) {
-                change { $0.remove(id: rule.id) }
-            }
-            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-        } message: {
-            Text("Local rule \"\(rule.name)\" will be removed.", bundle: .module)
-        }
-    }
-
-    @ViewBuilder
-    private var actions: some View {
-        SettingsButtonRow {
-            SettingsButton(String(localized: "Add rule", bundle: .module), systemImage: SettingsButton.addSymbol) {
-                newRuleDraft = RuleEditorDraft.newLocalRule()
-            }
-            .sheet(item: $newRuleDraft) { draft in
-                editor(for: draft) { newRuleDraft = nil }
-            }
-            if ruleSync != nil {
-                SettingsButton(
-                    isSyncing
-                        ? String(localized: "Syncing...", bundle: .module)
-                        : String(localized: "Sync to server", bundle: .module),
-                    style: .tertiary,
-                    action: syncToServer
-                )
-                .help(String(
-                    localized: "This account can push compatible local rules to a Brev-owned server script.", bundle: .module
-                ))
-                .disabled(isSyncing || settings.rules.isEmpty)
-            }
-        }
-        if let syncError {
-            SettingsInfoCallout(symbolName: "exclamationmark.triangle", message: syncError, tone: .warning)
-        } else if let syncResult {
-            SettingsInfoCallout(symbolName: "checkmark.circle", message: syncResult, tone: .success)
+        } actions: {
+            newRuleButton { editor = .local(.newLocalRule()) }
         }
     }
 
     private var senderMovesGroup: some View {
         SettingsGroup(
             title: String(localized: "Move by sender", bundle: .module),
-            subtitle: String(
-                localized: "These moves run separately when the inbox refreshes on this device.", bundle: .module
-            )
+            subtitle: String(localized: "New mail from these senders goes straight to the folder.", bundle: .module)
         ) {
-            SettingsList(senderMoves) { rule in
-                HStack(spacing: BrevSpacing.sm) {
-                    SettingsRowLabel(title: rule.sender, subtitle: rule.folderName)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    SettingsButton(String(localized: "Stop moving", bundle: .module), style: .tertiary) {
-                        rule.remove(from: settingsStore)
-                    }
-                }
+            SettingsList(localRules.senderMoves) { rule in
+                SettingsItemRow(
+                    title: rule.sender,
+                    detail: rule.folderName,
+                    deleteTitle: String(localized: "Stop Moving", bundle: .module),
+                    onDelete: { localRules.stop(rule) }
+                )
             }
         }
     }
 
-    private func editor(for draft: RuleEditorDraft, onClose: @escaping () -> Void) -> some View {
-        LocalRuleEditorSheet(
-            draft: draft,
-            loadFolders: { try await backend.folders(in: sourceID) },
-            onSave: { rule in
-                change { settings in
-                    if settings.rules.contains(where: { $0.id == rule.id }) {
-                        settings.update(rule)
-                    } else {
-                        settings.add(rule)
+    // MARK: Rules on the server
+
+    static let serverTitle = String(localized: "Rules on the server", bundle: .module)
+
+    private var serverBackend: (any MailBackend)? {
+        let id = serverAccountID ?? currentAccountID ?? accounts.first?.id
+        return id.flatMap(backendProvider)
+    }
+
+    private func serverGroup(_ backend: any MailBackend) -> some View {
+        SettingsListGroup(title: Self.serverTitle, subtitle: serverNote(backend)) {
+            if accounts.count > 1 {
+                SettingsPickerRow(
+                    title: String(localized: "Account", bundle: .module),
+                    selection: Binding(get: { backend.account.id }, set: { serverAccountID = $0 })
+                ) {
+                    ForEach(accounts) { account in
+                        Text(verbatim: account.emailAddress).tag(account.id)
                     }
                 }
-            },
-            onClose: onClose
+            }
+            if serverRules.isSupported { serverRuleRows }
+            if serverRules.canCopy, !localRules.settings.rules.isEmpty { copyRow }
+        } actions: {
+            if serverRules.isSupported { newRuleButton { editor = .server(.newServerRule()) } }
+        }
+    }
+
+    private func serverNote(_ backend: any MailBackend) -> String {
+        serverRules.isSupported || serverRules.canCopy
+            ? String(localized: "Your mail provider runs these, also when Brev is closed.", bundle: .module)
+            : String(localized: "\(backend.account.emailAddress) doesn't let Brev manage rules on the server.", bundle: .module)
+    }
+
+    @ViewBuilder
+    private var serverRuleRows: some View {
+        if let problem = serverRules.problem {
+            BrevInlineStatus(
+                message: problem,
+                tone: .warning,
+                actionTitle: String(localized: "Try Again", bundle: .module),
+                onAction: { Task { await serverRules.load(from: serverBackend) } },
+                lineLimit: nil
+            )
+            .settingsStatusPlacement()
+        }
+        if serverRules.rules.isEmpty {
+            if serverRules.isLoading {
+                SettingsProgressRow(String(localized: "Loading rules…", bundle: .module))
+            } else if serverRules.problem == nil {
+                SettingsEmptyRow(Self.emptyText)
+            }
+        } else {
+            SettingsList(serverRules.rules) { rule in
+                RuleRow(
+                    rule: rule,
+                    folderNames: serverRules.folderNames,
+                    onToggle: serverRules.features.contains(.disabling)
+                        ? { isOn in Task { await serverRules.setEnabled(isOn, rule) } }
+                        : nil,
+                    onEdit: { editor = .server(RuleEditorDraft(rule: rule)) },
+                    onDelete: { Task { await serverRules.delete(rule) } }
+                )
+            }
+        }
+    }
+
+    /// For a server that takes a copy of Brev's rules but does not list its own.
+    @ViewBuilder
+    private var copyRow: some View {
+        HStack(spacing: BrevSpacing.md) {
+            SettingsRowLabel(
+                title: String(localized: "Copy the rules in Brev to the server", bundle: .module),
+                subtitle: serverRules.copyNote ?? ""
+            )
+            .frame(maxWidth: .infinity, alignment: .leading)
+            SettingsButton(
+                serverRules.isCopying
+                    ? String(localized: "Copying…", bundle: .module)
+                    : String(localized: "Copy", bundle: .module)
+            ) {
+                Task { await serverRules.copy(localRules.settings.rules) }
+            }
+            .disabled(serverRules.isCopying)
+            .fixedSize()
+        }
+        if let problem = serverRules.copyProblem {
+            BrevInlineStatus(message: problem, tone: .warning, lineLimit: nil)
+                .settingsStatusPlacement()
+        }
+    }
+
+    // MARK: Editing
+
+    private func newRuleButton(action: @escaping () -> Void) -> some View {
+        SettingsButton(
+            String(localized: "newRule.action", defaultValue: "New Rule…", bundle: .module),
+            systemImage: SettingsButton.addSymbol,
+            action: action
         )
     }
 
-    private var sourceID: MailSourceID {
+    @ViewBuilder
+    private func form(for editor: Editor, isPushed: Bool) -> some View {
+        switch editor {
+        case .local(let draft):
+            LocalRuleEditorSheet(
+                draft: draft,
+                isPushed: isPushed,
+                loadFolders: { try await ServerRulesModel.folders(of: serverBackend) },
+                onSave: { localRules.save($0) },
+                onClose: { self.editor = nil }
+            )
+        case .server(let draft):
+            if let backend = serverBackend {
+                ServerRuleEditorView(
+                    draft: draft,
+                    backend: backend,
+                    isPushed: isPushed,
+                    onSave: { serverRules.replace(draft.id, with: $0, in: backend.account.id) },
+                    onClose: { self.editor = nil }
+                )
+            }
+        }
+    }
+}
+
+// MARK: - Models
+
+/// The rules Brev runs on this device. Every change is stored right away.
+@Observable
+@MainActor
+final class LocalRulesModel {
+    var settings: LocalRulesSettings {
+        didSet { if settings != oldValue { store.save(settings) } }
+    }
+
+    private(set) var senderMoves: [SenderMoveRule]
+    @ObservationIgnored private let store: SettingsPersistenceStore
+    @ObservationIgnored private let accountIDs: [BrevAccount.ID]
+
+    init(store: SettingsPersistenceStore, accountIDs: [BrevAccount.ID]) {
+        self.store = store
+        self.accountIDs = accountIDs
+        settings = store.localRulesSettings()
+        senderMoves = accountIDs.flatMap { SenderMoveRule.load(accountID: $0, store: store) }
+    }
+
+    /// Reads what another window stored.
+    func reload() {
+        settings = store.localRulesSettings()
+        senderMoves = accountIDs.flatMap { SenderMoveRule.load(accountID: $0, store: store) }
+    }
+
+    func save(_ rule: ServerRule) {
+        if settings.rules.contains(where: { $0.id == rule.id }) {
+            settings.update(rule)
+        } else {
+            settings.add(rule)
+        }
+    }
+
+    func move(from source: IndexSet, to destination: Int) {
+        settings.rules.move(fromOffsets: source, toOffset: destination)
+    }
+
+    /// Stops filing one sender's mail. The change comes back through `reload`.
+    func stop(_ rule: SenderMoveRule) {
+        rule.remove(from: store)
+    }
+}
+
+/// The rules one account's provider runs, and what went wrong with them.
+@Observable
+@MainActor
+final class ServerRulesModel {
+    private(set) var rules: [ServerRule] = []
+    /// Folder names by ID. Providers store the ID in a rule.
+    private(set) var folderNames: [Folder.ID: String] = [:]
+    private(set) var isLoading = false
+    private(set) var problem: String?
+    private(set) var isCopying = false
+    private(set) var copyNote: String?
+    private(set) var copyProblem: String?
+    /// The permission a change needs before it can be made.
+    var permission: AccountPermissionRequiredError?
+
+    private var backend: (any MailBackend)?
+    @ObservationIgnored private var pendingChange: Change?
+    /// Counts the loads, so an answer that is out of date when it comes is dropped.
+    @ObservationIgnored private var loadCount = 0
+
+    private enum Change {
+        case save(ServerRule)
+        case delete(ServerRule)
+    }
+
+    /// Whether Brev can list and change this account's rules.
+    var isSupported: Bool {
+        backend?.capabilities.contains(.serverRules) == true && service != nil
+    }
+
+    /// Whether the server takes a copy of the rules in Brev.
+    var canCopy: Bool {
+        backend?.capabilities.contains(.manageSieve) == true && copyService != nil
+    }
+
+    /// What this provider stores about a rule.
+    var features: ServerRuleFeatures { service?.ruleFeatures ?? [] }
+
+    private var service: (any ServerRuleManaging)? { backend?.extensionService(ServerRuleManaging.self) }
+    private var copyService: (any ManageSieveRuleSyncing)? { backend?.extensionService(ManageSieveRuleSyncing.self) }
+
+    private static func sourceID(of backend: any MailBackend) -> MailSourceID {
         MailSourceID(accountID: backend.account.id, mailboxID: backend.account.id)
     }
 
-    private func change(_ change: (inout LocalRulesSettings) -> Void) {
-        $settings.update(change)
-        syncResult = nil
-        syncError = nil
+    /// The folders a rule can move mail to.
+    static func folders(of backend: (any MailBackend)?) async throws -> [Folder] {
+        guard let backend else { return [] }
+        return try await backend.folders(in: sourceID(of: backend))
     }
 
-    private func reload() {
-        senderMoves = SenderMoveRule.load(accountID: backend.account.id, store: settingsStore)
-        $settings.reload()
+    /// Shows an account's rules, or reads them again.
+    func load(from backend: (any MailBackend)?) async {
+        if !isShowing(backend) {
+            rules = []
+            folderNames = [:]
+            pendingChange = nil
+            isCopying = false
+            forgetCopy()
+        }
+        self.backend = backend
+        problem = nil
+        dropLoads()
+        guard let backend, isSupported, let service else { return }
+        let load = loadCount
+        isLoading = true
+        defer { if load == loadCount { isLoading = false } }
+        do {
+            let loaded = try await service.serverRules(for: Self.sourceID(of: backend))
+            guard load == loadCount else { return }
+            rules = loaded
+        } catch {
+            guard load == loadCount else { return }
+            problem = String(localized: "Couldn't load the rules on the server.", bundle: .module).explained(by: error)
+        }
+        // A rule reads well enough without the folder's name.
+        guard let folders = try? await Self.folders(of: backend), isShowing(backend) else { return }
+        folderNames = Dictionary(folders.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
     }
 
-    private var ruleSync: (any ManageSieveRuleSyncing)? {
-        backend.capabilities.contains(.manageSieve) ? backend.extensionService(ManageSieveRuleSyncing.self) : nil
+    /// What a load already on its way brings back no longer counts.
+    private func dropLoads() {
+        loadCount += 1
+        isLoading = false
     }
 
-    private func syncToServer() {
-        guard let ruleSync else { return }
-        isSyncing = true
-        syncError = nil
-        Task {
-            defer { isSyncing = false }
-            do {
-                let plan = try await ruleSync.syncLocalRulesToServer(settings.rules, sourceID: sourceID)
-                let omittedCount = plan.unsupportedRules.count
-                let syncedCount = max(0, settings.rules.count - omittedCount)
-                syncResult = omittedCount == 0
-                    ? String(localized: "Synced \(syncedCount) local rules to the server.", bundle: .module)
-                    : String(
-                        localized: "Synced \(syncedCount) compatible rules. \(omittedCount) rules stayed local.",
-                        bundle: .module
-                    )
-            } catch {
-                syncError = String(localized: "Couldn't sync local rules: \(error.localizedDescription)", bundle: .module)
+    /// Whether the page still shows this account. What comes back for another one is dropped.
+    private func isShowing(_ backend: (any MailBackend)?) -> Bool {
+        backend?.account.id == self.backend?.account.id
+    }
+
+    /// Takes away what was said about the last copy, once the rules in Brev have changed.
+    func forgetCopy() {
+        copyNote = nil
+        copyProblem = nil
+    }
+
+    func setEnabled(_ isEnabled: Bool, _ rule: ServerRule) async {
+        var updated = rule
+        updated.isEnabled = isEnabled
+        await perform(.save(updated))
+    }
+
+    func delete(_ rule: ServerRule) async {
+        await perform(.delete(rule))
+    }
+
+    /// Repeats the change that asked for a permission.
+    func retry() async {
+        guard let pendingChange else { return }
+        await perform(pendingChange, afterGrant: true)
+    }
+
+    /// Shows a rule that was saved in an account. Providers without in-place edits answer with a new ID.
+    func replace(_ id: ServerRule.ID, with saved: ServerRule, in accountID: BrevAccount.ID) {
+        guard backend?.account.id == accountID else { return }
+        dropLoads()
+        if let index = rules.firstIndex(where: { $0.id == id || $0.id == saved.id }) {
+            rules[index] = saved
+            rules = rules.enumerated().filter { $0.offset == index || $0.element.id != saved.id }.map(\.element)
+        } else {
+            rules.append(saved)
+        }
+    }
+
+    private func perform(_ change: Change, afterGrant: Bool = false) async {
+        guard let backend, let service else { return }
+        problem = nil
+        do {
+            switch change {
+            case .save(let rule):
+                let saved = try await service.saveServerRule(rule, sourceID: Self.sourceID(of: backend))
+                replace(rule.id, with: saved, in: backend.account.id)
+            case .delete(let rule):
+                try await service.deleteServerRule(id: rule.id, sourceID: Self.sourceID(of: backend))
+                guard isShowing(backend) else { return }
+                dropLoads()
+                rules.removeAll { $0.id == rule.id }
+            }
+            pendingChange = nil
+        } catch {
+            guard isShowing(backend) else { return }
+            if !afterGrant, let requirement = AccountPermissionRetry.requirement(in: error) {
+                pendingChange = change
+                permission = requirement
+                return
+            }
+            problem = switch change {
+            case .save: String(localized: "Couldn't change the rule.", bundle: .module).explained(by: error)
+            case .delete: String(localized: "Couldn't delete the rule.", bundle: .module).explained(by: error)
             }
         }
+    }
+
+    /// Copies the rules in Brev that this server understands.
+    func copy(_ localRules: [ServerRule]) async {
+        guard let backend, let copyService else { return }
+        isCopying = true
+        forgetCopy()
+        defer { if isShowing(backend) { isCopying = false } }
+        do {
+            let plan = try await copyService.syncLocalRulesToServer(localRules, sourceID: Self.sourceID(of: backend))
+            guard isShowing(backend) else { return }
+            let left = plan.unsupportedRules.count
+            copyNote = left == 0
+                ? String(localized: "The rules are on the server.", bundle: .module)
+                : String(localized: "\(left) rules use something this server can't do. They still run in Brev.", bundle: .module)
+        } catch {
+            guard isShowing(backend) else { return }
+            copyProblem = String(localized: "Couldn't copy the rules.", bundle: .module).explained(by: error)
+        }
+    }
+}
+
+// MARK: - Row
+
+/// One rule: its name, what it does, its switch and its menu.
+struct RuleRow: View {
+    let rule: ServerRule
+    var folderNames: [Folder.ID: String] = [:]
+    /// Left out when the provider's rules cannot be turned off (Gmail filters).
+    let onToggle: ((Bool) -> Void)?
+    let onEdit: () -> Void
+    let onDelete: () -> Void
+
+    var body: some View {
+        SettingsItemRow(
+            title: rule.name,
+            detail: summary,
+            onEdit: onEdit,
+            deleteQuestion: String(localized: "Delete the rule “\(rule.name)”?", bundle: .module),
+            onDelete: onDelete
+        ) {
+            if let onToggle {
+                SettingsSwitch(label: rule.name, isOn: Binding(get: { rule.isEnabled }, set: { onToggle($0) }))
+            }
+        }
+    }
+
+    private var summary: String {
+        let conditions = rule.conditions.isEmpty
+            ? [String(localized: "Always", bundle: .module)]
+            : rule.conditions.map(ServerRuleConditionSummary.shortLabel(for:))
+        let actions = rule.actions.isEmpty
+            ? [String(localized: "No action", bundle: .module)]
+            : rule.actions.map { ServerRuleActionSummary.shortLabel(for: $0, folderNames: folderNames) }
+        return conditions.joined(separator: " + ") + " → " + actions.joined(separator: " + ")
     }
 }
 
@@ -614,38 +532,33 @@ enum ServerRuleConditionSummary {
     static func shortLabel(for condition: ServerRuleCondition) -> String {
         switch condition {
         case .senderContains(let value):
-            return String(localized: "Sender contains \"\(value)\"", bundle: .module)
+            return String(localized: "Sender contains “\(value)”", bundle: .module)
         case .recipientContains(let value):
-            return String(localized: "Recipient contains \"\(value)\"", bundle: .module)
+            return String(localized: "Recipient contains “\(value)”", bundle: .module)
         case .subjectContains(let value):
-            return String(localized: "Subject contains \"\(value)\"", bundle: .module)
+            return String(localized: "Subject contains “\(value)”", bundle: .module)
         case .hasAttachment:
             return String(localized: "Has attachment", bundle: .module)
         case .isUnread:
             return String(localized: "Is unread", bundle: .module)
         case .providerPredicate(let value):
-            return String(localized: "Provider predicate \"\(value)\"", bundle: .module)
+            return String(localized: "Matches the search “\(value)”", bundle: .module)
         }
-    }
-
-    static var allLabels: [String] {
-        ["Sender contains", "Recipient contains", "Subject contains", "Has attachment", "Is unread", "Provider predicate"]
     }
 }
 
 enum ServerRuleActionSummary {
-    /// - Parameter folders: Name the folder an action moves mail to. Providers identify it by something unreadable.
-    static func shortLabel(for action: ServerRuleAction, folders: [Folder] = []) -> String {
+    /// - Parameter folderNames: Names for the folder IDs a provider stores.
+    static func shortLabel(for action: ServerRuleAction, folderNames: [Folder.ID: String] = [:]) -> String {
         switch action {
         case .moveToFolder(let id):
-            let name = folders.first { $0.id == id }?.name ?? id
-            return String(localized: "Move to \(name)", bundle: .module)
+            return String(localized: "Move to \(folderNames[id] ?? folderName(id))", bundle: .module)
         case .archive:
             return String(localized: "Archive", bundle: .module)
         case .markRead:
-            return String(localized: "Mark read", bundle: .module)
+            return String(localized: "Mark as read", bundle: .module)
         case .markUnread:
-            return String(localized: "Mark unread", bundle: .module)
+            return String(localized: "Mark as unread", bundle: .module)
         case .flag:
             return String(localized: "Flag", bundle: .module)
         case .delete:
@@ -653,11 +566,26 @@ enum ServerRuleActionSummary {
         case .forward(let value):
             return String(localized: "Forward to \(value)", bundle: .module)
         case .providerAction(let value):
-            return String(localized: "Provider action \(value)", bundle: .module)
+            switch action.labelChange {
+            case .add(let id):
+                return String(localized: "Add label \(folderNames[id] ?? folderName(id))", bundle: .module)
+            case .remove(let id):
+                return String(localized: "Remove label \(folderNames[id] ?? folderName(id))", bundle: .module)
+            case nil:
+                return value
+            }
         }
     }
 
-    static var allLabels: [String] {
-        ["Move to folder", "Archive", "Mark read", "Mark unread", "Flag", "Delete", "Forward", "Provider action"]
+    /// A readable name for a folder that is not in the folder list. Gmail's own
+    /// labels have technical names, for example “CATEGORY_PROMOTIONS”.
+    static func folderName(_ id: Folder.ID) -> String {
+        let category = "CATEGORY_"
+        if id.hasPrefix(category) { return id.dropFirst(category.count).capitalized }
+        return gmailLabels.contains(id) ? id.capitalized : id
     }
+
+    private static let gmailLabels: Set<Folder.ID> = [
+        "INBOX", "IMPORTANT", "SPAM", "TRASH", "STARRED", "UNREAD", "SENT", "DRAFT", "CHAT"
+    ]
 }

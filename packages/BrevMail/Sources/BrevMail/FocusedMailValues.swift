@@ -326,24 +326,6 @@ public struct MailMailboxActionAgentActions {
     }
 }
 
-/// Mail import source format selected by a platform file picker.
-public enum MailImportSourceFormat: String, Equatable, Sendable {
-    case mbox
-    case eml
-    case maildir
-}
-
-/// Request passed from platform command surfaces into the root mail view.
-public struct MailImportRequest: Equatable, Sendable {
-    public let url: URL
-    public let format: MailImportSourceFormat
-
-    public init(url: URL, format: MailImportSourceFormat) {
-        self.url = url
-        self.format = format
-    }
-}
-
 /// Import action published by the root mail view so the macOS
 /// `Import Mail…` menu command can hand a user-chosen source to
 /// the view without needing AppKit imports inside BrevMail.

@@ -26,19 +26,18 @@ struct BlockedSendersSection: View {
     var body: some View {
         SectionScaffold(title: SettingsSubpage.blockedSenders.title) {
             SettingsGroup(subtitle: String(
-                localized: "Messages from these senders are filtered out of your mailbox. You block a sender from the message header.",
+                localized: "Mail from them is kept out of your lists. You block a sender from a message.",
                 bundle: .module
             )) {
                 if settings.blockedEmails.isEmpty {
                     SettingsEmptyRow(String(localized: "No blocked senders.", bundle: .module))
                 }
                 SettingsList(settings.blockedEmails, id: \.self) { email in
-                    HStack(spacing: BrevSpacing.sm) {
-                        SettingsRowLabel(title: email)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    SettingsItemRow(title: email) {
                         SettingsButton(String(localized: "Unblock", bundle: .module)) {
                             $settings.update { $0.unblock(email) }
                         }
+                        .fixedSize()
                     }
                 }
             }

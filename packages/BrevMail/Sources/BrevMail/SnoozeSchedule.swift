@@ -12,27 +12,25 @@
 
 import Foundation
 
-/// A quick snooze choice offered by the snooze picker.
+/// A quick choice offered by the Snooze and Follow Up sheets.
 enum SnoozeQuickOption: String, CaseIterable, Identifiable {
     case laterToday, thisEvening, tomorrowMorning, thisWeekend, nextWeek
 
     var id: String { rawValue }
 
-    /// Options that only exist on some days; the macOS sheet keeps its original
-    /// three-option list and leaves these out.
-    var isExtended: Bool {
-        self == .thisEvening || self == .thisWeekend
-    }
-
     /// The moment the message should return, or nil when the option does not
-    /// apply at `now` (This evening after 17:00, This weekend from Friday on).
+    /// apply at `now` (Later today less than three hours before midnight or when
+    /// This evening comes first, This evening after 17:00, This weekend from Friday on).
     /// - Parameters:
     ///   - now: The reference "current" time.
     ///   - calendar: Calendar (and time zone) that decides day boundaries.
     func wakeDate(now: Date, calendar: Calendar) -> Date? {
         switch self {
         case .laterToday:
-            return calendar.date(byAdding: .hour, value: 3, to: now)
+            guard let later = calendar.date(byAdding: .hour, value: 3, to: now),
+                  calendar.isDate(later, inSameDayAs: now) else { return nil }
+            if let evening = Self.thisEvening.wakeDate(now: now, calendar: calendar), later >= evening { return nil }
+            return later
         case .thisEvening:
             guard let cutoff = calendar.date(bySettingHour: 17, minute: 0, second: 0, of: now),
                   now < cutoff else { return nil }
@@ -64,19 +62,14 @@ struct SnoozeSuggestion: Identifiable, Equatable {
     var id: String { option.id }
 }
 
-/// Date logic and wording for the snooze picker, kept pure so tests can pin
-/// `now`, the calendar and the locale.
+/// Date logic for the snooze picker and the wording of the times in every
+/// ``TimeChoiceSheet``, kept pure so tests can pin `now`, the calendar and the
+/// locale.
 enum SnoozeSchedule {
     /// Quick options that apply at `now`, in display order.
-    static func suggestions(
-        now: Date,
-        calendar: Calendar,
-        includeExtended: Bool = true
-    ) -> [SnoozeSuggestion] {
+    static func suggestions(now: Date, calendar: Calendar) -> [SnoozeSuggestion] {
         SnoozeQuickOption.allCases.compactMap { option in
-            guard includeExtended || !option.isExtended,
-                  let date = option.wakeDate(now: now, calendar: calendar) else { return nil }
-            return SnoozeSuggestion(option: option, wakeDate: date)
+            option.wakeDate(now: now, calendar: calendar).map { SnoozeSuggestion(option: option, wakeDate: $0) }
         }
     }
 

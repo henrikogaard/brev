@@ -43,7 +43,8 @@ enum ComposeSignatureBodyPolicy {
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    private static func signatureBlock(for signatureBody: String?) -> String? {
+    /// The signature as Brev puts it in a body, with the blank line above it.
+    static func signatureBlock(for signatureBody: String?) -> String? {
         guard let signatureBody = managedSignatureBody(from: signatureBody) else {
             return nil
         }

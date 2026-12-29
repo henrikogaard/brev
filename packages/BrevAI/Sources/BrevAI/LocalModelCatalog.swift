@@ -125,7 +125,7 @@ public enum LocalModelCatalog {
                 id: "qwen2.5-3b-instruct-q4km",
                 displayName: "Qwen 2.5 3B Instruct",
                 summary: String(
-                    localized: "Balanced multilingual drafting, rewriting, and thread summaries.",
+                    localized: "Good at writing and rewriting in many languages, and at summaries.",
                     bundle: .module
                 ),
                 parameterCountLabel: "3B",
@@ -143,7 +143,7 @@ public enum LocalModelCatalog {
                 id: "llama-3.2-3b-instruct-q4km",
                 displayName: "Llama 3.2 3B Instruct",
                 summary: String(
-                    localized: "Fast everyday replies, tone adjustments, and concise summaries.",
+                    localized: "Fast. Good for short replies, changes of tone and short summaries.",
                     bundle: .module
                 ),
                 parameterCountLabel: "3B",
@@ -161,7 +161,7 @@ public enum LocalModelCatalog {
                 id: "phi-4-mini-instruct-q4km",
                 displayName: "Phi-4 Mini Instruct",
                 summary: String(
-                    localized: "Strong structured reasoning for longer mail threads and action extraction.",
+                    localized: "Best for long conversations and for finding what needs to be done.",
                     bundle: .module
                 ),
                 parameterCountLabel: "3.8B",

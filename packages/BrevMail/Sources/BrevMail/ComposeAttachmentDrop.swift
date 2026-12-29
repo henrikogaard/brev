@@ -112,7 +112,7 @@ enum ComposeAttachmentDrop {
             return ComposeAttachmentImportResult(
                 attachments: [],
                 errorMessage: String(
-                    localized: "Couldn't attach dropped image: \(error.localizedDescription)",
+                    localized: "Couldn't attach the image. \(error.localizedDescription)",
                     bundle: .module
                 )
             )

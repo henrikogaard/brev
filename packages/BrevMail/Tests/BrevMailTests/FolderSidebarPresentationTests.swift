@@ -50,13 +50,13 @@ struct FolderSidebarPresentationTests {
         #expect(FolderSidebarPresentation.status(
             folders: [],
             loadError: FolderLoadError(
-                message: "Network error: offline",
+                message: "The connection was lost.",
                 isNetworkError: true
             )
         ) == FolderSidebarStatus(
             title: String(localized: "couldntLoadFolders.plain", bundle: .module),
             icon: "exclamationmark.triangle",
-            subtitle: "Network error: offline",
+            subtitle: "The connection was lost.",
             actionTitle: "Try Again"
         ))
     }
@@ -68,14 +68,14 @@ struct FolderSidebarPresentationTests {
         #expect(FolderSidebarPresentation.status(
             folders: [inbox],
             loadError: FolderLoadError(
-                message: "Offline",
+                message: "The connection was lost.",
                 isNetworkError: true
             )
         ) == FolderSidebarStatus(
-            title: "Folders may be stale",
+            title: "Folders may be out of date",
             icon: "wifi.slash",
-            subtitle: "Showing cached folders while Brev retries: Offline",
-            actionTitle: "Retry"
+            subtitle: "Showing saved folders while Brev tries again. The connection was lost.",
+            actionTitle: "Try Again"
         ))
     }
 
@@ -380,6 +380,44 @@ struct FolderSidebarPresentationTests {
         #expect(menu.action(.downloadOffline) == nil)
     }
 
+    @Test("the folder menu leaves out what a folder can never do and dims what has to wait")
+    func folderMenuLeavesOutWhatNeverApplies() {
+        let menu = FolderSidebarPresentation.desktopContextMenu(
+            folder: Folder(id: "inbox", name: "Inbox", role: .inbox),
+            capabilities: [.folderCreate, .folderRename, .folderDelete, .folderFlush],
+            isActionBlocked: true,
+            hasSourceIdentity: true
+        )
+
+        #expect(menu.sections.map { $0.actions.map(\.action) } == [
+            [.newSubfolder],
+            [.customizeFolder, .setLocalName, .hideFromMailboxList],
+            [.refresh]
+        ])
+        #expect(menu.sections.flatMap(\.actions).allSatisfy { !$0.isEnabled })
+    }
+
+    @Test("an account with labels calls them labels in the whole menu")
+    func folderMenuNamesLabels() {
+        // Microsoft 365 has labels too, but its folders are folders.
+        let titles = { (isLabel: Bool) in
+            FolderSidebarPresentation.desktopContextMenu(
+                folder: Folder(id: "work", name: "Work", role: .custom),
+                capabilities: [.labels, .folderCreate, .folderRename, .folderDelete],
+                isLabel: isLabel,
+                isActionBlocked: false,
+                hasSourceIdentity: true
+            ).sections.flatMap(\.actions).map(\.title)
+        }
+
+        #expect(titles(true) == [
+            "New Nested Label…", "Customize Label…", "Set Local Name…", "Hide Label", "Rename Label…", "Delete Label…", "Refresh"
+        ])
+        #expect(titles(false) == [
+            "New Subfolder…", "Customize Folder…", "Set Local Name…", "Hide Folder", "Rename Folder…", "Delete Folder…", "Refresh"
+        ])
+    }
+
     @Test("folder display name resolves local alias before standard role names")
     func folderDisplayNameResolvesLocalAliasBeforeStandardRoleNames() {
         let sourceID = MailSourceID(accountID: "acct-1", mailboxID: "personal")
@@ -587,7 +625,6 @@ struct FolderSidebarPresentationTests {
         #expect(presentation.canRenameFolder)
         #expect(presentation.canDeleteFolder)
         #expect(!presentation.canFlushFolder)
-        #expect(presentation.flushActionTitle == "Empty Folder")
     }
 
     @Test("trash folders expose destructive flush actions")
@@ -603,7 +640,7 @@ struct FolderSidebarPresentationTests {
         #expect(!presentation.canRenameFolder)
         #expect(!presentation.canDeleteFolder)
         #expect(presentation.canFlushFolder)
-        #expect(presentation.flushActionTitle == "Empty Trash")
+        #expect(presentation.flushActionTitle == "Empty Trash…")
     }
 
     @Test("context actions are disabled while root work is active")

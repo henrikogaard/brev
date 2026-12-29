@@ -206,7 +206,7 @@ struct MailCommandPaletteTests {
         let archiveIdx = try #require(titles.firstIndex(of: "Archive"))
         let snoozeIdx = try #require(titles.firstIndex(of: "Snooze…"))
         let getMailIdx = try #require(titles.firstIndex(of: "Get New Mail"))
-        let assistantIdx = try #require(titles.firstIndex(of: "Assistant"))
+        let assistantIdx = try #require(titles.firstIndex(of: "Ask Brev"))
         let todayIdx = try #require(titles.firstIndex(of: "Today"))
         let settingsIdx = try #require(titles.firstIndex(of: "Settings…"))
         #expect(ranked[settingsIdx].matches("Preferences"))

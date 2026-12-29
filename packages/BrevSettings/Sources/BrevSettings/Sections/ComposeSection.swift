@@ -49,52 +49,50 @@ struct ComposeSection: View {
         }
     }
 
+    // Shared with settings search, which scrolls to a row by its title.
+    static let formatTitle = String(localized: "Message format", bundle: .module)
+    static let spellingTitle = String(localized: "Check spelling and grammar", bundle: .module)
+    static let undoTitle = String(localized: "Undo send", bundle: .module)
+    static let attachmentTitle = String(localized: "Remind me about missing attachments", bundle: .module)
+    static let domainTitle = String(localized: "Ask before sending outside my domain", bundle: .module)
+
     private var draftGroup: some View {
         SettingsGroup {
             SettingsPickerRow(
-                title: String(localized: "Message format", bundle: .module),
-                selection: $settings.messageFormat
+                title: Self.formatTitle,
+                selection: Binding(
+                    // Two stored values mean rich text.
+                    get: { settings.messageFormat == .plainText ? .plainText : .automatic },
+                    set: { format in $settings.update { $0.messageFormat = format } }
+                )
             ) {
-                ForEach(ComposeMessageFormat.allCases, id: \.self) { format in
-                    Text(format.title).tag(format)
-                }
+                ForEach(ComposeMessageFormat.choices, id: \.self) { Text(verbatim: $0.title).tag($0) }
             }
             SettingsToggleRow(
-                title: String(localized: "Check spelling while typing", bundle: .module),
+                title: Self.spellingTitle,
+                subtitle: String(localized: "Common typing mistakes are corrected as you type.", bundle: .module),
                 isOn: $settings.textCheckingEnabled
             )
         }
     }
 
+    private static let undoNote = String(
+        localized: "After you press Send, the message waits on this device so you can change your mind.", bundle: .module
+    )
+
     private var sendGroup: some View {
         SettingsGroup(
-            title: String(localized: "Before you send", bundle: .module),
-            subtitle: settingsPhoneNote(String(
-                localized: "Brev asks before sending when the text mentions an attachment but there is none, or when a recipient is outside your own domain.",
-                bundle: .module
-            ))
+            title: String(localized: "Before sending", bundle: .module), subtitle: settingsPhoneNote(Self.undoNote)
         ) {
-            SettingsPickerRow(
-                title: String(localized: "Undo send", bundle: .module),
-                selection: $settings.undoSendDelay
-            ) {
-                ForEach(ComposeUndoSendDelay.allCases, id: \.self) { delay in
-                    Text(delay.title).tag(delay)
-                }
+            SettingsPickerRow(title: Self.undoTitle, subtitle: Self.undoNote, selection: $settings.undoSendDelay) {
+                ForEach(ComposeUndoSendDelay.allCases, id: \.self) { Text(verbatim: $0.title).tag($0) }
             }
             SettingsToggleRow(
-                title: String(localized: "Remind me about attachments", bundle: .module),
-                subtitle: String(
-                    localized: "Asks before sending when the text mentions an attachment but there is none.",
-                    bundle: .module
-                ),
+                title: Self.attachmentTitle,
+                subtitle: String(localized: "When the text mentions an attachment and there is none.", bundle: .module),
                 isOn: $settings.attachmentReminderEnabled
             )
-            SettingsToggleRow(
-                title: String(localized: "Warn about external recipients", bundle: .module),
-                subtitle: String(localized: "Asks before sending to someone outside your own domain.", bundle: .module),
-                isOn: $settings.externalRecipientWarningEnabled
-            )
+            SettingsToggleRow(title: Self.domainTitle, isOn: $settings.externalRecipientWarningEnabled)
         }
     }
 

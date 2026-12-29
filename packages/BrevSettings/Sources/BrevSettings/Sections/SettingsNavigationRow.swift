@@ -57,12 +57,20 @@ func settingsOnOff(_ isOn: Bool) -> String {
 /// A row that opens another page: a title, the current choice there and a chevron.
 struct SettingsNavigationRow<Label: View>: View {
     private let value: String
+    private let needsAttention: Bool
     private let destination: SettingsSubpage
     private let label: Label
 
     /// Creates a row with its own leading content, such as an account's badge and address.
-    init(value: String = "", to destination: SettingsSubpage, @ViewBuilder label: () -> Label) {
+    /// - Parameter needsAttention: The value says that something on the page waits for the user.
+    init(
+        value: String = "",
+        needsAttention: Bool = false,
+        to destination: SettingsSubpage,
+        @ViewBuilder label: () -> Label
+    ) {
         self.value = value
+        self.needsAttention = needsAttention
         self.destination = destination
         self.label = label()
     }
@@ -70,18 +78,26 @@ struct SettingsNavigationRow<Label: View>: View {
     var body: some View {
         #if os(iOS)
         NavigationLink(value: SettingsRoute.subpage(destination)) {
-            SettingsNavigationRowContent(value: value, label: label)
+            SettingsNavigationRowContent(value: value, needsAttention: needsAttention, label: label)
         }
         #else
-        SettingsPlainRowButton(value: value, destination: destination) { label }
+        SettingsPlainRowButton(value: value, needsAttention: needsAttention, destination: destination) { label }
         #endif
     }
 }
 
 extension SettingsNavigationRow where Label == SettingsRowLabel {
     /// Creates a row with a title, and a subtitle only when the title does not say enough.
-    init(_ title: String, subtitle: String = "", value: String = "", to destination: SettingsSubpage) {
-        self.init(value: value, to: destination) { SettingsRowLabel(title: title, subtitle: subtitle) }
+    init(
+        _ title: String,
+        subtitle: String = "",
+        value: String = "",
+        needsAttention: Bool = false,
+        to destination: SettingsSubpage
+    ) {
+        self.init(value: value, needsAttention: needsAttention, to: destination) {
+            SettingsRowLabel(title: title, subtitle: subtitle)
+        }
     }
 }
 
@@ -89,6 +105,7 @@ private struct SettingsNavigationRowContent<Label: View>: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let value: String
+    let needsAttention: Bool
     let label: Label
 
     var body: some View {
@@ -110,7 +127,7 @@ private struct SettingsNavigationRowContent<Label: View>: View {
         if !value.isEmpty {
             Text(verbatim: value)
                 .brevFont(.body, desktopSize: SettingsLayout.rowTitleSize)
-                .foregroundStyle(theme.textSecondary.color)
+                .foregroundStyle((needsAttention ? theme.warning : theme.textSecondary).color)
         }
     }
 }
@@ -123,6 +140,7 @@ private struct SettingsPlainRowButton<Label: View>: View {
     @Environment(SettingsNavigationState.self) private var navigation: SettingsNavigationState?
     @State private var isHovered = false
     let value: String
+    let needsAttention: Bool
     let destination: SettingsSubpage
     @ViewBuilder let label: Label
 
@@ -131,7 +149,7 @@ private struct SettingsPlainRowButton<Label: View>: View {
     var body: some View {
         Button { navigation?.open(destination) } label: {
             HStack(spacing: BrevSpacing.sm) {
-                SettingsNavigationRowContent(value: value, label: label)
+                SettingsNavigationRowContent(value: value, needsAttention: needsAttention, label: label)
                 Image(systemName: "chevron.right")
                     .brevFont(.caption)
                     .foregroundStyle(theme.textSecondary.color)

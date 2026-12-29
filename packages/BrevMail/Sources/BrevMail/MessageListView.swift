@@ -410,7 +410,7 @@ public struct MessageListView: View {
         #if os(iOS)
             .toolbar {
                 if navigation.isInSelectionMode {
-                    selectionToolbar(visibleIDs: visibleBulkRowIDs)
+                    selectionToolbar
                 }
             }
         #endif
@@ -519,7 +519,6 @@ public struct MessageListView: View {
                     allFolders: allFolders,
                     workflowSourceID: workflowSourceID,
                     resolveHeader: { id in headers.first(where: { $0.id == id }) },
-                    isPermanentDelete: { isPermanentDelete(for: $0) },
                     bulkDeleteConfirmation: { MailDeleteConfirmation(headers: selectedBulkHeaders, folders: allFolders) },
                     onConfirmDelete: { header in
                         // Dismissal clears dialog state before an asynchronous action can read it.
@@ -538,9 +537,6 @@ public struct MessageListView: View {
                     },
                     onConfirmNewLabel: { header, name in
                         Task { await createAndApplyLabel(named: name, to: header) }
-                    },
-                    swipeMoreActions: { header in
-                        swipeMoreActionButtons(for: header)
                     }
                 )
             }
@@ -564,9 +560,18 @@ public struct MessageListView: View {
             MessageListMutationErrorBanner(statusState: statusBannerState) {
                 Task { await reloadVisibleMessages() }
             }
-            // iOS keeps search chrome in the system search field (scope bar, tokens)
-            // and reports status in a footnote under the results, so no bands stack
-            // above the list (audit Q2).
+            // iOS keeps scope and tokens with the search field and reports status in a
+            // footnote under the results. Only the count sits above the list (audit Q2).
+            #if os(iOS)
+            if !trimmedSearchText.isEmpty || navigation.isInSelectionMode {
+                MailSearchResultHeader(
+                    resultCount: trimmedSearchText.isEmpty ? 0 : presentation.headers.count,
+                    isSearching: searchProgress.isSearching,
+                    hasMore: hasMore,
+                    selection: navigation.isInSelectionMode ? selectionToolbar : nil
+                )
+            }
+            #endif
             #if os(macOS)
             if !trimmedSearchText.isEmpty {
                 searchScopeBar(resultCount: presentation.headers.count)
@@ -1002,7 +1007,7 @@ public struct MessageListView: View {
     private var loadOlderMessagesRow: some View {
         HStack {
             Spacer()
-            Button(String(localized: "Load older messages", bundle: .module)) {
+            Button(String(localized: "Load Older Messages", bundle: .module)) {
                 Task { await loadMore() }
             }
             .buttonStyle(.borderless)
@@ -1020,45 +1025,51 @@ public struct MessageListView: View {
     }
 
     #if os(iOS)
-    /// Select All / Cancel in the navigation bar and Mark, Move, Archive and Delete in the
-    /// bottom bar while the list is in selection mode (audit L1).
-    @ToolbarContentBuilder
-    private func selectionToolbar(visibleIDs allVisible: Set<MessageHeader.ID>) -> some ToolbarContent {
-        if navigation.isInSelectionMode {
-            MailSelectionToolbar(
-                selectionCount: navigation.bulkSelection.count,
-                allSelected: !allVisible.isEmpty && allVisible.isSubset(of: navigation.bulkSelection),
-                canSelectAll: !allVisible.isEmpty,
-                isDisabled: isMutationActionBlocked,
-                showsArchive: canBulkArchive,
-                isArchiveEnabled: true,
-                canMove: !MessageCommandPresentation.moveFolderCandidates(
-                    from: allFolders,
-                    currentFolderID: folder?.id
-                ).isEmpty,
-                onToggleSelectAll: {
-                    if allVisible.isSubset(of: navigation.bulkSelection) {
-                        navigation.bulkSelection.subtract(allVisible)
-                    } else {
-                        navigation.bulkSelection.formUnion(allVisible)
-                    }
-                },
-                onCancel: { navigation.endSelection() },
-                onMove: presentBulkMove,
-                onArchive: {
-                    performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .archive))
-                    Task { await bulkArchive() }
-                },
-                onDelete: {
-                    performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .delete))
-                    Task { await bulkDelete() }
-                },
-                markMenu: { selectionMarkMenu }
-            )
-        }
+    /// Select All, the count and Cancel at the top while the list is in
+    /// selection mode (audit L1).
+    private var selectionToolbar: MailSelectionToolbar {
+        let allVisible = visibleBulkRowIDs
+        return MailSelectionToolbar(
+            selectionCount: navigation.bulkSelection.count,
+            allSelected: !allVisible.isEmpty && allVisible.isSubset(of: navigation.bulkSelection),
+            canSelectAll: !allVisible.isEmpty,
+            isDisabled: isMutationActionBlocked,
+            onToggleSelectAll: {
+                if allVisible.isSubset(of: navigation.bulkSelection) {
+                    navigation.bulkSelection.subtract(allVisible)
+                } else {
+                    navigation.bulkSelection.formUnion(allVisible)
+                }
+            },
+            onCancel: { navigation.endSelection() }
+        )
     }
 
-    /// The Mark menu in the selection bottom bar. Each action ends selection mode, as in iOS Mail.
+    /// Mark, Move, Archive and Delete for the selected messages.
+    private var selectionActionBar: some View {
+        MailSelectionActionBar(
+            selectionCount: navigation.bulkSelection.count,
+            isDisabled: isMutationActionBlocked,
+            showsArchive: canBulkArchive,
+            isArchiveEnabled: true,
+            canMove: !MessageCommandPresentation.moveFolderCandidates(
+                from: allFolders,
+                currentFolderID: folder?.id
+            ).isEmpty,
+            onMove: presentBulkMove,
+            onArchive: {
+                performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .archive))
+                Task { await bulkArchive() }
+            },
+            onDelete: {
+                performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .delete))
+                Task { await bulkDelete() }
+            },
+            markMenu: { selectionMarkMenu }
+        )
+    }
+
+    /// The Mark menu in the selection bar. Each action ends selection mode, as in iOS Mail.
     @ViewBuilder
     private var selectionMarkMenu: some View {
         let selectedHeaders = selectedBulkHeaders
@@ -1212,13 +1223,14 @@ public struct MessageListView: View {
                     .disabled(isMutationActionBlocked)
             }
         } label: {
-            Image(systemName: "ellipsis.circle")
+            Image(systemName: "ellipsis")
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(theme.textSecondary.color)
                 .frame(width: 28, height: 28)
                 .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
         .accessibilityLabel(String(localized: "More bulk actions", bundle: .module))
         .help(String(localized: "More bulk actions", bundle: .module))
     }
@@ -1241,8 +1253,9 @@ public struct MessageListView: View {
                 Task { await reloadVisibleMessages() }
             }
         } else if let errorMessage {
-            let status = MessageListPresentation.errorStatus(errorMessage)
-            MessageListEmptyStateView(status: status) {
+            MessageListEmptyStateView(
+                status: MessageListPresentation.errorStatus(errorMessage, isSearching: !navigation.searchText.isEmpty)
+            ) {
                 Task { await reloadVisibleMessages() }
             }
         } else if isLoading, headers.isEmpty {
@@ -1270,13 +1283,12 @@ public struct MessageListView: View {
                    navigation.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     if isLoadingMore {
                         ProgressView()
+                            .controlSize(.small)
                             .padding(.bottom, BrevSpacing.md)
                     } else {
-                        Button(String(localized: "Load older messages", bundle: .module)) {
+                        BrevButton("Load Older Messages", style: .secondary, size: .compact, bundle: .module) {
                             Task { await loadMore() }
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
                         .padding(.bottom, BrevSpacing.md)
                     }
                 }
@@ -1308,6 +1320,7 @@ public struct MessageListView: View {
                         }
                         if isLoadingMore {
                             ProgressView()
+                                .controlSize(.small)
                                 .padding(BrevSpacing.md)
                                 .listRowSeparator(.hidden)
                                 .messageListThemedRowBackground()
@@ -1334,7 +1347,11 @@ public struct MessageListView: View {
                         .environment(\.defaultMinListRowHeight, 26)
                         .refreshable { await pullToRefresh() }
                         .brevIOSSoftScrollEdge()
-                        .brevBottomBarScrollInset(selecting: navigation.isInSelectionMode)
+                        .brevBottomControls {
+                            #if os(iOS)
+                            if navigation.isInSelectionMode { selectionActionBar }
+                            #endif
+                        }
                         // Reads the selection in its own body, so a selection step re-renders
                         // the two rows whose flags change instead of this whole list (#269).
                         .modifier(ListRowSelectionTracking(
@@ -1603,6 +1620,13 @@ public struct MessageListView: View {
                 signInCodeSettings: signInCodeSettings,
                 rowThreadCount: rowThreadCount
             )
+            #if os(iOS)
+            .background {
+                MessageRowMoreDialog(subject: header.subject, isPresented: isSwipeMorePresented(for: header.id)) {
+                    swipeMoreActionButtons(for: header)
+                }
+            }
+            #endif
         }
         .messageListRowContent(
             isArrival: MessageListRefreshArrivalPolicy.shouldAnimate(
@@ -1895,8 +1919,8 @@ public struct MessageListView: View {
                 } label: {
                     Label(
                         currentBucket == .people
-                            ? String(localized: "Move sender to Updates", bundle: .module)
-                            : String(localized: "Move sender to People", bundle: .module),
+                            ? String(localized: "Move Sender to Updates", bundle: .module)
+                            : String(localized: "Move Sender to People", bundle: .module),
                         systemImage: currentBucket == .people ? "tray.2" : "person.2"
                     )
                 }
@@ -1915,6 +1939,16 @@ public struct MessageListView: View {
             }
         }
         pluginMessageContextMenuItems
+    }
+
+    private func isSwipeMorePresented(for id: MessageHeader.ID) -> Binding<Bool> {
+        let state = dialogState
+        return Binding(
+            get: { state.swipeMoreHeader?.id == id },
+            set: { isPresented in
+                if !isPresented, state.swipeMoreHeader?.id == id { state.clearSwipeMore() }
+            }
+        )
     }
 
     /// Actions behind the phone's trailing "More" swipe button.
@@ -2002,7 +2036,7 @@ public struct MessageListView: View {
                 inboxCategoryOverrideRevision += 1
                 reconcileNavigationHeaders()
             } label: {
-                Label(String(localized: "Use automatic category", bundle: .module), systemImage: "wand.and.stars")
+                Label(String(localized: "Use Automatic Category", bundle: .module), systemImage: "wand.and.stars")
             }
         } label: {
             Label(String(localized: "Category", bundle: .module), systemImage: "tray.2")
@@ -2345,7 +2379,7 @@ public struct MessageListView: View {
                 try MessagePrintExportRenderer.exportPDF(header: header, body: body, to: url)
             } catch {
                 let alert = NSAlert()
-                alert.messageText = String(localized: "PDF export failed", bundle: .module)
+                alert.messageText = String(localized: "Couldn't create the PDF", bundle: .module)
                 alert.informativeText = error.localizedDescription
                 alert.alertStyle = .warning
                 alert.runModal()
@@ -2492,7 +2526,7 @@ public struct MessageListView: View {
             Button {
                 swipeMoreHeader = header
             } label: {
-                Label(String(localized: "More", bundle: .module), systemImage: "ellipsis.circle")
+                Label(String(localized: "More", bundle: .module), systemImage: BrevSymbol.more)
             }
             .tint(theme.textSecondary.color)
         default:
@@ -2579,7 +2613,7 @@ public struct MessageListView: View {
             parts.append(searchScope.title)
         }
         if !naturalLanguageSearchChips.isEmpty {
-            parts.append(String(localized: "\(naturalLanguageSearchChips.count) Filters", bundle: .module))
+            parts.append(String(localized: "\(naturalLanguageSearchChips.count) filters", bundle: .module))
         }
         return parts.joined(separator: " · ")
     }
@@ -2611,7 +2645,9 @@ public struct MessageListView: View {
                 folderScope: folderScopeSelection,
                 fieldScope: $navigation.searchFieldScope,
                 resultCount: resultCount,
-                isSearching: searchProgress.isSearching || isLoading
+                isSearching: searchProgress.isSearching || isLoading,
+                searchWords: searchSyntaxDescription,
+                onAddSearchWord: { navigation.searchText = $0.added(to: navigation.searchText) }
             )
             if !naturalLanguageSearchChips.isEmpty {
                 ScrollView(.horizontal) {
@@ -2626,11 +2662,6 @@ public struct MessageListView: View {
                 #endif
                 .scrollIndicators(.hidden)
                 .padding(.horizontal, BrevSpacing.md)
-            }
-            if let searchSyntaxDescription,
-               ServerSearchSyntaxHintPolicy.shouldShow(searchSyntaxDescription) {
-                ServerSearchSyntaxHint(description: searchSyntaxDescription)
-                    .padding(.horizontal, BrevSpacing.md)
             }
         }
     }
@@ -3501,12 +3532,9 @@ public struct MessageListView: View {
                 loaded: keepsLoadedRows ? loadedFolderHeaders : [], savedDrafts: savedDrafts
             )
             if rows.isEmpty {
-                errorMessage = MessageListPresentation.loadErrorMessage(for: error)
+                errorMessage = MessageListPresentation.errorReason(for: error)
             } else {
-                mutationErrorStatus = MessageListFooterStatus(
-                    message: MessageListPresentation.loadErrorMessage(for: error),
-                    actionTitle: String(localized: "Try Again", bundle: .module)
-                )
+                mutationErrorStatus = MessageListPresentation.refreshErrorStatus(for: error)
             }
             if !keepsLoadedRows || rows.count > loadedFolderHeaders.count {
                 loadedFolderHeaders = rows
@@ -3930,8 +3958,9 @@ public struct MessageListView: View {
                 return
             }
             searchProgress.fail(source: progressSource, request: progressRequest)
-            errorMessage = searchProgress.headers(for: progressSource).isEmpty ? MessageListPresentation
-                .searchErrorMessage(for: error) : nil
+            errorMessage = searchProgress.headers(for: progressSource).isEmpty
+                ? MessageListPresentation.errorReason(for: error)
+                : nil
             MailUIPerformanceDiagnostics.logListFailed(
                 surface: .messageList,
                 path: .search,
@@ -4592,17 +4621,12 @@ public struct MessageListView: View {
                 navigation.bulkSelection.subtract(Set(targetHeaders.map(\.id)))
                 reconcileNavigationHeaders(selectFirstIfNeeded: selectsFirstMessageWhenNeeded)
                 pushLocalWorkflowUndo(
-                    description: targetHeaders.count == 1 ? "Snoozed" : "Snoozed \(targetHeaders.count) messages",
+                    description: WorkflowUndoText.snoozed(targetHeaders.count),
                     previousState: transaction.previousState
                 )
                 if !result.limitedMessageIDs.isEmpty {
                     mutationErrorStatus = MessageListFooterStatus(
-                        message: String(
-                            localized: targetHeaders.count == 1
-                                ? "Only this message was snoozed because it has no usable reply identifiers."
-                                : "Messages without usable reply identifiers were snoozed individually.",
-                            bundle: .module
-                        ),
+                        message: WorkflowUndoText.snoozedWithoutConversation(targetHeaders.count),
                         actionTitle: String(localized: "Refresh", bundle: .module)
                     )
                 }
@@ -4643,7 +4667,7 @@ public struct MessageListView: View {
         navigation.bulkSelection.subtract(Set(targetHeaders.map(\.id)))
         reconcileNavigationHeaders(selectFirstIfNeeded: selectsFirstMessageWhenNeeded)
         pushLocalWorkflowUndo(
-            description: targetHeaders.count == 1 ? "Unsnoozed" : "Unsnoozed \(targetHeaders.count) messages",
+            description: WorkflowUndoText.unsnoozed(targetHeaders.count),
             previousState: transaction.previousState
         )
     }
@@ -4659,7 +4683,7 @@ public struct MessageListView: View {
         navigation.bulkSelection.subtract(Set(targetHeaders.map(\.id)))
         reconcileNavigationHeaders(selectFirstIfNeeded: selectsFirstMessageWhenNeeded)
         pushLocalWorkflowUndo(
-            description: targetHeaders.count == 1 ? "Marked Done" : "Marked \(targetHeaders.count) Done",
+            description: WorkflowUndoText.markedDone(targetHeaders.count),
             previousState: previousState
         )
     }
@@ -4675,7 +4699,7 @@ public struct MessageListView: View {
         navigation.bulkSelection.subtract(Set(targetHeaders.map(\.id)))
         reconcileNavigationHeaders(selectFirstIfNeeded: selectsFirstMessageWhenNeeded)
         pushLocalWorkflowUndo(
-            description: targetHeaders.count == 1 ? "Marked Not Done" : "Marked \(targetHeaders.count) Not Done",
+            description: WorkflowUndoText.markedNotDone(targetHeaders.count),
             previousState: previousState
         )
     }
@@ -5136,21 +5160,16 @@ struct NaturalLanguageSearchChipStrip: View {
                 // Tinted like every other filter that is on.
                 .brevChip(selected: true)
                 #else
-                .foregroundStyle(theme.textPrimary.color)
+                .foregroundStyle(theme.textOnNeutralFill.color)
                 .padding(.horizontal, BrevSpacing.sm)
                 .padding(.vertical, BrevSpacing.xxs)
-                .background(
-                    Capsule().fill(theme.bgSecondary.color)
-                )
-                .overlay {
-                    Capsule().stroke(theme.border.color, lineWidth: 0.5)
-                }
+                .background(theme.neutralFill(), in: Capsule())
                 #endif
                 .fixedSize(horizontal: true, vertical: false)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(String(localized: "Remove search predicate: \(chip.label)", bundle: .module))
-            .help(String(localized: "Remove \(chip.label)", bundle: .module))
+            .accessibilityLabel(String(localized: "Remove filter: \(chip.label)", bundle: .module))
+            .help(String(localized: "Remove filter: \(chip.label)", bundle: .module))
         }
     }
 }
@@ -5179,29 +5198,10 @@ private extension NaturalLanguageSearchChip.Kind {
 }
 
 struct InboxCategoryBar: View {
-    @Environment(\.brevTheme) private var theme
     @Binding var activeCategory: InboxCategory
 
-    private var platform: MessageListSearchFieldPlatform {
-        #if os(iOS)
-        .iOS
-        #else
-        .macOS
-        #endif
-    }
-
     var body: some View {
-        tabs
-            .frame(height: InboxCategoryBarPresentation.height(platform: platform))
-        #if os(iOS)
-            .background(BrevWindowSurfaceBackground(role: .content))
-        #endif
-            .overlay(alignment: .bottom) {
-                Rectangle()
-                    .fill(BrevSeparator.color(for: theme))
-                    .frame(height: 0.5)
-            }
-            .mailDenseListChromeDynamicType()
+        tabs.inboxTabBar()
     }
 
     /// Every category in a row.
@@ -5237,24 +5237,24 @@ struct InboxCategoryBar: View {
         return Button {
             activeCategory = category
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: BrevSpacing.xs) {
                 Image(systemName: category.symbolName)
-                    .font(.caption2)
+                    .imageScale(.small)
                 if showsTitle {
                     Text(category.title)
-                        .brevFont(.caption).fontWeight(.medium)
+                        .fontWeight(.medium)
                         .lineLimit(1)
                 }
             }
+            .brevFont(InboxCategoryBarPresentation.font)
             #if os(macOS)
-            // The symbols differ in height, and a chip can show only its symbol.
-            .frame(minHeight: 14)
+                // The symbols differ in height, and a chip can show only its symbol.
+                .frame(minHeight: 15)
             #endif
-            // A soft pill marks the active tab on both platforms (#306), in
-            // place of the macOS underline.
-            .brevChip(selected: isSelected)
-            .fixedSize(horizontal: true, vertical: false)
-            .inboxCategoryTouchTarget()
+                // A soft pill marks the active tab on both platforms (#306), in
+                // place of the macOS underline.
+                .brevChip(selected: isSelected)
+                .fixedSize(horizontal: true, vertical: false)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(category.title)
@@ -5291,6 +5291,8 @@ struct MailboxFilterMenu: View {
     let navigation: MailNavigationState
     var lockedFilters: Set<MailboxQuickFilter> = []
     var homeNavigation: MailNavigationState?
+    /// iPhone and iPad start selecting from here. The Mac selects with the pointer and keyboard.
+    var offersSelection = false
     private static let visibleFilters = MailboxQuickFilterPresentation.primaryFilters
 
     private var sortOrder: MailboxSortOrder {
@@ -5303,6 +5305,13 @@ struct MailboxFilterMenu: View {
 
     private var filterMenu: some View {
         Menu {
+            if offersSelection {
+                Button {
+                    navigation.beginSelection()
+                } label: {
+                    Label(String(localized: "Select Messages", bundle: .module), systemImage: "checkmark.circle")
+                }
+            }
             if let homeNavigation {
                 Button {
                     homeNavigation.selectHome()
@@ -5310,7 +5319,7 @@ struct MailboxFilterMenu: View {
                     Label(String(localized: "Home", bundle: .module), systemImage: "house")
                 }
             }
-            Section(String(localized: "Sort By", bundle: .module)) {
+            Section(String(localized: "Sort by", bundle: .module)) {
                 ForEach(MailboxSortOrder.allCases) { order in
                     Button {
                         sortOrderRaw = order.rawValue
@@ -5323,7 +5332,7 @@ struct MailboxFilterMenu: View {
                     }
                 }
             }
-            Section(String(localized: "Filter By", bundle: .module)) {
+            Section(String(localized: "Filter by", bundle: .module)) {
                 ForEach(Self.visibleFilters) { filter in
                     filterToggle(filter)
                 }
@@ -5342,11 +5351,11 @@ struct MailboxFilterMenu: View {
         }
         // Toolbar menus render their label as a template symbol, which drops
         // `foregroundStyle`; the tint channel is the one that survives on macOS.
-        // On iOS the bar's default glyph color is already the accent tint, so
-        // the active state has to come from the filled-circle variant instead.
+        // An iPhone or iPad has room for a filled circle as well.
         #if os(macOS)
         .tint(activeFilterCount > 0 ? theme.accent.color : nil)
         #else
+        .tint(activeFilterCount > 0 ? theme.accent.color : theme.textPrimary.color)
         .symbolVariant(activeFilterCount > 0 ? .circle.fill : .none)
         #endif
         .accessibilityLabel(filterMenuAccessibilityLabel)
@@ -5381,7 +5390,9 @@ struct MailboxFilterMenu: View {
     }
 
     private var activeFilterCount: Int {
-        navigation.mailboxFilter.activeFilters.count
+        MailboxFilterMenuPresentation.activeCount(
+            navigation.mailboxFilter.activeFilters, lockedBySmartView: lockedFilters
+        )
     }
 
     private var filterMenuAccessibilityLabel: String {
@@ -5565,16 +5576,6 @@ enum MessageListRowContentPolicy {
 
 private extension View {
     @ViewBuilder
-    func inboxCategoryTouchTarget() -> some View {
-        #if os(iOS)
-        frame(minHeight: 44)
-            .contentShape(Rectangle())
-        #else
-        self
-        #endif
-    }
-
-    @ViewBuilder
     func accessibilityRowStatusValue(
         _ enabled: Bool,
         value: @autoclosure () -> String
@@ -5602,7 +5603,7 @@ private extension View {
     ) -> some View {
         if isThread {
             accessibilityAction(
-                named: Text(isThreadExpanded ? "Collapse Thread" : "Expand Thread", bundle: .module),
+                named: Text(isThreadExpanded ? "Collapse Conversation" : "Expand Conversation", bundle: .module),
                 action
             )
         } else {
@@ -5612,15 +5613,12 @@ private extension View {
 }
 
 extension View {
-    /// iOS renders the bottom-bar toolbar as a floating glass pill the List
-    /// doesn't inset for inside a split-view column, so at rest the pill covers
-    /// the last visible row. Reserve real layout space for it and paint a soft
-    /// theme-aware bottom fade behind the glass dock so rows dissolve smoothly
-    /// underneath without sender or snippet collision.
+    /// Hosts a list's own bottom controls on iPhone and iPad. They take real layout
+    /// space, so the last row always scrolls clear of them.
     @ViewBuilder
-    func brevBottomBarScrollInset(selecting: Bool) -> some View {
+    func brevBottomControls(@ViewBuilder _ controls: () -> some View) -> some View {
         #if os(iOS)
-        // Stacking the system blur with our dock fade obscures an entire
+        // Stacking the system blur with our own fade obscures an entire
         // message in the short pane above a horizontal hinge.
         Group {
             #if compiler(>=6.2)
@@ -5633,47 +5631,17 @@ extension View {
             self
             #endif
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            // The window-level switcher already sits outside the scroll view.
-            // Only the floating selection actions overlap its last row.
-            if selecting { MessageListBottomBarFade() }
-        }
+        .safeAreaInset(edge: .bottom, spacing: 0, content: controls)
         #else
         self
         #endif
     }
 }
 
-#if os(iOS)
-private struct MessageListBottomBarFade: View {
-    @Environment(\.brevTheme) private var theme
-
-    var body: some View {
-        BrevWindowSurfaceBackground(role: .content)
-            .mask {
-                VStack(spacing: 0) {
-                    LinearGradient(
-                        colors: [.clear, theme.textPrimary.color],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: BrevSpacing.md)
-                    theme.textPrimary.color
-                }
-            }
-            // Feather above the controls without reducing the scroll viewport.
-            .frame(height: MessageListPresentation.bottomBarScrollInset + BrevSpacing.md)
-            .frame(height: MessageListPresentation.bottomBarScrollInset, alignment: .bottom)
-            .ignoresSafeArea(.container, edges: .bottom)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
-}
-#endif
-
 struct MessageListRow: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorSchemeContrast) private var contrast
     // Arrival labels are formatted from the environment rather than the process
     // locale so locale/time-zone overrides reach the row and snapshots stay
     // deterministic across machines.
@@ -5924,14 +5892,12 @@ struct MessageListRow: View {
                     displayName: header.from.name,
                     size: rowAvatarSize
                 )
-                #if os(macOS)
                 // The initials' circle can have the selection's own colour.
                 .overlay {
                     if isSelected {
                         Circle().strokeBorder(selectionPalette.detail.color.opacity(0.45), lineWidth: 1)
                     }
                 }
-                #endif
                 .overlay(alignment: .bottomTrailing) { accountDot }
                 // The initials would be read before the sender's name (audit L10).
                 // The account name is in the row's text, or, when the dot
@@ -6043,9 +6009,9 @@ struct MessageListRow: View {
                     hoverState: hoverState,
                     isSelected: isSelected,
                     selectionFill: rowSelectionFill,
-                    selectionBorder: isSelected ? theme.border.color.opacity(0.8) : nil,
+                    selectionBorder: isSelected && contrast == .increased ? theme.controlBorder.color : nil,
                     hoverFill: theme.bgSecondary.color,
-                    chrome: Self.selectionChrome
+                    chrome: .current
                 )
                 if isThreadExpanded, threadCount > 1 {
                     ThreadParentConnectorStem(
@@ -6233,14 +6199,6 @@ struct MessageListRow: View {
         }
     }
 
-    private static var selectionChrome: MessageListRowSelectionChrome {
-        #if os(macOS)
-        MessageListRowSelectionChrome.resolve(platform: .macOS)
-        #else
-        MessageListRowSelectionChrome.resolve(platform: .iPad)
-        #endif
-    }
-
     private var selectionPalette: MailSelectionPalette {
         #if os(macOS)
         // Focused-pane selection tint (Apple Mail): the selected row keeps
@@ -6342,24 +6300,21 @@ struct MessageListRow: View {
         // macOS chip (#405), leaving the #398 phone row otherwise as it was.
         #if os(macOS)
         let weight: Font.Weight = isOverflow ? .regular : .medium
-        let outlineOpacity: Double = isOverflow ? 1 : 0
         #else
         let weight: Font.Weight = .regular
-        let outlineOpacity: Double = 1
         #endif
         return Text(text)
             .font(fontFamily.font(size: max(11, textSize.captionPointSize - 1)))
             .fontWeight(weight)
-            .foregroundStyle(isOverflow
-                ? theme.textSecondary.color
-                : theme.readableCategoryColor(category).color)
+            .foregroundStyle((isOverflow
+                    ? theme.secondaryTextOnNeutralFill
+                    : theme.readableCategoryColor(category)).color)
             .lineLimit(1)
             .padding(.horizontal, 6)
             .padding(.vertical, 1)
-            .background(Capsule().fill(isOverflow
-                    ? theme.bgSecondary.color
-                    : theme.categoryChipFill(category).color))
-            .overlay(Capsule().strokeBorder(theme.border.color.opacity(outlineOpacity), lineWidth: 0.5))
+            .background(
+                isOverflow ? theme.neutralFill() : theme.categoryChipFill(category).color, in: Capsule()
+            )
     }
 
     /// Whether the avatar's account dot stands in for the account-name line.
@@ -6531,17 +6486,12 @@ struct MessageListRow: View {
                 if isThreadExpanded {
                     Text(verbatim: "\(threadCount)")
                         .font(fontFamily.font(size: max(11, metadataPointSize - 1), weight: .semibold))
-                        .foregroundStyle(isSelected ? selectionPalette.text.color : theme.textSecondary.color)
+                        .foregroundStyle((isSelected ? selectionPalette.text : theme.secondaryTextOnNeutralFill).color)
                         .monospacedDigit()
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
                         .background(
-                            Capsule()
-                                .fill(isSelected ? theme.bgPrimary.color.opacity(0.25) : theme.bgTertiary.color)
-                        )
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(theme.border.color.opacity(0.75), lineWidth: 0.5)
+                            isSelected ? theme.bgPrimary.color.opacity(0.25) : theme.neutralFill(), in: Capsule()
                         )
                         .fixedSize(horizontal: true, vertical: false)
                         .accessibilityLabel(String(localized: "\(threadCount) messages", bundle: .module))
@@ -6558,9 +6508,20 @@ struct MessageListRow: View {
         }
         .frame(
             minWidth: usesAccessibilityLayout ? nil : senderMinimumWidth,
+            idealWidth: usesAccessibilityLayout ? nil : idealSenderWidth(minimum: senderMinimumWidth),
             maxWidth: .infinity,
             alignment: .leading
         )
+    }
+
+    /// `ViewThatFits` measures the ideal width, which is the whole name unless this says otherwise. On iPad a long
+    /// name then moved the time to a line of its own while selecting, and the rows got different heights.
+    private func idealSenderWidth(minimum: CGFloat) -> CGFloat? {
+        #if os(iOS)
+        minimum
+        #else
+        nil
+        #endif
     }
 
     /// The attachment clip and arrival time stay pinned flush-right at priority 1 so long sender names truncate
@@ -6677,14 +6638,18 @@ struct MessageListRow: View {
                     .accessibilityLabel(String(localized: "Flagged", bundle: .module))
             }
             if hasFollowUp {
-                Image(systemName: followUpDue ? "flag.fill" : "flag")
-                    .foregroundStyle(theme.warning.color)
-                    .font(fontFamily.font(size: max(12, textSize.captionPointSize)))
-                    .accessibilityLabel(
-                        followUpDue
-                            ? String(localized: "Follow-up reminder due", bundle: .module)
-                            : String(localized: "Follow-up reminder set", bundle: .module)
-                    )
+                Image(
+                    systemName: followUpDue
+                        ? FollowUpReminderPresentation.dueSymbolName
+                        : FollowUpReminderPresentation.symbolName
+                )
+                .foregroundStyle(theme.warning.color)
+                .font(fontFamily.font(size: max(12, textSize.captionPointSize)))
+                .accessibilityLabel(
+                    followUpDue
+                        ? String(localized: "Follow-up reminder due", bundle: .module)
+                        : String(localized: "Follow-up reminder set", bundle: .module)
+                )
             }
             if isBlockedSender {
                 Image(systemName: "nosign")
@@ -6697,7 +6662,7 @@ struct MessageListRow: View {
     }
 }
 
-/// Date-section header. Collapsible on the desktop; a plain, non-interactive heading on
+/// Section header: a date or "Pinned". Collapsible on the desktop; a plain, non-interactive heading on
 /// the phone, where iOS Mail has no date grouping and a tappable 18 pt strip invited
 /// stray taps (audit L3). Shared by the per-folder `MessageListView` and the
 /// `UnifiedInboxListView` so both group by date identically.
@@ -6713,11 +6678,10 @@ struct MessageListDateSectionHeader: View {
     let onToggle: () -> Void
 
     var body: some View {
-        let presentation = MessageListPresentation.sectionHeader(title: title)
         if isCollapsible {
             HStack(spacing: 0) {
                 Button(action: onToggle) {
-                    headerContent(presentation, showsDisclosure: true)
+                    headerContent(showsDisclosure: true)
                 }
                 .accessibilityLabel(
                     isCollapsed
@@ -6740,7 +6704,7 @@ struct MessageListDateSectionHeader: View {
             .buttonStyle(.plain)
             .mailDenseListChromeDynamicType()
         } else {
-            headerContent(presentation, showsDisclosure: false)
+            headerContent(showsDisclosure: false)
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(title)
                 .accessibilityValue(String(localized: "\(count) messages", bundle: .module))
@@ -6749,30 +6713,20 @@ struct MessageListDateSectionHeader: View {
         }
     }
 
-    private func headerContent(
-        _ presentation: MessageListSectionHeaderPresentation,
-        showsDisclosure: Bool
-    ) -> some View {
+    private func headerContent(showsDisclosure: Bool) -> some View {
         HStack(spacing: BrevSpacing.xs) {
             if showsDisclosure {
                 Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
                     .brevFont(.caption)
-                    .foregroundStyle(disclosureColor(for: presentation.style))
+                    .foregroundStyle(theme.textTertiary.color)
                     .frame(width: 12)
                     .accessibilityHidden(true)
             }
 
-            if let icon = presentation.icon {
-                Image(systemName: icon)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.accent.color)
-                    .accessibilityHidden(true)
-            }
-
-            Text(presentation.title)
+            Text(title)
                 .brevFont(.caption, desktopSize: MailListTypography(density: density).context)
                 .fontWeight(.semibold)
-                .foregroundStyle(titleColor(for: presentation.style))
+                .foregroundStyle(theme.textTertiary.color)
 
             Spacer(minLength: BrevSpacing.xs)
         }
@@ -6780,33 +6734,7 @@ struct MessageListDateSectionHeader: View {
         .padding(.horizontal, BrevSpacing.md)
         .padding(.vertical, verticalPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(backgroundColor(for: presentation.style))
-        .overlay(alignment: .leading) {
-            if presentation.style == .pinned {
-                Rectangle()
-                    .fill(theme.accent.color)
-                    .frame(width: 2)
-            }
-        }
         .contentShape(Rectangle())
-    }
-
-    private func disclosureColor(
-        for style: MessageListSectionHeaderPresentation.Style
-    ) -> Color {
-        style == .pinned ? theme.accent.color : theme.textTertiary.color
-    }
-
-    private func titleColor(
-        for style: MessageListSectionHeaderPresentation.Style
-    ) -> Color {
-        style == .pinned ? theme.accent.color : theme.textTertiary.color
-    }
-
-    private func backgroundColor(
-        for style: MessageListSectionHeaderPresentation.Style
-    ) -> Color {
-        style == .pinned ? theme.accentMuted.color.opacity(0.18) : Color.clear
     }
 
     private var verticalPadding: CGFloat {
@@ -6818,62 +6746,19 @@ struct MessageListDateSectionHeader: View {
     }
 }
 
+/// The message list's use of the shared empty state, from a list status.
 struct MessageListEmptyStateView: View {
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.brevTheme) private var theme
     let status: MessageListStatus
     var onAction: (() -> Void)?
 
     var body: some View {
-        #if os(iOS)
-        // System empty state (audit L11): the icon scales with Dynamic Type and the dimmed
-        // 0.6-opacity tertiary tint that failed contrast in every built-in theme is gone.
-        ContentUnavailableView {
-            Label {
-                Text(status.title)
-                    .foregroundStyle(theme.textPrimary.color)
-            } icon: {
-                Image(systemName: status.icon)
-                    .foregroundStyle(theme.textSecondary.color)
-            }
-        } description: {
-            Text(status.subtitle)
-                .foregroundStyle(theme.textSecondary.color)
-        } actions: {
-            if let actionTitle = status.actionTitle,
-               let onAction {
-                Button(actionTitle, action: onAction)
-                    .buttonStyle(.plain)
-                    .foregroundStyle(theme.accent.color)
-                    .frame(minHeight: BrevHitTarget.minimum)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        #else
-        desktopBody
-        #endif
-    }
-
-    private var desktopBody: some View {
-        VStack(spacing: BrevSpacing.md) {
-            Image(systemName: status.icon)
-                .font(.system(size: 40, weight: .light))
-                .foregroundStyle(contrast == .increased ? theme.textSecondary.color : theme.textTertiary.color.opacity(0.6))
-            Text(status.title)
-                .brevFont(.title)
-                .foregroundStyle(theme.textSecondary.color)
-            Text(status.subtitle)
-                .brevFont(.footnote)
-                .foregroundStyle(contrast == .increased ? theme.textPrimary.color : theme.textTertiary.color)
-                .multilineTextAlignment(.center)
-            if let actionTitle = status.actionTitle,
-               let onAction {
-                Button(actionTitle, action: onAction)
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(theme.accent.color)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        BrevEmptyState(
+            title: status.title,
+            message: status.subtitle,
+            systemImage: status.icon,
+            actionTitle: status.actionTitle,
+            onAction: onAction
+        )
     }
 }
 
@@ -6883,15 +6768,13 @@ struct MessageListFooterStatusView: View {
     let onAction: () -> Void
 
     var body: some View {
-        VStack(spacing: BrevSpacing.xs) {
+        VStack(spacing: BrevSpacing.sm) {
             Text(status.message)
                 .brevFont(.caption)
-                .foregroundStyle(theme.textTertiary.color)
+                .foregroundStyle(theme.textSecondary.color)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            Button(status.actionTitle, action: onAction)
-                .buttonStyle(.borderless)
-                .foregroundStyle(theme.accent.color)
+            BrevButton(verbatim: status.actionTitle, style: .secondary, size: .compact, action: onAction)
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, BrevSpacing.md)
@@ -7033,7 +6916,7 @@ private struct MessageListRowBackgroundView: View {
                 .fill(isSelected ? selectionFill : hoverFill)
                 .overlay {
                     if isSelected, let selectionBorder {
-                        shape.strokeBorder(selectionBorder, lineWidth: 0.5)
+                        shape.strokeBorder(selectionBorder)
                     }
                 }
                 .padding(.horizontal, chrome.horizontalInset)

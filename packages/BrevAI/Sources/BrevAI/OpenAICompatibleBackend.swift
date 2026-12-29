@@ -66,7 +66,8 @@ public actor OpenAICompatibleBackend: AIBackend {
         let profilePart = profileID.map { "#\($0)" } ?? ""
         identifier = "openai-compatible-\(baseURL.absoluteString)#\(modelID)\(profilePart)"
         displayName = providerName
-        self.transparencyLabel = transparencyLabel ?? "Sent to: \(providerName)"
+        self.transparencyLabel = transparencyLabel
+            ?? String(localized: "Sent to: \(providerName)", bundle: .module)
         self.baseURL = baseURL
         self.apiKey = apiKey
         self.modelID = modelID
@@ -237,7 +238,7 @@ public actor OpenAICompatibleBackend: AIBackend {
             }
         }
         guard AIProviderConfiguration.isAllowedEndpointURL(baseURL) else {
-            throw AIBackendError.unavailable("Remote AI endpoints require HTTPS; plaintext HTTP is only allowed for localhost.")
+            throw AIBackendError.unavailable(AIProviderModelDiscoveryError.insecureRemoteEndpoint.localizedDescription)
         }
         httpRequest.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
@@ -248,10 +249,7 @@ public actor OpenAICompatibleBackend: AIBackend {
                 let preview = await redacted(AIShortcutPromptText.readErrorPreview(from: bytes))
                 if status == 429 { throw AIBackendError.rateLimited }
                 if status == 401 || status == 403 {
-                    throw AIBackendError.serverError(
-                        statusCode: status,
-                        message: "Authorization failed. Check your API key."
-                    )
+                    throw AIBackendError.credentialRejected
                 }
                 if AIBackendError.isAboutModel(modelID, status: status, detail: preview) {
                     throw AIBackendError.modelNotFound(modelID)
@@ -329,13 +327,13 @@ public actor OpenAICompatibleBackend: AIBackend {
             }
 
             guard sawDone || finishReason != nil else {
-                throw AIBackendError.networkError("AI stream ended unexpectedly before completion.")
+                throw AIBackendError.answerCutOff(detail: "Stream ended before completion")
             }
             if let finishReason, !["stop", "tool_calls", "function_call"].contains(finishReason) {
                 if finishReason == "content_filter" {
                     throw AIBackendError.contentFiltered
                 }
-                throw AIBackendError.networkError("AI stream ended with an incomplete finish_reason: \(finishReason).")
+                throw AIBackendError.answerCutOff(detail: "finish_reason: \(finishReason)")
             }
             let callPrefix = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)
             if !partialToolCalls.isEmpty {
@@ -344,20 +342,20 @@ public actor OpenAICompatibleBackend: AIBackend {
                     || finishReason == "stop"
                     || (finishReason == nil && sawDone)
                 guard validToolFinish else {
-                    throw AIBackendError.networkError("AI stream ended with an incomplete tool call.")
+                    throw AIBackendError.answerCutOff(detail: "Incomplete tool call")
                 }
                 for index in partialToolCalls.keys.sorted() {
                     guard let built = partialToolCalls[index] else { continue }
                     let trimmedName = built.name.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !trimmedName.isEmpty else {
-                        throw AIBackendError.networkError("AI stream produced a tool call without a function name.")
+                        throw AIBackendError.answerCutOff(detail: "Tool call without a function name")
                     }
                     let resolvedID = built.id.isEmpty ? "call_\(callPrefix)_\(index)" : built.id
                     let args = built.arguments.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         ? "{}"
                         : built.arguments
                     guard AIShortcutPromptText.isValidJSONObjectString(args) else {
-                        throw AIBackendError.networkError("AI stream produced truncated tool call arguments.")
+                        throw AIBackendError.answerCutOff(detail: "Truncated tool call arguments")
                     }
                     continuation.yield(.toolCallRequested(AIToolCall(
                         id: resolvedID,
@@ -401,7 +399,7 @@ public actor OpenAICompatibleBackend: AIBackend {
             store: isOpenAI ? false : nil
         )
         guard AIProviderConfiguration.isAllowedEndpointURL(baseURL) else {
-            throw AIBackendError.unavailable("Remote AI endpoints require HTTPS; plaintext HTTP is only allowed for localhost.")
+            throw AIBackendError.unavailable(AIProviderModelDiscoveryError.insecureRemoteEndpoint.localizedDescription)
         }
         request.httpBody = try JSONEncoder().encode(body)
 
@@ -418,10 +416,7 @@ public actor OpenAICompatibleBackend: AIBackend {
                     throw AIBackendError.rateLimited
                 }
                 if status == 401 || status == 403 {
-                    throw AIBackendError.serverError(
-                        statusCode: status,
-                        message: "Authorization failed. Check your API key."
-                    )
+                    throw AIBackendError.credentialRejected
                 }
                 if AIBackendError.isAboutModel(modelID, status: status, detail: safePreview) {
                     throw AIBackendError.modelNotFound(modelID)
@@ -430,7 +425,7 @@ public actor OpenAICompatibleBackend: AIBackend {
             }
             let decoded = try JSONDecoder().decode(OpenAIChatResponse.self, from: data)
             guard let text = decoded.choices.first?.message.content else {
-                throw AIBackendError.serverError(statusCode: status, message: "Empty response")
+                throw AIBackendError.answerCutOff(detail: "Empty response")
             }
             return AIResponse(text: text)
         } catch let error as AIBackendError {

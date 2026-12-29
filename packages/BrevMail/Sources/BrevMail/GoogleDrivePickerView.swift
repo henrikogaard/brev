@@ -188,7 +188,7 @@ public struct GoogleDrivePickerView {
         message: [String: Any]
     ) -> MessageOutcome {
         guard let action = message["action"] as? String else {
-            return .failed("unreadable picker message")
+            return .failed(String(localized: "Google Drive sent an answer Brev can't read.", bundle: .module))
         }
         switch action {
         case "picked":
@@ -211,10 +211,10 @@ public struct GoogleDrivePickerView {
         case "error":
             return .failed(
                 (message["message"] as? String)
-                    ?? "The Google picker failed."
+                    ?? String(localized: "Google Drive couldn't show your files.", bundle: .module)
             )
         default:
-            return .failed("unreadable picker message")
+            return .failed(String(localized: "Google Drive sent an answer Brev can't read.", bundle: .module))
         }
     }
 

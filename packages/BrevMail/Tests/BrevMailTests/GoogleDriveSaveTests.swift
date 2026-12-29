@@ -66,7 +66,7 @@ struct GoogleDriveSaveTests {
             }
             let sheet = try #require(window.attachedSheet)
             _ = try await MailHostedControl.element(
-                in: sheet, containing: "without changing the existing file", role: .staticText
+                in: sheet, containing: "with a new name", role: .staticText
             )
             _ = try await MailHostedControl.element(in: sheet, containing: "Keep Both", role: .button)
             _ = try await MailHostedControl.element(in: sheet, containing: "Cancel", role: .button)
@@ -504,7 +504,7 @@ struct GoogleDriveSaveTests {
         await waitUntil { model.errorMessage != nil }
 
         #expect(model.phase == .picking(accessToken: "token"))
-        #expect(model.errorMessage == "Google Drive could not save this file. Try again.")
+        #expect(model.errorMessage == "Google Drive couldn't save this file. Try again.")
         #expect(model.pickerOperationToken != nil)
         #expect(payload.bytes == Data([1]))
         model.pickedFolder(folder, pickerToken: model.pickerOperationToken)

@@ -213,9 +213,9 @@ public enum GmailDraftStagingError: Error, Sendable, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .capacityExceeded(let limit):
-            return String(localized: "Gmail draft attachments exceed the local staging limit of \(limit) bytes.", bundle: .module)
+            return String(localized: "The attachments are too large. The limit is \(limit) bytes.", bundle: .module)
         case .invalidIdentifier:
-            return String(localized: "The Gmail draft staging identifier is invalid.", bundle: .module)
+            return String(localized: "Brev can't find this draft any more.", bundle: .module)
         }
     }
 }

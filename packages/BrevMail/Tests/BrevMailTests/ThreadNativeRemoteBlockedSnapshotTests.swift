@@ -23,7 +23,7 @@ import Testing
 
 /// macOS snapshot coverage for `ThreadMessageCard` in native mode (`useRichRenderer == false`)
 /// rendering the manual remote-content consent banner above the fallback body (#8).
-/// Set `RECORD_SNAPSHOTS=YES` to record or refresh baselines on macOS 26+.
+/// Set `RECORD_SNAPSHOTS=YES` to record or refresh baselines.
 @Suite("Thread native remote-blocked banner snapshots")
 @MainActor
 struct ThreadNativeRemoteBlockedSnapshotTests {
@@ -76,9 +76,7 @@ struct ThreadNativeRemoteBlockedSnapshotTests {
         assertSnapshot(
             of: host,
             as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 560, height: 190)),
-            // The native button border rasterizes differently on macOS 27.
-            named: (ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 27 ? "macOS27-" : "")
-                + "thread-native-remote-blocked-" + mode,
+            named: "thread-native-remote-blocked-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }

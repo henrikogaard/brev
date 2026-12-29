@@ -92,9 +92,8 @@ struct LegacyPinNotice: View {
                     bundle: .module
                 ),
                 tone: .warning,
-                actionTitle: nil,
-                onAction: nil,
-                onDismiss: { isDismissed = true }
+                onDismiss: { isDismissed = true },
+                lineLimit: nil
             )
         }
     }

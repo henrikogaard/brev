@@ -19,12 +19,15 @@ import Testing
 struct ComposeAICoverageTests {
     @Test("turning AI on says who gets the text, or that it stays on the device")
     func consentNamesTheAssistant() {
-        let cloud = AIConsentAlert.message(for: ConsentAIBackend(displayName: "Claude Code", isOnDeviceZeroNetwork: false))
-        let local = AIConsentAlert.message(for: ConsentAIBackend(displayName: "Apple", isOnDeviceZeroNetwork: true))
+        let cloud = AIWriterDisclosure.consentMessage(
+            for: ConsentAIBackend(displayName: "Sent to: Claude Code", isOnDeviceZeroNetwork: false)
+        )
+        let local = AIWriterDisclosure.consentMessage(for: ConsentAIBackend(displayName: "Apple", isOnDeviceZeroNetwork: true))
 
-        #expect(cloud.contains("sends the text it needs to Claude Code"))
-        #expect(local.contains("stays on this device"))
-        #expect(!local.contains("sends"))
+        #expect(cloud.contains("Nothing is sent until you ask."))
+        #expect(cloud.hasSuffix("Sent to: Claude Code"))
+        #expect(local.contains("Your mail isn't sent anywhere."))
+        #expect(!local.contains("Apple"))
         #expect([cloud, local].allSatisfy { $0.contains("Settings → AI") })
     }
 

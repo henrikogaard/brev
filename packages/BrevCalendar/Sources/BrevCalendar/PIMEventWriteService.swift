@@ -70,7 +70,7 @@ public actor PIMEventWriteService {
             case .missingCredential:
                 String(
                     localized:
-                    "The source has no stored credential. Reconnect it first.",
+                    "Brev has no saved sign-in for this account. Connect the account again in Settings → Accounts.",
                     bundle: .module
                 )
             case .conflict:
@@ -82,37 +82,37 @@ public actor PIMEventWriteService {
             case .authenticationRequired:
                 String(
                     localized:
-                    "Editing needs a fresh grant. Reconnect the source in Settings.",
+                    "Brev no longer has permission to make changes here. Connect the account again in Settings → Accounts.",
                     bundle: .module
                 )
             case .invalidResponse:
                 String(
                     localized:
-                    "The provider returned a response Brev could not use.",
+                    "The server sent an answer Brev couldn't use.",
                     bundle: .module
                 )
             case .transportFailed:
                 String(
                     localized:
-                    "The server could not be reached. Check the connection and try again.",
+                    "Brev couldn't reach the server. Check the connection and try again.",
                     bundle: .module
                 )
             case .unsupportedProvider:
                 String(
                     localized:
-                    "This source does not support editing.",
+                    "Brev can't change anything in this account.",
                     bundle: .module
                 )
             case .moveLosesOccurrences:
                 String(
                     localized:
-                    "Some dates of this repeating event were changed or deleted, and Brev cannot move them to this calendar. The event stays where it is.",
+                    "Some dates of this repeating event were changed or deleted, and Brev can't move them to this calendar. The event stays where it is.",
                     bundle: .module
                 )
             case .moveLosesDetails:
                 String(
                     localized:
-                    "This event has details that Brev cannot move to this calendar, such as guests, files or a video call. The event stays where it is.",
+                    "This event has details that Brev can't move to this calendar, such as guests, files or a video call. The event stays where it is.",
                     bundle: .module
                 )
             case .unsentChanges:
@@ -124,19 +124,19 @@ public actor PIMEventWriteService {
             case .originalKept:
                 String(
                     localized:
-                    "The event was copied, but the original could not be deleted. It is now in both calendars.",
+                    "The event was copied, but the original couldn't be deleted. It is now in both calendars.",
                     bundle: .module
                 )
             case .eventGone:
                 String(
                     localized:
-                    "This event was deleted or never reached the server, so it cannot be changed.",
+                    "This event was deleted or never reached the server, so it can't be changed.",
                     bundle: .module
                 )
             case .occurrenceGone:
                 String(
                     localized:
-                    "This repeating event no longer has the date you changed, so the change cannot be made.",
+                    "This repeating event no longer has the date you changed, so the change can't be made.",
                     bundle: .module
                 )
             }

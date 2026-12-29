@@ -345,53 +345,56 @@ public enum GmailAPIError: Error, Sendable, Equatable, LocalizedError, IMAPFallb
     /// included.
     public var errorDescription: String? {
         switch self {
-        case .missingAccessToken: return String(localized: "Gmail authentication is unavailable.", bundle: .module)
-        case .invalidRequest: return String(localized: "The Gmail request could not be created.", bundle: .module)
-        case .invalidResponse: return String(localized: "Gmail returned an invalid response.", bundle: .module)
+        case .missingAccessToken: return String(
+                localized: "Brev can't use your Google sign-in right now. Sign in to the account again in Settings → Accounts.",
+                bundle: .module
+            )
+        case .invalidRequest: return String(localized: "Brev couldn't ask Gmail for this. Try again.", bundle: .module)
+        case .invalidResponse: return String(localized: "Gmail sent an answer Brev couldn't read.", bundle: .module)
         case .responseTooLarge(let limit): return String(
-                localized: "Gmail returned more data than allowed (limit \(limit) bytes).",
+                localized: "Gmail sent more than Brev can take in (limit \(limit) bytes).",
                 bundle: .module
             )
         case .reauthenticationRequired: return String(
-                localized: "Gmail authorization has expired or was revoked.",
+                localized: "Google no longer gives Brev access. Sign in to the account again in Settings → Accounts.",
                 bundle: .module
             )
         case .domainPolicy: return String(
-                localized: "Google Workspace policy prevents Brev from accessing Gmail.",
+                localized: "Your organization doesn't allow Brev to use Gmail. Ask the administrator.",
                 bundle: .module
             )
         case .insufficientPermissions: return String(
-                localized: "Google did not grant the Gmail permission required by Brev.",
+                localized: "Google didn't give Brev access to your mail. Sign in again and allow it.",
                 bundle: .module
             )
         case .apiAccessNotConfigured: return String(
-                localized: "The Gmail API is not enabled for Brev's Google project.",
+                localized: "Gmail isn't turned on for this version of Brev.",
                 bundle: .module
             )
         case .forbidden: return String(
-                localized: "Google denied Brev access to Gmail.",
+                localized: "Google refused to give Brev access to Gmail.",
                 bundle: .module
             )
         case .retryable(let statusCode, _): return String(
-                localized: "Gmail is temporarily unavailable (HTTP \(statusCode)).",
+                localized: "Gmail isn't available right now (error \(statusCode)).",
                 bundle: .module
             )
         case .quotaExceeded(let reason, _): return String(
-                localized: "Gmail quota is temporarily unavailable (\(reason.rawValue), HTTP 403).",
+                localized: "Gmail asked Brev to wait (\(reason.rawValue)). Try again later.",
                 bundle: .module
             )
         case .httpFailure(let statusCode): return String(
-                localized: "Gmail rejected the request (HTTP \(statusCode)).",
+                localized: "Gmail refused the request (error \(statusCode)).",
                 bundle: .module
             )
-        case .malformedResponse: return String(localized: "Gmail returned data Brev could not read.", bundle: .module)
-        case .transportFailure: return String(localized: "Brev could not reach Gmail.", bundle: .module)
+        case .malformedResponse: return String(localized: "Gmail sent an answer Brev couldn't read.", bundle: .module)
+        case .transportFailure: return String(localized: "Brev couldn't reach Gmail. Check the connection.", bundle: .module)
         case .ambiguousSendOutcome: return String(
-                localized: "The message may have been delivered, but Gmail did not confirm it. Check Sent before trying again.",
+                localized: "The message may already be sent, but Gmail never confirmed it. Look in Sent before you try again.",
                 bundle: .module
             )
         case .ambiguousDraftWriteOutcome: return String(
-                localized: "Gmail may have saved the draft, but Brev did not receive confirmation.",
+                localized: "The draft may be saved, but Gmail never confirmed it.",
                 bundle: .module
             )
         }

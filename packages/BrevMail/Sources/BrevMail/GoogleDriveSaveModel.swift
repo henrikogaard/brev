@@ -580,7 +580,7 @@ final class GoogleDriveSaveModel {
 
     private static var genericSaveFailure: String {
         String(
-            localized: "Google Drive could not save this file. Try again.",
+            localized: "Google Drive couldn't save this file. Try again.",
             bundle: .module
         )
     }
@@ -597,15 +597,15 @@ enum GoogleDriveSaveError: Error, LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .invalidFolder:
-            String(localized: "Choose a Drive folder before saving.", bundle: .module)
+            String(localized: "Choose a folder in Google Drive first.", bundle: .module)
         case .cannotReplaceSource:
-            String(localized: "The event attachment can only be saved as a new copy.", bundle: .module)
+            String(localized: "This file can only be saved as a new copy.", bundle: .module)
         case .payloadUnavailable:
-            String(localized: "Start the save again to prepare this file.", bundle: .module)
+            String(localized: "Open the message or event and save the file again.", bundle: .module)
         case .sourceUnavailable:
-            String(localized: "The calendar source changed before saving finished.", bundle: .module)
+            String(localized: "The event changed in the meantime. Open it and try again.", bundle: .module)
         case .serviceUnavailable:
-            String(localized: "Google Drive is unavailable in this session.", bundle: .module)
+            String(localized: "Google Drive isn't available right now. Restart Brev and try again.", bundle: .module)
         }
     }
 }

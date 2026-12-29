@@ -15,7 +15,7 @@ import Testing
 
 @Suite("MessageAttachmentActionPresentation")
 struct MessageAttachmentActionPresentationTests {
-    @Test("rows without a share sheet expose Preview Save and Open actions")
+    @Test("a Mac card offers Preview, Save As and Open")
     func attachmentRowsExposePreviewSaveAndOpenActions() {
         let actions = MessageAttachmentActionPresentation.actions(
             resourceAvailable: true,
@@ -25,7 +25,7 @@ struct MessageAttachmentActionPresentationTests {
         )
 
         #expect(actions.map(\.kind) == [.preview, .save, .open])
-        #expect(actions.map(\.title) == ["Preview", "Save", "Open"])
+        #expect(actions.map(\.title) == ["Preview", "Save As…", "Open"])
         #expect(actions.map(\.systemImage) == ["eye", "arrow.down.circle", "arrow.up.forward"])
         #expect(actions.allSatisfy { !$0.isDisabled })
     }
@@ -35,7 +35,8 @@ struct MessageAttachmentActionPresentationTests {
         let actions = MessageAttachmentActionPresentation.actions(
             resourceAvailable: true,
             isDownloading: false,
-            isWorkBlocked: false
+            isWorkBlocked: false,
+            shareAvailable: false
         )
 
         #expect(MessageAttachmentActionPresentation.primaryAction(in: actions)?.kind == .preview)
@@ -63,36 +64,29 @@ struct MessageAttachmentActionPresentationTests {
         ).allSatisfy { $0.isDisabled })
     }
 
-    @Test("iOS Share action appears only when shareAvailable is enabled")
-    func iOSShareActionVisibility() {
-        let macActions = MessageAttachmentActionPresentation.actions(
-            resourceAvailable: true,
-            isDownloading: false,
-            isWorkBlocked: false,
-            shareAvailable: false
-        )
-        #expect(macActions.map(\.kind) == [.preview, .save, .open])
-        #expect(MessageAttachmentActionPresentation.shareAction(in: macActions) == nil)
-
-        let iosActions = MessageAttachmentActionPresentation.actions(
+    @Test("a row on iPhone shares and saves, and previewing is the way to open")
+    func phoneActions() {
+        let actions = MessageAttachmentActionPresentation.actions(
             resourceAvailable: true,
             isDownloading: false,
             isWorkBlocked: false,
             shareAvailable: true
         )
-        #expect(iosActions.map(\.kind) == [.preview, .share, .save, .open])
-        #expect(MessageAttachmentActionPresentation.overflowActions(in: iosActions).map(\.kind) == [.save, .open])
-        let share = MessageAttachmentActionPresentation.shareAction(in: iosActions)
-        #expect(share?.title == "Share")
-        #expect(share?.systemImage == "square.and.arrow.up")
-        #expect(share?.isDisabled == false)
+        #expect(actions.map(\.kind) == [.preview, .share, .save])
+        #expect(actions.map(\.title) == ["Preview", "Share", "Save to Files…"])
+        #expect(MessageAttachmentActionPresentation.overflowActions(in: actions).map(\.kind) == [.share, .save])
+    }
 
-        let disabledIOSActions = MessageAttachmentActionPresentation.actions(
-            resourceAvailable: false,
+    @Test("Google Drive comes last and says that it asks for a folder first", arguments: [false, true])
+    func saveToDrive(shareAvailable: Bool) {
+        let actions = MessageAttachmentActionPresentation.actions(
+            resourceAvailable: true,
             isDownloading: false,
             isWorkBlocked: false,
-            shareAvailable: true
+            driveAvailable: true,
+            shareAvailable: shareAvailable
         )
-        #expect(MessageAttachmentActionPresentation.shareAction(in: disabledIOSActions)?.isDisabled == true)
+        #expect(actions.last?.kind == .saveToDrive)
+        #expect(actions.last?.title == "Save to Google Drive…")
     }
 }

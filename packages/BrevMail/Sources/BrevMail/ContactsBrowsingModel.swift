@@ -11,6 +11,7 @@
  */
 
 import BrevCalendar
+import BrevDesign
 import Foundation
 
 /// Browsing model behind the Contacts surface (ADR-0072).
@@ -314,7 +315,7 @@ public final class ContactsBrowsingModel {
             sources = try await coordinator?.allSources()
                 .filter { $0.kind == .contacts } ?? []
         } catch {
-            lastError = error.localizedDescription
+            lastError = String(localized: "Couldn't load your contacts.", bundle: .module).explained(by: error)
             return
         }
         if let coordinator {
@@ -330,6 +331,12 @@ public final class ContactsBrowsingModel {
 
     // MARK: - Deep links
 
+    /// Hides the notice about a link that could not be opened. Following
+    /// another link also clears it.
+    public func dismissDeepLinkNotice() {
+        deepLinkNotice = nil
+    }
+
     /// Reveals the contact a brev://contact link names (#10).
     ///
     /// Ensures the cache has loaded at least once, then clears the
@@ -344,7 +351,7 @@ public final class ContactsBrowsingModel {
             selectedContactID = nil
             deepLinkNotice = String(
                 localized:
-                "That contact is no longer synced. It may have been deleted or its contacts source removed.",
+                "This contact is no longer in Brev. It may have been deleted, or its account removed.",
                 bundle: .module
             )
             return
@@ -404,7 +411,7 @@ public final class ContactsBrowsingModel {
         } else {
             lastError = String(
                 localized:
-                "Couldn't read the cache for \(failedSources.formatted(.list(type: .and))).",
+                "Couldn't read what is saved for \(failedSources.formatted(.list(type: .and))).",
                 bundle: .module
             )
         }
@@ -421,20 +428,19 @@ public final class ContactsBrowsingModel {
         else { return }
         syncingSourceIDs.insert(sourceID)
         defer { syncingSourceIDs.remove(sourceID) }
+        var reason: String?
         do {
             try await collectionService?.retryMissingDiscovery(for: sourceID)
-            let summary = try await contactSyncService.syncNow(
-                sourceID: sourceID
-            )
-            if let first = summary.failures.first {
-                lastError = first.message
-            } else {
-                lastError = nil
-            }
+            reason = try await contactSyncService.syncNow(sourceID: sourceID).failures.first?.message
         } catch {
-            lastError = error.localizedDescription
+            reason = error.localizedDescription
         }
+        // Reloading clears `lastError`, so the reason comes after it.
         await load()
+        if let reason, let source = sources.first(where: { $0.id == sourceID }),
+           let failure = PIMProblem.unsavedSyncFailure(of: source, reason: reason) {
+            lastError = failure
+        }
     }
 
     /// Whether any source can run a Sync Now pass right now.
@@ -459,7 +465,7 @@ public final class ContactsBrowsingModel {
 
     func sourceName(for sourceID: PIMSource.ID) -> String {
         sources.first { $0.id == sourceID }?.displayName
-            ?? String(localized: "Disconnected source", bundle: .module)
+            ?? String(localized: "Not connected", bundle: .module)
     }
 
     // MARK: - Selection

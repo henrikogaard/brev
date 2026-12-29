@@ -18,50 +18,29 @@ import BrevThemes
 import SwiftUI
 
 /// Lets AI apps outside Brev read mail in it, over MCP and only on this Mac (ADR-0095, #305).
+/// While it is off the page is the switch and what it means.
 ///
 /// The assistant someone chose on the AI page has nothing to do with this page.
 struct AgentAccessSection: View {
-    enum AuditFilter: String, CaseIterable, Identifiable {
-        case all, allowed, approved, rejected
-
-        var id: String { rawValue }
-
-        var title: String {
-            switch self {
-            case .all: String(localized: "All events", bundle: .module)
-            case .allowed: String(localized: "Allowed", bundle: .module)
-            case .approved: String(localized: "Approved", bundle: .module)
-            case .rejected: String(localized: "Denied / Blocked", bundle: .module)
-            }
-        }
-
-        func matches(_ outcome: AgentAccessAuditOutcome) -> Bool {
-            switch self {
-            case .all: true
-            case .allowed: outcome == .allowed
-            case .approved: outcome == .approved
-            case .rejected: outcome.isRejected
-            }
-        }
-    }
-
     @Environment(\.brevTheme) private var theme
     @Environment(\.locale) private var locale
-    @Environment(\.timeZone) private var timeZone
     @StoredSettings private var settings: AgentAccessSettings
     @State private var log: [AgentAccessAuditEntry]
-    @State private var filter = AuditFilter.all
-    @State private var shownLogCount = Self.logPageSize
     @State private var format = AgentAccessClientFormat.json
     @State private var hasCopied = false
     @State private var showsTools = false
+    @State private var showsActivity = false
 
+    private let settingsStore: SettingsPersistenceStore
     private let auditStore: AgentAccessAuditLogStore
     private let accounts: [BrevAccount]
     private let helperPath: String
     private let socketPath: String
 
-    private static let logPageSize = 25
+    static let activityTitle = String(localized: "Activity", bundle: .module)
+
+    /// The page shows the newest; the rest are one press away.
+    private static let recentCount = 4
 
     init(
         settingsStore: SettingsPersistenceStore = .standard,
@@ -72,6 +51,7 @@ struct AgentAccessSection: View {
     ) {
         _settings = StoredSettings(settingsStore)
         _log = State(initialValue: auditStore.entries())
+        self.settingsStore = settingsStore
         self.auditStore = auditStore
         self.accounts = accounts
         self.helperPath = helperPath
@@ -86,8 +66,9 @@ struct AgentAccessSection: View {
                     accountGroup
                     otherData
                     connection
-                    tools
+                    permissions
                 }
+                // Turning access off does not hide what happened before.
                 if settings.isEnabled || !log.isEmpty { activity }
             }
         }
@@ -97,10 +78,21 @@ struct AgentAccessSection: View {
         .onReceive(NotificationCenter.default.publisher(for: .brevAgentAccessSettingsDidChange)) { _ in
             $settings.reload()
         }
+        .sheet(isPresented: $showsActivity) {
+            AgentActivitySheet(entries: log, locale: settingsStore.clockLocale(for: locale), onClear: {
+                auditStore.clear()
+                log = []
+            }, onClose: { showsActivity = false })
+        }
     }
 
+    // MARK: - What they may see
+
     private var access: some View {
-        SettingsGroup {
+        SettingsGroup(subtitle: String(
+            localized: "An app may send the mail it reads to its own AI provider. Turn on only the accounts you are willing to share.",
+            bundle: .module
+        )) {
             SettingsToggleRow(
                 title: String(localized: "Let other AI apps read mail", bundle: .module),
                 subtitle: String(
@@ -108,14 +100,6 @@ struct AgentAccessSection: View {
                     bundle: .module
                 ),
                 isOn: $settings.isEnabled
-            )
-            SettingsInfoCallout(
-                symbolName: "exclamationmark.shield",
-                message: String(
-                    localized: "An app may send the mail it reads to its own AI provider. Turn on only the accounts you are willing to share.",
-                    bundle: .module
-                ),
-                tone: .warning
             )
         }
     }
@@ -126,7 +110,7 @@ struct AgentAccessSection: View {
             subtitle: String(localized: "Other apps can't see accounts that are off.", bundle: .module)
         ) {
             if accounts.isEmpty {
-                SettingsEmptyRow(String(localized: "No accounts signed in.", bundle: .module))
+                SettingsEmptyRow(String(localized: "No accounts yet.", bundle: .module))
             }
             ForEach(accounts) { account in
                 SettingsToggleRow(
@@ -175,119 +159,92 @@ struct AgentAccessSection: View {
             VStack(alignment: .leading, spacing: BrevSpacing.sm) {
                 HStack(spacing: BrevSpacing.sm) {
                     SettingsChipPicker(
-                        label: String(localized: "Client format", bundle: .module),
+                        label: String(localized: "App", bundle: .module),
                         options: AgentAccessClientFormat.allCases,
                         title: \.title,
                         selection: $format.onSet { _ in hasCopied = false }
                     )
                     Spacer(minLength: 0)
-                    SettingsButton(hasCopied
-                        ? String(localized: "Copied", bundle: .module)
-                        : String(localized: "Copy", bundle: .module)) {
-                            NSPasteboard.general.clearContents()
-                            hasCopied = NSPasteboard.general.setString(snippet, forType: .string)
-                        }
+                    SettingsButton(
+                        hasCopied ? String(localized: "Copied", bundle: .module) : String(localized: "Copy", bundle: .module),
+                        systemImage: hasCopied ? "checkmark" : "doc.on.doc"
+                    ) {
+                        NSPasteboard.general.clearContents()
+                        hasCopied = NSPasteboard.general.setString(snippet, forType: .string)
+                    }
                 }
                 Text(verbatim: snippet)
-                    .font(.system(.caption, design: .monospaced))
+                    .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(theme.textPrimary.color)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(BrevSpacing.sm)
-                    .settingsInlineSurface()
+                    .padding(BrevSpacing.md)
+                    .settingsInlineSurface(cornerRadius: BrevRadius.md)
             }
         }
     }
 
-    private var tools: some View {
-        SettingsGroup(
-            subtitle: String(
-                localized: "Other apps can never send or delete mail, or change accounts, passwords or settings.",
-                bundle: .module
+    // MARK: - What they can do
+
+    private var permissions: some View {
+        let tools = AgentAccessToolSpec.exposedTools(for: settings)
+        return SettingsGroup(title: String(localized: "What other apps can do", bundle: .module)) {
+            SettingsRowLabel(
+                title: String(localized: "Search and read downloaded mail", bundle: .module),
+                subtitle: String(localized: "Without asking. Sign-in codes are left out.", bundle: .module)
             )
-        ) {
-            let exposed = AgentAccessToolSpec.exposedTools(for: settings)
+            SettingsRowLabel(
+                title: String(localized: "Archive messages, move them and save drafts", bundle: .module),
+                subtitle: String(localized: "Brev asks you every time.", bundle: .module)
+            )
+            SettingsRowLabel(
+                title: String(localized: "Send or delete mail, or change accounts and settings", bundle: .module),
+                subtitle: String(localized: "Never.", bundle: .module)
+            )
             SettingsDisclosureRow(
-                title: String(localized: "What other apps can do", bundle: .module),
-                count: exposed.count,
-                isExpanded: $showsTools
+                title: String(localized: "Tool names", bundle: .module), count: tools.count, isExpanded: $showsTools
             )
-            if showsTools {
-                ForEach(exposed) { tool in
-                    HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.md) {
-                        technicalLabel(tool.name, detail: tool.summary)
-                        Text(verbatim: tool.permission.badgeTitle)
-                            .brevFont(.callout)
-                            .foregroundStyle(theme.textSecondary.color)
-                    }
+            if showsTools { toolTable(tools) }
+        }
+    }
+
+    /// The tools as other apps show them, and what each one means.
+    private func toolTable(_ tools: [AgentAccessToolSpec]) -> some View {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: BrevSpacing.lg, verticalSpacing: BrevSpacing.xs) {
+            ForEach(tools) { tool in
+                GridRow {
+                    Text(verbatim: tool.name)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(theme.textPrimary.color)
+                        .textSelection(.enabled)
+                    Text(verbatim: tool.summary)
+                        .brevFont(.callout)
+                        .foregroundStyle(theme.textSecondary.color)
                 }
             }
         }
-    }
-
-    /// The name of a tool as other apps show it, and what it means.
-    private func technicalLabel(_ name: String, detail: String) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-            Text(verbatim: name)
-                .font(.system(.callout, design: .monospaced))
-                .foregroundStyle(theme.textPrimary.color)
-            Text(verbatim: detail)
-                .brevFont(.callout)
-                .foregroundStyle(theme.textSecondary.color)
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: - Activity
 
     private var activity: some View {
-        let entries = log.filter { filter.matches($0.outcome) }
-        return SettingsGroup(
-            title: String(localized: "Activity log", bundle: .module),
-            subtitle: String(
-                localized: "The last 1,000 requests, kept on this Mac without message text or sign-in codes.",
-                bundle: .module
-            )
+        SettingsListGroup(
+            title: Self.activityTitle,
+            subtitle: String(localized: "Kept on this Mac, without the text of your mail.", bundle: .module)
         ) {
-            HStack(spacing: BrevSpacing.sm) {
-                SettingsChipPicker(
-                    label: String(localized: "Filter", bundle: .module),
-                    options: AuditFilter.allCases,
-                    title: \.title,
-                    selection: $filter.onSet { _ in shownLogCount = Self.logPageSize }
-                )
-                Spacer(minLength: 0)
-                SettingsButton(String(localized: "Clear log", bundle: .module)) {
-                    auditStore.clear()
-                    log = []
+            if log.isEmpty {
+                SettingsEmptyRow(String(localized: "No app has asked for anything yet.", bundle: .module))
+            }
+            ForEach(log.prefix(Self.recentCount)) {
+                AgentActivityRow(entry: $0, locale: settingsStore.clockLocale(for: locale))
+            }
+        } actions: {
+            if !log.isEmpty {
+                SettingsButton(String(localized: "showAll.action", defaultValue: "Show All…", bundle: .module)) {
+                    showsActivity = true
                 }
-                .disabled(log.isEmpty)
-            }
-            if entries.isEmpty {
-                SettingsEmptyRow(String(localized: "No requests yet.", bundle: .module))
-            }
-            ForEach(entries.prefix(shownLogCount)) { entry in
-                HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.md) {
-                    technicalLabel(entry.toolName, detail: detail(of: entry))
-                    Text(verbatim: entry.outcome.displayTitle)
-                        .brevFont(.callout)
-                        .foregroundStyle((entry.outcome.isRejected ? theme.warning : theme.textSecondary).color)
-                }
-            }
-            if entries.count > shownLogCount {
-                SettingsButton(String(
-                    localized: "Show more (\(entries.count - shownLogCount) remaining)", bundle: .module
-                )) { shownLogCount += 2 * Self.logPageSize }
             }
         }
-    }
-
-    private func detail(of entry: AgentAccessAuditEntry) -> String {
-        let time = entry.timestamp.formatted(
-            Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale, timeZone: timeZone)
-        )
-        return [entry.clientName, time, entry.parameterSummary].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 #endif

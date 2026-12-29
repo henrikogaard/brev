@@ -75,41 +75,79 @@ struct InlineReplySnapshotTests {
         try assertDockedReply(themeName, testName: "dockedReplyWithStarters(_:)", aiWriterOn: true)
     }
 
-    /// An open AI preview in the fixed-height dock: the fields and starters
-    /// step aside so the draft text stays readable (#302).
+    /// An open AI preview in the fixed-height dock: the fields, the starters
+    /// and the message step aside so the draft text stays readable (#302).
     @Test("docked reply with an AI preview", arguments: [
         "brevMonoLight", "brevMonoDark", "solarizedLight", "solarizedDark", "gruvboxLight", "gruvboxDark",
     ])
     func dockedReplyWithAIPreview(_ themeName: String) throws {
-        let request = ComposeAIShortcutRequest(
-            action: .improveWriting,
-            bodyText: "Sounds good, see you Tuesday.",
-            target: .wholeDraft
-        )
-        let preview = ComposeAIPreviewState(
-            id: 1,
-            action: .replyStarter(.declinePolitely),
-            request: request,
-            providerLabel: "Sent to: Snapshot AI",
-            phase: .loading
-        ).succeeded(with: """
-        Hi Maya,
-
-        Thanks for including me. I can't make the final review this time, \
-        but I'm happy to read the notes afterwards.
-
-        Best regards
-        """)
         try assertDockedReply(
-            themeName, testName: "dockedReplyWithAIPreview(_:)", aiWriterOn: true, aiPreview: preview
+            themeName,
+            testName: "dockedReplyWithAIPreview(_:)",
+            aiWriterOn: true,
+            suggestion: (.declinePolitely, .success(Self.suggestedText))
         )
     }
 
+    /// What the person asked for stands above the suggestion, and a longer one scrolls.
+    @Test("docked reply with a described reply", arguments: ["brevMonoLight", "brevMonoDark"])
+    func dockedReplyWithDescribedReply(_ themeName: String) throws {
+        try assertDockedReply(
+            themeName,
+            testName: "dockedReplyWithDescribedReply(_:)",
+            aiWriterOn: true,
+            suggestion: (
+                .described("say yes, but ask for the notes from the last two reviews first"),
+                .success(Self.suggestedText + "\nAlex\n\nP.S. The links in the last mail no longer work.")
+            )
+        )
+    }
+
+    @Test("docked reply while AI Writer works and after it failed", arguments: ["writing", "failed"])
+    func dockedReplyWithoutSuggestion(_ state: String) throws {
+        try assertDockedReply(
+            "brevMonoLight",
+            named: state,
+            testName: "dockedReplyWithoutSuggestion(_:)",
+            aiWriterOn: true,
+            suggestion: (
+                .askForMoreTime,
+                state == "writing"
+                    ? .loading
+                    : .failure("Couldn't write a suggestion. The AI service can't be reached.")
+            )
+        )
+    }
+
+    /// In a narrow reader the starters gather in a menu and the preview's buttons take two rows.
+    @Test("docked reply in a narrow reader", arguments: ["starters", "preview"])
+    func dockedReplyInNarrowReader(_ state: String) throws {
+        try assertDockedReply(
+            "brevMonoLight",
+            named: state,
+            testName: "dockedReplyInNarrowReader(_:)",
+            aiWriterOn: true,
+            width: 440,
+            suggestion: state == "starters" ? nil : (.declinePolitely, .success(Self.suggestedText))
+        )
+    }
+
+    private static let suggestedText = """
+    Hi Maya,
+
+    Thanks for including me. I can't make the final review this time, \
+    but I'm happy to read the notes afterwards.
+
+    Best regards
+    """
+
     private func assertDockedReply(
         _ themeName: String,
+        named name: String? = nil,
         testName: String,
         aiWriterOn: Bool,
-        aiPreview: ComposeAIPreviewState? = nil
+        width: CGFloat = 760,
+        suggestion: (starter: InlineReplyStarter, phase: ComposeAIPreviewState.Phase)? = nil
     ) throws {
         // Match the quoted attribution in these fixtures regardless of the host region.
         let previousLocale = ComposeReplyFormatter.localeOverride
@@ -127,7 +165,7 @@ struct InlineReplySnapshotTests {
             from: Correspondent(name: "Maya Okafor", email: "maya@example.com"),
             subject: "Q4 roadmap: final review", snippet: "", date: Date(timeIntervalSince1970: 1_700_000_000)
         )
-        let suiteName = "InlineReplySnapshotTests-\(testName)-\(themeName)"
+        let suiteName = "InlineReplySnapshotTests-\(testName)-\(name ?? themeName)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -138,13 +176,13 @@ struct InlineReplySnapshotTests {
             from: Correspondent(name: backend.account.displayName, email: backend.account.emailAddress),
             senderOptions: [],
             replyingTo: original,
-            prefill: ComposePrefill(bodyText: "Sounds good, see you Tuesday."),
+            prefill: ComposePrefill(bodyText: Self.typedText),
             aiBackend: aiWriterOn ? StarterSnapshotAIBackend() : nil,
             recoveryDefaults: defaults,
             hostStyle: .inline,
-            initialAIPreview: aiPreview
+            initialAIPreview: suggestion.map { Self.preview($0.starter, phase: $0.phase, replyingTo: original) }
         )
-        .frame(width: 760, height: MailRootInlineReplyLayout.height)
+        .frame(width: width, height: MailRootInlineReplyLayout.height)
         .background(theme.bgPrimary.color)
         .brevTheme(theme)
         .tint(theme.accent.color)
@@ -154,13 +192,47 @@ struct InlineReplySnapshotTests {
         .environment(\.locale, Locale(identifier: "en_US"))
         // The CI Mac has Reduce Transparency on, which draws a plain fallback instead of the usual look.
         .environment(\._accessibilityReduceTransparency, false)
-        let size = CGSize(width: 760, height: MailRootInlineReplyLayout.height)
+        let size = CGSize(width: width, height: MailRootInlineReplyLayout.height)
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: theme.mode.colorScheme == .dark ? .darkAqua : .aqua)
         host.view.frame = CGRect(origin: .zero, size: size)
-        assertSnapshot(of: host, as: .image(precision: 0.99, perceptualPrecision: 0.98, size: size), named: themeName,
+        assertSnapshot(of: host, as: .image(precision: 0.99, perceptualPrecision: 0.98, size: size), named: name ?? themeName,
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil,
                        testName: testName)
+    }
+
+    private static let typedText = "Sounds good, see you Tuesday."
+
+    /// A preview for the message as the dock opens it, so its buttons can be pressed.
+    private static func preview(
+        _ starter: InlineReplyStarter,
+        phase: ComposeAIPreviewState.Phase,
+        replyingTo original: MessageHeader
+    ) -> ComposeAIPreviewState {
+        let placement = ComposeReplyQuotePlacement.load()
+        let body = ComposeReplyPrefillPolicy.bodyText(
+            prefillBodyText: typedText,
+            replyBody: ComposeReplyFormatter.body(for: original, placement: placement),
+            placement: placement
+        )
+        return ComposeAIPreviewState(
+            id: 1,
+            action: .replyStarter(starter),
+            request: ComposeAIShortcutRequest(
+                action: .improveWriting,
+                bodyText: body,
+                target: .wholeDraft,
+                written: ComposeWrittenText(
+                    body: body,
+                    quoteProtection: ComposeQuoteProtection(
+                        marker: ComposeReplyFormatter.quoteMarker(for: original), edge: .bottom
+                    ),
+                    managedSignatureBody: nil
+                )
+            ),
+            providerLabel: "Sent to: Snapshot AI",
+            phase: phase
+        )
     }
 
     private static func theme(named name: String) -> BrevTheme? {

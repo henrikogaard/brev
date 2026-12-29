@@ -224,6 +224,8 @@ struct CalendarEventEditorSnapshotTests {
 
     @Test("save conflict renders the error callout above the fold")
     func conflictCalloutRendersAboveFold() async throws {
+        // As wide as the dialog, and shorter than all its fields.
+        let size = CGSize(width: 500, height: 640)
         let model = try await conflictedModel()
         let theme = BrevTheme.brevPaper
         let view = CalendarEventEditorView(
@@ -236,18 +238,18 @@ struct CalendarEventEditorSnapshotTests {
         .environment(\.timeZone, TimeZone(secondsFromGMT: 0)!)
         .environment(\.colorScheme, theme.mode.colorScheme)
         .environment(\.locale, Locale(identifier: "en_US"))
-        .frame(width: 440, height: 640)
+        .frame(height: size.height)
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: theme.mode == .dark ? .darkAqua : .aqua)
-        host.view.frame = CGRect(x: 0, y: 0, width: 440, height: 640)
+        host.view.frame = CGRect(origin: .zero, size: size)
         // Without a window the attendee field settled at different heights on different Macs.
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 440, height: 640),
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentViewController = host
         defer { window.contentViewController = nil; window.close() }
 
-        let image = try await settledImage(of: host, in: window, size: CGSize(width: 440, height: 640))
+        let image = try await settledImage(of: host, in: window, size: size)
         assertSnapshot(
             of: image,
             as: .image(precision: 0.99, perceptualPrecision: 0.98),

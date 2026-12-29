@@ -15,49 +15,21 @@ import Testing
 
 @Suite("NotificationPanePresentation")
 struct NotificationPanePresentationTests {
-    @Test("the number on the icon is about the Dock only on a Mac")
-    func badgeTitleIsPlatformSpecific() {
-        #expect(NotificationPanePresentation.badgeTitle(platform: .macOS) == "Number on the Dock icon")
-        #expect(NotificationPanePresentation.badgeTitle(platform: .iOS) == "Number on app icon")
+    @Test("the page says what stands in the way of an alert, and nothing when all is well")
+    func permission() {
+        #expect(NotificationPanePresentation.permissionMessage(for: .notDetermined)?.contains("permission") == true)
+        #expect(NotificationPanePresentation.permissionMessage(for: .provisional)?.contains("quietly") == true)
+        #expect(NotificationPanePresentation.permissionMessage(for: .authorized) == nil)
+        #expect(NotificationPanePresentation.permissionMessage(for: .ephemeral) == nil)
     }
 
-    @Test("denied permission offers Open Settings; undecided offers a request; granted offers nothing")
-    func authorizationActionFollowsPermission() {
-        #expect(NotificationPanePresentation.authorizationAction(for: .denied) == .openSettings)
-        #expect(NotificationPanePresentation.authorizationAction(for: .notDetermined) == .requestAccess)
-        for status in [BrevSettingsNotificationAuthStatus.authorized, .provisional, .ephemeral] {
-            #expect(NotificationPanePresentation.authorizationAction(for: status) == .none)
-        }
-    }
-
-    @Test("iPhone denied copy points at Settings, not System Settings")
-    func deniedSubtitleUsesPlatformName() {
-        let phone = NotificationPanePresentation.authorizationSubtitle(for: .denied, platform: .iOS)
-        #expect(phone.contains("Settings"))
-        #expect(!phone.contains("System Settings"))
-        let mac = NotificationPanePresentation.authorizationSubtitle(for: .denied, platform: .macOS)
-        #expect(mac.contains("System Settings"))
-        for status in BrevSettingsNotificationAuthStatus.allCases {
-            #expect(!NotificationPanePresentation.authorizationSubtitle(for: status, platform: .iOS).isEmpty)
-        }
-    }
-
-    @Test("iPhone delivery footer avoids sync-engine jargon")
-    func deliveryFooterIsPlainOnIPhone() {
-        let footer = NotificationPanePresentation.deliveryFooter(platform: .iOS)
-        #expect(!footer.isEmpty)
-        for jargon in ["IDLE", "polling", "push relay", "history"] {
-            #expect(!footer.contains(jargon))
-        }
-        #expect(
-            NotificationPanePresentation.deliveryFooter(platform: .macOS)
-                == NotificationDeliveryExpectation.settingsCalloutMessage
-        )
-    }
-
-    @Test("sound and preview rows are disabled, not hidden, while notifications are off")
-    func dependentRowsStayVisible() {
-        #expect(!NotificationPanePresentation.dependentRowsEnabled(notificationsEnabled: false))
-        #expect(NotificationPanePresentation.dependentRowsEnabled(notificationsEnabled: true))
+    @Test("a blocked app names the place where it can be allowed")
+    func denied() {
+        let message = NotificationPanePresentation.permissionMessage(for: .denied)
+        #if os(macOS)
+        #expect(message == "Notifications from Brev are turned off in System Settings.")
+        #else
+        #expect(message == "Notifications from Brev are turned off in Settings.")
+        #endif
     }
 }

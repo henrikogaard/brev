@@ -39,13 +39,6 @@ enum MailSingleKeyShortcut: String {
     /// The key as printed on the keycap.
     var keyLabel: String { rawValue.uppercased() }
 
-    static var legend: String {
-        String(
-            localized: "In the message list or reader: J next · K previous · E archive · R reply · S star · # delete · H snooze.",
-            bundle: .module
-        )
-    }
-
     /// Tooltip text naming the key, or the plain title when single keys are off.
     func help(_ title: String, enabled: Bool) -> String {
         guard enabled else { return title }

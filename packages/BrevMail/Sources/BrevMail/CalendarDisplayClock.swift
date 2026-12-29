@@ -13,7 +13,7 @@
 import BrevSettings
 import SwiftUI
 
-/// Observe the local Calendar clock without changing other timestamps in a mail view.
+/// The clock chosen in Settings, with the calendar that grids and event ranges are written in.
 struct CalendarDisplayClock: DynamicProperty {
     @AppStorage(CalendarClockFormat.key) private var format = CalendarClockFormat.system
     @Environment(\.locale) private var locale

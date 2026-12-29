@@ -18,7 +18,8 @@ import SwiftUI
 /// What the macOS reader bar shows for related-conversation lookup
 /// (ADR-0074 §8). It stays quiet until there is something to say or do: the
 /// plain cached and complete states have no sentence, Load related mail is the
-/// only idle action, and Spam and Trash is offered only after a lookup has
+/// only idle action, Try Again takes its place after a lookup that failed or
+/// missed folders, and Spam and Trash is offered only after a lookup has
 /// produced a result.
 struct RelatedConversationBarPresentation: Equatable {
     /// Non-ideal lookup states worth a sentence.
@@ -60,8 +61,7 @@ struct RelatedConversationBarPresentation: Equatable {
         var items: [Action] = []
         if remoteLoadDidFail || isPartial {
             items.append(.retry)
-        }
-        if canLoadRelated, !remoteLoadAttempted || remoteLoadDidFail {
+        } else if canLoadRelated, !remoteLoadAttempted {
             items.append(.loadRelatedMail)
         }
         let hasLookupResult = remoteLoadAttempted || isPartial || coverage == .completeForScope
@@ -129,67 +129,52 @@ struct RelatedConversationBar: View {
     }
 
     private func statusRow(_ status: RelatedConversationBarPresentation.Status) -> some View {
-        let appearance = appearance(for: status)
-        return HStack(spacing: BrevSpacing.sm) {
-            Image(systemName: appearance.symbol)
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(appearance.tint)
-            Text(appearance.message)
-                .brevFont(.footnote)
+        HStack(spacing: BrevSpacing.sm) {
+            if status == .loading {
+                ProgressView()
+                    .controlSize(.small)
+            } else {
+                BrevStatusSymbol(.warning)
+            }
+            Text(message(for: status))
                 .foregroundStyle(theme.textSecondary.color)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .brevFont(.footnote)
     }
 
-    /// One dispatch over the status keeps the symbol, tint and copy
-    /// consistent — a state can never show another state's icon.
-    private func appearance(
-        for status: RelatedConversationBarPresentation.Status
-    ) -> (symbol: String, tint: Color, message: String) {
+    private func message(for status: RelatedConversationBarPresentation.Status) -> String {
         switch status {
-        case .loading:
-            ("arrow.triangle.2.circlepath", theme.textSecondary.color,
-             String(localized: "Loading related mail across folders…", bundle: .module))
-        case .failed:
-            ("exclamationmark.triangle", theme.warning.color,
-             String(localized: "Couldn't load related mail.", bundle: .module))
-        case .partial:
-            ("exclamationmark.circle", theme.warning.color,
-             String(localized: "Partial — some folders couldn't be searched.", bundle: .module))
+        case .loading: String(localized: "Loading related mail across folders…", bundle: .module)
+        case .failed: String(localized: "Couldn't load related mail.", bundle: .module)
+        case .partial: String(localized: "Some folders couldn't be searched.", bundle: .module)
+        }
+    }
+
+    private func actions(_ presentation: RelatedConversationBarPresentation) -> some View {
+        ForEach(presentation.actions, id: \.self) { action in
+            button(for: action)
         }
     }
 
     @ViewBuilder
-    private func actions(_ presentation: RelatedConversationBarPresentation) -> some View {
-        if presentation.status == .loading {
-            ProgressView()
-                .controlSize(.small)
-        } else {
-            ForEach(presentation.actions, id: \.self) { action in
-                switch action {
-                case .retry:
-                    BrevButton(String(localized: "Retry", bundle: .module), style: .tertiary) {
-                        controller.retry()
-                    }
-                case .loadRelatedMail:
-                    BrevButton(
-                        String(localized: "Load related mail", bundle: .module),
-                        style: .secondary
-                    ) {
-                        controller.loadRelatedMail()
-                    }
-                    .accessibilityHint(String(
-                        localized: "Searches every eligible folder in this account, including folders that are not synced, for related message headers.",
-                        bundle: .module
-                    ))
-                case .includeSpamAndTrash:
-                    BrevButton(
-                        String(localized: "Include Spam and Trash", bundle: .module),
-                        style: .tertiary
-                    ) {
-                        controller.includeSpamAndTrash()
-                    }
-                }
+    private func button(for action: RelatedConversationBarPresentation.Action) -> some View {
+        switch action {
+        case .retry:
+            BrevButton("Try Again", style: .secondary, size: .compact, bundle: .module) {
+                controller.loadRelatedMail()
+            }
+        case .loadRelatedMail:
+            BrevButton("Load Related Mail", style: .secondary, size: .compact, bundle: .module) {
+                controller.loadRelatedMail()
+            }
+            .accessibilityHint(String(
+                localized: "Looks for messages in this conversation in every folder of the account, also folders that aren't synced.",
+                bundle: .module
+            ))
+        case .includeSpamAndTrash:
+            BrevButton("Include Spam and Trash", style: .secondary, size: .compact, bundle: .module) {
+                controller.includeSpamAndTrash()
             }
         }
     }

@@ -63,7 +63,7 @@ private func signingRecord(id: String = "sign-1") -> SecurityKeyMaterialSettings
 }
 
 private func settings(_ records: [SecurityKeyMaterialSettings.Record]) -> SecurityKeyMaterialSettings {
-    SecurityKeyMaterialSettings(records: records, importExport: .defaults)
+    SecurityKeyMaterialSettings(records: records)
 }
 
 @Suite("KeychainSMIMEResolver", .serialized)
@@ -90,6 +90,22 @@ struct KeychainSMIMEResolverTests {
         )
         let identity = await resolver.signingIdentity(forSenderEmail: "someone-else@brev.example")
         #expect(identity == nil)
+    }
+
+    @Test("an expired certificate is never used, however trusted it is", arguments: [-1, 1] as [Double])
+    func expiredCertificateIsNotUsed(daysFromNow: Double) async throws {
+        var record = signingRecord()
+        record.expiresAt = Date().addingTimeInterval(daysFromNow * 86400)
+        let material = try #require(Data(base64Encoded: p12Base64))
+        let resolver = KeychainSMIMEResolver(
+            settingsProvider: { [record] in settings([record]) },
+            materialStore: FakeMaterialStore([record.id: material]),
+            pkcs12Passphrase: { smimePassphrase }
+        )
+        let identity = await resolver.signingIdentity(forSenderEmail: smimeEmail)
+        let certificates = await resolver.encryptionCertificates(forRecipients: [smimeEmail])
+        #expect((identity != nil) == (daysFromNow > 0))
+        #expect(certificates.isEmpty == (daysFromNow < 0))
     }
 
     @Test("fails closed (nil identity) when the PKCS#12 passphrase is wrong")

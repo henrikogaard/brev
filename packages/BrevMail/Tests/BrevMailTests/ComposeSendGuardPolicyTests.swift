@@ -113,7 +113,7 @@ struct ComposeSendGuardPolicyTests {
 
         var body: some View {
             Color.clear.frame(width: 600, height: 400)
-                .alert(item: $warning) { $0.alert {} }
+                .sendAnywayAlert(warning: $warning) {}
                 .onAppear { warning = .missingAttachmentAndExternalRecipients }
         }
     }

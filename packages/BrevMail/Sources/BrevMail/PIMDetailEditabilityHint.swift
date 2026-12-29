@@ -20,13 +20,11 @@ enum PIMDetailEditabilityHint {
         collection: PIMCollection?,
         editActionsAvailable: Bool
     ) -> String? {
-        guard !editActionsAvailable, source != nil else { return nil }
-        if collection?.isReadOnly == true {
-            return String(
-                localized: "This collection is read-only on the server.",
-                bundle: .module
-            )
+        guard !editActionsAvailable, let source, collection?.isReadOnly == true else { return nil }
+        return switch source.kind {
+        case .calendar: String(localized: "This calendar can only be viewed, not changed.", bundle: .module)
+        case .contacts: String(localized: "This address book can only be viewed, not changed.", bundle: .module)
+        case .tasks: String(localized: "This list can only be viewed, not changed.", bundle: .module)
         }
-        return nil
     }
 }

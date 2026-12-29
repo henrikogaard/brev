@@ -106,8 +106,8 @@ struct MicrosoftGraphDataSafetyTests {
             Issue.record("Expected an unknown-delivery error, got \(String(describing: error))")
             return
         }
-        #expect(text.contains("may have been delivered"))
-        #expect(text.contains("Check Sent before trying again"))
+        #expect(text.contains("may already be sent"))
+        #expect(text.contains("Look in Sent before you try again"))
         #expect(await fixture.client.calls("sendMail").count == 1)
         #expect(try await fixture.store.stagedAttachment(
             id: attachmentID, accountID: fixture.accountID, mailboxKey: "me"

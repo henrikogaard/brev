@@ -439,7 +439,7 @@ struct UnifiedInboxListView: View {
 
     var body: some View {
         // Same stage boundaries as the folder list: short generic types at launch (#269).
-        MailRenderStage { workflowObservedContent }
+        MailRenderStage { contentWithQuestions }
             .onChange(of: localMessageWorkflowState) {
                 snoozeWakeScheduleRevision += 1
                 reconcileNavigationAfterItemsChanged(selectFirstIfNeeded: navigation.selectedMessageID != nil)
@@ -477,18 +477,10 @@ struct UnifiedInboxListView: View {
         #if os(iOS)
             .toolbar {
                 if isInSelectionMode {
-                    selectionToolbar(visibleIDs: presentationSnapshot.visibleBulkRowIDs(expandedThreadKeys: expandedThreadKeys))
+                    selectionToolbar
                 }
             }
         #endif
-            .confirmationDialog(
-                swipeMoreItem?.header.subject ?? "",
-                isPresented: isSwipeMorePresented,
-                titleVisibility: .visible,
-                presenting: swipeMoreItem
-            ) { item in
-                swipeMoreActionButtons(for: item)
-            }
     }
 
     @ViewBuilder
@@ -533,8 +525,17 @@ struct UnifiedInboxListView: View {
                 InboxCategoryBar(activeCategory: $activeInboxCategory)
             }
             #endif
-            // iOS keeps search chrome in the system search field and reports status in a
-            // footnote under the results (audit Q2); macOS keeps its bands.
+            // iOS keeps scope and tokens with the search field and reports status in a
+            // footnote under the results. Only the count sits above the list (audit Q2).
+            #if os(iOS)
+            if !trimmedSearchText.isEmpty || isInSelectionMode {
+                MailSearchResultHeader(
+                    resultCount: trimmedSearchText.isEmpty ? 0 : presentation.visibleItems.count,
+                    isSearching: searchProgress.isSearching,
+                    selection: isInSelectionMode ? selectionToolbar : nil
+                )
+            }
+            #endif
             #if os(macOS)
             if !trimmedSearchText.isEmpty {
                 unifiedSearchExecutionBar(resultCount: presentation.visibleItems.count)
@@ -563,7 +564,9 @@ struct UnifiedInboxListView: View {
                    let offline = MessageListPresentation.unavailableStatus(isOnline: false, incomplete: true, paused: false) {
                     MessageListEmptyStateView(status: offline)
                 } else if let errorMessage {
-                    MessageListEmptyStateView(status: MessageListPresentation.errorStatus(errorMessage)) {
+                    MessageListEmptyStateView(
+                        status: MessageListPresentation.errorStatus(errorMessage, isSearching: !navigation.searchText.isEmpty)
+                    ) {
                         Task { await reloadVisibleItems() }
                     }
                 } else if isLoading, items.isEmpty {
@@ -608,13 +611,14 @@ struct UnifiedInboxListView: View {
                                 }
                                 if isLoadingMore {
                                     ProgressView()
+                                        .controlSize(.small)
                                         .padding(BrevSpacing.md)
                                         .listRowSeparator(.hidden)
                                         .messageListThemedRowBackground()
                                 } else if hasMorePages, loadMoreErrorStatus == nil, trimmedSearchText.isEmpty {
                                     // Keep a manual path when the next page entirely overlaps
                                     // the loaded window and no new row can fire onAppear.
-                                    Button(String(localized: "Load older messages", bundle: .module)) {
+                                    Button(String(localized: "Load Older Messages", bundle: .module)) {
                                         Task { await loadMore() }
                                     }
                                     .buttonStyle(.borderless)
@@ -622,6 +626,7 @@ struct UnifiedInboxListView: View {
                                     .foregroundStyle(theme.accent.color)
                                     .frame(maxWidth: .infinity)
                                     .disabled(isLoading || isMutating)
+                                    .brevDisabledFade(isLoading || isMutating)
                                     .listRowSeparator(.hidden)
                                     .messageListThemedRowBackground()
                                 } else if let loadMoreErrorStatus {
@@ -642,7 +647,11 @@ struct UnifiedInboxListView: View {
                             #endif
                                 .refreshable { await pullToRefresh() }
                                 .brevIOSSoftScrollEdge()
-                                .brevBottomBarScrollInset(selecting: isInSelectionMode)
+                                .brevBottomControls {
+                                    #if os(iOS)
+                                    if isInSelectionMode { selectionActionBar }
+                                    #endif
+                                }
                                 // A selection step re-renders the two rows whose flags
                                 // change, not this list (#269).
                                 .modifier(ListRowSelectionTracking(
@@ -802,50 +811,37 @@ struct UnifiedInboxListView: View {
             .onChange(of: searchCapabilityKey) {
                 reconcileSearchExecutionWithVisibleSources()
             }
-            .alert(String(localized: "Delete Message?", bundle: .module), isPresented: isDeleteUnifiedItemAlertPresented,
-                   presenting: pendingDeleteItem) { item in
-                Button(String(localized: "Delete", bundle: .module), role: .destructive) {
+    }
+
+    /// The list with what it can ask. Kept apart from the list, or the
+    /// expression gets too long for older compilers.
+    private var contentWithQuestions: some View {
+        workflowObservedContent
+            .deleteMailAlert(
+                isPresented: isDeleteUnifiedItemAlertPresented,
+                item: pendingDeleteItem,
+                confirmation: { deleteConfirmation(for: [$0]) },
+                onDelete: { item in
                     performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .delete))
                     Task { await delete([item], confirmedPermanent: true) }
                 }
-                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
-                    pendingDeleteItemID = nil
-                }
-            } message: { item in
-                if isPermanentDelete(for: item) {
-                    Text(deleteConfirmation(for: [item]).message)
-                } else {
-                    Text("Delete \"\(item.header.subject)\"?", bundle: .module)
-                }
-            }
-            .alert(String(localized: "Permanently Delete?", bundle: .module),
-                   isPresented: $isBulkPermanentDeletePresented) {
-                Button(String(localized: "Delete", bundle: .module), role: .destructive) {
-                    Task { await delete(selectedItems, confirmedPermanent: true) }
-                }
-                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-            } message: {
-                Text(deleteConfirmation(for: selectedItems).message)
-            }
-            .alert(
-                String(localized: "Block Sender?", bundle: .module),
+            )
+            .deleteMailAlert(
+                isPresented: $isBulkPermanentDeletePresented,
+                item: isBulkPermanentDeletePresented ? deleteConfirmation(for: selectedItems) : nil,
+                confirmation: { $0 },
+                onDelete: { _ in deleteSelectionForGood() }
+            )
+            .blockSenderAlert(
                 isPresented: isBlockSenderAlertPresented,
-                presenting: pendingBlockSenderItem
-            ) { item in
-                Button(String(localized: "blockSender.action", bundle: .module), role: .destructive) {
+                item: pendingBlockSenderItem,
+                address: \.header.from.email,
+                onBlock: { item in
                     // Dismissal clears the pending item before an asynchronous action can read it.
                     performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .delete))
                     Task { await blockSender(for: item) }
                 }
-                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
-                    pendingBlockSenderItemID = nil
-                }
-            } message: { item in
-                Text(
-                    "Block \"\(item.header.from.email)\"? Future messages from this address won't reach your inbox.",
-                    bundle: .module
-                )
-            }
+            )
             .accountPermissionPrompt($blockSenderPermission) {
                 guard let item = blockSenderRetryItem else { return }
                 blockSenderRetryItem = nil
@@ -1405,7 +1401,7 @@ struct UnifiedInboxListView: View {
                     sourceRevision: sourceRevision
                 ) else { return }
                 if items.isEmpty {
-                    errorMessage = MessageListPresentation.loadErrorMessage(for: error)
+                    errorMessage = MessageListPresentation.errorReason(for: error)
                 } else {
                     partialLoadErrorStatus = MessageListPresentation.partialLoadErrorStatus(for: error)
                 }
@@ -1478,7 +1474,8 @@ struct UnifiedInboxListView: View {
             : (navigation.mailboxFilter.isActive || !trimmedSearchText.isEmpty)
         return MessageListPresentation.folderStatsFooter(
             MessageListFolderStats(
-                folderName: savedSearchTitle ?? smartView?.title ?? "Unified Inbox",
+                folderName: savedSearchTitle ?? smartView?.title
+                    ?? String(localized: "All Inboxes", bundle: .module),
                 totalCount: isScopedView
                     ? max(presentation.visibleItems.count, isConstrained ? items.count : 0)
                     : max(unifiedInboxTotalCount, items.count),
@@ -1554,7 +1551,7 @@ struct UnifiedInboxListView: View {
     private var unifiedSearchOptionsSummary: String {
         var parts: [String] = [navigation.searchExecution.messageListTitle]
         if !naturalLanguageSearchChips.isEmpty {
-            parts.append(String(localized: "\(naturalLanguageSearchChips.count) Filters", bundle: .module))
+            parts.append(String(localized: "\(naturalLanguageSearchChips.count) filters", bundle: .module))
         }
         return parts.joined(separator: " · ")
     }
@@ -1667,57 +1664,63 @@ struct UnifiedInboxListView: View {
     }
 
     #if os(iOS)
-    /// Select All / Cancel in the navigation bar and Mark, Move, Archive and Delete in the
-    /// bottom bar while the list is in selection mode (audit L1).
-    @ToolbarContentBuilder
-    private func selectionToolbar(visibleIDs allVisible: Set<UnifiedInboxItem.ID>) -> some ToolbarContent {
-        if isInSelectionMode {
-            let selected = selectedItems
-            let moveSourceID = singleMoveSourceID(for: selected)
-            MailSelectionToolbar(
-                selectionCount: selectedItemIDs.count,
-                allSelected: !allVisible.isEmpty && allVisible.isSubset(of: selectedItemIDs),
-                canSelectAll: !allVisible.isEmpty,
-                isDisabled: isMutationActionBlocked,
-                showsArchive: true,
-                // Unified rows mix sources: Archive stays visible but disables
-                // unless every selected item has an archive folder.
-                isArchiveEnabled: selected.allSatisfy { $0.archiveFolder != nil },
-                canMove: moveSourceID != nil,
-                onToggleSelectAll: {
-                    if allVisible.isSubset(of: selectedItemIDs) {
-                        selectedItemIDs.subtract(allVisible)
-                    } else {
-                        selectedItemIDs.formUnion(allVisible)
-                    }
-                },
-                onCancel: {
-                    selectedItemIDs.removeAll()
-                    navigation.endSelection()
-                },
-                onMove: {
-                    guard !blocksFiling(selected) else { return }
-                    performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .move))
-                    navigation.presentedSheet = .moveTo(
-                        messageIDs: selected.map(\.header.id),
-                        sourceID: moveSourceID,
-                        currentFolderID: singleCurrentFolderID(for: selected)
-                    )
-                },
-                onArchive: {
-                    performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .archive))
-                    Task { await bulkArchive() }
-                },
-                onDelete: {
-                    performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .delete))
-                    Task { await bulkDelete() }
-                },
-                markMenu: { selectionMarkMenu(selectedItems: selected) }
-            )
-        }
+    /// Select All, the count and Cancel at the top while the list is in
+    /// selection mode (audit L1).
+    private var selectionToolbar: MailSelectionToolbar {
+        let allVisible = presentationSnapshot.visibleBulkRowIDs(expandedThreadKeys: expandedThreadKeys)
+        return MailSelectionToolbar(
+            selectionCount: selectedItemIDs.count,
+            allSelected: !allVisible.isEmpty && allVisible.isSubset(of: selectedItemIDs),
+            canSelectAll: !allVisible.isEmpty,
+            isDisabled: isMutationActionBlocked,
+            onToggleSelectAll: {
+                if allVisible.isSubset(of: selectedItemIDs) {
+                    selectedItemIDs.subtract(allVisible)
+                } else {
+                    selectedItemIDs.formUnion(allVisible)
+                }
+            },
+            onCancel: {
+                selectedItemIDs.removeAll()
+                navigation.endSelection()
+            }
+        )
     }
 
-    /// The Mark menu in the selection bottom bar. Each action ends selection mode, as in iOS Mail.
+    /// Mark, Move, Archive and Delete for the selected messages.
+    private var selectionActionBar: some View {
+        let selected = selectedItems
+        let moveSourceID = singleMoveSourceID(for: selected)
+        return MailSelectionActionBar(
+            selectionCount: selectedItemIDs.count,
+            isDisabled: isMutationActionBlocked,
+            showsArchive: true,
+            // Unified rows mix sources: Archive stays visible but disables
+            // unless every selected item has an archive folder.
+            isArchiveEnabled: selected.allSatisfy { $0.archiveFolder != nil },
+            canMove: moveSourceID != nil,
+            onMove: {
+                guard !blocksFiling(selected) else { return }
+                performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .move))
+                navigation.presentedSheet = .moveTo(
+                    messageIDs: selected.map(\.header.id),
+                    sourceID: moveSourceID,
+                    currentFolderID: singleCurrentFolderID(for: selected)
+                )
+            },
+            onArchive: {
+                performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .archive))
+                Task { await bulkArchive() }
+            },
+            onDelete: {
+                performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .delete))
+                Task { await bulkDelete() }
+            },
+            markMenu: { selectionMarkMenu(selectedItems: selected) }
+        )
+    }
+
+    /// The Mark menu in the selection bar. Each action ends selection mode, as in iOS Mail.
     @ViewBuilder
     private func selectionMarkMenu(selectedItems: [UnifiedInboxItem]) -> some View {
         Button(String(localized: "Mark as Read", bundle: .module), systemImage: "envelope.open") {
@@ -1844,13 +1847,14 @@ struct UnifiedInboxListView: View {
             }
             .disabled(isMutationActionBlocked || moveSourceID == nil)
         } label: {
-            Image(systemName: "ellipsis.circle")
+            Image(systemName: "ellipsis")
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(theme.textSecondary.color)
                 .frame(width: 28, height: 28)
                 .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
         .accessibilityLabel(String(localized: "More bulk actions", bundle: .module))
         .help(String(localized: "More bulk actions", bundle: .module))
     }
@@ -1942,6 +1946,13 @@ struct UnifiedInboxListView: View {
                 accountDotColor: accountDotColor,
                 signInCodeSettings: signInCodeSettings
             )
+            #if os(iOS)
+            .background {
+                MessageRowMoreDialog(subject: item.header.subject, isPresented: isSwipeMorePresented(for: item.id)) {
+                    swipeMoreActionButtons(for: item)
+                }
+            }
+            #endif
         }
         .messageListRowContent()
         .draggable(item.dragRepresentation)
@@ -2114,7 +2125,7 @@ struct UnifiedInboxListView: View {
                         inboxCategoryOverrideRevision += 1
                     } label: {
                         Label(
-                            String(localized: "Use automatic category", bundle: .module),
+                            String(localized: "Use Automatic Category", bundle: .module),
                             systemImage: "wand.and.stars"
                         )
                     }
@@ -2520,7 +2531,7 @@ struct UnifiedInboxListView: View {
             Button {
                 swipeMoreItem = item
             } label: {
-                Label(String(localized: "More", bundle: .module), systemImage: "ellipsis.circle")
+                Label(String(localized: "More", bundle: .module), systemImage: BrevSymbol.more)
             }
             .tint(theme.textSecondary.color)
         default:
@@ -2843,7 +2854,7 @@ struct UnifiedInboxListView: View {
         if !selectedItemIDs.isEmpty { selectedItemIDs.formIntersection(items.map(\.id)) }
         reconcileNavigationAfterItemsChanged()
         if items.isEmpty, let firstError {
-            errorMessage = MessageListPresentation.loadErrorMessage(for: firstError)
+            errorMessage = MessageListPresentation.errorReason(for: firstError)
             MailUIPerformanceDiagnostics.logListFailed(
                 surface: .unifiedInbox,
                 path: .reload,
@@ -2993,7 +3004,7 @@ struct UnifiedInboxListView: View {
         if let firstError {
             let status = MessageListPresentation.partialLoadErrorStatus(for: firstError)
             if items.isEmpty {
-                errorMessage = MessageListPresentation.loadErrorMessage(for: firstError)
+                errorMessage = MessageListPresentation.errorReason(for: firstError)
             } else {
                 partialLoadErrorStatus = status
             }
@@ -3270,7 +3281,7 @@ struct UnifiedInboxListView: View {
         if let firstError {
             let error = MailBackendError.backendSpecific(message: firstError)
             if items.isEmpty {
-                errorMessage = MessageListPresentation.loadErrorMessage(for: error)
+                errorMessage = MessageListPresentation.errorReason(for: error)
             } else {
                 partialLoadErrorStatus = MessageListPresentation.partialLoadErrorStatus(for: error)
             }
@@ -3434,7 +3445,7 @@ struct UnifiedInboxListView: View {
         reconcileNavigationAfterItemsChanged()
         let skippedCount = sourceSections.count - searchPlans.count
         if items.isEmpty, let firstError {
-            errorMessage = MessageListPresentation.searchErrorMessage(for: firstError)
+            errorMessage = MessageListPresentation.errorReason(for: firstError)
             MailUIPerformanceDiagnostics.logListFailed(
                 surface: .unifiedInbox,
                 path: .search,
@@ -3454,7 +3465,7 @@ struct UnifiedInboxListView: View {
         } else if unavailableServerCount > 0 {
             partialLoadErrorStatus = MessageListFooterStatus(
                 message: String(
-                    localized: "\(unavailableServerCount) mailboxes skipped because server search is unavailable.",
+                    localized: "\(unavailableServerCount) mailboxes weren't searched, because their server can't search.",
                     bundle: .module
                 ),
                 actionTitle: String(localized: "Refresh", bundle: .module)
@@ -3882,11 +3893,11 @@ struct UnifiedInboxListView: View {
         }
     }
 
-    private var isSwipeMorePresented: Binding<Bool> {
+    private func isSwipeMorePresented(for id: UnifiedInboxItem.ID) -> Binding<Bool> {
         Binding(
-            get: { swipeMoreItem != nil },
+            get: { swipeMoreItem?.id == id },
             set: { isPresented in
-                if !isPresented {
+                if !isPresented, swipeMoreItem?.id == id {
                     swipeMoreItem = nil
                 }
             }
@@ -4143,6 +4154,11 @@ struct UnifiedInboxListView: View {
         await delete([item])
     }
 
+    /// After the question that says the selected messages can't be brought back.
+    private func deleteSelectionForGood() {
+        Task { await delete(selectedItems, confirmedPermanent: true) }
+    }
+
     private func delete(_ targetItems: [UnifiedInboxItem], confirmedPermanent: Bool = false) async {
         if !confirmedPermanent,
            targetItems.contains(where: { isPermanentDelete(for: $0) }) {
@@ -4270,15 +4286,12 @@ struct UnifiedInboxListView: View {
                 saveLocalMessageWorkflowState(result.state)
                 removeSelectionAndReconcileAfterLocalWorkflowMutation(targetItems)
                 pushLocalWorkflowUndo(
-                    description: targetItems.count == 1 ? "Snoozed" : "Snoozed \(targetItems.count) messages",
+                    description: WorkflowUndoText.snoozed(targetItems.count),
                     previousState: transaction.previousState
                 )
                 if !result.limitedMessageIDs.isEmpty {
                     mutationErrorStatus = MessageListFooterStatus(
-                        message: String(
-                            localized: "Messages without usable reply identifiers were snoozed individually.",
-                            bundle: .module
-                        ),
+                        message: WorkflowUndoText.snoozedWithoutConversation(targetItems.count),
                         actionTitle: String(localized: "Refresh", bundle: .module)
                     )
                 }
@@ -4322,7 +4335,7 @@ struct UnifiedInboxListView: View {
         saveLocalMessageWorkflowState(transaction.state)
         removeSelectionAndReconcileAfterLocalWorkflowMutation(targetItems)
         pushLocalWorkflowUndo(
-            description: targetItems.count == 1 ? "Unsnoozed" : "Unsnoozed \(targetItems.count) messages",
+            description: WorkflowUndoText.unsnoozed(targetItems.count),
             previousState: transaction.previousState
         )
     }
@@ -4337,7 +4350,7 @@ struct UnifiedInboxListView: View {
         saveLocalMessageWorkflowState(nextState)
         removeSelectionAndReconcileAfterLocalWorkflowMutation(targetItems)
         pushLocalWorkflowUndo(
-            description: targetItems.count == 1 ? "Marked Done" : "Marked \(targetItems.count) Done",
+            description: WorkflowUndoText.markedDone(targetItems.count),
             previousState: previousState
         )
     }
@@ -4352,7 +4365,7 @@ struct UnifiedInboxListView: View {
         saveLocalMessageWorkflowState(nextState)
         removeSelectionAndReconcileAfterLocalWorkflowMutation(targetItems)
         pushLocalWorkflowUndo(
-            description: targetItems.count == 1 ? "Marked Not Done" : "Marked \(targetItems.count) Not Done",
+            description: WorkflowUndoText.markedNotDone(targetItems.count),
             previousState: previousState
         )
     }
@@ -4538,11 +4551,9 @@ struct UnifiedInboxListView: View {
         isLoadingMore = false
         var failedItemIDs: Set<UnifiedInboxItem.ID> = []
         var firstError: (any Error)?
-        var successfulCount = 0
         for group in UnifiedInboxMutationGroup.ordered(targetItems) {
             do {
                 try await operation(group)
-                successfulCount += group.items.count
                 await onMutation(group.event(removing: removeFromList))
             } catch {
                 failedItemIDs.formUnion(group.items.map(\.id))
@@ -4565,10 +4576,8 @@ struct UnifiedInboxListView: View {
             reconcileNavigationAfterItemsChanged()
             let failedCount = failedItemIDs.count
             mutationErrorStatus = MessageListFooterStatus(
-                message: String(
-                    localized: "Updated \(successfulCount) messages; \(failedCount) failed. \(firstError.localizedDescription)",
-                    bundle: .module
-                ),
+                message: String(localized: "\(failedCount) messages couldn't be changed.", bundle: .module)
+                    + " " + firstError.localizedDescription,
                 actionTitle: String(localized: "Refresh", bundle: .module)
             )
         }

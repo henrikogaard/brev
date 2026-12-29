@@ -20,6 +20,8 @@ import AppKit
 enum MessagePrintExportRenderer {
     typealias PrintableMessage = (header: MessageHeader, body: MessageBody?)
 
+    private static let contentInset: CGFloat = 44
+
     static func presentPrintPanel(header: MessageHeader, body: MessageBody?) {
         presentPrintPanel(messages: [(header, body)])
     }
@@ -39,18 +41,23 @@ enum MessagePrintExportRenderer {
         try exportPDF(messages: [(header, body)], to: url)
     }
 
-    static func exportPDF(messages: [PrintableMessage], to url: URL) throws {
-        let view = printableView(messages: messages, minimumHeight: 792)
+    static func exportPDF(messages: [PrintableMessage], to url: URL, locale: Locale = .current) throws {
+        let paper = MailPaper.size(for: locale)
+        let view = printableView(messages: messages, width: paper.width, minimumHeight: paper.height)
         let data = view.dataWithPDF(inside: view.bounds)
         try data.write(to: url)
     }
 
-    // PDF export keeps its Letter canvas. A print operation adds its own paper
-    // margins, so giving it a full sheet of empty space can create another page.
-    static func printableView(messages: [PrintableMessage], minimumHeight: CGFloat = 0) -> NSView {
-        let pageWidth: CGFloat = 612
-        let contentInset: CGFloat = 44
-        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: pageWidth, height: 200))
+    // A PDF fills a whole sheet. A print operation adds its own paper margins,
+    // so giving it a full sheet of empty space can create another page.
+    static func printableView(
+        messages: [PrintableMessage],
+        width: CGFloat = 612,
+        minimumHeight: CGFloat = 0
+    ) -> NSView {
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: width, height: 200))
+        // Paper is white, whatever the app looks like on screen.
+        textView.appearance = NSAppearance(named: .aqua)
         textView.isEditable = false
         textView.isSelectable = true
         textView.drawsBackground = true
@@ -58,7 +65,7 @@ enum MessagePrintExportRenderer {
         textView.textStorage?.setAttributedString(printableContent(messages: messages))
         textView.textContainerInset = NSSize(width: contentInset, height: contentInset)
         textView.textContainer?.containerSize = NSSize(
-            width: pageWidth - (contentInset * 2),
+            width: width - contentInset * 2,
             height: CGFloat.greatestFiniteMagnitude
         )
         textView.textContainer?.widthTracksTextView = true
@@ -67,7 +74,7 @@ enum MessagePrintExportRenderer {
         textView.frame = NSRect(
             x: 0,
             y: 0,
-            width: pageWidth,
+            width: width,
             height: max(ceil(usedRect.maxY) + (contentInset * 2), minimumHeight)
         )
         return textView
@@ -76,11 +83,7 @@ enum MessagePrintExportRenderer {
     private static func printableContent(messages: [PrintableMessage]) -> NSAttributedString {
         let result = NSMutableAttributedString()
         for (index, message) in messages.enumerated() {
-            if index > 0 {
-                result.append(line("", size: 12, weight: .regular))
-                result.append(line(String(repeating: "-", count: 72), size: 12, weight: .regular))
-                result.append(line("", size: 12, weight: .regular))
-            }
+            if index > 0 { result.append(rule) }
             result.append(printableContent(header: message.header, body: message.body))
         }
         return result
@@ -88,26 +91,50 @@ enum MessagePrintExportRenderer {
 
     private static func printableContent(header: MessageHeader, body: MessageBody?) -> NSAttributedString {
         let result = NSMutableAttributedString()
-        result.append(line(header.subject.isEmpty ? "(No subject)" : header.subject, size: 22, weight: .semibold))
-        result.append(line("From: \(correspondent(header.from))", size: 12, weight: .regular))
-        if !header.to.isEmpty {
-            result.append(line("To: \(header.to.map(correspondent).joined(separator: ", "))", size: 12, weight: .regular))
+        result.append(line(MailPrintDocument.subject(of: header), size: 20, weight: .semibold, spacingAfter: 6))
+        let details = MailPrintDocument.headerLines(for: header)
+        for (index, detail) in details.enumerated() {
+            result.append(line(
+                detail,
+                size: 11,
+                color: .secondaryLabelColor,
+                spacingAfter: index == details.count - 1 ? 16 : 2
+            ))
         }
-        if !header.cc.isEmpty {
-            result.append(line("Cc: \(header.cc.map(correspondent).joined(separator: ", "))", size: 12, weight: .regular))
-        }
-        result.append(line("Date: \(dateFormatter.string(from: header.date))", size: 12, weight: .regular))
-        result.append(line("", size: 12, weight: .regular))
-        result.append(line(bodyText(body), size: 13, weight: .regular))
+        result.append(line(bodyText(body), size: 13))
         return result
     }
 
-    private static func line(_ text: String, size: CGFloat, weight: NSFont.Weight) -> NSAttributedString {
-        NSAttributedString(
+    /// A thin line across the page between two messages.
+    private static var rule: NSAttributedString {
+        let line = NSTextBlock()
+        line.setContentWidth(100, type: .percentageValueType)
+        line.setWidth(1, type: .absoluteValueType, for: .border, edge: .minY)
+        line.setBorderColor(.tertiaryLabelColor, for: .minY)
+        line.setWidth(20, type: .absoluteValueType, for: .margin, edge: .minY)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.textBlocks = [line]
+        return NSAttributedString(
+            string: "\n",
+            attributes: [.font: NSFont.systemFont(ofSize: 6), .paragraphStyle: paragraph]
+        )
+    }
+
+    private static func line(
+        _ text: String,
+        size: CGFloat,
+        weight: NSFont.Weight = .regular,
+        color: NSColor = .labelColor,
+        spacingAfter: CGFloat = 0
+    ) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.paragraphSpacing = spacingAfter
+        return NSAttributedString(
             string: text + "\n",
             attributes: [
                 .font: NSFont.systemFont(ofSize: size, weight: weight),
-                .foregroundColor: NSColor.labelColor
+                .foregroundColor: color,
+                .paragraphStyle: paragraph
             ]
         )
     }
@@ -119,19 +146,5 @@ enum MessagePrintExportRenderer {
         // never leaks into the output) now lives in MailPrintDocument.
         MailPrintDocument.bodyText(body)
     }
-
-    private static func correspondent(_ correspondent: Correspondent) -> String {
-        if let name = correspondent.name, !name.isEmpty {
-            return "\(name) <\(correspondent.email)>"
-        }
-        return correspondent.email
-    }
-
-    private static let dateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        return formatter
-    }()
 }
 #endif

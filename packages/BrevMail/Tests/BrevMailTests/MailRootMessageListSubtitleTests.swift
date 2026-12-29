@@ -11,6 +11,7 @@
  */
 
 @testable import BrevMail
+import Foundation
 import Testing
 
 /// The phone list title is the navigation title; the unread count moves to its subtitle
@@ -55,5 +56,17 @@ struct MailRootMessageListSubtitleTests {
             isAccessibilitySize: true, isVerticalSplit: true
         ) == 64)
         #expect(MailRootMessageListTitlePolicy.compactHeadingTitleMinimumScaleFactor == 0.72)
+    }
+
+    @Test("With one button left at the trailing edge, large text gets the space Back and Search leave", arguments: [
+        (320, 64), (390, 134), (440, 184), (600, 200)
+    ] as [(CGFloat, CGFloat)])
+    func roomyAccessibilityHeading(container: CGFloat, expected: CGFloat) {
+        #expect(MailRootMessageListTitlePolicy.compactHeadingMaxWidth(
+            isAccessibilitySize: true, isVerticalSplit: false, roomyContainerWidth: container
+        ) == expected)
+        #expect(MailRootMessageListTitlePolicy.compactHeadingMaxWidth(
+            isAccessibilitySize: true, isVerticalSplit: true, roomyContainerWidth: container
+        ) == 64)
     }
 }

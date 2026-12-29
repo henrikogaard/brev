@@ -67,17 +67,15 @@ struct ComposePreservedQuoteSection: View {
                         .foregroundStyle(theme.accent.color)
                         .accessibilityHidden(true)
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Quoted message preserved", bundle: .module)
-                            .brevFont(.footnote)
-                            .foregroundStyle(theme.textPrimary.color)
-                            .lineLimit(1)
+                    Text("Quoted message", bundle: .module)
+                        .brevFont(.callout)
+                        .foregroundStyle(theme.textPrimary.color)
+                        .lineLimit(1)
 
-                        Text("Kept intact when saving or sending", bundle: .module)
-                            .brevFont(.caption)
-                            .foregroundStyle(theme.textSecondary.color)
-                            .lineLimit(1)
-                    }
+                    Text("Sent as it is", bundle: .module)
+                        .brevFont(.callout)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .lineLimit(1)
 
                     Spacer(minLength: BrevSpacing.sm)
 
@@ -97,7 +95,7 @@ struct ComposePreservedQuoteSection: View {
                     ? String(localized: "Hide quoted message", bundle: .module)
                     : String(localized: "Show quoted message", bundle: .module)
             )
-            .accessibilityHint(String(localized: "Kept intact when saving or sending", bundle: .module))
+            .accessibilityHint(String(localized: "Sent as it is", bundle: .module))
 
             if isExpanded {
                 ScrollView {
@@ -120,14 +118,7 @@ struct ComposePreservedQuoteSection: View {
                     .padding(BrevSpacing.md)
                 }
                 .frame(maxHeight: 220)
-                .background(
-                    RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                        .fill(theme.bgSecondary.color)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                        .strokeBorder(theme.border.color, lineWidth: 0.5)
-                )
+                .brevQuietSurface()
                 .padding(.horizontal, BrevSpacing.xl)
                 .padding(.bottom, BrevSpacing.md)
             }

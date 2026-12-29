@@ -34,6 +34,14 @@ struct ComposeAttachMenuPolicyTests {
         #expect(items == [.photoLibrary, .camera, .files])
     }
 
+    @Test("Google Drive comes last, and only for an account that has it")
+    func googleDrive() {
+        let items = ComposeAttachMenuPolicy.items(
+            isCameraAvailable: false, isDocumentScanAvailable: false, isGoogleDriveAvailable: true
+        )
+        #expect(items == [.photoLibrary, .files, .googleDrive])
+    }
+
     @Test("Photos and Files are always offered")
     func alwaysOffersPhotosAndFiles() {
         let items = ComposeAttachMenuPolicy.items(isCameraAvailable: false, isDocumentScanAvailable: false)
@@ -42,7 +50,7 @@ struct ComposeAttachMenuPolicyTests {
 
     @Test("every item has a title and a symbol")
     func itemsArePresentable() {
-        for item in [ComposeAttachMenuItem.photoLibrary, .camera, .files, .scanDocuments] {
+        for item in [ComposeAttachMenuItem.photoLibrary, .camera, .files, .scanDocuments, .googleDrive] {
             #expect(!item.title.isEmpty)
             #expect(!item.systemImage.isEmpty)
         }

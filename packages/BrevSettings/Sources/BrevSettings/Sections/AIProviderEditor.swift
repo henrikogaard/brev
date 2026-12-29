@@ -89,7 +89,7 @@ final class AIProviderEditorModel {
     /// Opens the service's sign-in page in the browser and keeps what it gives back until the draft is saved.
     func signIn() async {
         guard canSignIn, let binding = draft.oauthInitiationBinding(for: draft.kind) else { return }
-        await work {
+        await work(orSay: String(localized: "Couldn't sign in.", bundle: .module)) {
             let secret = switch self.draft.kind {
             case .chatGPTOAuth: try await ChatGPTOAuthFlow().signIn().encodeStoredSecret()
             default: try await OpenRouterOAuthFlow().signIn()
@@ -119,22 +119,26 @@ final class AIProviderEditorModel {
             problem = nil
         } catch {
             guard draft.matchesModelDiscoveryBinding(binding) else { return }
-            problem = message(for: error)
+            problem = message(for: error, summary: String(localized: "Couldn't load the models.", bundle: .module))
         }
     }
 
     /// Saves the provider. A new one is used right away. Returns whether it worked.
     func save() async -> Bool {
-        await work { try await self.assistants.save(self.namedDraft, isNew: self.isNew) }
+        await work(orSay: String(localized: "Couldn't save the AI service.", bundle: .module)) {
+            try await self.assistants.save(self.namedDraft, isNew: self.isNew)
+        }
     }
 
     /// Removes the provider and its key. Returns whether it worked.
     func remove() async -> Bool {
-        await work { try await self.assistants.removeProvider(self.draft.id) }
+        await work(orSay: String(localized: "Couldn't remove the AI service.", bundle: .module)) {
+            try await self.assistants.removeProvider(self.draft.id)
+        }
     }
 
     @discardableResult
-    private func work(_ action: () async throws -> Void) async -> Bool {
+    private func work(orSay summary: String, _ action: () async throws -> Void) async -> Bool {
         isWorking = true
         defer { isWorking = false }
         do {
@@ -144,7 +148,7 @@ final class AIProviderEditorModel {
         } catch OpenRouterOAuthFlowError.userCancelled, ChatGPTOAuthFlowError.userCancelled {
             problem = nil
         } catch {
-            problem = message(for: error)
+            problem = message(for: error, summary: summary)
         }
         return false
     }
@@ -163,10 +167,11 @@ final class AIProviderEditorModel {
         )
     }
 
-    /// What went wrong, without the key in case a service repeats it.
-    private func message(for error: any Error) -> String {
+    /// What went wrong, without the key in case a service repeats it. Brev's own errors say it all.
+    /// Those of the system only give a reason, so `summary` comes first.
+    private func message(for error: any Error, summary: String) -> String {
         let key = draft.pendingAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        let message = error.localizedDescription
+        let message = error is any LocalizedError ? error.localizedDescription : summary.explained(by: error)
         return key.isEmpty ? message : message.replacingOccurrences(of: key, with: "…")
     }
 }
@@ -205,8 +210,7 @@ struct AIProviderEditor: View {
     #if os(macOS)
     var body: some View {
         BrevDialog(
-            title, subtitle: destination,
-            systemImage: model.draft.kind.isLocalServer ? "desktopcomputer" : "key", scrolls: false
+            title, subtitle: destination, scrolls: false
         ) {
             VStack(alignment: .leading, spacing: BrevSpacing.lg) {
                 if let problem = model.problem {
@@ -225,7 +229,8 @@ struct AIProviderEditor: View {
                 BrevFormField(Self.modelTitle) {
                     VStack(alignment: .leading, spacing: BrevSpacing.sm) {
                         HStack(spacing: BrevSpacing.sm) {
-                            BrevTextField(Self.modelTitle, text: $model.draft.modelID).autocorrectionDisabled()
+                            BrevTextField(Self.modelTitle, text: $model.draft.modelID, prompt: Self.modelPrompt)
+                                .autocorrectionDisabled()
                             loadModelsButton
                         }
                         if !model.models.isEmpty { modelPicker.labelsHidden().fixedSize() }
@@ -235,7 +240,7 @@ struct AIProviderEditor: View {
                 if showsMore {
                     if !needsAddress { addressField }
                     BrevFormField(Self.nameTitle) {
-                        BrevTextField(Self.nameTitle, text: $model.draft.displayName, prompt: model.host)
+                        BrevTextField(Self.nameTitle, text: $model.draft.displayName, prompt: model.host ?? "")
                     }
                 }
             }
@@ -250,9 +255,7 @@ struct AIProviderEditor: View {
                 onConfirm: save
             ) {
                 if !model.isNew {
-                    SettingsButton(
-                        String(localized: "Remove", bundle: .module), style: .tertiary
-                    ) { isRemoving = true }
+                    BrevButton(verbatim: Self.removeTitle, style: .secondary) { isRemoving = true }
                         .disabled(model.isWorking)
                 }
                 if model.isWorking { ProgressView().controlSize(.small) }
@@ -283,43 +286,58 @@ struct AIProviderEditor: View {
 
     private var form: some View {
         Form {
-            if let problem = model.problem {
-                SettingsGroup {
-                    SettingsInfoCallout(symbolName: "exclamationmark.triangle", message: problem, tone: .warning)
-                }
-            }
-            if needsAddress { SettingsGroup(title: Self.addressTitle) { addressField } }
-            if model.draft.kind.supportsOAuthSignIn { SettingsGroup { signInButton } }
-            if showsKey {
-                SettingsGroup(title: Self.keyTitle, subtitle: Self.keyNote) {
-                    SecureField(keyPrompt, text: $model.draft.pendingAPIKey)
-                        .accessibilityLabel(Self.keyTitle)
-                    getKeyButton
-                }
-            }
-            SettingsGroup(title: Self.modelTitle, subtitle: destination) {
-                TextField(Self.modelTitle, text: $model.draft.modelID)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                loadModelsButton
-                if !model.models.isEmpty { modelPicker }
-            }
-            SettingsGroup {
-                SettingsDisclosureRow(title: String(localized: "More", bundle: .module), isExpanded: $showsMore)
-                if showsMore {
-                    TextField(model.host ?? Self.nameTitle, text: $model.draft.displayName)
-                        .accessibilityLabel(Self.nameTitle)
-                    if !needsAddress { addressField }
-                }
-            }
-            if !model.isNew {
-                SettingsGroup {
-                    SettingsButton(String(localized: "Remove", bundle: .module), style: .destructive) {
-                        isRemoving = true
+            Group {
+                if let problem = model.problem {
+                    Section {
+                        BrevInlineStatus(message: problem, tone: .danger, lineLimit: nil)
+                            .brevInlineStatusPlacement(.row)
                     }
-                    .disabled(model.isWorking)
+                }
+                if needsAddress {
+                    Section { addressField } header: { Text(verbatim: Self.addressTitle).brevGroupCaption() }
+                }
+                if model.draft.kind.supportsOAuthSignIn { Section { signInButton } }
+                if showsKey {
+                    Section {
+                        SettingsEditorTextField(
+                            label: Self.keyTitle, text: $model.draft.pendingAPIKey, prompt: keyPrompt, isSecure: true
+                        )
+                        getKeyButton
+                    } header: {
+                        Text(verbatim: Self.keyTitle).brevGroupCaption()
+                    } footer: {
+                        Text(verbatim: Self.keyNote).brevGroupCaption()
+                    }
+                }
+                Section {
+                    SettingsEditorTextField(label: Self.modelTitle, text: $model.draft.modelID, prompt: Self.modelPrompt)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                    loadModelsButton
+                    if !model.models.isEmpty { modelPicker }
+                } header: {
+                    Text(verbatim: Self.modelTitle).brevGroupCaption()
+                } footer: {
+                    Text(verbatim: destination).brevGroupCaption()
+                }
+                Section {
+                    SettingsDisclosureRow(title: String(localized: "More", bundle: .module), isExpanded: $showsMore)
+                    if showsMore {
+                        SettingsEditorTextField(
+                            label: Self.nameTitle, text: $model.draft.displayName, prompt: model.host ?? Self.nameTitle
+                        )
+                        if !needsAddress { addressField }
+                    }
+                }
+                if !model.isNew {
+                    Section {
+                        SettingsButton(Self.removeTitle, style: .destructive) { isRemoving = true }
+                            .disabled(model.isWorking)
+                    }
                 }
             }
+            .listRowBackground(theme.bgPrimary.color)
+            .listRowSeparatorTint(theme.separator.color)
         }
         .settingsFormChrome()
         .navigationTitle(title)
@@ -328,6 +346,7 @@ struct AIProviderEditor: View {
             if !isPushed, back == nil {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "Cancel", bundle: .module), action: close).disabled(model.isWorking)
+                        .brevBarButton()
                 }
             }
             ToolbarItem(placement: .confirmationAction) {
@@ -343,9 +362,9 @@ struct AIProviderEditor: View {
     }
 
     private var addressField: some View {
-        TextField(text: $model.draft.endpointURLString, prompt: Text(verbatim: "https://example.com/v1")) {
-            Text(verbatim: Self.addressTitle)
-        }
+        SettingsEditorTextField(
+            label: Self.addressTitle, text: $model.draft.endpointURLString, prompt: "https://example.com/v1"
+        )
         .keyboardType(.URL)
         .autocorrectionDisabled()
         .textInputAutocapitalization(.never)
@@ -355,7 +374,10 @@ struct AIProviderEditor: View {
     // MARK: - Texts
 
     private var title: String {
-        model.isNew ? model.draft.kind.settingsDisplayName : model.draft.displayName
+        guard model.isNew else { return model.draft.displayName }
+        return model.draft.kind == .customOpenAICompatible
+            ? String(localized: "anotherService.title", defaultValue: "Another Service", bundle: .module)
+            : model.draft.kind.settingsDisplayName
     }
 
     /// Says where the text goes before anything is entered.
@@ -367,14 +389,17 @@ struct AIProviderEditor: View {
     }
 
     private var saveTitle: String {
-        model.isNew ? String(localized: "Add and use", bundle: .module) : String(localized: "Save", bundle: .module)
+        model.isNew ? String(localized: "Add and Use", bundle: .module) : String(localized: "Save", bundle: .module)
     }
 
     private static let keyTitle = String(localized: "API key", bundle: .module)
     private static let keyNote = String(localized: "Kept in the keychain on this device only.", bundle: .module)
     private static let modelTitle = String(localized: "Model", bundle: .module)
+    private static let modelPrompt = String(localized: "Name of the model", bundle: .module)
     private static let nameTitle = String(localized: "Name", bundle: .module)
     private static let addressTitle = String(localized: "Address", bundle: .module)
+
+    private static let removeTitle = String(localized: "Remove", bundle: .module).askingFirst
 
     /// What removing a provider means, for the question Brev asks first.
     static let removalMessage = String(
@@ -397,13 +422,17 @@ struct AIProviderEditor: View {
     private var showsKey: Bool { model.draft.requiresAPIKey && !model.draft.kind.supportsOAuthSignIn }
 
     private var signInButton: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            SettingsButton(
-                model.draft.kind == .chatGPTOAuth
-                    ? String(localized: "Sign in with ChatGPT", bundle: .module)
-                    : String(localized: "Sign in with OpenRouter", bundle: .module)
-            ) {
-                Task { await model.signIn() }
+        let title = model.draft.kind == .chatGPTOAuth
+            ? String(localized: "Sign in with ChatGPT", bundle: .module)
+            : String(localized: "Sign in with OpenRouter", bundle: .module)
+        let signIn: () -> Void = { Task { await model.signIn() } }
+        return HStack(spacing: BrevSpacing.sm) {
+            Group {
+                #if os(iOS)
+                SettingsButton(title, action: signIn)
+                #else
+                BrevButton(verbatim: title, style: .secondary, action: signIn)
+                #endif
             }
             .disabled(!model.canSignIn)
             if model.hasCredential {
@@ -417,7 +446,7 @@ struct AIProviderEditor: View {
     @ViewBuilder
     private var getKeyButton: some View {
         if let website = model.draft.kind.consoleURL {
-            SettingsButton(String(localized: "Get a key", bundle: .module)) { openURL(website) }
+            SettingsButton(String(localized: "Get a Key", bundle: .module)) { openURL(website) }
         }
     }
 
@@ -425,29 +454,21 @@ struct AIProviderEditor: View {
         SettingsButton(
             model.isLoadingModels
                 ? String(localized: "Loading models…", bundle: .module)
-                : String(localized: "Show models", bundle: .module)
+                : String(localized: "Show Models", bundle: .module)
         ) {
             Task { await model.loadModels() }
         }
         .disabled(model.isLoadingModels || model.isWorking || (model.draft.requiresAPIKey && !model.hasCredential))
     }
 
-    @ViewBuilder
     private var modelPicker: some View {
-        #if os(macOS)
-        Picker(String(localized: "Choose from the list", bundle: .module), selection: $model.draft.modelID) { modelList }
-            .pickerStyle(.menu)
-        #else
-        SettingsPickerRow(title: String(localized: "Models", bundle: .module), selection: $model.draft.modelID) { modelList }
-        #endif
-    }
-
-    @ViewBuilder
-    private var modelList: some View {
-        if !model.models.contains(where: { $0.id == model.draft.modelID }) {
-            Text("Choose from the list", bundle: .module).tag(model.draft.modelID)
+        Picker(String(localized: "Choose from the list", bundle: .module), selection: $model.draft.modelID) {
+            if !model.models.contains(where: { $0.id == model.draft.modelID }) {
+                Text("Choose from the list", bundle: .module).tag(model.draft.modelID)
+            }
+            ForEach(model.models) { Text(verbatim: $0.displayName).tag($0.id) }
         }
-        ForEach(model.models) { Text(verbatim: $0.displayName).tag($0.id) }
+        .brevMenuPicker()
     }
 
     // MARK: - Actions

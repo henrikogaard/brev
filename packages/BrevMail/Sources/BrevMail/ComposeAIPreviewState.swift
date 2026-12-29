@@ -21,6 +21,12 @@ struct ComposeAIPreviewState: Equatable, Identifiable, Sendable {
         case failure(String)
     }
 
+    /// What the suggestion answers, shown above it.
+    struct Reference: Equatable {
+        let title: String
+        let text: String
+    }
+
     let id: Int
     let action: ComposeAIAction
     let request: ComposeAIShortcutRequest
@@ -61,6 +67,34 @@ struct ComposeAIPreviewState: Equatable, Identifiable, Sendable {
         originalTextOverride ?? request.inputText
     }
 
+    /// The text the suggestion rewrites, what the person asked for, or the
+    /// subject it would replace. A drafted reply answers the message being
+    /// read, so it has none: what was sent to the AI service isn't something
+    /// the person wrote.
+    var reference: Reference? {
+        let title: String
+        let text: String
+        switch action {
+        case .shortcut:
+            title = String(localized: "Original", bundle: .module)
+            text = originalText
+        case .draftFromPrompt:
+            title = String(localized: "Your request", bundle: .module)
+            text = promptText ?? originalText
+        case .replyStarter(.described(let request)):
+            title = String(localized: "Your request", bundle: .module)
+            text = request
+        case .suggestSubject:
+            guard case .subject(let current) = applyTarget else { return nil }
+            title = String(localized: "Current subject", bundle: .module)
+            text = current
+        case .draftReply, .replyStarter:
+            return nil
+        }
+        let shown = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return shown.isEmpty ? nil : Reference(title: title, text: shown)
+    }
+
     var generatedText: String? {
         guard case .success(let text) = phase else {
             return nil
@@ -84,6 +118,8 @@ struct ComposeAIPreviewState: Equatable, Identifiable, Sendable {
             return String(localized: "Replace Subject", bundle: .module)
         }
         switch request.target {
+        case .wholeDraft where !request.hasWrittenText:
+            return String(localized: "Use This Text", bundle: .module)
         case .wholeDraft:
             return String(localized: "Replace Draft", bundle: .module)
         case .selection:

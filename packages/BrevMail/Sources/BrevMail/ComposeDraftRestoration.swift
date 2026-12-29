@@ -102,7 +102,7 @@ enum ComposeDraftRestoration {
 
     static var recoveryUnavailableMessage: String {
         String(
-            localized: "This draft cannot be restored safely from local storage. Close this window to leave the original unchanged.",
+            localized: "Brev couldn't open the saved draft. Close this window to leave it as it is.",
             bundle: .module
         )
     }
@@ -253,13 +253,16 @@ enum ComposeDraftRestoration {
 
     private static var inlineUnavailableMessage: String {
         String(
-            localized: "This draft contains inline images that cannot be restored safely yet. The draft was left unchanged.",
+            localized: "This draft has pictures in the text that Brev can't open for editing yet. The draft is unchanged.",
             bundle: .module
         )
     }
 
     static var unavailableMessage: String {
-        String(localized: "Attachments for this draft are not available locally. The draft was left unchanged.", bundle: .module)
+        String(
+            localized: "The attachments in this draft aren't on this device, so Brev can't open it for editing. The draft is unchanged.",
+            bundle: .module
+        )
     }
 
     static func allowsSender(_ candidate: ComposeSenderOption, current: ComposeSenderOption, isRestored: Bool) -> Bool {

@@ -27,14 +27,14 @@ struct ComposeAttachmentUploadStateTests {
 
         let failed = ComposeAttachmentUploadState.markFailed(
             attachment,
-            message: "Network error: offline"
+            message: "The internet is off."
         )
 
         #expect(failed.id == attachment.id)
         #expect(failed.filename == attachment.filename)
-        #expect(failed.uploadErrorMessage == "Network error: offline")
-        #expect(ComposeAttachmentUploadState.statusText(for: failed) == "Upload failed: Network error: offline")
-        #expect(ComposeAttachmentUploadState.retryActionTitle(for: failed) == "Retry on Send")
+        #expect(failed.uploadErrorMessage == "The internet is off.")
+        #expect(ComposeAttachmentUploadState.statusText(for: failed) == "Couldn't upload the file. The internet is off.")
+        #expect(ComposeAttachmentUploadState.retryActionTitle(for: failed) == "Try Again")
     }
 
     @Test("successful uploads are not uploaded again after retry request")
@@ -72,8 +72,8 @@ struct ComposeAttachmentUploadStateTests {
 
         #expect(ComposeAttachmentUploadState.attachmentsNeedingUpload([failed]).isEmpty)
         #expect(ComposeAttachmentUploadState.attachmentsNeedingUpload([retrying]).map(\.id) == [attachment.id])
-        #expect(ComposeAttachmentUploadState
-            .unresolvedFailureMessage(for: [failed]) == "Retry or remove failed attachments before saving or sending.")
+        #expect(ComposeAttachmentUploadState.unresolvedFailureMessage(for: [failed]) == ComposeAttachmentUploadState
+            .failedFilesMessage)
         #expect(ComposeAttachmentUploadState.unresolvedFailureMessage(for: [retrying]) == nil)
     }
 

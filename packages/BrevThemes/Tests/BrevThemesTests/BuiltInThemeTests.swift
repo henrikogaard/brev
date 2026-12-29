@@ -100,21 +100,97 @@ struct BuiltInThemeTests {
         }
     }
 
+    /// Every palette as views receive it, light and dark.
+    private static let themes = BrevTheme.brevBuiltIns.map { $0.withActionAccent.withReadableAccent() }
+
+    @Test("a neutral button keeps its title readable, also under the pointer and while pressed", arguments: themes)
+    func neutralButtonTitle(theme: BrevTheme) {
+        for state in [BrevStateOpacity.FillState.normal, .hovered, .pressed] {
+            let amount = BrevStateOpacity.neutralFill(mode: theme.mode, state: state, increasedContrast: false)
+            for surface in [theme.bgPrimary, theme.bgSecondary, Self.card(in: theme)] {
+                let fill = surface.blended(with: theme.textPrimary, amount: amount)
+                let title = theme.textOnNeutralFill
+                #expect(title.contrastRatio(against: fill) >= 4.5, "\(theme.id) \(state) \(title.hex) on \(fill.hex)")
+                if state != .pressed {
+                    let danger = theme.dangerOnNeutralFill
+                    #expect(danger.contrastRatio(against: fill) >= 4.5, "\(theme.id) \(state) red title on \(fill.hex)")
+                }
+                if state == .normal {
+                    let quiet = theme.secondaryTextOnNeutralFill
+                    #expect(quiet.contrastRatio(against: fill) >= 4.5, "\(theme.id) chip \(quiet.hex) on \(fill.hex)")
+                }
+            }
+        }
+    }
+
+    @Test("the chosen segment keeps its title readable", arguments: themes)
+    func chosenSegmentTitle(theme: BrevTheme) {
+        let title = theme.textOnChosenSegment
+        for surface in [theme.bgPrimary, theme.bgSecondary, Self.card(in: theme)] {
+            let track = BrevStateOpacity.neutralFill(mode: theme.mode, state: .normal, increasedContrast: false)
+            let fill = surface
+                .blended(with: theme.textPrimary, amount: track)
+                .blended(with: theme.textPrimary, amount: BrevStateOpacity.chosenSegmentFill(mode: theme.mode))
+            #expect(title.contrastRatio(against: fill) >= 4.5, "\(theme.id) \(title.hex) on \(fill.hex)")
+        }
+    }
+
+    @Test("text on a neutral fill is the theme's own wherever that is readable")
+    func neutralFillKeepsReadableText() throws {
+        for id in ["paper", "graphite"] {
+            let theme = try #require(Self.themes.first { $0.id == id })
+            #expect(theme.textOnNeutralFill == theme.textPrimary)
+            #expect(theme.textOnChosenSegment == theme.textPrimary)
+            #expect(theme.secondaryTextOnNeutralFill == theme.textSecondary)
+        }
+    }
+
+    @Test("filled buttons keep their title readable, also while pressed", arguments: themes)
+    func filledButtonTitle(theme: BrevTheme) {
+        for (name, fill, title) in [
+            ("main", theme.accent, theme.onAccent), ("delete", theme.dangerFill, theme.titleOnDangerFill)
+        ] {
+            for shown in [fill, theme.pressedFill(fill, under: title)] {
+                #expect(title.contrastRatio(against: shown) >= 4.5, "\(theme.id) \(name) \(title.hex) on \(shown.hex)")
+            }
+        }
+    }
+
+    @Test("text on a card or a callout stays readable", arguments: themes)
+    func groupText(theme: BrevTheme) {
+        let card = Self.card(in: theme)
+        for text in [theme.textPrimary, theme.textSecondary] {
+            #expect(text.contrastRatio(against: card) >= 4.5, "\(theme.id) \(text.hex) on \(card.hex)")
+        }
+    }
+
+    private static func card(in theme: BrevTheme) -> BrevColor {
+        theme.bgPrimary.blended(with: theme.textPrimary, amount: BrevStateOpacity.groupFill(mode: theme.mode))
+    }
+
+    @Test("the white knob of a switch stands out on its track", arguments: themes + increasedContrastThemes)
+    func switchTrack(theme: BrevTheme) {
+        #expect(BrevColor("#FFFFFF").contrastRatio(against: theme.switchFill) >= 3, "\(theme.id) \(theme.switchFill.hex)")
+    }
+
+    @Test("a text field has an edge at 3:1 when Increase Contrast asks for it", arguments: increasedContrastThemes)
+    func fieldEdge(theme: BrevTheme) {
+        #expect(theme.fieldEdge(increasedContrast: true).contrastRatio(against: theme.bgPrimary) >= 3, "\(theme.id)")
+        #expect(theme.textPrimary.contrastRatio(against: theme.fieldFill) >= 4.5, "\(theme.id) text in a field")
+    }
+
     @Test("Increase Contrast keeps labels readable while the pointer is over a control",
           arguments: increasedContrastThemes)
     func increasedContrastHover(theme: BrevTheme) {
-        let neutral = BrevStateOpacity.neutralFill(isHovered: true, increasedContrast: true)
-        let destructive = BrevStateOpacity.destructiveFill(isHovered: true, increasedContrast: true)
+        let neutral = BrevStateOpacity.neutralFill(mode: theme.mode, state: .hovered, increasedContrast: true)
         for surface in [theme.bgPrimary, theme.bgSecondary] {
             let hovered = surface.blended(with: theme.textPrimary, amount: neutral)
-            #expect(theme.textPrimary.contrastRatio(against: hovered) >= 4.5, "\(theme.id) label on \(hovered.hex)")
+            #expect(theme.textOnNeutralFill.contrastRatio(against: hovered) >= 4.5, "\(theme.id) label on \(hovered.hex)")
             #expect(theme.semanticAccent.contrastRatio(against: hovered) >= 4.5, "\(theme.id) accent on \(hovered.hex)")
             // Icon buttons: 3:1, as for other graphics.
             #expect(theme.textSecondary.contrastRatio(against: hovered) >= 3, "\(theme.id) icon on \(hovered.hex)")
             #expect(theme.danger.contrastRatio(against: hovered) >= 3, "\(theme.id) danger icon on \(hovered.hex)")
-
-            let danger = surface.blended(with: theme.danger, amount: destructive)
-            #expect(theme.danger.contrastRatio(against: danger) >= 4.5, "\(theme.id) danger on \(danger.hex)")
+            #expect(theme.dangerOnNeutralFill.contrastRatio(against: hovered) >= 4.5, "\(theme.id) danger on \(hovered.hex)")
         }
         // Rows and attachment cards use the tertiary surface under the pointer and while pressed.
         for text in [theme.textPrimary, theme.textSecondary, theme.textTertiary] {
@@ -133,7 +209,7 @@ struct BuiltInThemeTests {
                     #expect(faded.contrastRatio(against: surface) >= 3, "\(theme.id) \(state) \(ink.hex) on \(surface.hex)")
                 }
                 // Filled buttons fade as a whole, label and fill together.
-                for (fill, label) in [(theme.accent, theme.onAccent), (theme.danger, theme.bgPrimary)] {
+                for (fill, label) in [(theme.accent, theme.onAccent), (theme.dangerFill, theme.titleOnDangerFill)] {
                     let fadedFill = surface.blended(with: fill, amount: amount)
                     let fadedLabel = surface.blended(with: label, amount: amount)
                     #expect(fadedLabel.contrastRatio(against: fadedFill) >= 3, "\(theme.id) \(state) label on \(fill.hex)")
@@ -159,9 +235,10 @@ struct BuiltInThemeTests {
         #expect(BrevStateOpacity.disabled(increasedContrast: false) == 0.45)
         #expect(BrevStateOpacity.disabled(standard: 0.5, increasedContrast: false) == 0.5)
         #expect(BrevStateOpacity.pressed(increasedContrast: false) == 0.6)
-        #expect(BrevStateOpacity.neutralFill(isHovered: true, increasedContrast: false) == 0.14)
-        #expect(BrevStateOpacity.neutralFill(isHovered: false, increasedContrast: false) == 0.08)
-        #expect(BrevStateOpacity.destructiveFill(isHovered: true, increasedContrast: false) == 0.12)
+        #expect(BrevStateOpacity.neutralFill(mode: .light, state: .normal, increasedContrast: false) == 0.07)
+        #expect(BrevStateOpacity.neutralFill(mode: .dark, state: .normal, increasedContrast: false) == 0.11)
+        #expect(BrevStateOpacity.groupFill(mode: .light) == 0.04)
+        #expect(BrevStateOpacity.groupFill(mode: .dark) == 0.06)
         #expect(BrevStateOpacity.selectedTabFill(mode: .dark, increasedContrast: false) == 0.36)
         #expect(BrevStateOpacity.selectedTabFill(mode: .light, increasedContrast: false) == 0.19)
     }
@@ -180,12 +257,14 @@ struct BuiltInThemeTests {
     @Test("accent text on its own tint reaches 4.5:1 on every built-in theme",
           arguments: BrevTheme.brevBuiltIns)
     func accentTextOnTintContrast(theme: BrevTheme) {
-        let opacity = 0.18
-        let text = theme.accentTextOnTint(opacity: opacity)
-        for surface in [theme.bgPrimary, theme.bgSecondary] {
-            let tinted = surface.blended(with: theme.accent, amount: opacity)
-            #expect(text.contrastRatio(against: tinted) >= 4.5,
-                    "\(theme.id): \(text.hex) on \(tinted.hex)")
+        // A tint of its own, and the one under a chosen chip or tab.
+        for opacity in [0.18, BrevStateOpacity.selectedTabFill(mode: theme.mode, increasedContrast: false)] {
+            let text = theme.accentTextOnTint(opacity: opacity)
+            for surface in [theme.bgPrimary, theme.bgSecondary] {
+                let tinted = surface.blended(with: theme.accent, amount: opacity)
+                #expect(text.contrastRatio(against: tinted) >= 4.5,
+                        "\(theme.id): \(text.hex) on \(tinted.hex)")
+            }
         }
     }
 

@@ -77,8 +77,6 @@ struct BackupPreview {
         return count
     }
 
-    var sourceAppVersion: String { manifest.appVersion }
-
     /// Returns a copy with `alreadySignedInAccounts` filled in.
     func countingSignedIn(emails: Set<String>) -> BackupPreview {
         var copy = self

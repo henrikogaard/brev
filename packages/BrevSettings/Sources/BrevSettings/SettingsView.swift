@@ -27,6 +27,7 @@ import UIKit
 public struct SettingsView: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
@@ -37,6 +38,10 @@ public struct SettingsView: View {
     @State private var assistants: AIAssistantsModel
     @State private var pimSourceModel: PIMSourceSettingsModel?
     @State private var folderExportController = MailFolderExportController()
+    #if os(macOS)
+    /// An import goes on while someone looks at another page.
+    @State private var mailImport: MailImportModel
+    #endif
     /// The mailbox the page of a single account or mailbox starts with.
     @State private var selectedSourceID: MailSourceID?
 
@@ -56,6 +61,7 @@ public struct SettingsView: View {
     #endif
     private let onSignInCodeConsentChanged: (BrevAccount.ID) -> Void
     private let backgroundIndexingModel: BackgroundIndexingStatusModel?
+    private let onLocalFoldersChanged: () -> Void
     private let onClose: (() -> Void)?
 
     /// Creates Settings.
@@ -64,6 +70,7 @@ public struct SettingsView: View {
     ///   - initialSection: The link to start with.
     ///   - pushesInitialSection: Whether a phone starts on that page and not on the list of pages.
     ///   - mailboxContext: The mailboxes and folders the mail window has loaded.
+    ///   - onLocalFoldersChanged: Tells the mail window about mail that was imported or restored on this device.
     ///   - onClose: Closes Settings. Without it, Settings dismisses itself.
     public init(
         accountStore: any AccountStore,
@@ -100,6 +107,7 @@ public struct SettingsView: View {
         agentMemoryController: AgentMemorySettingsController? = nil,
         onSignInCodeConsentChanged: @escaping (BrevAccount.ID) -> Void = { _ in },
         backgroundIndexingModel: BackgroundIndexingStatusModel? = nil,
+        onLocalFoldersChanged: @escaping () -> Void = {},
         onClose: (() -> Void)? = nil
     ) {
         self.accountStore = accountStore
@@ -114,7 +122,14 @@ public struct SettingsView: View {
         self.agentMemoryController = agentMemoryController
         self.onSignInCodeConsentChanged = onSignInCodeConsentChanged
         self.backgroundIndexingModel = backgroundIndexingModel
+        self.onLocalFoldersChanged = onLocalFoldersChanged
         self.onClose = onClose
+        #if os(macOS)
+        _mailImport = State(initialValue: MailImportModel(
+            localBackend: backendProvider(LocalMailBackend.accountID) as? LocalMailBackend,
+            onFoldersChanged: onLocalFoldersChanged
+        ))
+        #endif
         _activeTheme = activeTheme
         _sectionRequest = sectionRequest
         _selectedSourceID = State(initialValue: mailboxContext.selectedSourceID)
@@ -370,7 +385,6 @@ public struct SettingsView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button(String(localized: "Done", bundle: .module), action: close)
                     .accessibilityLabel(String(localized: "Close Settings", bundle: .module))
-                    .foregroundStyle(theme.textPrimary.color)
             }
         }
     }
@@ -384,10 +398,16 @@ public struct SettingsView: View {
         place.path.last.map(title(of:)) ?? place.page.title
     }
 
-    /// An account's page is named after the account.
+    /// The pages of one account or one service are named after it.
     private func title(of subpage: SettingsSubpage) -> String {
-        guard case .account(let id) = subpage, let account = accountsModel.account(id) else { return subpage.title }
-        return AccountsSectionPresentation.title(for: account)
+        switch subpage {
+        case .account(let id):
+            accountsModel.account(id).map(AccountsSectionPresentation.title(for:)) ?? subpage.title
+        case .service(let id):
+            pimSourceModel?.sources.first { $0.id == id }.map(PIMServiceSection.title(for:)) ?? subpage.title
+        default:
+            subpage.title
+        }
     }
 
     // MARK: - Pages
@@ -400,9 +420,7 @@ public struct SettingsView: View {
         case .appearance:
             AppearanceSection(activeTheme: $activeTheme, settingsStore: settingsStore)
         case .mailboxes:
-            MailboxViewSection(
-                settingsStore: settingsStore, showsProfiles: navigation.availability.contains(SettingsSubpage.profiles)
-            )
+            MailboxViewSection(settingsStore: settingsStore)
         case .writing:
             ComposeSection(settingsStore: settingsStore)
         case .notifications:
@@ -429,7 +447,7 @@ public struct SettingsView: View {
     @ViewBuilder
     private func screen(for subpage: SettingsSubpage) -> some View {
         switch subpage {
-        case .account, .autoReply, .folders, .otherSources: accountScreen(for: subpage)
+        case .account, .service, .failedChanges, .autoReply, .folders: accountScreen(for: subpage)
         case .importMail, .exportMail, .backup, .storageDetails: storageScreen(for: subpage)
         case .notificationAccounts:
             NotificationAccountsSection(settingsStore: settingsStore, accounts: accountsModel.accounts)
@@ -438,11 +456,10 @@ public struct SettingsView: View {
             RulesSection(
                 settingsStore: settingsStore,
                 accounts: accountsModel.accounts,
-                mailboxes: mailboxContext.mailboxes,
                 currentAccountID: currentAccountID,
                 backendProvider: backendProvider
             )
-        case .followUps: FollowUpsSection(settingsStore: settingsStore)
+        case .followUps: FollowUpsSection(settingsStore: settingsStore, backendProvider: backendProvider)
         case .vipSenders: VIPSendersSection(settingsStore: settingsStore)
         case .trustedSenders: TrustedSendersSection(settingsStore: settingsStore)
         case .blockedSenders: BlockedSendersSection(settingsStore: settingsStore)
@@ -478,14 +495,18 @@ public struct SettingsView: View {
         case .appearanceDetails: AppearanceDetailsSection(settingsStore: settingsStore)
         case .sidebarFolders: SidebarFoldersSection(settingsStore: settingsStore)
         case .smartViews: SmartViewsSection(mailboxes: mailboxContext.mailboxes, settingsStore: settingsStore)
-        #if os(macOS)
-        case .profiles: MailProfilesSection(mailboxes: mailboxContext.mailboxes, settingsStore: settingsStore)
-        #endif
+        case .profiles:
+            MailProfilesSection(
+                mailboxes: mailboxContext.mailboxes,
+                hasAccounts: !accountsModel.accounts.isEmpty,
+                settingsStore: settingsStore
+            )
         case .signatures: SignatureSection(settingsStore: settingsStore, accounts: accountsModel.accounts)
         case .templates: TemplatesSection(settingsStore: settingsStore, accounts: accountsModel.accounts)
         case .writingDetails: WritingDetailsSection(settingsStore: settingsStore)
+        case .recentRecipients: RecentRecipientsPage(settingsStore: settingsStore)
         case .senderImages: SenderImagesSection(settingsStore: settingsStore)
-        case .encryption: SecuritySection(settingsStore: settingsStore)
+        case .encryption: EncryptionSection(settingsStore: settingsStore)
         default: EmptyView()
         }
     }
@@ -499,21 +520,23 @@ public struct SettingsView: View {
                     account: account, model: accountsModel, sourceModel: pimSourceModel, settingsStore: settingsStore
                 )
             }
-        case .autoReply(let id):
-            VacationResponderSection(
-                settingsStore: settingsStore,
-                accounts: accountsModel.accounts.filter { id == nil || $0.id == id },
-                backendProvider: backendProvider
-            )
+        case .service(let id):
+            if let pimSourceModel { PIMServiceSection(sourceID: id, model: pimSourceModel) }
+        case .failedChanges(let id):
+            if let account = accountsModel.account(id) {
+                FailedChangesSection(account: account, model: accountsModel, locale: settingsStore.clockLocale(for: locale))
+            }
+        case .autoReply:
+            AutoReplySection(settingsStore: settingsStore, accounts: accountsModel.accounts) {
+                backendProvider($0)?.extensionService(AutoReplyManaging.self)
+            }
         case .folders(let id):
-            FolderSyncSettingsSection(
+            FoldersSection(
                 mailboxes: mailboxContext.mailboxes.filter { id == nil || $0.account.id == id },
                 initialSourceID: selectedSourceID,
                 backendProvider: backendProvider,
                 settingsStore: settingsStore
             )
-        case .otherSources:
-            CalendarContactsSection(model: pimSourceModel, accounts: accountsModel.accounts)
         default: EmptyView()
         }
     }
@@ -523,25 +546,23 @@ public struct SettingsView: View {
         switch subpage {
         #if os(macOS)
         case .importMail:
-            ImportMailSection(
-                accounts: accountsModel.accounts,
-                initialAccountID: currentAccountID,
-                backendProvider: backendProvider,
-                exportController: folderExportController
-            )
+            ImportMailSection(model: mailImport)
         #endif
         case .exportMail:
             ExportMailSection(
-                accounts: accountsModel.accounts,
-                initialAccountID: currentAccountID,
+                mailboxes: mailboxContext.mailboxes,
+                hasAccounts: !accountsModel.accounts.isEmpty,
+                initialSourceID: selectedSourceID,
                 backendProvider: backendProvider,
-                exportController: folderExportController
+                controller: folderExportController,
+                isBlocked: isImporting
             )
         case .backup:
             BackupSection(
                 settingsStore: settingsStore,
                 accounts: accountsModel.accounts,
-                localBackendProvider: { localBackend }
+                localBackendProvider: { localBackend },
+                onLocalFoldersChanged: onLocalFoldersChanged
             )
         case .storageDetails:
             StorageDetailsSection(
@@ -550,7 +571,7 @@ public struct SettingsView: View {
                 backendProvider: backendProvider,
                 settingsStore: settingsStore,
                 localBackend: localBackend,
-                backgroundIndexingModel: backgroundIndexingModel
+                backgroundIndexing: backgroundIndexingModel
             )
         default: EmptyView()
         }
@@ -623,6 +644,14 @@ public struct SettingsView: View {
             )
             .padding(BrevSpacing.sm)
         }
+    }
+
+    private var isImporting: Bool {
+        #if os(macOS)
+        mailImport.isRunning
+        #else
+        false
+        #endif
     }
 
     private var exportBackendSessionIDs: [ObjectIdentifier] {

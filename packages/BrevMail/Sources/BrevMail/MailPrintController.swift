@@ -27,7 +27,7 @@ enum MailPrintController {
         let controller = UIPrintInteractionController.shared
         let info = UIPrintInfo.printInfo()
         info.outputType = .general
-        info.jobName = jobName.isEmpty ? "Message" : jobName
+        info.jobName = jobName.isEmpty ? unnamed : jobName
         controller.printInfo = info
         controller.printFormatter = UIMarkupTextPrintFormatter(
             markupText: MailPrintDocument.html(messages: messages)
@@ -42,8 +42,8 @@ enum MailPrintController {
         let renderer = UIPrintPageRenderer()
         renderer.addPrintFormatter(formatter, startingAtPageAt: 0)
 
-        // US Letter at 72 dpi; printable rect inset by 44pt to match macOS.
-        let page = CGRect(x: 0, y: 0, width: 612, height: 792)
+        // The printable part is inset by 44 pt to match macOS.
+        let page = CGRect(origin: .zero, size: MailPaper.size(for: .current))
         let printable = page.insetBy(dx: 44, dy: 44)
         renderer.setValue(page, forKey: "paperRect")
         renderer.setValue(printable, forKey: "printableRect")
@@ -57,12 +57,17 @@ enum MailPrintController {
         }
         UIGraphicsEndPDFContext()
 
-        let safeName = (fileName.isEmpty ? "Message" : fileName).replacingOccurrences(of: "/", with: "-")
+        let safeName = (fileName.isEmpty ? unnamed : fileName).replacingOccurrences(of: "/", with: "-")
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent(safeName)
             .appendingPathExtension("pdf")
         try data.write(to: url)
         return url
+    }
+
+    /// Name for a message without a subject.
+    private static var unnamed: String {
+        String(localized: "message.fileName", defaultValue: "Message", bundle: .module)
     }
 }
 #endif

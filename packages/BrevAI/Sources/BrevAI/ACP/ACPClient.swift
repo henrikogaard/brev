@@ -522,7 +522,7 @@ public actor ACPClient {
             guard let continuation = pendingResponses.removeValue(forKey: rawID) else { return }
             if let errorObj = object["error"] as? [String: Any] {
                 let code = (errorObj["code"] as? Int) ?? -32000
-                let message = (errorObj["message"] as? String) ?? "Unknown ACP error"
+                let message = (errorObj["message"] as? String) ?? ""
                 if code == -32001 || Self.isAboutSigningIn(message) {
                     continuation.resume(throwing: ACPError.signInRequired)
                 } else {
@@ -607,7 +607,7 @@ public actor ACPClient {
             let id = (update["toolCallId"] as? String) ?? UUID().uuidString
             let title = (update["title"] as? String)
                 ?? (update["kind"] as? String)
-                ?? String(localized: "Running tool…", bundle: .module)
+                ?? String(localized: "Working…", bundle: .module)
             continuation.yield(.toolCallProgress(id: id, summary: title))
         default:
             break

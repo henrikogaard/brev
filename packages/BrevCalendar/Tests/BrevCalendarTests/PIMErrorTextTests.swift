@@ -20,7 +20,7 @@ struct PIMErrorTextTests {
         case missingCredential
 
         var errorDescription: String? {
-            "The source has no stored credential. Reconnect it first."
+            "Brev has no saved sign-in for this account. Connect the account again in Settings → Accounts."
         }
     }
 
@@ -32,7 +32,7 @@ struct PIMErrorTextTests {
     func localizedErrorText() {
         #expect(
             PIMErrorText.text(for: ServiceError.missingCredential)
-                == "The source has no stored credential. Reconnect it first."
+                == "Brev has no saved sign-in for this account. Connect the account again in Settings → Accounts."
         )
     }
 
@@ -42,7 +42,7 @@ struct PIMErrorTextTests {
             PIMErrorText.text(
                 for: PIMEventSyncServiceError.missingCredential
             )
-                == "The source has no stored credential. Reconnect it first."
+                == "Brev has no saved sign-in for this account. Connect the account again in Settings → Accounts."
         )
         #expect(
             PIMErrorText.text(for: PIMEventSyncServiceError.missingCredential)

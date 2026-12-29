@@ -188,7 +188,7 @@ final class URLSessionStreamSocketTransport: MailSocketConnection, @unchecked Se
                 let timedOut = gate.resume(
                     throwing: MailSocketError.connectionFailed(
                         String(
-                            localized: "TLS handshake did not complete. The server certificate may not be trusted.",
+                            localized: "Couldn't make a secure connection. The server's certificate may not be trusted.",
                             bundle: .module
                         )
                     )
@@ -203,7 +203,10 @@ final class URLSessionStreamSocketTransport: MailSocketConnection, @unchecked Se
                 if let error {
                     gate.resume(
                         throwing: MailSocketError.connectionFailed(
-                            String(localized: "TLS handshake failed: \(error.localizedDescription)", bundle: .module)
+                            String(
+                                localized: "Couldn't make a secure connection. (\(error.localizedDescription))",
+                                bundle: .module
+                            )
                         )
                     )
                 } else {

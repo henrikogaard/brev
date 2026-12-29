@@ -84,7 +84,7 @@ struct BackupTests {
         let url = try await writeBackup(to: directory, settings: payload)
 
         let preview = try BackupReader.validate(url: url)
-        #expect(preview.sourceAppVersion == "1.2.3")
+        #expect(preview.manifest.appVersion == "1.2.3")
         #expect(preview.rulesCount == 1)
         #expect(preview.manifest.containsSecrets == false)
         #expect(preview.manifest.formatVersion == BrevBackupManifest.currentFormatVersion)

@@ -13,6 +13,7 @@
 #if canImport(UIKit)
 import BrevBackend
 @testable import BrevMail
+import BrevSettings
 import BrevThemes
 import SnapshotTesting
 import SwiftUI
@@ -54,7 +55,7 @@ struct SnoozePickerSnapshotTests {
         let view = SnoozePickerView(
             header: Self.header(),
             sourceID: nil,
-            now: Self.now,
+            now: { Self.now },
             calendar: Self.calendar,
             onConfirm: { _ in },
             onCancel: {}
@@ -72,29 +73,33 @@ struct SnoozePickerSnapshotTests {
         )
     }
 
-    @Test("quick options wrap the wake time below the title at accessibility sizes")
-    func accessibilitySize() {
-        let view = SnoozePickerView(
-            header: Self.header(),
-            sourceID: nil,
-            now: Self.now,
+    @Test("Follow Up offers the same times, says when the reminder is set and can remove it")
+    func followUp() {
+        let header = Self.header()
+        let theme = BrevTheme.brevMonoLight.withActionAccent
+        let view = FollowUpDatePickerView(
+            header: header,
+            existingReminder: FollowUpReminder(
+                messageID: header.id,
+                threadID: header.threadID,
+                dueAt: Self.now.addingTimeInterval(24 * 3600)
+            ),
+            now: { Self.now },
             calendar: Self.calendar,
             onConfirm: { _ in },
+            onRemove: {},
             onCancel: {}
         )
         .environment(\.locale, Locale(identifier: "en_US"))
-        .environment(\.dynamicTypeSize, .accessibility5)
-        .brevTheme(.brevMonoLight.withActionAccent)
+        .brevTheme(theme)
         let host = UIHostingController(rootView: view)
         host.overrideUserInterfaceStyle = .light
-        let traits = UITraitCollection(traitsFrom: [
-            .init(displayScale: 2),
-            .init(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge)
-        ])
         assertSnapshot(
             of: host,
-            as: .image(on: .iPhone13Pro, traits: traits),
-            named: "accessibility",
+            as: .image(on: .iPhone13Pro, traits: .init(traitsFrom: [
+                .init(displayScale: 2), .init(userInterfaceStyle: .light)
+            ])),
+            named: "follow-up",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }

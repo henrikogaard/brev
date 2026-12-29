@@ -15,14 +15,17 @@ import SwiftUI
 
 /// Shared capsule chip styling for filter/toggle chips (inbox categories,
 /// attachment filters, chat scopes). Selected state is an accent-tinted
-/// capsule; unselected is a quiet secondary capsule. Distinct from the
+/// capsule; unselected is a neutral one. Distinct from the
 /// filled-accent scope toggles, which are a stronger selection idiom.
 public struct BrevChipStyle: ViewModifier {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
     @ScaledMetric(relativeTo: .caption) private var scaledHitHeight: CGFloat = 44
+    #if os(iOS)
+    @ScaledMetric(relativeTo: .caption) private var verticalPadding: CGFloat = BrevSpacing.xs
+    #else
     @ScaledMetric(relativeTo: .caption) private var verticalPadding: CGFloat = BrevSpacing.xxs
-
-    private static let selectedTintOpacity = 0.18
+    #endif
 
     private let isSelected: Bool
 
@@ -33,28 +36,25 @@ public struct BrevChipStyle: ViewModifier {
 
     /// Applies the shared selected or unselected capsule treatment.
     public func body(content: Content) -> some View {
+        // As clear as every other chosen tab, also in a dark theme with a grey accent.
+        let tint = BrevStateOpacity.selectedTabFill(mode: theme.mode, increasedContrast: contrast == .increased)
         content
-            // Accent text on its own 18% tint failed 4.5:1 in 15 built-in
-            // themes; `accentTextOnTint` keeps the accent where it passes and
-            // otherwise darkens (or lightens) it just enough.
+            // The accent on its own tint is hard to read in many themes; `accentTextOnTint` keeps it where it
+            // passes and otherwise darkens (or lightens) it just enough.
             .foregroundStyle(
-                isSelected
-                    ? theme.accentTextOnTint(opacity: Self.selectedTintOpacity).color
-                    : theme.textSecondary.color
+                (isSelected ? theme.accentTextOnTint(opacity: tint) : theme.secondaryTextOnNeutralFill).color
             )
             .padding(.horizontal, BrevSpacing.sm)
             .padding(.vertical, verticalPadding)
-            .background(
-                Capsule().fill(
-                    isSelected ? theme.accent.color.opacity(Self.selectedTintOpacity) : theme.bgSecondary.color
-                )
-            )
+            .background(Capsule().fill(isSelected ? theme.accent.color.opacity(tint) : theme.neutralFill()))
             .overlay {
-                if isSelected {
+                // The tint is enough on its own. An outline as well made a chip
+                // look like a focused field.
+                if isSelected, contrast == .increased {
                     // Use `strokeBorder` so the 1 pt outline stays inside the
                     // capsule bounds instead of clipping against tight parents
                     // like `ViewThatFits`.
-                    Capsule().strokeBorder(theme.accent.color.opacity(0.55), lineWidth: 1)
+                    Capsule().strokeBorder(theme.accent.color, lineWidth: 1)
                 }
             }
             .modifier(ChipHitArea(scaledHeight: scaledHitHeight))

@@ -47,71 +47,74 @@ struct SignInCodesSection: View {
         _settings = StoredSettings(settingsStore)
     }
 
+    private static let afterUseTitle = String(localized: "After use", bundle: .module)
+
     var body: some View {
+        // What the user agrees to (ADR-0088): the message is read, by whom it has
+        // to be sent, where the code may show and that nothing is kept.
         SectionScaffold(
             title: SettingsSubpage.signInCodes.title,
             subtitle: String(
-                localized: "Shows a one-time code or a sign-in link on screen the moment it arrives, also over other apps.",
+                localized: "Shows a one-time code or sign-in link as soon as it arrives, even over other apps. To find it, Brev reads new messages, but only when the provider has verified the sender. Nothing is stored.",
                 bundle: .module
             )
         ) {
             SettingsGroupStack {
                 if accounts.isEmpty {
-                    SettingsFootnote(String(localized: "Connect an account to turn this on per mailbox.", bundle: .module))
-                }
-                ForEach(accounts) { account in
-                    SettingsGroup(title: AccountsSectionPresentation.title(for: account)) {
-                        if isAvailable(account.id) {
-                            choices(for: account.id)
-                        } else {
-                            SettingsEmptyRow(String(
-                                localized: "Not available for this account yet. Brev only enables this where the provider's sender checks have been verified.",
-                                bundle: .module
-                            ))
-                        }
+                    SettingsGroup { SettingsEmptyRow(String(localized: "No accounts yet.", bundle: .module)) }
+                } else {
+                    SettingsAccountOptions(
+                        accounts: accounts,
+                        options: [
+                            SettingsAccountOption(title: String(localized: "Codes", bundle: .module)) {
+                                consent($0, codes: true)
+                            },
+                            SettingsAccountOption(title: String(localized: "Links", bundle: .module)) {
+                                consent($0, codes: false)
+                            },
+                        ],
+                        note: { account in
+                            isAvailable(account.id)
+                                ? nil : String(localized: "Not available for this account yet", bundle: .module)
+                        },
+                        extraTitle: Self.afterUseTitle
+                    ) { account in
+                        afterUsePicker(account)
+                            .task { archiveAvailability[account.id] = await isArchiveAvailable(account.id) }
                     }
                 }
-                SettingsFootnote(String(
-                    localized: "Brev reads a new message over the account's own connection, and only after the mail service has confirmed who sent it. Nothing is stored, logged or synced.",
-                    bundle: .module
-                ), endsPage: true)
             }
         }
     }
 
     @ViewBuilder
-    private func choices(for accountID: BrevAccount.ID) -> some View {
-        SettingsToggleRow(
-            title: String(localized: "Show one-time codes", bundle: .module),
-            subtitle: String(localized: "Copy a sign-in code without opening the message.", bundle: .module),
-            isOn: consent(accountID, codes: true)
-        )
-        SettingsToggleRow(
-            title: String(localized: "Show sign-in links", bundle: .module),
-            subtitle: String(localized: "Open a sign-in link after seeing its real destination.", bundle: .module),
-            isOn: consent(accountID, codes: false)
-        )
-        SettingsPickerRow(
-            title: settingsText(
-                mac: String(localized: "After using a code or link", bundle: .module),
-                phone: String(localized: "After use", bundle: .module)
-            ),
-            subtitle: String(
-                localized: "What happens to the message after you copy the code or open the link. Dismissing the panel never changes it.",
-                bundle: .module
-            ),
-            selection: afterUse(accountID)
-        ) {
-            Text("Leave unchanged", bundle: .module).tag(SignInCodeSettings.AfterUseAction.leaveUnchanged)
-            Text("Mark as read", bundle: .module).tag(SignInCodeSettings.AfterUseAction.markRead)
-            if archiveAvailability[accountID] == true
-                || (archiveAvailability[accountID] == nil
-                    && settings.accountOverride(for: accountID).afterUse == .archive) {
-                Text("Archive", bundle: .module).tag(SignInCodeSettings.AfterUseAction.archive)
-            }
+    private func afterUsePicker(_ account: BrevAccount) -> some View {
+        let current = settings.accountOverride(for: account.id)
+        #if os(macOS)
+        Picker(selection: afterUse(account.id)) {
+            afterUseChoices(account.id, stored: current.afterUse)
+        } label: {
+            Text(verbatim: Self.afterUseTitle)
         }
-        .task(id: accountID) {
-            archiveAvailability[accountID] = await isArchiveAvailable(accountID)
+        .brevMenuPicker()
+        .labelsHidden()
+        .disabled(!current.codesEnabled && !current.linksEnabled)
+        .accessibilityLabel(Text("After use, \(account.emailAddress)", bundle: .module))
+        #else
+        SettingsPickerRow(title: Self.afterUseTitle, selection: afterUse(account.id)) {
+            afterUseChoices(account.id, stored: current.afterUse)
+        }
+        #endif
+    }
+
+    @ViewBuilder
+    private func afterUseChoices(
+        _ accountID: BrevAccount.ID, stored: SignInCodeSettings.AfterUseAction
+    ) -> some View {
+        Text("Do nothing", bundle: .module).tag(SignInCodeSettings.AfterUseAction.leaveUnchanged)
+        Text("Mark as read", bundle: .module).tag(SignInCodeSettings.AfterUseAction.markRead)
+        if archiveAvailability[accountID] == true || (archiveAvailability[accountID] == nil && stored == .archive) {
+            Text("Archive", bundle: .module).tag(SignInCodeSettings.AfterUseAction.archive)
         }
     }
 

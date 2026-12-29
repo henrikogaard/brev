@@ -82,15 +82,6 @@ enum MessageListSearchFieldPolicy {
     }
 }
 
-enum InboxCategoryBarPresentation {
-    static func height(platform: MessageListSearchFieldPlatform) -> CGFloat {
-        switch platform {
-        case .iOS: 44
-        case .macOS: 34
-        }
-    }
-}
-
 /// Action taken when the user clicks the macOS message-list search button.
 enum MessageListSearchToolbarAction: Equatable, Sendable {
     case openAndFocus
@@ -101,7 +92,7 @@ enum MessageListSearchToolbarAction: Equatable, Sendable {
 /// Drives the macOS collapsible in-pane message-list search bar.
 ///
 /// The list toolbar shows a magnifying-glass button next to Filter. Opening
-/// search (or setting a query programmatically, e.g. "Show all from sender")
+/// search (or setting a query programmatically, e.g. "Show All from Sender")
 /// reveals the full-width search field directly at the top of the message list
 /// column. The bar stays open while a query is active so clicking results keeps
 /// the field editable above them, and collapses back when empty.

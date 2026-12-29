@@ -191,6 +191,7 @@ struct BrevApp: App {
                 session.cancelSignInCodeArrival(accountID: accountID)
             },
             backgroundIndexingModel: session.backgroundIndexing.statusModel,
+            onLocalFoldersChanged: { session.refreshLocalFolders() },
             onClose: { showSettings = false }
         )
         .environment(\.openURL, browserOpenURLAction)
@@ -319,7 +320,7 @@ struct BrevApp: App {
                 settingsSheet
             }
             .alert(
-                String(localized: "Account error"),
+                String(localized: "Couldn't connect all your accounts"),
                 isPresented: $showRestoreErrorAlert
             ) {
                 Button(String(localized: "Open Settings")) {
@@ -332,29 +333,31 @@ struct BrevApp: App {
                 }
             } message: {
                 Text(
-                    "One or more accounts couldn't be restored. Open Settings → Accounts to update credentials or remove the affected account."
+                    "Sign in to them again or remove them in Settings → Accounts."
                 )
             }
-            .alert(item: Binding<SignInCodeLinkConfirmation?>(
-                get: { pendingLink },
-                set: { value in
-                    guard value == nil, let id = pendingLink?.id else { return }
-                    // SwiftUI can reset the binding before dispatching the button action.
-                    Task { @MainActor in linkPresenter.clearPendingLinkConfirmation(id: id) }
-                }
-            )) { confirmation in
-                Alert(
-                    title: Text(confirmation.alertTitle),
-                    message: Text(confirmation.alertMessage),
-                    primaryButton: .default(Text(confirmation.openButtonTitle)) {
-                        linkPresenter.openConfirmedLink(confirmation) { url in
-                            _ = browserLinkOpener.open(url)
-                        }
-                    },
-                    secondaryButton: .cancel(Text(confirmation.cancelButtonTitle)) {
-                        linkPresenter.clearPendingLinkConfirmation(id: confirmation.id)
+            .alert(
+                pendingLink?.alertTitle ?? "",
+                isPresented: Binding(
+                    get: { pendingLink != nil },
+                    set: { isPresented in
+                        guard !isPresented, let id = pendingLink?.id else { return }
+                        // SwiftUI can reset the binding before dispatching the button action.
+                        Task { @MainActor in linkPresenter.clearPendingLinkConfirmation(id: id) }
                     }
-                )
+                ),
+                presenting: pendingLink
+            ) { confirmation in
+                Button(confirmation.openButtonTitle) {
+                    linkPresenter.openConfirmedLink(confirmation) { url in
+                        _ = browserLinkOpener.open(url)
+                    }
+                }
+                Button(confirmation.cancelButtonTitle, role: .cancel) {
+                    linkPresenter.clearPendingLinkConfirmation(id: confirmation.id)
+                }
+            } message: { confirmation in
+                Text(verbatim: confirmation.alertMessage)
             }
             // While Settings is open it presents the add-account sheet itself.
             .sheet(isPresented: Binding(
@@ -981,7 +984,7 @@ extension AppSession {
             .compactMap { $0.keyWindow ?? $0.windows.first }
             .first
         guard let window else {
-            throw MailBackendError.backendSpecific(message: String(localized: "OAuth sign-in needs an active window."))
+            throw MailBackendError.backendSpecific(message: String(localized: "Open a Brev window before you sign in."))
         }
         return window
     }

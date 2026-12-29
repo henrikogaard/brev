@@ -20,7 +20,12 @@ import XCTest
 /// Elements without a usable name or trait fail the test.
 @MainActor
 final class MailWalkthroughUITests: XCTestCase {
+    /// Dark, chosen in Brev. From the command line XCTest leaves the simulator light, whatever
+    /// `XCUIDevice.appearance` is set to.
+    private static let darkMode = ["-appearance.themeMode", "alwaysDark"]
+
     private struct Labels {
+        var accounts = "Accounts"
         var allInboxes = "All Inboxes"
         var cancel = "Cancel"
         var compose = "Compose"
@@ -28,6 +33,7 @@ final class MailWalkthroughUITests: XCTestCase {
         var settings = "Settings"
 
         static let norwegian = Labels(
+            accounts: "Kontoer",
             allInboxes: "Alle innbokser",
             cancel: "Avbryt",
             compose: "Ny melding",
@@ -36,13 +42,10 @@ final class MailWalkthroughUITests: XCTestCase {
         )
     }
 
-    private enum TextSize: String {
-        case standard = "UICTContentSizeCategoryL"
-        case accessibility3 = "UICTContentSizeCategoryAccessibilityXL"
-    }
-
     /// The four-message thread in the private demo account.
     private static let threadSubject = "Hytte weekend in Hemsedal"
+    private static let accountName = "Henrik Øgård"
+    private static let accountAddress = "henrik@ogard.example"
     /// The draft and file that `BREV_MOCK_ATTACHED_DRAFT=1` adds to the private demo account.
     private static let attachedDraft = (subject: "Packing list for Hemsedal", file: "Packing list.txt")
 
@@ -141,6 +144,63 @@ final class MailWalkthroughUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Forward"].firstMatch.exists)
     }
 
+    func testListActionsStayWithinReach() throws {
+        launch()
+        try openFolder("Inbox")
+        let message = row(containing: "Your July electricity bill")
+        XCTAssertTrue(message.waitForExistence(timeout: 15))
+        let compose = app.buttons["Compose"].firstMatch
+        XCTAssertTrue(compose.waitForExistence(timeout: 5), "The inbox has no Compose button")
+        let place = compose.frame
+        let middle = app.windows.firstMatch.frame.midY
+        XCTAssertGreaterThan(place.minY, middle, "Compose is not at the bottom")
+
+        let menu = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sort and filter'")).firstMatch
+        menu.tap()
+        app.buttons["Select Messages"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Select All"].firstMatch.waitForExistence(timeout: 5), "The menu does not start selecting")
+        message.tap()
+        for label in ["Mark", "Move", "Archive", "Delete"] {
+            let action = app.buttons[label].firstMatch
+            XCTAssertTrue(action.waitForExistence(timeout: 5), "\(label) is missing while selecting")
+            XCTAssertGreaterThan(action.frame.minY, middle, "\(label) is not at the bottom")
+        }
+        XCTAssertLessThan(app.buttons["Search"].firstMatch.frame.maxY, middle, "Search takes room below the actions")
+        try capture("selection")
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(compose.waitForExistence(timeout: 5), "Compose does not come back after selecting")
+        XCTAssertEqual(compose.frame, place)
+
+        message.swipeLeft(velocity: .slow)
+        app.buttons["More"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Reply All"].firstMatch.waitForExistence(timeout: 5), "More opens no list")
+        try capture("swipe-more")
+        app.buttons["Reply All"].firstMatch.tap()
+        XCTAssertTrue(field("Subject").waitForExistence(timeout: 15), "The list does not start a reply")
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(field("Subject").waitForNonExistence(timeout: 10))
+
+        try showMailboxes()
+        XCTAssertTrue(compose.waitForExistence(timeout: 5), "Mailboxes has no Compose button")
+        XCTAssertEqual(compose.frame, place, "Compose moves between the inbox and Mailboxes")
+        app.descendants(matching: .any)["mail.home"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Home"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(compose.frame, place, "Compose moves between the inbox and Home")
+
+        // An open search hides the navigation bar, which otherwise holds Select All and Cancel.
+        try openFolder("Inbox")
+        menu.tap()
+        app.buttons["Select Messages"].firstMatch.tap()
+        try search(for: "electricity")
+        XCTAssertTrue(row(containing: Self.threadSubject).waitForNonExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["Select All"].firstMatch.waitForExistence(timeout: 5), "No Select All over the results")
+        message.tap()
+        XCTAssertTrue(app.buttons["Deselect All"].firstMatch.waitForExistence(timeout: 5))
+        try capture("search-selection")
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Delete"].firstMatch.waitForNonExistence(timeout: 5), "Selecting in a search does not end")
+    }
+
     func testMessageIsSentOnceAcrossBackgroundAndRelaunch() throws {
         let subject = "Walkthrough \(UUID().uuidString.prefix(8))"
         launch()
@@ -193,9 +253,9 @@ final class MailWalkthroughUITests: XCTestCase {
         try openFolder("Inbox")
         try startMessage(subject: subject)
         app.buttons["Attach"].firstMatch.tap()
-        let attachFile = app.buttons["Attach File"].firstMatch
-        XCTAssertTrue(attachFile.waitForExistence(timeout: 5))
-        attachFile.tap()
+        let chooseFile = app.buttons["Choose File…"].firstMatch
+        XCTAssertTrue(chooseFile.waitForExistence(timeout: 5))
+        chooseFile.tap()
 
         let picker = app.navigationBars["FullDocumentManagerViewControllerNavigationBar"]
         XCTAssertTrue(picker.waitForExistence(timeout: 20), "The system file picker does not open")
@@ -244,26 +304,27 @@ final class MailWalkthroughUITests: XCTestCase {
         XCTAssertTrue(mailRules.waitForExistence(timeout: 10), "The Rules page does not open")
         mailRules.tap()
 
-        let addRule = app.buttons["Add rule"].firstMatch
+        let addRule = app.buttons["New Rule…"].firstMatch
         XCTAssertTrue(addRule.waitForExistence(timeout: 10), "The rules page does not open")
         addRule.tap()
-        let editor = app.navigationBars["New local rule"]
+        let editor = app.navigationBars["New Rule"]
         XCTAssertTrue(editor.waitForExistence(timeout: 10), "The rule editor does not open")
         XCTAssertFalse(editor.waitForNonExistence(timeout: 3), "The rule editor closes by itself")
         let save = editor.buttons["Save"]
         XCTAssertFalse(save.isEnabled, "A rule can be saved without the words it looks for")
-        let words = app.textFields
-            .matching(NSPredicate(format: "label == 'Value' OR placeholderValue == 'Words in the subject'")).firstMatch
+        let words = app.textFields.matching(NSPredicate(
+            format: "label == 'Words in the subject' OR placeholderValue == 'Words in the subject'"
+        )).firstMatch
         XCTAssertTrue(words.waitForExistence(timeout: 10), "The rule has no field for the words in the subject")
         words.tap()
         words.typeText("Newsletter")
         save.tap()
 
-        let actions = app.buttons["Rule actions"].firstMatch
+        let actions = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Actions for '")).firstMatch
         XCTAssertTrue(actions.waitForExistence(timeout: 10), "The saved rule is not listed")
         actions.tap()
-        app.buttons["Delete"].firstMatch.tap()
-        let confirm = app.buttons["Delete rule"].firstMatch
+        app.buttons["Delete…"].firstMatch.tap()
+        let confirm = app.buttons["Delete"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 10), "Brev does not ask before deleting a rule")
         confirm.tap()
         XCTAssertTrue(actions.waitForNonExistence(timeout: 10), "The rule is still listed")
@@ -280,10 +341,10 @@ final class MailWalkthroughUITests: XCTestCase {
         }
         templates.tap()
 
-        let add = app.buttons["New template"].firstMatch
+        let add = app.buttons["New Template…"].firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 10), "The templates page does not open")
         add.tap()
-        let form = app.navigationBars["New template"]
+        let form = app.navigationBars["New Template"]
         XCTAssertTrue(form.waitForExistence(timeout: 10), "The template form does not open")
         XCTAssertFalse(form.waitForNonExistence(timeout: 3), "The template form closes by itself")
         let name = app.textFields["Template name"].firstMatch
@@ -292,7 +353,7 @@ final class MailWalkthroughUITests: XCTestCase {
         form.buttons["Save"].tap()
         XCTAssertTrue(form.waitForNonExistence(timeout: 10), "The template form stays open")
         XCTAssertTrue(
-            app.buttons["Template actions"].firstMatch.waitForExistence(timeout: 10), "The saved template is not listed"
+            app.buttons["Actions for Thanks"].firstMatch.waitForExistence(timeout: 10), "The saved template is not listed"
         )
         XCTAssertTrue(add.exists, "Settings closed")
     }
@@ -301,23 +362,41 @@ final class MailWalkthroughUITests: XCTestCase {
         try walkScreens(prefix: "en")
     }
 
-    func testScreensInEnglishAtAccessibilitySize3() throws {
-        try walkScreens(prefix: "en-ax3", size: .accessibility3)
-    }
-
     func testScreensInNorwegian() throws {
         try walkScreens(prefix: "nb", language: "nb", labels: .norwegian)
     }
 
-    func testScreensInNorwegianAtAccessibilitySize3() throws {
-        try walkScreens(prefix: "nb-ax3", language: "nb", labels: .norwegian, size: .accessibility3)
+    func testScreensInDark() throws {
+        try walkScreens(prefix: "dark", arguments: Self.darkMode)
+        try assertScreenIsDark()
+    }
+
+    /// The main button of a sheet is off until something changes. The gallery shows it both ways.
+    func testThemeGalleryInDark() throws {
+        try openSettings(page: "Appearance", arguments: Self.darkMode)
+        XCTAssertTrue(app.navigationBars["Appearance"].waitForExistence(timeout: 10), "Appearance does not open")
+        try capture("dark-appearance")
+
+        row(containing: "Graphite").tap()
+        let gallery = app.navigationBars["All Themes"]
+        XCTAssertTrue(gallery.waitForExistence(timeout: 10), "The theme gallery does not open")
+        XCTAssertFalse(gallery.buttons["Apply"].isEnabled, "Apply is on before a theme is chosen")
+        try capture("dark-themes")
+
+        app.buttons["Carbon"].firstMatch.tap()
+        XCTAssertTrue(gallery.buttons["Apply"].isEnabled, "Apply is off with a new theme chosen")
+        try capture("dark-themes-chosen")
+        try assertScreenIsDark()
+        gallery.buttons["Cancel"].tap()
+        XCTAssertTrue(gallery.waitForNonExistence(timeout: 10), "The theme gallery does not close")
+        assertEveryElementIsNamed()
     }
 
     // MARK: - Steps
 
     /// Starts Brev in English and opens a page in Settings.
-    private func openSettings(page: String) throws {
-        launch()
+    private func openSettings(page: String, arguments: [String] = []) throws {
+        launch(arguments: arguments)
         try showMailboxes()
         app.buttons["Settings"].firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 15), "Settings does not open")
@@ -332,9 +411,9 @@ final class MailWalkthroughUITests: XCTestCase {
         prefix: String,
         language: String = "en",
         labels: Labels = Labels(),
-        size: TextSize = .standard
+        arguments: [String] = []
     ) throws {
-        launch(language: language, size: size)
+        launch(language: language, arguments: arguments)
         try showMailboxes()
         XCTAssertTrue(app.buttons[labels.allInboxes].firstMatch.exists)
         try capture("\(prefix)-mailboxes")
@@ -357,12 +436,19 @@ final class MailWalkthroughUITests: XCTestCase {
         app.buttons[labels.settings].firstMatch.tap()
         XCTAssertTrue(app.navigationBars[labels.settings].waitForExistence(timeout: 15), "Settings does not open")
         try capture("\(prefix)-settings")
+
+        // Everything about one account is on that account's page.
+        app.buttons[labels.accounts].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars[labels.accounts].waitForExistence(timeout: 10), "Accounts does not open")
+        try capture("\(prefix)-accounts")
+        row(containing: "\(Self.accountAddress) · ").tap()
+        XCTAssertTrue(app.navigationBars[Self.accountName].waitForExistence(timeout: 10), "The account does not open")
+        try capture("\(prefix)-account")
         assertEveryElementIsNamed()
     }
 
     private func launch(
         language: String = "en",
-        size: TextSize = .standard,
         environment: [String: String] = [:],
         arguments: [String] = []
     ) {
@@ -378,7 +464,8 @@ final class MailWalkthroughUITests: XCTestCase {
         app.launchArguments = [
             "-AppleLanguages", "(\(language))",
             "-AppleLocale", language == "nb" ? "nb_NO" : "en_US",
-            "-UIPreferredContentSizeCategoryName", size.rawValue,
+            // The screens are looked at in the size most people use.
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL",
             "-mail.home.openAtLaunch", "NO"
         ] + arguments
         app.launch()
@@ -493,7 +580,9 @@ final class MailWalkthroughUITests: XCTestCase {
     // MARK: - Evidence
 
     private func capture(_ name: String) throws {
-        attach(XCTAttachment(screenshot: app.screenshot()), name: name)
+        // The app's own picture of a device on its side is mostly black.
+        let picture = XCUIDevice.shared.orientation.isLandscape ? XCUIScreen.main.screenshot() : app.screenshot()
+        attach(XCTAttachment(screenshot: picture), name: name)
         attach(XCTAttachment(string: app.debugDescription), name: "\(name).tree")
 
         let nameless: XCUIAccessibilityAuditType = [.elementDetection, .sufficientElementDescription, .trait]
@@ -538,6 +627,17 @@ final class MailWalkthroughUITests: XCTestCase {
     private static func isAuditTimeout(_ error: any Error) -> Bool {
         let error = error as NSError
         return error.domain == "com.apple.xcode.xctest.accessibilityAudit" && error.code == -56
+    }
+
+    private func assertScreenIsDark() throws {
+        let picture = try XCTUnwrap(app.screenshot().image.cgImage)
+        let onePixel = try XCTUnwrap(CGContext(
+            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 1,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ))
+        onePixel.draw(picture, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let brightness = try XCTUnwrap(onePixel.data).load(as: UInt8.self)
+        XCTAssertLessThan(brightness, 100, "Brev is not dark")
     }
 
     private func attach(_ attachment: XCTAttachment, name: String) {

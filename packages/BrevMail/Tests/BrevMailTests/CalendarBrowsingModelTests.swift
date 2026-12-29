@@ -600,6 +600,22 @@ struct CalendarBrowsingModelTests {
         #expect(model.lastError?.contains("bad") == true)
     }
 
+    @Test("a failed sync still says why once the list has reloaded")
+    func failedSyncKeepsItsReason() async throws {
+        let model = try await makeModel(
+            sources: [Self.source(id: "s1")],
+            collections: ["s1": [Self.collection(id: "c1", sourceID: "s1")]]
+        )
+        await model.load()
+
+        // The account has no saved sign-in, so nothing leaves this device.
+        await model.syncNow(sourceID: "s1")
+
+        let failures = PIMProblem.syncFailures(of: model.sources, lastSyncAt: model.lastSyncAt)
+        #expect(failures.count == 1)
+        #expect(failures.first?.hasPrefix("Couldn't sync s1. ") == true)
+    }
+
     // MARK: - Search
 
     @Test("search matches title, location, and attendee fields locally")

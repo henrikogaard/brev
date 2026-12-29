@@ -96,7 +96,7 @@ public actor PIMOfflineWriteReplayer {
             guard let eventWriteService else {
                 return .deferred(
                     errorMessage: String(
-                        localized: "Calendar editing is unavailable in this session.",
+                        localized: "Brev can't change calendars right now. Restart Brev and try again.",
                         bundle: .module
                     )
                 )
@@ -106,7 +106,7 @@ public actor PIMOfflineWriteReplayer {
             guard let contactWriteService else {
                 return .deferred(
                     errorMessage: String(
-                        localized: "Contact editing is unavailable in this session.",
+                        localized: "Brev can't change contacts right now. Restart Brev and try again.",
                         bundle: .module
                     )
                 )
@@ -116,7 +116,7 @@ public actor PIMOfflineWriteReplayer {
             guard let taskWriteService else {
                 return .deferred(
                     errorMessage: String(
-                        localized: "Task editing is unavailable in this session.",
+                        localized: "Brev can't change tasks right now. Restart Brev and try again.",
                         bundle: .module
                     )
                 )

@@ -1,79 +1,72 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "A recipient certificate does not support RSA S/MIME encryption, so the message was not sent." : {
-      "extractionState" : "manual",
+    "The key that belongs to your certificate is missing." : {
       "localizations" : {
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Et mottakersertifikat støtter ikke RSA S/MIME-kryptering, så meldingen ble ikke sendt."
+            "value" : "Nøkkelen som hører til sertifikatet ditt, mangler."
           }
         }
       }
     },
-    "A recipient encryption certificate is missing a usable public key, so the message was not sent." : {
-      "extractionState" : "manual",
+    "Brev can't sign with this kind of certificate." : {
       "localizations" : {
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Et mottakersertifikat for kryptering mangler en brukbar offentlig nøkkel, så meldingen ble ikke sendt."
+            "value" : "Brev kan ikke signere med denne typen sertifikat."
           }
         }
       }
     },
-    "An S/MIME certificate could not be parsed, so the message was not sent." : {
-      "extractionState" : "manual",
+    "The message couldn't be signed." : {
       "localizations" : {
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Et S/MIME-sertifikat kunne ikke leses, så meldingen ble ikke sendt."
+            "value" : "Meldingen kunne ikke signeres."
           }
         }
       }
     },
-    "Encrypting the message failed, so it was not sent." : {
-      "extractionState" : "manual",
+    "A recipient's certificate can't be used for encryption." : {
       "localizations" : {
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kryptering av meldingen mislyktes, så den ble ikke sendt."
+            "value" : "Sertifikatet til en av mottakerne kan ikke brukes til kryptering."
           }
         }
       }
     },
-    "Signing the message failed, so it was not sent." : {
-      "extractionState" : "manual",
+    "A recipient has a kind of certificate Brev can't encrypt with." : {
       "localizations" : {
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Signering av meldingen mislyktes, så den ble ikke sendt."
+            "value" : "En av mottakerne har en type sertifikat Brev ikke kan kryptere med."
           }
         }
       }
     },
-    "The S/MIME signing key uses an unsupported algorithm, so the message was not sent." : {
-      "extractionState" : "manual",
+    "The message couldn't be encrypted." : {
       "localizations" : {
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "S/MIME-signeringsnøkkelen bruker en algoritme som ikke støttes, så meldingen ble ikke sendt."
+            "value" : "Meldingen kunne ikke krypteres."
           }
         }
       }
     },
-    "The selected S/MIME signing identity is incomplete, so the message was not sent." : {
-      "extractionState" : "manual",
+    "Brev couldn't read one of the certificates." : {
       "localizations" : {
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Den valgte S/MIME-signeringsidentiteten er ufullstendig, så meldingen ble ikke sendt."
+            "value" : "Brev kunne ikke lese ett av sertifikatene."
           }
         }
       }

@@ -161,15 +161,20 @@ struct MailSingleKeyShortcutTests {
         #expect(MailSingleKeyShortcut.delete.help("Delete", enabled: true) == "Delete (#)")
         #expect(MailSingleKeyShortcut.snooze.help("Snooze", enabled: false) == "Snooze")
         let strings = try LocalizationCatalogTestSupport.loadCatalogStrings()
-        #expect(MailSingleKeyShortcut
-            .legend == "In the message list or reader: J next · K previous · E archive · R reply · S star · # delete · H snooze.")
-        let legendEntry = try #require(strings[MailSingleKeyShortcut.legend] as? [String: Any])
-        let legendNB = (legendEntry["localizations"] as? [String: Any])?["nb"] as? [String: Any]
-        #expect((legendNB?["stringUnit"] as? [String: Any])?["value"] as? String != nil)
         let entry = try #require(strings["mail.shortcut.tooltip"] as? [String: Any])
         let nb = (entry["localizations"] as? [String: Any])?["nb"] as? [String: Any]
         #expect((nb?["stringUnit"] as? [String: Any])?["value"] as? String == "%1$@ (%2$@)")
     }
+
+    #if os(macOS)
+    @Test("the shortcuts window lists every single key once")
+    func shortcutsWindow() {
+        let section = MailKeyboardShortcutInventory.singleKeys
+        #expect(section.title == "Single keys")
+        #expect(section.entries.map(\.shortcut) == ["J", "K", "E", "R", "S", "#", "H"])
+        #expect(Set(section.entries.map(\.action)).count == section.entries.count)
+    }
+    #endif
 
     @Test("J and K step through Updates selectable rows using the same flat order as arrow keys")
     func updatesTabSingleKeyNavigation() {

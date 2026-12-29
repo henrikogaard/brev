@@ -24,7 +24,7 @@ struct TextFieldNameTests {
     func usesTitle() async throws {
         let fields = VStack {
             BrevTextField("Command", text: .constant(""), prompt: "my-agent")
-            SettingsTextField("Arguments", text: .constant(""), prompt: "acp")
+            SettingsEditorTextField(label: "Arguments", text: .constant(""), prompt: "acp")
             BrevTextField("Contains", text: .constant("")).accessibilityLabel(Text(verbatim: "Value of condition 1"))
         }
         .frame(width: 300)

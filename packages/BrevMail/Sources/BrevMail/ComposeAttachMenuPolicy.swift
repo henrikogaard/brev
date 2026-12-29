@@ -10,24 +10,28 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevDesign
 import Foundation
 
-/// One source in the iOS compose paperclip menu. All sources are local:
-/// nothing here talks to the network.
+/// One source in the iOS compose paperclip menu. Everything it brings in is
+/// attached as a file; the Format menu puts an image in the text.
 enum ComposeAttachMenuItem: String, Identifiable, Equatable, CaseIterable {
     case photoLibrary
     case camera
     case files
     case scanDocuments
+    /// Only for an account with Google Drive turned on.
+    case googleDrive
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .photoLibrary: return String(localized: "Attach Photos as Files", bundle: .module)
-        case .camera: return String(localized: "Take Photo", bundle: .module)
-        case .files: return String(localized: "Attach File", bundle: .module)
-        case .scanDocuments: return String(localized: "Scan Documents", bundle: .module)
+        case .photoLibrary: return String(localized: "Photo Library", bundle: .module).askingFirst
+        case .camera: return String(localized: "Take Photo", bundle: .module).askingFirst
+        case .files: return String(localized: "Choose File", bundle: .module).askingFirst
+        case .scanDocuments: return String(localized: "Scan Documents", bundle: .module).askingFirst
+        case .googleDrive: return String(localized: "Google Drive", bundle: .module).askingFirst
         }
     }
 
@@ -37,6 +41,7 @@ enum ComposeAttachMenuItem: String, Identifiable, Equatable, CaseIterable {
         case .camera: return "camera"
         case .files: return "folder"
         case .scanDocuments: return "doc.viewfinder"
+        case .googleDrive: return "externaldrive"
         }
     }
 }
@@ -47,12 +52,17 @@ enum ComposeAttachMenuPolicy {
     static let maxPhotoSelection = 10
 
     /// The menu items, in display order. Photo Library and Files are always
-    /// present; Camera and Scan Documents only where the hardware allows.
-    static func items(isCameraAvailable: Bool, isDocumentScanAvailable: Bool) -> [ComposeAttachMenuItem] {
+    /// present; the rest only where the device or the account has them.
+    static func items(
+        isCameraAvailable: Bool,
+        isDocumentScanAvailable: Bool,
+        isGoogleDriveAvailable: Bool = false
+    ) -> [ComposeAttachMenuItem] {
         var items: [ComposeAttachMenuItem] = [.photoLibrary]
         if isCameraAvailable { items.append(.camera) }
         items.append(.files)
         if isDocumentScanAvailable { items.append(.scanDocuments) }
+        if isGoogleDriveAvailable { items.append(.googleDrive) }
         return items
     }
 
@@ -62,6 +72,6 @@ enum ComposeAttachMenuPolicy {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = timeZone
         formatter.dateFormat = "yyyy-MM-dd HH.mm"
-        return "Scan \(formatter.string(from: date)).pdf"
+        return String(localized: "Scan \(formatter.string(from: date))", bundle: .module) + ".pdf"
     }
 }

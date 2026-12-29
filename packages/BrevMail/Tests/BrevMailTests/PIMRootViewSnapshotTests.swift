@@ -60,6 +60,24 @@ struct PIMRootViewSnapshotTests {
                  named: "tasks-cover-duo", on: duo)
     }
 
+    @Test("the page while an organizer opens has the theme's background")
+    func loadingBackground() throws {
+        let page = PIMLoadingState(title: "Loading calendars…")
+            .frame(width: 300, height: 300)
+            .background(Color.white)
+            .brevTheme(.brevPaper)
+        let image = try #require(ImageRenderer(content: page).cgImage)
+        // One pixel of the corner, as red, green, blue and alpha.
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let context = try #require(CGContext(
+            data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        #expect(pixel[3] == 255)
+        #expect(pixel != [255, 255, 255, 255], "the page is white in a theme that isn't")
+    }
+
     @Test("Calendar cover lays out within iPhone bounds")
     func calendarCoverCompact() {
         snapshot(

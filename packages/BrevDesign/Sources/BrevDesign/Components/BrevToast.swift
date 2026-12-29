@@ -50,27 +50,36 @@ public struct BrevToast: View {
     public var body: some View {
         HStack(spacing: BrevSpacing.sm) {
             Image(systemName: tone.symbolName)
-                .foregroundStyle(tone.color(in: theme))
+                .foregroundStyle(tone.symbolColor(in: theme))
                 .accessibilityHidden(true)
 
-            Text(message)
-                .brevFont(.footnote)
-                .foregroundStyle(theme.textPrimary.color)
-                .lineLimit(2)
-                .frame(maxWidth: Self.maxMessageWidth, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
+            HuggingWidth(maxWidth: Self.maxMessageWidth) {
+                Text(message)
+                #if os(macOS)
+                    .brevFont(.callout)
+                #else
+                    .brevFont(.subheadline)
+                #endif
+                    .foregroundStyle(theme.textPrimary.color)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+            }
 
             if let actionTitle,
                let onAction {
+                #if os(macOS)
+                BrevButton(verbatim: actionTitle, style: .secondary, size: .compact, action: onAction)
+                #else
                 Button(action: onAction) {
                     Text(actionTitle)
-                    #if os(iOS)
+                        .brevFont(.subheadline)
+                        .fontWeight(.semibold)
                         .frame(minWidth: Self.minimumTouchTarget, minHeight: Self.minimumTouchTarget)
                         .contentShape(Rectangle())
-                    #endif
                 }
-                .buttonStyle(.borderless)
-                .foregroundStyle(theme.accent.color)
+                .buttonStyle(.plain)
+                .foregroundStyle(theme.semanticAccent.color)
+                #endif
             }
 
             if let onDismiss {
@@ -83,8 +92,8 @@ public struct BrevToast: View {
                         .contentShape(Rectangle())
                     #endif
                 }
-                .buttonStyle(.borderless)
-                .foregroundStyle(theme.textTertiary.color)
+                .buttonStyle(.plain)
+                .foregroundStyle(theme.textSecondary.color)
                 .accessibilityLabel(Text("Dismiss", bundle: .module))
             }
         }
@@ -95,12 +104,7 @@ public struct BrevToast: View {
         #else
             .padding(.vertical, BrevSpacing.sm)
         #endif
-            .background(theme.bgTertiary.color)
-            .overlay {
-                RoundedRectangle(cornerRadius: BrevRadius.lg)
-                    .stroke(theme.border.color, lineWidth: 1)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: BrevRadius.lg))
+            .brevFloatingSurface()
             .accessibilityElement(children: .contain)
         #if os(iOS)
             // Nothing else tells a VoiceOver user that the action they just took
@@ -115,6 +119,21 @@ public struct BrevToast: View {
         AccessibilityNotification.Announcement(text).post()
     }
     #endif
+}
+
+/// Lets a text wrap at a width without taking that width when it is shorter.
+private struct HuggingWidth: Layout {
+    let maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(
+            ProposedViewSize(width: min(proposal.width ?? maxWidth, maxWidth), height: nil)
+        ) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
 }
 
 /// Alias for platforms and call sites that use snackbar terminology.

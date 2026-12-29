@@ -16,107 +16,100 @@ import BrevThemes
 import Foundation
 import SwiftUI
 
-/// The opt-in prompt shown before the first Drive action (#14).
+/// Asked before the first Drive action (#14).
 ///
-/// Drive stays dark until the user confirms; confirming runs the
-/// account's OAuth re-authorization with `drive.file` unioned
-/// into the grant. Declining leaves the feature untouched.
+/// Nothing goes to Google Drive until the user agrees. Agreeing opens Google's
+/// own sign-in, which adds `drive.file` to what the account allows.
 struct GoogleDriveOptInPrompt: View {
-    @Environment(\.brevTheme) private var theme
-    @ScaledMetric(relativeTo: .largeTitle) private var iconPointSize: CGFloat = 32
-    let account: BrevAccount
-    let feature: GoogleDriveFeature
-    /// When true, the flow owner performs enablement and owns cancellation.
-    let operationOwned: Bool
-    /// Runs after a successful grant — the sheet advances to the
-    /// picker.
-    let onEnabled: () -> Void
-
-    init(
-        account: BrevAccount,
-        feature: GoogleDriveFeature,
-        operationOwned: Bool = false,
-        onEnabled: @escaping () -> Void
-    ) {
-        self.account = account
-        self.feature = feature
-        self.operationOwned = operationOwned
-        self.onEnabled = onEnabled
-    }
-
-    /// Identity-only variant for flows that know the account ID but
-    /// not the account record (calendar event attachments, #14).
-    init(
-        accountID: BrevAccount.ID,
-        feature: GoogleDriveFeature,
-        operationOwned: Bool = false,
-        onEnabled: @escaping () -> Void
-    ) {
-        // The prompt only reads the account's ID; a minimal record
-        // keeps the shared layout without fetching the account.
-        self.init(
-            account: BrevAccount(
-                id: accountID,
-                displayName: "",
-                emailAddress: "",
-                backendIdentifier: BrevAccount.gmailAPIBackendIdentifier
-            ),
-            feature: feature,
-            operationOwned: operationOwned,
-            onEnabled: onEnabled
-        )
-    }
+    /// Google's sign-in is open.
+    let isEnabling: Bool
+    let onEnable: () -> Void
 
     var body: some View {
-        ScrollView {
-            optInContent
+        if isEnabling {
+            BrevLoadingState(String(localized: "Waiting for Google…", bundle: .module))
+        } else {
+            BrevEmptyState(
+                title: String(localized: "Use your Google Drive files", bundle: .module),
+                message: String(
+                    localized: "Google asks for your permission first. You choose each file yourself, and Brev never sees the rest of your Drive.",
+                    bundle: .module
+                ),
+                systemImage: "externaldrive.badge.plus",
+                actionTitle: String(localized: "Turn On Google Drive", bundle: .module).askingFirst,
+                onAction: onEnable
+            )
         }
     }
+}
 
-    private var optInContent: some View {
-        VStack(spacing: BrevSpacing.lg) {
-            Image(systemName: "externaldrive.badge.plus")
-                .font(.system(size: iconPointSize))
-                .accessibilityHidden(true)
-                .foregroundStyle(theme.accent.color)
-            Text("Google Drive attachments", bundle: .module)
-                .brevFont(.title)
-                .foregroundStyle(theme.textPrimary.color)
-            Text(
-                "Brev asks Google for per-file Drive access the first time you attach or save. You choose each file in Google's picker; Brev never browses your Drive.",
-                bundle: .module
-            )
-            .brevFont(.body)
-            .foregroundStyle(theme.textSecondary.color)
-            .multilineTextAlignment(.center)
-            if feature.isEnabling {
-                ProgressView()
+/// One step of a Drive sheet, with why the last one failed above it.
+struct GoogleDriveStep<Content: View>: View {
+    let problem: String?
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let problem {
+                BrevInlineStatus(message: problem, tone: .danger, lineLimit: nil)
+                    .brevInlineStatusPlacement(.form)
+                    .padding(.horizontal, BrevSpacing.xl)
+                    .padding(.top, BrevSpacing.lg)
             }
-            if !operationOwned, let lastError = feature.lastError {
-                Text(lastError)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.danger.color)
-                    .multilineTextAlignment(.center)
-            }
-            Button {
-                if operationOwned {
-                    onEnabled()
-                } else {
-                    Task {
-                        try? await feature.enable(accountID: account.id)
-                        if await feature.isEnabled(accountID: account.id) {
-                            onEnabled()
-                        }
-                    }
-                }
-            } label: {
-                Text("Enable Google Drive", bundle: .module)
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(feature.isEnabling)
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(BrevSpacing.xl)
+    }
+}
+
+/// What can be done with a chosen file, one full-width row each.
+struct GoogleDriveChoiceList: View {
+    struct Choice: Identifiable {
+        let title: String
+        var detail: String?
+        let systemImage: String
+        let action: () -> Void
+
+        var id: String { title }
+    }
+
+    @Environment(\.brevTheme) private var theme
+    let choices: [Choice]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(choices) { choice in
+                if choice.id != choices.first?.id { BrevDivider() }
+                Button(action: choice.action) { label(choice) }
+                    .buttonStyle(.plain)
+            }
+        }
+        .brevQuietSurface(cornerRadius: BrevRadius.md)
+    }
+
+    private func label(_ choice: Choice) -> some View {
+        HStack(spacing: BrevSpacing.md) {
+            Image(systemName: choice.systemImage)
+                .foregroundStyle(theme.semanticAccent.color)
+                .frame(width: 24)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                Text(verbatim: choice.title)
+                    .brevFont(.body)
+                    .foregroundStyle(theme.textPrimary.color)
+                if let detail = choice.detail {
+                    Text(verbatim: detail)
+                        .brevFont(.footnote)
+                        .foregroundStyle(theme.textSecondary.color)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .multilineTextAlignment(.leading)
+        .padding(.horizontal, BrevSpacing.md)
+        .padding(.vertical, BrevSpacing.sm)
+        .frame(minHeight: BrevHitTarget.minimum)
+        .contentShape(Rectangle())
     }
 }
 
@@ -147,11 +140,12 @@ struct GoogleDriveSheetChrome<Content: View>: View {
                         } label: {
                             Text("Cancel", bundle: .module)
                         }
+                        .brevBarButton()
                     }
                 }
         }
         #else
-        BrevDialog(title, systemImage: "externaldrive", scrolls: false, onClose: { dismiss() }) {
+        BrevDialog(title, scrolls: false, onClose: { dismiss() }) {
             VStack(spacing: 0) { content() }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
