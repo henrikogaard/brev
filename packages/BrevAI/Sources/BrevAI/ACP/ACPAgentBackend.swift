@@ -15,15 +15,21 @@ import Foundation
 /// Brev's mail tools in one session of an agent.
 public struct ACPSessionTools: Sendable {
     let server: ACPMCPServerSpec
+    let revoke: @Sendable () async -> Void
     let allowAttachments: @Sendable (Bool) async -> Void
 
     /// Creates tools for one session.
     ///
     /// - Parameters:
     ///   - server: The program that offers the tools.
+    ///   - revoke: Ends the session's access, even when opening it failed.
     ///   - allowAttachments: Says before and after each question whether the agent may read attachments.
-    public init(server: ACPMCPServerSpec, allowAttachments: @escaping @Sendable (Bool) async -> Void = { _ in }) {
+    public init(
+        server: ACPMCPServerSpec, revoke: @escaping @Sendable () async -> Void = {},
+        allowAttachments: @escaping @Sendable (Bool) async -> Void = { _ in }
+    ) {
         self.server = server
+        self.revoke = revoke
         self.allowAttachments = allowAttachments
     }
 }
@@ -31,7 +37,7 @@ public struct ACPSessionTools: Sendable {
 /// Access to Brev's mail tools for one run of an agent. It ends when the agent stops.
 public protocol ACPToolAccess: Sendable {
     /// Opens the tools for a session, limited to one account.
-    func open(accountID: String) async -> ACPSessionTools
+    func open(accountID: String, mailScope: AIAgentMailScope?) async -> ACPSessionTools
     /// The agent has stopped.
     func end() async
 }
@@ -88,9 +94,10 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
 
     /// Starts the app and opens a session without asking anything, to find out whether the app can be used.
     ///
-    /// - Parameter limit: The longest it may take. After that the app is stopped for good. A command that isn't an
-    ///   AI app usually just waits.
-    public func prepare(limit: Duration = .seconds(60)) async throws {
+    /// - Parameters:
+    ///   - limit: The longest it may take. After that the app is stopped for good.
+    ///   - probe: Optional MCP bridge with no accounts or read permissions. The caller revokes it after setup.
+    public func prepare(limit: Duration = .seconds(60), probe: ACPMCPServerSpec? = nil) async throws {
         let timer = Task { [sessions] in
             guard await (try? Task.sleep(for: limit)) != nil else { return false }
             // What waits for the app fails now.
@@ -99,7 +106,10 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
         }
         var failure: (any Error)?
         do {
-            try await whileInUse { _ = try await sessions.createEphemeralSession() }
+            try await whileInUse {
+                let session = try await sessions.createEphemeralSession(probe: probe)
+                await session.end()
+            }
         } catch {
             failure = error
         }
@@ -117,12 +127,13 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
     public func streamTurn(_ request: AIAgentTurnRequest) -> AsyncThrowingStream<AIStreamEvent, Error> {
         let key = ACPSessionKey(
             accountID: request.sessionAccountID,
+            mailScope: request.mailScope,
             partitionKey: request.sessionPartitionKey ?? request.sessionAccountID ?? "default"
         )
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    try await whileInUse {
+                    try await whileInUse(key: key) {
                         try await streamPromptWithSessionRecovery(key: key, request: request) { event in
                             continuation.yield(event)
                         }
@@ -168,6 +179,11 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
         await sessions.invalidateSessions(forAccountID: accountID)
     }
 
+    /// Ends just this conversation and its mail grant when the user clears it.
+    public func invalidateConversation(accountID: String, partitionKey: String) async {
+        await sessions.invalidateConversation(accountID: accountID, partitionKey: partitionKey)
+    }
+
     /// Invalidates every cached and in-flight external ACP session across all partitions
     /// (e.g. when master consent changes).
     public func invalidateAllSessions() async {
@@ -175,8 +191,10 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
     }
 
     /// Keeps the app running until `work` is done.
-    private func whileInUse<Value: Sendable>(_ work: () async throws -> Value) async throws -> Value {
-        await sessions.beginUse()
+    private func whileInUse<Value: Sendable>(
+        key: ACPSessionKey? = nil, _ work: () async throws -> Value
+    ) async throws -> Value {
+        await sessions.beginUse(key)
         do {
             let value = try await work()
             await sessions.endUse()
@@ -190,7 +208,7 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
     private func collectEphemeralStreamText(prompt: String) async throws -> String {
         try await whileInUse {
             let session = try await sessions.createEphemeralSession()
-            defer { Task { await session.client.invalidateSession(session.id) } }
+            defer { Task { await session.end() } }
             var collected = ""
             for try await event in session.client.prompt(sessionID: session.id, text: prompt) {
                 if case .textDelta(let delta) = event {
@@ -238,16 +256,11 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
     private func ask(
         _ text: String, in session: ACPSession, mayReadAttachments: Bool, onEvent: (AIStreamEvent) -> Void
     ) async throws {
-        await session.tools?.allowAttachments(mayReadAttachments)
-        do {
-            for try await event in session.client.prompt(sessionID: session.id, text: text) {
-                onEvent(event)
-            }
-        } catch {
-            await session.tools?.allowAttachments(false)
-            throw error
+        for try await event in session.client.prompt(
+            sessionID: session.id, text: text, tools: session.tools, mayReadAttachments: mayReadAttachments
+        ) {
+            onEvent(event)
         }
-        await session.tools?.allowAttachments(false)
     }
 
     /// Test-only hook invoked right before `client.isSessionUsable` suspends inside `ensureSession`.
@@ -303,11 +316,13 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
 /// from different accounts can never alias the same external ACP session.
 private struct ACPSessionKey: Hashable, Sendable {
     let accountID: String?
+    let mailScope: AIAgentMailScope?
     let partitionKey: String
 
-    init(accountID: String?, partitionKey: String) {
+    init(accountID: String?, mailScope: AIAgentMailScope?, partitionKey: String) {
         let trimmedAccount = accountID?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.accountID = trimmedAccount?.isEmpty == false ? trimmedAccount : nil
+        self.mailScope = mailScope
         self.partitionKey = partitionKey
     }
 }
@@ -315,6 +330,7 @@ private struct ACPSessionKey: Hashable, Sendable {
 private struct ACPInvalidationEpoch: Equatable, Sendable {
     let global: UInt64
     let account: UInt64
+    let conversation: UInt64
 }
 
 /// A session, and the running app it lives in.
@@ -322,6 +338,11 @@ private struct ACPSession: Hashable, Sendable {
     let client: ACPClient
     let id: String
     let tools: ACPSessionTools?
+
+    func end() async {
+        await tools?.revoke()
+        await client.invalidateSession(id)
+    }
 
     static func == (left: Self, right: Self) -> Bool {
         left.client === right.client && left.id == right.id
@@ -351,6 +372,9 @@ private actor ACPSessionCoordinator {
     private var users = 0
     private var idleStop: Task<Void, Never>?
     private var cachedSessions: [ACPSessionKey: ACPSession] = [:]
+    // Keep only a handful of warm sessions. History comes from the conversation store.
+    private var recentKeys: [ACPSessionKey] = []
+    private var conversationEpochs: [ACPSessionKey: UInt64] = [:]
     private var freshSessions: Set<ACPSession> = []
     private var inFlightInitializations: [ACPSessionKey: InFlightInitialization] = [:]
     private var globalInvalidationEpoch: UInt64 = 0
@@ -370,14 +394,28 @@ private actor ACPSessionCoordinator {
 
     // MARK: The running app
 
-    func beginUse() {
+    func beginUse(_ key: ACPSessionKey?) {
         users += 1
+        if let key {
+            recentKeys.removeAll { $0 == key }
+            recentKeys.append(key)
+        }
         idleStop?.cancel()
         idleStop = nil
     }
 
-    func endUse() {
+    func endUse() async {
         users -= 1
+        guard users == 0 else { return }
+        conversationEpochs.removeAll()
+        recentKeys.removeAll { cachedSessions[$0] == nil }
+        // Never evict out from under a prompt or a caller waiting for its turn.
+        let victims = recentKeys.dropLast(8).compactMap { cachedSessions.removeValue(forKey: $0) }
+        recentKeys = Array(recentKeys.suffix(8))
+        freshSessions.subtract(victims)
+        for session in victims {
+            await session.end()
+        }
         guard users == 0, connection != nil else { return }
         idleStop = Task { [idleTime] in
             guard await (try? Task.sleep(for: idleTime)) != nil, !Task.isCancelled, users == 0 else { return }
@@ -395,8 +433,15 @@ private actor ACPSessionCoordinator {
     private func disconnect() async {
         guard let running = connection else { return }
         connection = nil
+        let sessions = Array(cachedSessions.values)
+        cachedSessions.removeAll()
+        recentKeys.removeAll()
+        freshSessions.removeAll()
         running.cancel()
         try? await running.value.client.close()
+        for session in sessions {
+            await session.end()
+        }
     }
 
     /// The running app, started first if necessary.
@@ -419,16 +464,25 @@ private actor ACPSessionCoordinator {
         }
     }
 
-    private func openSession(accountID: String?) async throws -> ACPSession {
+    private func openSession(
+        accountID: String?, mailScope: AIAgentMailScope? = nil, probe: ACPMCPServerSpec? = nil
+    ) async throws -> ACPSession {
         let app = try await connected()
         try await app.client.initialize()
         try Task.checkCancellation()
-        let tools: ACPSessionTools? = if let accountID { await app.tools.open(accountID: accountID) } else { nil }
-        try Task.checkCancellation()
-        let id = try await app.client.newSession(
-            cwd: app.folder, toolServer: tools?.server, options: sessionOptions
-        )
-        return ACPSession(client: app.client, id: id, tools: tools)
+        let tools: ACPSessionTools? = if let accountID {
+            await app.tools.open(accountID: accountID, mailScope: mailScope)
+        } else { nil }
+        do {
+            try Task.checkCancellation()
+            let id = try await app.client.newSession(
+                cwd: app.folder, toolServer: tools?.server ?? probe, options: sessionOptions
+            )
+            return ACPSession(client: app.client, id: id, tools: tools)
+        } catch {
+            await tools?.revoke()
+            throw error
+        }
     }
 
     // MARK: Sessions
@@ -439,18 +493,34 @@ private actor ACPSessionCoordinator {
 
     func invalidationEpoch(for key: ACPSessionKey) -> ACPInvalidationEpoch {
         let accountEpoch = key.accountID.map { accountInvalidationEpoch[$0] ?? 0 } ?? 0
-        return ACPInvalidationEpoch(global: globalInvalidationEpoch, account: accountEpoch)
+        return ACPInvalidationEpoch(
+            global: globalInvalidationEpoch, account: accountEpoch, conversation: conversationEpochs[key] ?? 0
+        )
     }
 
     func consumeFreshSession(_ session: ACPSession) -> Bool {
         freshSessions.remove(session) != nil
     }
 
-    func invalidateIfMatching(_ session: ACPSession, for key: ACPSessionKey) {
-        if cachedSessions[key] == session {
-            cachedSessions.removeValue(forKey: key)
-        }
+    func invalidateIfMatching(_ session: ACPSession, for key: ACPSessionKey) async {
+        guard cachedSessions[key] == session else { return }
+        cachedSessions.removeValue(forKey: key)
         freshSessions.remove(session)
+        await session.end()
+    }
+
+    func invalidateConversation(accountID: String, partitionKey: String) async {
+        let keys = recentKeys.filter { $0.accountID == accountID && $0.partitionKey == partitionKey }
+        var removed: [ACPSession] = []
+        for key in keys {
+            if users > 0 { conversationEpochs[key, default: 0] &+= 1 }
+            inFlightInitializations.removeValue(forKey: key)?.task.cancel()
+            if let session = cachedSessions.removeValue(forKey: key) { removed.append(session) }
+        }
+        freshSessions.subtract(removed)
+        for session in removed {
+            await session.end()
+        }
     }
 
     func invalidateSessions(forAccountID accountID: String) async {
@@ -469,7 +539,7 @@ private actor ACPSessionCoordinator {
         for key in affectedCached {
             if let session = cachedSessions.removeValue(forKey: key) {
                 freshSessions.remove(session)
-                await session.client.invalidateSession(session.id)
+                await session.end()
             }
         }
     }
@@ -487,16 +557,16 @@ private actor ACPSessionCoordinator {
         cachedSessions.removeAll()
         freshSessions.removeAll()
         for session in allSessions {
-            await session.client.invalidateSession(session.id)
+            await session.end()
         }
     }
 
-    /// Creates a session for one answer. It has no tools and is never cached or shared.
-    func createEphemeralSession() async throws -> ACPSession {
+    /// One-shot answers and setup probes have no mail access and are never cached or shared.
+    func createEphemeralSession(probe: ACPMCPServerSpec? = nil) async throws -> ACPSession {
         let capturedGlobalEpoch = globalInvalidationEpoch
-        let session = try await openSession(accountID: nil)
+        let session = try await openSession(accountID: nil, probe: probe)
         if globalInvalidationEpoch != capturedGlobalEpoch || Task.isCancelled {
-            await session.client.invalidateSession(session.id)
+            await session.end()
             throw ACPError.sessionNotInitialized
         }
         return session
@@ -519,7 +589,7 @@ private actor ACPSessionCoordinator {
             if usable {
                 return cached
             }
-            invalidateIfMatching(cached, for: key)
+            await invalidateIfMatching(cached, for: key)
         }
         guard invalidationEpoch(for: key) == expectedEpoch else {
             throw ACPError.sessionNotInitialized
@@ -530,7 +600,7 @@ private actor ACPSessionCoordinator {
             }
             let session = try await inFlight.task.value
             guard invalidationEpoch(for: key) == expectedEpoch, !Task.isCancelled else {
-                await session.client.invalidateSession(session.id)
+                await session.end()
                 throw ACPError.sessionNotInitialized
             }
             if cachedSessions[key] == nil {
@@ -542,7 +612,7 @@ private actor ACPSessionCoordinator {
 
         nextInitGeneration &+= 1
         let initGeneration = nextInitGeneration
-        let task = Task { try await openSession(accountID: key.accountID) }
+        let task = Task { try await openSession(accountID: key.accountID, mailScope: key.mailScope) }
         // Register ownership synchronously BEFORE any suspension so concurrent invalidation
         // always observes and cancels this initialization task.
         inFlightInitializations[key] = InFlightInitialization(
@@ -558,7 +628,7 @@ private actor ACPSessionCoordinator {
             }
             // Reject obsolete completions if global or per-account consent was invalidated mid-flight.
             guard invalidationEpoch(for: key) == expectedEpoch, !Task.isCancelled else {
-                await session.client.invalidateSession(session.id)
+                await session.end()
                 throw ACPError.sessionNotInitialized
             }
             cachedSessions[key] = session

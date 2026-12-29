@@ -67,6 +67,7 @@ final class AIAssistantsModel {
     struct Problem: Equatable {
         let id: Entry.ID
         let message: String
+        var signInCommand: String?
     }
 
     static let appleIntelligence = AIAssistantChoice.Assistant.provider(AppleIntelligenceAIBackend.providerID)
@@ -89,6 +90,8 @@ final class AIAssistantsModel {
     private var servers: [AIProviderKind] = []
     /// Whether the helper has looked too. Until then an app may be there without Brev seeing it.
     private var hasFoundClients = false
+    /// A discovered executable says nothing about the sign-in or the ACP handshake.
+    private var checkedClient: String?
     @ObservationIgnored let localAssistant: LocalAssistantActions?
     #endif
 
@@ -304,7 +307,9 @@ final class AIAssistantsModel {
 
     private func entry(for client: AgentClientStatus) -> Entry {
         let (status, tone, state): (String, Entry.Tone, Entry.State) = switch client.state {
-        case .ready: (String(localized: "Ready", bundle: .module), .good, .ready)
+        case .ready where checkedClient == client.id:
+            (String(localized: "Connection checked", bundle: .module), .good, .ready)
+        case .ready: (String(localized: "Installed", bundle: .module), .plain, .ready)
         case .needsConnector(let bytes):
             (
                 String(localized: "Installed, needs a connector", bundle: .module),
@@ -329,16 +334,18 @@ final class AIAssistantsModel {
     // MARK: - Choosing
 
     /// Starts using an assistant. If it doesn't work, the one in use stays and ``problem`` says why.
-    func use(_ id: Entry.ID) async {
+    func use(_ id: Entry.ID, command: LocalAssistantSettings? = nil) async {
         guard busyID == nil else { return }
         guard id != .off else { return await turnOff() }
         busyID = id
         problem = nil
         defer { busyID = nil }
         do {
-            try await makeMain(prepare(id))
+            try await makeMain(prepare(id, command: command))
         } catch is CancellationError {
             return
+        } catch let error as ACPError {
+            problem = Problem(id: id, message: error.localizedDescription, signInCommand: error.signInCommand)
         } catch {
             problem = Problem(id: id, message: error.localizedDescription)
         }
@@ -361,7 +368,7 @@ final class AIAssistantsModel {
     }
 
     /// Checks that an assistant can answer and returns it.
-    private func prepare(_ id: Entry.ID) async throws -> AIAssistantChoice.Assistant {
+    private func prepare(_ id: Entry.ID, command: LocalAssistantSettings?) async throws -> AIAssistantChoice.Assistant {
         switch id {
         case .server(let kind):
             return try await .provider(connect(to: kind))
@@ -376,7 +383,19 @@ final class AIAssistantsModel {
             switch assistant {
             case .client(let clientID):
                 #if os(macOS)
-                try await localAssistant?.tryOut(clientID)
+                guard let localAssistant else { throw AIAssistantError.helperUnavailable }
+                checkedClient = nil
+                if clientID == LocalAssistantSettings.customClientID, let command {
+                    guard let tryCommand = localAssistant.tryCommand else { throw AIAssistantError.helperUnavailable }
+                    try await tryCommand(command)
+                    var stored = LocalAssistantSettings.load(from: settingsStore.defaults)
+                    stored.customCommand = command.customCommand
+                    stored.customArguments = command.customArguments
+                    stored.save(to: settingsStore.defaults)
+                } else {
+                    try await localAssistant.tryOut(clientID)
+                }
+                checkedClient = clientID
                 #endif
             case .provider(let id):
                 let needsKey = providers.first { $0.id == id }?.requiresAPIKey == true
@@ -506,7 +525,12 @@ final class AIAssistantsModel {
             throw error
         }
         try Task.checkCancellation()
-        await findClients()
+        clients = try await localAssistant.findClients()
+        hasFoundClients = true
+        guard clients.contains(where: { $0.id == clientID && $0.state == .ready }) else {
+            throw AIAssistantError.connectorNotFound
+        }
+        try Task.checkCancellation()
         await use(.assistant(.client(clientID)))
     }
 
@@ -520,14 +544,10 @@ final class AIAssistantsModel {
         await findClients()
     }
 
-    /// Stores the user's own command and starts using it.
+    /// Keep a working command available until the replacement passes setup.
     func useOwnCommand(_ command: String, arguments: String) async {
-        var stored = LocalAssistantSettings.load(from: settingsStore.defaults)
-        stored.customCommand = command
-        stored.customArguments = arguments
-        stored.save(to: settingsStore.defaults)
-        localSettings = stored
-        await use(.assistant(.client(LocalAssistantSettings.customClientID)))
+        let candidate = LocalAssistantSettings(customCommand: command, customArguments: arguments)
+        await use(.assistant(.client(LocalAssistantSettings.customClientID)), command: candidate)
     }
     #endif
 
@@ -546,6 +566,8 @@ final class AIAssistantsModel {
 
 /// Why an assistant can't be used.
 enum AIAssistantError: LocalizedError, Equatable {
+    case helperUnavailable
+    case connectorNotFound
     /// The key of a provider is gone, for example after moving to a new device.
     case noKey
     /// The named model server is not running.
@@ -555,6 +577,13 @@ enum AIAssistantError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
+        case .helperUnavailable:
+            String(localized: "Brev couldn't reach the assistant helper. Reopen Brev and try again.", bundle: .module)
+        case .connectorNotFound:
+            String(
+                localized: "The download finished, but Brev couldn't find a usable connector. Try downloading it again.",
+                bundle: .module
+            )
         case .noKey:
             String(localized: "The key is missing. Edit this assistant to add it.", bundle: .module)
         case .noAnswer(let name):

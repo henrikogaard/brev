@@ -440,9 +440,23 @@ public final class LocalMCPBroker {
     private let toolRuntime: MailboxToolRuntime
     /// What the apps that Brev started for its own assistant may read, by their key.
     private var assistantSessions: [String: AssistantSession] = [:]
+    private var probes = Set<String>()
+    var hasAssistantProbe: Bool { !probes.isEmpty }
+    var startProbeServer: (() throws -> Void)?
+    var reconcileAfterProbe: (() -> Void)?
+
+    /// Opens the same transport as a conversation, with no accounts or tools.
+    /// Setup must work before a provider is chosen, even when external MCP is off.
+    public func openAssistantProbe() throws -> String {
+        try startProbeServer?()
+        let token = UUID().uuidString.lowercased() + "-" + UUID().uuidString.lowercased()
+        probes.insert(token)
+        return token
+    }
 
     private struct AssistantSession {
         let accountID: String
+        let mailScope: AIAgentMailScope?
         var mayReadAttachments = false
     }
 
@@ -484,9 +498,9 @@ public final class LocalMCPBroker {
     /// Opens a session for an app that Brev started for its own assistant, and returns its key.
     ///
     /// The app may read this one account, whatever the user has chosen for programs outside Brev.
-    public func openAssistantSession(accountID: String) -> String {
+    public func openAssistantSession(accountID: String, mailScope: AIAgentMailScope? = nil) -> String {
         let token = UUID().uuidString.lowercased() + "-" + UUID().uuidString.lowercased()
-        assistantSessions[token] = AssistantSession(accountID: accountID)
+        assistantSessions[token] = AssistantSession(accountID: accountID, mailScope: mailScope)
         return token
     }
 
@@ -498,6 +512,7 @@ public final class LocalMCPBroker {
     /// Ends one assistant session. Its key opens nothing any more.
     public func endAssistantSession(token: String) {
         assistantSessions.removeValue(forKey: token)
+        if probes.remove(token) != nil { reconcileAfterProbe?() }
     }
 
     /// Ends the assistant sessions of an account, for example when the user no longer wants AI for it.
@@ -515,6 +530,24 @@ public final class LocalMCPBroker {
             allowCalendarAndTasksRead: true,
             allowAgentMemoryRead: true
         )
+    }
+
+    private func mailScope(for client: MCPClientContext) -> AIAgentMailScope? {
+        client.sessionToken.flatMap { assistantSessions[$0]?.mailScope }
+    }
+
+    /// Recheck both the broker token and mailbox after suspension. The account can
+    /// survive a mailbox switch, and a provider may still be finishing an old turn.
+    private func isCurrent(_ client: MCPClientContext) async -> Bool {
+        guard let token = client.sessionToken else { return true }
+        guard let session = assistantSessions[token] else { return false }
+        if let expected = session.mailScope?.mailboxID {
+            let source = await toolRuntime.resolvedSourceID(
+                accountID: session.accountID, scope: .externalAgent(settings: effectiveSettings(for: client))
+            )
+            guard source?.mailboxID == expected else { return false }
+        }
+        return assistantSessions[token] != nil
     }
 
     private func mayReadAttachments(_ client: MCPClientContext) -> Bool {
@@ -569,19 +602,36 @@ public final class LocalMCPBroker {
 
         case "tools/list":
             guard let id else { return nil }
-            let tools = Self.toolDefinitions(for: effectiveSettings(for: scopedClient))
+            if let token = scopedClient.sessionToken, assistantSessions[token] == nil {
+                return encodeJSON(successResponse(id: id, result: ["tools": [] as [[String: Any]]]))
+            }
+            let boundary = mailScope(for: scopedClient)
+            let tools = Self.toolDefinitions(for: effectiveSettings(for: scopedClient)).filter {
+                boundary?.permitsTool($0["name"] as? String ?? "") != false
+            }
             return encodeJSON(successResponse(id: id, result: ["tools": tools]))
 
         case "tools/call":
             guard let id else { return nil }
             let toolName = params["name"] as? String ?? ""
             let arguments = params["arguments"] as? [String: Any] ?? [:]
+            guard await isCurrent(scopedClient) else {
+                return encodeJSON(errorResponse(id: id, code: -32001, message: "This conversation in Brev has ended."))
+            }
+            guard mailScope(for: scopedClient)?.permitsTool(toolName) != false else {
+                return encodeJSON(errorResponse(id: id, code: -32002, message: "Outside this conversation."))
+            }
             let response = await handleToolCall(
                 id: id,
                 toolName: toolName,
                 arguments: arguments,
                 client: scopedClient
             )
+            // Preserve a more specific refusal (for example a revoked approval).
+            // No successful payload may outlive its account or session.
+            if response["error"] == nil, await !isCurrent(scopedClient) {
+                return encodeJSON(errorResponse(id: id, code: -32001, message: "This conversation in Brev has ended."))
+            }
             return encodeJSON(response)
 
         default:
@@ -836,12 +886,18 @@ public final class LocalMCPBroker {
                 arguments["before"],
                 field: "before"
             )
+            let boundary = mailScope(for: client)
+            if let folder = boundary?.folderID, let folderID, !folderID.isEmpty, folderID != folder {
+                throw MailboxToolError.scopeNotPermitted("Outside this folder.")
+            }
             let filter = MailboxToolSearchFilter(
                 query: rawQuery,
                 from: arguments["from"] as? String,
+                exactFromEmail: boundary?.senderEmail,
+                threadID: boundary?.threadID,
                 to: arguments["to"] as? String,
                 subject: arguments["subject"] as? String,
-                folderID: folderID?.isEmpty == false ? folderID : nil,
+                folderID: boundary?.folderID ?? (folderID?.isEmpty == false ? folderID : nil),
                 after: afterDate,
                 before: beforeDate,
                 isUnread: arguments["is_unread"] as? Bool,
@@ -1044,7 +1100,14 @@ public final class LocalMCPBroker {
                 return error
             }
             let formatter = ISO8601DateFormatter()
-            let serializedMessages: [[String: Any]] = thread.messages.map { item in
+            let boundary = mailScope(for: client)
+            let messages = thread.messages.filter {
+                boundary?.matches(id: $0.id, threadID: $0.threadID, folderID: $0.folderID, sender: $0.fromEmail) != false
+            }
+            if boundary?.isNarrow == true, !messages.contains(where: { $0.id == messageID }) {
+                return errorResponse(id: id, code: -32004, message: "Message not found in local cache.")
+            }
+            let serializedMessages: [[String: Any]] = messages.map { item in
                 [
                     "message_id": item.id,
                     "folder_id": item.folderID,
@@ -1075,7 +1138,7 @@ public final class LocalMCPBroker {
                 "account_id": thread.accountID,
                 "anchor_message_id": thread.anchorMessageID,
                 "messages": serializedMessages,
-                "omitted_message_count": thread.omittedMessageCount
+                "omitted_message_count": boundary?.isNarrow == true ? 0 : thread.omittedMessageCount
             ])
         } catch MailboxToolError.excludedFolder {
             recordAudit(
@@ -1175,10 +1238,14 @@ public final class LocalMCPBroker {
             )
         }
         do {
+            let boundary = mailScope(for: client)
             let excerpts = try await toolRuntime.readAttachmentText(
                 accountID: accountID,
                 messageID: messageID,
                 query: query,
+                folderID: boundary?.folderID,
+                senderEmail: boundary?.senderEmail,
+                threadID: boundary?.threadID,
                 limit: limit,
                 scope: .externalAgent(settings: settings)
             )
@@ -1784,7 +1851,8 @@ public final class LocalMCPBroker {
         }
 
         do {
-            let folders = try await backend.folders()
+            let boundary = mailScope(for: client)
+            let folders = boundary == nil ? try await backend.folders() : try await backend.cachedFolders()
             let excludedFolderIDs = Set(folders.filter { $0.role == .trash || $0.role == .spam }.map(\.id))
             let excludedMessageIDs = await excludedMessageIDs(in: folders, backend: backend)
             if excludedMessageIDs.contains(messageID) {
@@ -1808,7 +1876,9 @@ public final class LocalMCPBroker {
                 excludedFolderIDs: excludedFolderIDs,
                 excludedMessageIDs: excludedMessageIDs
             )
-            guard let header = matchedHeaders[messageID] else {
+            guard let header = matchedHeaders[messageID],
+                  boundary?.matches(id: header.id, threadID: header.threadID, folderID: header.folderID,
+                                    sender: header.from.email) != false else {
                 // Never log unresolved caller-supplied `message_id` values so an
                 // agent cannot inject sign-in codes into the local audit log.
                 recordAudit(

@@ -25,6 +25,8 @@ public struct LocalAssistantActions: Sendable {
     public let modelServers: @Sendable () -> [AIProviderKind]
     /// Starts an app and opens a conversation without asking anything. Throws if the app can't be used.
     public let tryOut: @Sendable (_ clientID: String) async throws -> Void
+    /// Checks a proposed command before replacing the saved one.
+    let tryCommand: (@Sendable (LocalAssistantSettings) async throws -> Void)?
     /// Downloads the connector an app needs. `progress` gets the number of bytes so far.
     public let installConnector: @Sendable (
         _ clientID: String, _ progress: @escaping @Sendable (Int64) -> Void
@@ -38,6 +40,7 @@ public struct LocalAssistantActions: Sendable {
         findClients: @escaping @Sendable () async throws -> [AgentClientStatus],
         modelServers: @escaping @Sendable () -> [AIProviderKind] = LocalAssistantActions.installedModelServers,
         tryOut: @escaping @Sendable (String) async throws -> Void,
+        tryCommand: (@Sendable (LocalAssistantSettings) async throws -> Void)? = nil,
         installConnector: @escaping @Sendable (String, @escaping @Sendable (Int64) -> Void) async throws -> Void,
         removeConnector: @escaping @Sendable (String) async throws -> Void
     ) {
@@ -45,6 +48,7 @@ public struct LocalAssistantActions: Sendable {
         self.findClients = findClients
         self.modelServers = modelServers
         self.tryOut = tryOut
+        self.tryCommand = tryCommand
         self.installConnector = installConnector
         self.removeConnector = removeConnector
     }

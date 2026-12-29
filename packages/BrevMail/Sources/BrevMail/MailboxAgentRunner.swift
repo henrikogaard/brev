@@ -30,6 +30,13 @@ public struct MailboxAgentActiveContext: Equatable, Sendable {
     public let restrictedFolderID: String?
     /// Hard sender restriction enforced across all mail tools when the chat is scoped to a single sender.
     public let restrictedSenderEmail: String?
+    /// Exact conversation key, falling back to the message ID for unthreaded mail.
+    public let restrictedThreadID: String?
+
+    var mailScope: AIAgentMailScope {
+        AIAgentMailScope(mailboxID: sourceID?.mailboxID, folderID: restrictedFolderID,
+                         senderEmail: restrictedSenderEmail, threadID: restrictedThreadID)
+    }
 
     /// Creates an active mailbox selection anchor for an agent turn.
     public init(
@@ -42,12 +49,14 @@ public struct MailboxAgentActiveContext: Equatable, Sendable {
         selectedFolderID: String? = nil,
         selectedFolderName: String? = nil,
         restrictedFolderID: String? = nil,
-        restrictedSenderEmail: String? = nil
+        restrictedSenderEmail: String? = nil,
+        restrictedThreadID: String? = nil
     ) {
         self.accountID = accountID
         self.sourceID = sourceID
         self.selectedMessageID = selectedMessageID
         self.selectedThreadID = selectedThreadID
+        self.restrictedThreadID = restrictedThreadID
         self.selectedSenderName = selectedSenderName
         self.selectedSenderEmail = selectedSenderEmail?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         self.selectedFolderID = selectedFolderID
@@ -439,7 +448,7 @@ public final class MailboxAgentRunner {
 
         // Non-tool-calling fallback: check deterministic cleanup intent ("remove all mails from this sender since it is spam")
         // so small/on-device models still produce a safe 1-click approval card without silently mutating anything.
-        if !aiBackend.capabilities.contains(.toolCalling),
+        if activeContext.restrictedThreadID == nil, !aiBackend.capabilities.contains(.toolCalling),
            let parsed = MailboxAgentCleanupIntentParser.parse(userText: trimmed, activeContext: activeContext),
            let accountID = resolveAccountID(explicit: nil, activeContext: activeContext, scope: scope) {
             if let restrictedSender = activeContext.restrictedSenderEmail,
@@ -471,7 +480,11 @@ public final class MailboxAgentRunner {
 
         // An app on this Mac reads mail itself, with Brev's tools for the account of this conversation.
         let isExternalAgentSession = aiBackend.capabilities.contains(.externalAgentSession)
-        let memorySummary = await (try? memoryStore.promptSummary(maxBytes: 2048, now: now())) ?? ""
+        let memorySummary = if activeContext.restrictedThreadID == nil && activeContext.restrictedSenderEmail == nil {
+            await (try? memoryStore.promptSummary(maxBytes: 2048, now: now())) ?? ""
+        } else {
+            ""
+        }
         let systemPrompt = Self.buildSystemPrompt(
             activeContext: activeContext,
             memorySummary: memorySummary,
@@ -488,6 +501,9 @@ public final class MailboxAgentRunner {
         var tools = (!isExternalAgentSession && aiBackend.capabilities.contains(.toolCalling))
             ? Self.builtInToolDefinitions(includeAttachmentReading: canUseAttachmentTool)
             : []
+        if activeContext.restrictedThreadID != nil {
+            tools.removeAll { !activeContext.mailScope.permitsTool($0.name) }
+        }
         let consentTracker = AttachmentConsentTurnTracker()
         consentTracker.onProgress = onProgress
         // Carry untrusted-content provenance across the entire conversation partition even after
@@ -682,6 +698,7 @@ public final class MailboxAgentRunner {
                 tools: tools,
                 sessionPartitionKey: effectivePartitionKey,
                 sessionAccountID: boundAccountID,
+                mailScope: activeContext.mailScope,
                 mayReadAttachments: canUseAttachmentTool
             )
 
@@ -1031,6 +1048,9 @@ public final class MailboxAgentRunner {
     ) async -> ToolExecutionDisposition {
         let args = call.decodedArguments()
         do {
+            if activeContext.restrictedThreadID != nil, !activeContext.mailScope.permitsTool(call.name) {
+                throw MailboxToolError.scopeNotPermitted("Tool unavailable in a single conversation.")
+            }
             switch call.name {
             case "list_accounts":
                 let accounts = try toolRuntime.listAccounts(scope: scope)
@@ -1081,6 +1101,7 @@ public final class MailboxAgentRunner {
                     query: args["query"] as? String ?? "",
                     from: activeContext.restrictedSenderEmail == nil ? effectiveFrom : nil,
                     exactFromEmail: activeContext.restrictedSenderEmail,
+                    threadID: activeContext.restrictedThreadID,
                     to: args["to"] as? String,
                     subject: args["subject"] as? String,
                     folderID: effectiveFolderID,
@@ -1176,6 +1197,7 @@ public final class MailboxAgentRunner {
                     query: query,
                     folderID: activeContext.restrictedFolderID,
                     senderEmail: activeContext.restrictedSenderEmail,
+                    threadID: activeContext.restrictedThreadID,
                     limit: limit,
                     scope: scope
                 )
@@ -1190,7 +1212,7 @@ public final class MailboxAgentRunner {
                 guard !consentTracker.isAccountRevoked(accountID, toolRuntime: toolRuntime, scope: scope) else {
                     throw MailboxToolError.scopeNotPermitted("Local attachment indexing was disabled before completion.")
                 }
-                let hasNarrowScope = activeContext.restrictedFolderID != nil || activeContext.restrictedSenderEmail != nil
+                let hasNarrowScope = activeContext.mailScope.isNarrow
                 let scopedExcerpts: [MailboxToolAttachmentTextExcerpt] = if hasNarrowScope {
                     excerpts.filter { item in
                         guard let parent = parentSummaries[item.messageID] else { return false }
@@ -1751,32 +1773,16 @@ public final class MailboxAgentRunner {
         _ detail: MailboxToolMessageDetail,
         activeContext: MailboxAgentActiveContext
     ) -> Bool {
-        if let restrictedFolder = activeContext.restrictedFolderID, detail.folderID != restrictedFolder {
-            return false
-        }
-        if let restrictedSender = activeContext.restrictedSenderEmail {
-            let senderEmail = detail.fromEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if senderEmail != restrictedSender {
-                return false
-            }
-        }
-        return true
+        activeContext.mailScope.matches(id: detail.id, threadID: detail.threadID,
+                                        folderID: detail.folderID, sender: detail.fromEmail)
     }
 
     private static func messageSummaryMatchesScope(
         _ summary: MailboxToolMessageSummary,
         activeContext: MailboxAgentActiveContext
     ) -> Bool {
-        if let restrictedFolder = activeContext.restrictedFolderID, summary.folderID != restrictedFolder {
-            return false
-        }
-        if let restrictedSender = activeContext.restrictedSenderEmail {
-            let senderEmail = summary.fromEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if senderEmail != restrictedSender {
-                return false
-            }
-        }
-        return true
+        activeContext.mailScope.matches(id: summary.id, threadID: summary.threadID,
+                                        folderID: summary.folderID, sender: summary.fromEmail)
     }
 
     private static func validateMessageDetailScope(
@@ -2058,6 +2064,13 @@ public final class MailboxAgentRunner {
         if let accountID = activeContext.accountID {
             lines.append("Active account_id: \(accountID)")
         }
+        if activeContext.restrictedThreadID != nil {
+            lines.append("Only the selected conversation is in scope. Read its cached thread before answering.")
+        } else if activeContext.restrictedSenderEmail != nil {
+            lines.append("Use mail from this exact sender only.")
+        } else if let folder = activeContext.restrictedFolderID {
+            lines.append("Only mail in folder_id \(folder) is in scope.")
+        }
         if let folderName = activeContext.selectedFolderName {
             lines.append("Active folder: \(folderName)")
         }
@@ -2128,7 +2141,7 @@ public final class MailboxAgentRunner {
         if let accountID = resolveAccountID(explicit: nil, activeContext: activeContext, scope: scope) {
             var prefetchedSelectedConversation = false
             if let selectedID = Self.nonEmptyTrimmed(activeContext.selectedMessageID),
-               Self.isSelectionRelativeQuery(query),
+               activeContext.restrictedThreadID != nil || Self.isSelectionRelativeQuery(query),
                let thread = try? await toolRuntime.readThread(
                    accountID: accountID,
                    messageID: selectedID,
@@ -2223,6 +2236,7 @@ public final class MailboxAgentRunner {
                     filter: MailboxToolSearchFilter(
                         query: query,
                         exactFromEmail: activeContext.restrictedSenderEmail,
+                        threadID: activeContext.restrictedThreadID,
                         folderID: activeContext.restrictedFolderID,
                         limit: 6
                     ),
@@ -2241,6 +2255,7 @@ public final class MailboxAgentRunner {
                             filter: MailboxToolSearchFilter(
                                 query: keyword,
                                 exactFromEmail: activeContext.restrictedSenderEmail,
+                                threadID: activeContext.restrictedThreadID,
                                 folderID: activeContext.restrictedFolderID,
                                 limit: 6
                             ),
@@ -2256,6 +2271,7 @@ public final class MailboxAgentRunner {
                            filter: MailboxToolSearchFilter(
                                query: "",
                                exactFromEmail: activeContext.restrictedSenderEmail,
+                               threadID: activeContext.restrictedThreadID,
                                folderID: activeContext.restrictedFolderID,
                                limit: 6
                            ),
@@ -2289,7 +2305,8 @@ public final class MailboxAgentRunner {
         let dayStart = calendar.startOfDay(for: now())
         let dayEnd = calendar.date(byAdding: .day, value: 2, to: dayStart)
             ?? dayStart.addingTimeInterval(86400 * 2)
-        if let events = try? await toolRuntime.listCalendarEvents(start: dayStart, end: dayEnd, scope: scope),
+        if activeContext.restrictedThreadID == nil, activeContext.restrictedSenderEmail == nil,
+           let events = try? await toolRuntime.listCalendarEvents(start: dayStart, end: dayEnd, scope: scope),
            !events.isEmpty {
             let lines = events.prefix(8).map { event in
                 let label: String

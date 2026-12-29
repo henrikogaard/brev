@@ -201,6 +201,8 @@ public struct MailboxToolSearchFilter: Equatable, Sendable {
     public var from: String?
     /// When set, requires an exact normalized `header.from.email` match (used for sender-scoped chats).
     public var exactFromEmail: String?
+    /// Restrict results to one conversation before ranking and truncation.
+    public var threadID: String?
     public var to: String?
     public var subject: String?
     public var folderID: String?
@@ -218,6 +220,7 @@ public struct MailboxToolSearchFilter: Equatable, Sendable {
         query: String = "",
         from: String? = nil,
         exactFromEmail: String? = nil,
+        threadID: String? = nil,
         to: String? = nil,
         subject: String? = nil,
         folderID: String? = nil,
@@ -232,6 +235,7 @@ public struct MailboxToolSearchFilter: Equatable, Sendable {
         self.query = query
         self.from = from
         self.exactFromEmail = exactFromEmail
+        self.threadID = threadID
         self.to = to
         self.subject = subject
         self.folderID = folderID
@@ -773,7 +777,7 @@ public final class MailboxToolRuntime {
             dateRange = nil
         }
 
-        let query = SearchQuery(
+        var query = SearchQuery(
             text: filter.query.trimmingCharacters(in: .whitespacesAndNewlines),
             folderID: targetFolderID,
             from: Self.nonEmptyTrimmed(filter.exactFromEmail) ?? Self.nonEmptyTrimmed(filter.from),
@@ -786,6 +790,12 @@ public final class MailboxToolRuntime {
             execution: .cacheOnly
         )
 
+        // Thread IDs are resolved in post-filtering. Backends ignore an empty
+        // query, so constrain a thread-only lookup to eligible cached folders.
+        if filter.threadID != nil, !query.hasSearchCriteria {
+            query.folderIDs = Set(folders.map(\.id)).subtracting(excludedFolderIDs)
+            if query.folderIDs?.isEmpty == true { return MailboxToolSearchResult(messages: [], truncated: false) }
+        }
         let excludedMessageIDs = try await Self.excludedMessageIDs(in: folders, backend: backend)
         let headers = try await backend.search(query)
         let filtered = headers.filter { header in
@@ -843,6 +853,7 @@ public final class MailboxToolRuntime {
         query: String? = nil,
         folderID: Folder.ID? = nil,
         senderEmail: String? = nil,
+        threadID: String? = nil,
         limit: Int = 5,
         scope: MailboxToolCallerScope
     ) async throws -> [MailboxToolAttachmentTextExcerpt] {
@@ -890,6 +901,8 @@ public final class MailboxToolRuntime {
                 return []
             }
             for header in scopedHeaders {
+                if let trimmedFolderID, header.folderID != trimmedFolderID { continue }
+                if let threadID, (header.threadID.isEmpty ? header.id : header.threadID) != threadID { continue }
                 guard !excludedFolderIDs.contains(header.folderID),
                       !excludedIDs.contains(header.id)
                 else { continue }
@@ -2744,6 +2757,8 @@ public final class MailboxToolRuntime {
         filter: MailboxToolSearchFilter,
         dateRange: ClosedRange<Date>?
     ) -> Bool {
+        if let folderID = nonEmptyTrimmed(filter.folderID), header.folderID != folderID { return false }
+        if let threadID = filter.threadID, (header.threadID.isEmpty ? header.id : header.threadID) != threadID { return false }
         if let exactFrom = nonEmptyTrimmed(filter.exactFromEmail)?.lowercased() {
             let normalizedSender = header.from.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             if normalizedSender != exactFrom { return false }

@@ -29,8 +29,9 @@ struct LocalAssistantRoutingTests {
             let onEnd: @Sendable (String?) -> Void
         }
 
-        /// Apps that refuse to start.
-        var broken: Set<String> = []
+        private var bridgeUnavailable = false
+        private(set) var bridgeArguments: [[String]] = []
+        func breakBridge() { bridgeUnavailable = true }
         private(set) var started: [AgentClientChoice] = []
         /// The arguments of Brev's tool program in each conversation. Empty when a conversation has no tools.
         private(set) var toolArguments: [[String]] = []
@@ -41,10 +42,16 @@ struct LocalAssistantRoutingTests {
         func start(
             _ choice: AgentClientChoice, toolSocket _: String?, onEnd: @escaping @Sendable (String?) -> Void
         ) throws -> AgentRun {
-            if case .custom(let command, _) = choice { throw AgentLaunchError.notInstalled(command) }
-            started.append(choice)
+            let id: String
+            if case .custom(let command, let args) = choice {
+                guard command.hasSuffix("/Contents/Helpers/brev-mcp") else { throw AgentLaunchError.notInstalled(command) }
+                bridgeArguments.append(args)
+                id = "bridge-\(bridgeArguments.count)"
+            } else {
+                started.append(choice)
+                id = "run-\(started.count)"
+            }
             let (lines, feed) = AsyncStream.makeStream(of: Data.self)
-            let id = "run-\(started.count)"
             runs[id] = Run(feed: feed, onEnd: onEnd)
             return AgentRun(id: id, folder: "/work/\(id)", lines: lines)
         }
@@ -57,6 +64,12 @@ struct LocalAssistantRoutingTests {
             let parameters = frame["params"] as? [String: Any]
             var result: [String: Any] = [:]
             switch method {
+            case "initialize" where id.hasPrefix("bridge-"):
+                result = ["protocolVersion": parameters?["protocolVersion"] as? String ?? ""]
+            case "tools/list":
+                result = ["tools": bridgeUnavailable ? [["name": "list_accounts"]] : []]
+            case "initialize":
+                result = ["protocolVersion": 1]
             case "session/new":
                 let server = (parameters?["mcpServers"] as? [[String: Any]])?.first
                 toolArguments.append(server?["args"] as? [String] ?? [])
@@ -207,9 +220,13 @@ struct LocalAssistantRoutingTests {
         try await use("opencode")
         #expect(try await ask(as: "home") == "Answer in session-2")
         let arguments = await helper.toolArguments
-        // The first conversation only checked the app. It had no tools.
-        #expect(arguments.first?.isEmpty == true)
+        // Setup exercised exactly the same bridge as the agent with a one-time, no-access key.
+        let bridge = await helper.bridgeArguments.first
+        #expect(arguments.first == bridge)
+        let probe = try #require(arguments.first?.last)
+        #expect(try await call("list_accounts", key: probe).contains("has ended"))
         let key = try #require(arguments.last?.last)
+        #expect(key != probe)
         #expect(try #require(arguments.last).contains("--session-token"))
 
         let accounts = try await call("list_accounts", key: key)
@@ -225,6 +242,34 @@ struct LocalAssistantRoutingTests {
         try choices.setException(.noAI, accountID: "home")
         await session.reloadConfiguredAIBackends()
         #expect(try await call("list_accounts", key: key).contains("has ended"))
+    }
+
+    @Test("A bridge that exposes tools during setup fails closed and leaves the chosen app running")
+    func refusesUnsafeProbe() async throws {
+        try await use("opencode")
+        await helper.breakBridge()
+        await #expect(throws: ACPError.mailToolsUnavailable) {
+            try await session.localAssistantActions?.tryOut("codex")
+        }
+        let key = try #require(await helper.bridgeArguments.last?.last)
+        #expect(try await call("list_accounts", key: key).contains("has ended"))
+        #expect(await helper.runningCount == 1)
+        #expect(await helper.started == [.known("opencode")])
+        #expect(try await ask(as: "work") == "Answer in session-2")
+    }
+
+    @Test("Clearing a conversation revokes just that key even when the assistant remains open")
+    func clearsOneConversation() async throws {
+        try await use("opencode")
+        _ = try await ask(as: "work")
+        let work = try #require(await helper.toolArguments.last?.last)
+        _ = try await ask(as: "home")
+        let home = try #require(await helper.toolArguments.last?.last)
+        let backend = try #require(session.aiBackends["work"] as? ACPAgentBackend)
+        await backend.invalidateConversation(accountID: "work", partitionKey: "work")
+        #expect(try await call("list_accounts", key: work).contains("has ended"))
+        #expect(try await call("list_accounts", key: home).contains("home"))
+        #expect(await helper.runningCount == 1)
     }
 
     @Test("Access ends as well when a restore is the first to read the changed settings")

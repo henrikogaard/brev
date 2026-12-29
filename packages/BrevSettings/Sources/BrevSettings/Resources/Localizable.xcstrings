@@ -18113,6 +18113,66 @@
           }
         }
       }
+    },
+    "Installed" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installert"
+          }
+        }
+      }
+    },
+    "Copy Command and Open Terminal" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopier kommando og åpne Terminal"
+          }
+        }
+      }
+    },
+    "Connection checked" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tilkoblingen er sjekket"
+          }
+        }
+      }
+    },
+    "Check Connection" : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sjekk tilkoblingen"
+          }
+        }
+      }
+    },
+    "Brev couldn't reach the assistant helper. Reopen Brev and try again." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev fikk ikke kontakt med hjelpeprogrammet for assistenten. Åpne Brev på nytt og prøv igjen."
+          }
+        }
+      }
+    },
+    "The download finished, but Brev couldn't find a usable connector. Try downloading it again." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nedlastingen er ferdig, men Brev fant ingen kobling som fungerer. Prøv å laste den ned på nytt."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

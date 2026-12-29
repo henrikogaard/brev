@@ -97,6 +97,33 @@ struct MailboxAgentRunnerTests {
         return (backend, runtime, memoryStore)
     }
 
+    @Test("A thread turn cannot retrieve a different conversation or read global tools")
+    func hardThreadScope() async throws {
+        let (_, runtime, memory) = makeFixture()
+        let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memory, now: { [baseDate] in baseDate })
+        let backend = ScriptedAgentAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(id: "a", name: "search_messages", argumentsJSON: #"{"query":""}"#)),
+                .toolCallRequested(AIToolCall(id: "b", name: "read_message", argumentsJSON: #"{"message_id":"msg-spam-1"}"#)),
+                .toolCallRequested(AIToolCall(id: "c", name: "list_tasks", argumentsJSON: "{}")),
+                .completed(usage: nil)
+            ],
+            [.textDelta("One conversation."), .completed(usage: nil)]
+        ])
+        let context = MailboxAgentActiveContext(accountID: "acct-main", sourceID: nil, restrictedThreadID: "t-contract")
+        let outcome = try await runner.runTurn(userText: "Summarize", history: [], activeContext: context, aiBackend: backend)
+        #expect(outcome.citations.map(\.id) == ["msg-contract"])
+        let requests = await backend.recordedRequests
+        let request = try #require(requests.last)
+        #expect(request.mailScope?.threadID == "t-contract")
+        #expect(!request.tools.contains { $0.name == "list_tasks" })
+        let errors = request.messages.compactMap { message -> String? in
+            guard case .toolResult(let result) = message, result.isError else { return nil }
+            return result.name
+        }
+        #expect(Set(errors) == ["read_message", "list_tasks"])
+    }
+
     @Test("runs multi-step tool loop, redacts OTPs in tool outputs, streams text, and returns grounded citations")
     func multiStepToolLoopAndGroundedCitations() async throws {
         let (_, runtime, memoryStore) = makeFixture()

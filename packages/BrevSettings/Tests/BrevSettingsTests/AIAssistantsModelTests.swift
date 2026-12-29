@@ -77,6 +77,10 @@ private final class SampleMac {
                     calls.add("start \($0)")
                     if let startProblem { throw Problem(errorDescription: startProblem) }
                 },
+                tryCommand: {
+                    calls.add("start \($0.customName)")
+                    if let startProblem { throw Problem(errorDescription: startProblem) }
+                },
                 installConnector: {
                     calls.add("download \($0)")
                     try await download($1)
@@ -178,7 +182,9 @@ struct AIAssistantsModelTests {
         defer { mac.cleanUp() }
         let model = try mac.model()
         #expect(model.isOff)
+        #expect(model.entries.first { $0.id == Self.codex }?.status == "Installed")
         await model.use(Self.codex)
+        #expect(model.entries.first { $0.id == Self.codex }?.status == "Connection checked")
         #expect(mac.calls.all == ["start codex", "change"])
         #expect(model.current == .client("codex"))
         #expect(model.settings.isAvailable)
@@ -308,7 +314,9 @@ struct AIAssistantsModelTests {
         let mac = try SampleMac()
         defer { mac.cleanUp() }
         let (gate, open) = AsyncStream.makeStream(of: Void.self)
-        let model = try mac.model(download: { progress in
+        let model = try mac.model(clients: [
+            AgentClientStatus(id: "claude-code", name: "Claude Code", state: .ready, hasDownloadedConnector: true),
+        ], download: { progress in
             for bytes in [10, 30, 20] as [Int64] {
                 progress(bytes)
             }
@@ -329,6 +337,17 @@ struct AIAssistantsModelTests {
         #expect(model.downloadedBytes == nil)
         #expect(model.current == .client("claude-code"))
         #expect(mac.calls.all == ["download claude-code", "look", "start claude-code", "change"])
+    }
+
+    @Test("a download without a usable connector never changes the user's working assistant")
+    func connectorMissingAfterDownload() async throws {
+        let mac = try SampleMac()
+        defer { mac.cleanUp() }
+        let model = try mac.model()
+        await model.use(Self.codex)
+        await #expect(throws: AIAssistantError.connectorNotFound) { try await model.installConnector(for: "claude-code") }
+        #expect(model.current == .client("codex"))
+        #expect(!mac.calls.all.contains("start claude-code"))
     }
 
     @Test("a connector that doesn't arrive changes nothing")
@@ -368,6 +387,20 @@ struct AIAssistantsModelTests {
         #expect(model.entries.first { $0.id == id }?.name == "my-agent")
         #expect(model.entries.filter(model.isInUse).map(\.id) == [id])
         #expect(try mac.model().localSettings.customArgumentList == ["acp", "--quiet"])
+    }
+
+    @Test("a failed command check leaves the previous command and arguments available after relaunch")
+    func replacingOwnCommand() async throws {
+        let mac = try SampleMac()
+        defer { mac.cleanUp() }
+        try await mac.model().useOwnCommand("/opt/tools/working", arguments: "acp")
+        let model = try mac.model(startProblem: "Not signed in")
+        await model.useOwnCommand("/opt/tools/broken", arguments: "--other")
+        #expect(model.problem?.message == "Not signed in")
+        let reopened = try mac.model()
+        #expect(reopened.current == .client(LocalAssistantSettings.customClientID))
+        #expect(reopened.localSettings.customName == "working")
+        #expect(reopened.localSettings.customArguments == "acp")
     }
 
     @Test("a downloaded model needs a program that can run it")

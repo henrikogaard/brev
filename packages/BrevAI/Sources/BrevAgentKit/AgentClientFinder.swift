@@ -185,12 +185,25 @@ public struct AgentClientFinder: Sendable {
     }
 
     private func state(of client: AgentClient, hasDownloadedConnector: Bool) -> AgentClientStatus.State {
-        if client.commands.contains(where: { places.program($0.program) != nil }) { return .ready }
-        guard let connector = client.connector, places.program(connector.clientProgram) != nil else { return .missing }
-        if connector.installedNames.contains(where: { places.program($0) != nil }) { return .ready }
+        if let program = client.commands.lazy.compactMap({ places.program($0.program) }).first {
+            return needsNode(program) ? .needsNode : .ready
+        }
+        guard let connector = client.connector, let program = places.program(connector.clientProgram) else { return .missing }
+        if needsNode(program) { return .needsNode }
+        if let installed = connector.installedNames.lazy.compactMap(places.program).first {
+            return needsNode(installed) ? .needsNode : .ready
+        }
         if case .script(_, let interpreter) = connector.start, places.program(interpreter) == nil { return .needsNode }
         if hasDownloadedConnector { return .ready }
         return connector.downloadSize.map { .needsConnector(bytes: $0) } ?? .missing
+    }
+
+    /// npm installs a link to the script, whereas standalone connectors may run without Node.
+    /// Check the resolved filename only. Discovery never opens or executes the user's program.
+    private func needsNode(_ program: String) -> Bool {
+        let path = AgentContainment.realPath(program)
+        guard ["js", "cjs", "mjs"].contains((path as NSString).pathExtension) else { return false }
+        return places.program("node") == nil
     }
 
     /// Programs that say they speak ACP but are not in the catalog. Only the helper may list these folders.

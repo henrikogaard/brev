@@ -702,7 +702,10 @@ private extension ACPAgentBackend {
 private struct FixedTools: ACPToolAccess {
     let toolServer: @Sendable (String) async -> ACPMCPServerSpec
 
-    func open(accountID: String) async -> ACPSessionTools { await ACPSessionTools(server: toolServer(accountID)) }
+    func open(accountID: String, mailScope _: AIAgentMailScope?) async -> ACPSessionTools {
+        await ACPSessionTools(server: toolServer(accountID))
+    }
+
     func end() async {}
 }
 

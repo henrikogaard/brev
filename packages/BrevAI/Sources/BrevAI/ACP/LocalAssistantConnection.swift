@@ -12,6 +12,7 @@
 
 #if os(macOS)
 import BrevAgentKit
+import CryptoKit
 import Foundation
 
 /// What Brev asks of its helper, which runs AI apps outside Brev's sandbox. ``AgentHelperLink`` is the real one.
@@ -37,6 +38,58 @@ public protocol AgentHelping: Sendable {
 }
 
 extension AgentHelperLink: AgentHelping {}
+
+/// An XPC launch can outlive a caller's deadline. Only the first completion may claim the
+/// process. If cancellation already won, the launch task is responsible for stopping it.
+private actor AgentLaunchResult {
+    private var result: Result<AgentRun, Error>?
+    private var waiter: CheckedContinuation<AgentRun, Error>?
+
+    func wait() async throws -> AgentRun {
+        if let result { return try result.get() }
+        return try await withCheckedThrowingContinuation { waiter = $0 }
+    }
+
+    @discardableResult
+    func finish(_ result: Result<AgentRun, Error>) -> Bool {
+        guard self.result == nil else { return false }
+        self.result = result
+        waiter?.resume(with: result)
+        waiter = nil
+        return true
+    }
+}
+
+public extension AgentHelping {
+    /// Starts a contained app with a deadline even when its XPC service ignores cancellation.
+    func startWithDeadline(
+        _ choice: AgentClientChoice, toolSocket: String, limit: Duration = .seconds(20),
+        onEnd: @escaping @Sendable (String?) -> Void
+    ) async throws -> AgentRun {
+        let outcome = AgentLaunchResult()
+        let launch = Task {
+            do {
+                let run = try await start(choice, toolSocket: toolSocket, onEnd: onEnd)
+                if await !outcome.finish(.success(run)) { await stop(run.id) }
+            } catch {
+                await outcome.finish(.failure(error))
+            }
+        }
+        let timer = Task {
+            guard await (try? Task.sleep(for: limit)) != nil else { return }
+            await outcome.finish(.failure(ACPError.timedOut("start")))
+        }
+        defer {
+            timer.cancel()
+            launch.cancel()
+        }
+        return try await withTaskCancellationHandler {
+            try await outcome.wait()
+        } onCancel: {
+            Task { await outcome.finish(.failure(CancellationError())) }
+        }
+    }
+}
 
 public extension LocalAssistantSettings {
     /// The app in use, as the helper knows it. `nil` without an app.
@@ -73,7 +126,8 @@ public extension ACPAgentBackend {
         let client: AgentClient? = if case .known(let id) = choice { AgentClientCatalog.client(id: id) } else { nil }
         let name = switch choice {
         case .known(let id): id
-        case .custom: LocalAssistantSettings.customClientID
+        case .custom(let command, let arguments):
+            Self.customIdentifier(command: command, arguments: arguments)
         }
         self.init(
             identifier: "acp-\(name)",
@@ -84,6 +138,16 @@ public extension ACPAgentBackend {
                 to: choice, helper: helper, toolSocket: toolSocket, tools: tools()
             )
         }
+    }
+
+    /// Custom commands can point at different providers even with the same executable. Bind
+    /// history to the exact argument list without putting command text in the conversation key.
+    private static func customIdentifier(command: String, arguments: [String]) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        guard let data = try? encoder.encode([command] + arguments) else { return UUID().uuidString }
+        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        return "\(LocalAssistantSettings.customClientID)-\(digest)"
     }
 }
 
@@ -113,12 +177,13 @@ private final class AgentHelperTransport: ACPTransport {
         to choice: AgentClientChoice, helper: any AgentHelping, toolSocket: String, tools: any ACPToolAccess
     ) async throws -> ACPConnection {
         let ending = Ending()
-        let run = try await helper.start(choice, toolSocket: toolSocket) { lastWords in
+        let run = try await helper.startWithDeadline(choice, toolSocket: toolSocket) { lastWords in
             ending.set(lastWords)
             Task { await tools.end() }
         }
         let transport = AgentHelperTransport(helper: helper, run: run, ending: ending)
-        return ACPConnection(client: ACPClient(transport: transport), folder: run.folder, tools: tools)
+        let id: String? = if case .known(let name) = choice { name } else { nil }
+        return ACPConnection(client: ACPClient(transport: transport, clientID: id), folder: run.folder, tools: tools)
     }
 
     var lastWords: String? { get async { ending.lastWords } }

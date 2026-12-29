@@ -68,6 +68,19 @@ struct AgentClientFinderTests {
         #expect(status == AgentClientStatus(id: "codex", name: "Codex", state: .ready, hasDownloadedConnector: true))
     }
 
+    @Test("An installed npm connector still needs Node while a standalone one does not")
+    func installedCodexConnector() throws {
+        let home = try TestHome()
+        try home.program("codex")
+        try home.program("codex-acp", "standalone")
+        #expect(state("codex", home) == .ready)
+        let script = try home.write("#!/usr/bin/env node\n", to: "node_modules/codex-acp/index.js", isProgram: true)
+        try home.link(".local/bin/codex-acp", to: script)
+        #expect(state("codex", home) == .needsNode)
+        try home.program("node")
+        #expect(state("codex", home) == .ready)
+    }
+
     @Test("Other programs that end in -acp are found by name")
     func unknownPrograms() throws {
         let home = try TestHome()
