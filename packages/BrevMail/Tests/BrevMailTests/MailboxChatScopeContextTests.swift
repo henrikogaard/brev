@@ -19,8 +19,8 @@ struct MailboxChatScopeContextTests {
     private let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
     private let sourceID = MailSourceID(accountID: "account-1", mailboxID: "mailbox-1")
 
-    @Test("context defaults to sender when available")
-    func contextDefaultsToSenderWhenAvailable() {
+    @Test("Inbox stays the default while a message is selected")
+    func contextDefaultsToInboxWhenAvailable() {
         let context = MailboxChatScopeContext(
             senderEmail: "ada@example.com",
             folder: inbox,
@@ -28,7 +28,7 @@ struct MailboxChatScopeContextTests {
             sourceID: sourceID
         )
 
-        #expect(context.defaultChipKind == .sender)
+        #expect(context.defaultChipKind == .folder)
         #expect(context.isChipEnabled(.sender))
         #expect(context.isChipEnabled(.folder))
         #expect(context.isChipEnabled(.account))
@@ -112,7 +112,7 @@ struct MailboxChatScopeContextTests {
         let chips = MailboxChatScopeChipPolicy.chips(context: context, selected: .sender)
 
         #expect(chips[0].title == "ada")
-        #expect(chips[0].accessibilityLabel == "ada@example.com")
+        #expect(chips[0].accessibilityLabel.contains("ada@example.com"))
     }
 
     @Test("sender chip prefers the display name over the address's local part")
@@ -136,7 +136,7 @@ struct MailboxChatScopeContextTests {
         let blankChips = MailboxChatScopeChipPolicy.chips(context: blank, selected: .sender)
 
         #expect(namedChips[0].title == "GitHub")
-        #expect(namedChips[0].accessibilityLabel == "notifications@example.com")
+        #expect(namedChips[0].accessibilityLabel.contains("notifications@example.com"))
         #expect(blankChips[0].title == "notifications")
     }
 

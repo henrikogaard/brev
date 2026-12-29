@@ -56,8 +56,15 @@ struct AssistantStarterPrompt: Identifiable, Equatable {
 
     /// The ones that make sense for one sender, one folder or the whole mailbox.
     static func suggestions(for scope: MailboxChatScope, locale: Locale = .current) -> [Self] {
-        defaults(locale: locale).filter { starter in
+        if case .thread = scope {
+            return [Self(
+                id: "summarize-thread", intent: .summarizeRecentThreads, icon: "text.alignleft",
+                title: String(localized: "Summarize this thread", bundle: .module, locale: locale)
+            )]
+        }
+        return defaults(locale: locale).filter { starter in
             switch scope {
+            case .thread: false
             case .account: true
             // Who hasn't replied is found in Sent, not in this folder.
             case .folder: starter.intent != .whoHasntReplied
@@ -73,11 +80,13 @@ struct AssistantStarterPrompt: Identifiable, Equatable {
 struct AssistantDestinationView: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.locale) private var locale
+    @Environment(\.mailboxChatProfileID) private var profileID
 
     @AppStorage(AIWriterSettings.Key.isEnabled) private var aiEnabled = false
     @AppStorage(AIWriterSettings.Key.consentGiven) private var aiConsentGiven = false
 
     let sourceID: MailSourceID?
+    private let scopeContext: MailboxChatScopeContext
     let aiBackend: (any AIBackend)?
     let aiRouteRevision: Int
     let actionFolders: [Folder]
@@ -90,6 +99,7 @@ struct AssistantDestinationView: View {
     let activeContext: MailboxAgentActiveContext?
     let undoQueue: UndoQueue?
     let search: MailboxChatSearch
+    let threadSearch: MailboxChatThreadSearch?
     let onOpenCard: (AssistantConversationCard) -> Void
     let onReplyCard: (AssistantConversationCard) -> Void
     let onOpenSettings: (() -> Void)?
@@ -101,7 +111,6 @@ struct AssistantDestinationView: View {
     let availabilityOverride: MailboxChatAvailabilityState?
 
     @StateObject private var controller: MailboxChatController
-    @State private var draftPrompt = ""
     @State private var chosenStarter: AssistantStarterPrompt?
     @FocusState private var promptFocused: Bool
     @State private var includeAttachmentsForNextMessage = false
@@ -122,6 +131,7 @@ struct AssistantDestinationView: View {
         activeContext: MailboxAgentActiveContext? = nil,
         undoQueue: UndoQueue? = nil,
         search: @escaping MailboxChatSearch,
+        threadSearch: MailboxChatThreadSearch? = nil,
         onOpenCard: @escaping (AssistantConversationCard) -> Void,
         onReplyCard: @escaping (AssistantConversationCard) -> Void,
         onOpenSettings: (() -> Void)? = nil,
@@ -146,6 +156,7 @@ struct AssistantDestinationView: View {
         self.activeContext = activeContext
         self.undoQueue = undoQueue
         self.search = search
+        self.threadSearch = threadSearch
         self.onOpenCard = onOpenCard
         self.onReplyCard = onReplyCard
         self.onOpenSettings = onOpenSettings
@@ -155,13 +166,18 @@ struct AssistantDestinationView: View {
         self.proactiveBriefing = proactiveBriefing
         self.onOpenBriefingMessage = onOpenBriefingMessage
         self.availabilityOverride = availabilityOverride
+        let context = MailboxMailContextScopeWiring.chatScopeContext(
+            mailboxChatScope: .account, sourceID: sourceID, focusedFolder: focusedFolder,
+            actionSourceScope: actionSourceScope, activeContext: activeContext, actionFolders: actionFolders
+        )
+        scopeContext = context
         _controller = StateObject(wrappedValue: MailboxChatController(
-            scope: .account,
+            scope: context.scope(for: context.defaultChipKind) ?? .account,
             sourceID: sourceID,
             aiBackend: aiBackend,
             aiRouteRevision: aiRouteRevision,
             actionFolders: actionFolders,
-            focusedFolder: focusedFolder,
+            focusedFolder: context.inbox ?? focusedFolder,
             actionSourceScope: actionSourceScope,
             supportsAllMailArchive: supportsAllMailArchive,
             executeAction: executeAction,
@@ -171,6 +187,8 @@ struct AssistantDestinationView: View {
             undoQueue: undoQueue,
             onScheduleFollowUpReminder: onScheduleFollowUpReminder,
             turns: preloadedTurns,
+            store: preloadedTurns.isEmpty ? .shared : nil,
+            threadSearch: threadSearch,
             search: search
         ))
     }
@@ -188,7 +206,8 @@ struct AssistantDestinationView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !controller.turns.isEmpty {
+            if controller.historyUnavailable { MailboxChatStorageWarning() }
+            if showsCurrentSession, !controller.turns.isEmpty {
                 AssistantTranscript(
                     controller: controller,
                     currentService: aiBackend?.transparencyLabel,
@@ -211,16 +230,11 @@ struct AssistantDestinationView: View {
         }
         .onDisappear { controller.cancel() }
         .background(theme.bgPrimary.color)
-        .onChange(of: sourceID) { _, _ in
+        .task(id: configurationID) {
             includeAttachmentsForNextMessage = false
-            reconfigureController()
-        }
-        .onChange(of: aiRouteIdentity) { _, _ in
-            includeAttachmentsForNextMessage = false
-            reconfigureController()
-        }
-        .onChange(of: activeContext) { _, _ in
-            includeAttachmentsForNextMessage = false
+            chosenStarter = nil
+            await controller.prepareHistory()
+            guard !Task.isCancelled else { return }
             reconfigureController()
         }
         .task(id: attachmentConsentAccountID) {
@@ -300,11 +314,14 @@ struct AssistantDestinationView: View {
     private var examples: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
             groupTitle(String(localized: "Examples", bundle: .module))
-            AssistantSuggestionList(suggestions: AssistantStarterPrompt.defaults(locale: locale)) { starter in
+            AssistantSuggestionList(suggestions: AssistantStarterPrompt.suggestions(
+                for: effectiveScope,
+                locale: locale
+            )) { starter in
                 prepare(starter.title, starter: starter)
             }
         }
-        if let briefing = radarBriefing {
+        if selectedChipKind == .account || selectedChipKind == .inbox, let briefing = radarBriefing {
             VStack(alignment: .leading, spacing: BrevSpacing.xs) {
                 groupTitle(String(localized: "Today", bundle: .module))
                 todayRows(briefing)
@@ -342,11 +359,12 @@ struct AssistantDestinationView: View {
 
     private var promptBar: some View {
         AssistantPromptBar(
-            text: $draftPrompt,
+            text: showsCurrentSession ? $controller.draft : .constant(""),
             isFocused: $promptFocused,
-            prompt: String(localized: "askYourMail.prompt", defaultValue: "Ask about your mail…", bundle: .module),
-            scope: (actionSourceScope.mailboxAddress ?? actionSourceScope.mailboxName).map {
-                AssistantPromptScope(title: $0, systemImage: "tray")
+            prompt: effectiveScope.fieldPrompt,
+            scope: scopeContext.promptScope(selected: selectedChipKind) { kind in
+                includeAttachmentsForNextMessage = false
+                controller.selectChip(kind, in: scopeContext)
             },
             includesAttachments: canIncludeAttachmentsForNextMessage ? $includeAttachmentsForNextMessage : nil,
             service: aiBackend.map {
@@ -357,18 +375,38 @@ struct AssistantDestinationView: View {
             isWorking: controller.isSending,
             onSend: submitComposerPrompt,
             onStop: { controller.cancel() },
-            onStartOver: controller.turns.isEmpty ? nil : { controller.startOver() }
+            onStartOver: controller.turns.isEmpty ? nil : { controller.startOver() },
+            savesHistory: controller.supportsPersistence ? $controller.savesHistory : nil
         )
+        .disabled(!showsCurrentSession)
     }
 
     private func prepare(_ question: String, starter: AssistantStarterPrompt? = nil) {
+        guard showsCurrentSession else { return }
         chosenStarter = starter
-        draftPrompt = question
+        controller.draft = question
         promptFocused = true
     }
 
-    private var aiRouteIdentity: String {
-        Self.routeIdentity(revision: aiRouteRevision, backend: aiBackend)
+    private var selectedChipKind: MailboxChatScopeChipKind { controller.selectedChip(in: scopeContext) }
+    private var effectiveScope: MailboxChatScope { scopeContext.scope(for: selectedChipKind) ?? .account }
+    private var chatFolder: Folder? { selectedChipKind == .inbox ? scopeContext.inbox : focusedFolder }
+
+    private var showsCurrentSession: Bool {
+        controller.matchesSession(
+            scope: effectiveScope, sourceID: sourceID, aiBackend: aiBackend, aiRouteRevision: aiRouteRevision,
+            focusedFolder: chatFolder, profileID: profileID
+        )
+    }
+
+    private var configurationID: MailboxChatConfigurationID {
+        MailboxChatConfigurationID(
+            selectedChipKind: selectedChipKind, scopeTitle: scopeContext.chipTitle(for: selectedChipKind),
+            sourceID: sourceID, aiBackendIdentifier: Self.routeIdentity(revision: aiRouteRevision, backend: aiBackend),
+            aiRouteRevision: aiRouteRevision, actionFolders: actionFolders, focusedFolder: focusedFolder,
+            actionSourceScope: actionSourceScope, activeContext: activeContext,
+            profileID: profileID
+        )
     }
 
     static func routeIdentity(revision: Int, backend: (any AIBackend)?) -> String {
@@ -377,12 +415,12 @@ struct AssistantDestinationView: View {
 
     private func reconfigureController() {
         controller.configure(
-            scope: .account,
+            scope: effectiveScope,
             sourceID: sourceID,
             aiBackend: aiBackend,
             aiRouteRevision: aiRouteRevision,
             actionFolders: actionFolders,
-            focusedFolder: focusedFolder,
+            focusedFolder: chatFolder,
             actionSourceScope: actionSourceScope,
             supportsAllMailArchive: supportsAllMailArchive,
             executeAction: executeAction,
@@ -391,6 +429,8 @@ struct AssistantDestinationView: View {
             activeContext: activeContext,
             undoQueue: undoQueue,
             onScheduleFollowUpReminder: onScheduleFollowUpReminder,
+            profileID: profileID,
+            threadSearch: threadSearch,
             search: search
         )
     }
@@ -417,8 +457,8 @@ struct AssistantDestinationView: View {
     private func submitComposerPrompt() {
         let allowAttachments = canIncludeAttachmentsForNextMessage && includeAttachmentsForNextMessage
         // Indexed attachment text is only available via the consent-aware tool runner.
-        let intent = !allowAttachments && chosenStarter?.title == draftPrompt ? chosenStarter?.intent : nil
-        submit(draftPrompt, starterIntent: intent, allowAttachmentReading: allowAttachments)
+        let intent = !allowAttachments && chosenStarter?.title == controller.draft ? chosenStarter?.intent : nil
+        submit(controller.draft, starterIntent: intent, allowAttachmentReading: allowAttachments)
     }
 
     private func submit(
@@ -426,6 +466,7 @@ struct AssistantDestinationView: View {
         starterIntent: MailboxChatStarterIntent? = nil,
         allowAttachmentReading: Bool = false
     ) {
+        guard showsCurrentSession else { return }
         switch AssistantPromptSubmissionGate.evaluate(
             prompt: prompt,
             isSending: controller.isSending,
@@ -439,7 +480,7 @@ struct AssistantDestinationView: View {
             onOpenSettings?()
         case .send(let trimmed):
             includeAttachmentsForNextMessage = false
-            draftPrompt = ""
+            controller.draft = ""
             chosenStarter = nil
             promptFocused = false
             Task {

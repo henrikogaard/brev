@@ -28,9 +28,9 @@ struct MailboxChatScopeChipPolicyTests {
         )
         let chips = MailboxChatScopeChipPolicy.chips(context: context, selected: .sender)
 
-        #expect(chips.map(\.kind) == [.sender, .folder, .account])
+        #expect(chips.map(\.kind) == [.sender, .folder, .account, .thread, .inbox])
         #expect(chips[0].title == "ada")
-        #expect(chips[0].accessibilityLabel == "ada@example.com")
+        #expect(chips[0].accessibilityLabel.contains("ada@example.com"))
         #expect(chips[0].isEnabled)
         #expect(chips[0].isSelected)
         #expect(chips[1].isEnabled)

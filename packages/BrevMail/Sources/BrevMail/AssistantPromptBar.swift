@@ -76,6 +76,8 @@ struct AssistantPromptBar: View {
     let onStop: () -> Void
     /// `nil` while there is nothing to clear.
     let onStartOver: (() -> Void)?
+    var savesHistory: Binding<Bool>?
+    @State private var confirmHistoryRemoval = false
 
     private var isEmpty: Bool {
         text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -83,8 +85,43 @@ struct AssistantPromptBar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            if let scope { conversationPicker(scope) }
             field
             footnote
+        }
+        .confirmationDialog(
+            Text("Stop saving chats on this device?", bundle: .module),
+            isPresented: $confirmHistoryRemoval, titleVisibility: .visible
+        ) {
+            Button(role: .destructive) { savesHistory?.wrappedValue = false } label: {
+                Text("Remove Saved Chats", bundle: .module)
+            }
+        } message: {
+            Text("This removes saved chats for all accounts on this device. Current chats stay open until you quit Brev.",
+                 bundle: .module)
+        }
+    }
+
+    /// Keep the frequent choices in reach. The field menu also offers other
+    /// folders and the full account, and spells out the sender's address.
+    @ViewBuilder private func conversationPicker(_ scope: AssistantPromptScope) -> some View {
+        let choices = scope.choices.filter {
+            $0.isEnabled && ($0.kind == .inbox || $0.kind == .thread || $0.kind == .sender)
+        }
+        if choices.count > 1, let selected = choices.first(where: \.isSelected) {
+            BrevSegmentedControl(
+                String(localized: "Search in", bundle: .module),
+                selection: Binding(get: { selected.kind }, set: scope.onSelect),
+                segments: choices.map { choice in
+                    let title = choice.kind == .sender ? String(
+                        localized: "chat.scope.sender",
+                        defaultValue: "This sender",
+                        bundle: .module
+                    ) : choice.title
+                    return BrevSegment(title, value: choice.kind)
+                },
+                size: .regular, expands: true
+            )
         }
     }
 
@@ -98,7 +135,7 @@ struct AssistantPromptBar: View {
             .labelsHidden()
             .accessibilityLabel(Text(verbatim: prompt))
             .lineLimit(1 ... 6)
-            .brevFont(.body)
+            .brevFont(.body, desktopSize: 14)
             .foregroundStyle(theme.textPrimary.color)
             .focused(isFocused)
             #if os(macOS)
@@ -203,6 +240,30 @@ struct AssistantPromptBar: View {
         HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
             serviceControl
             Spacer(minLength: 0)
+            if let savesHistory {
+                Menu {
+                    Toggle(isOn: Binding(
+                        get: { savesHistory.wrappedValue },
+                        set: { value in
+                            if value { savesHistory.wrappedValue = true } else { confirmHistoryRemoval = true }
+                        }
+                    )) {
+                        Text("Save chat history on this device", bundle: .module)
+                    }
+                } label: {
+                    Image(systemName: savesHistory.wrappedValue ? "ellipsis.circle" : "clock.badge.xmark")
+                        .imageScale(.large)
+                    #if os(iOS)
+                        .frame(minWidth: BrevHitTarget.minimum, minHeight: BrevHitTarget.minimum)
+                    #else
+                        .frame(width: 24, height: 24)
+                    #endif
+                        .contentShape(Rectangle())
+                }
+                .assistantPromptMenu()
+                .accessibilityLabel(Text("Chat History", bundle: .module))
+                .help(Text("Chat History", bundle: .module))
+            }
             if let onStartOver {
                 Button(action: onStartOver) {
                     Text("Start Over", bundle: .module)

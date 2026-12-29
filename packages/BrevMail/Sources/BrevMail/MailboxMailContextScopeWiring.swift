@@ -34,10 +34,13 @@ enum MailboxMailContextScopeWiring {
         focusedFolder: Folder?,
         folderDisplayName: String? = nil,
         actionSourceScope: MailboxActionAgentSourceScope,
-        senderName: String? = nil
+        senderName: String? = nil,
+        activeContext: MailboxAgentActiveContext? = nil,
+        actionFolders: [Folder] = []
     ) -> MailboxChatScopeContext {
-        MailboxChatScopeContext(
-            senderEmail: senderEmail(from: mailboxChatScope),
+        let threadID = activeContext?.selectedThreadID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return MailboxChatScopeContext(
+            senderEmail: senderEmail(from: mailboxChatScope) ?? activeContext?.selectedSenderEmail,
             folder: focusedFolder,
             folderDisplayName: folderDisplayName,
             accountLabel: accountChipLabel(
@@ -45,7 +48,9 @@ enum MailboxMailContextScopeWiring {
                 actionSourceScope: actionSourceScope
             ),
             sourceID: sourceID,
-            senderName: senderName
+            senderName: senderName ?? activeContext?.selectedSenderName,
+            threadID: threadID?.isEmpty == false ? threadID : activeContext?.selectedMessageID,
+            inbox: actionFolders.first { $0.role == .inbox }
         )
     }
 

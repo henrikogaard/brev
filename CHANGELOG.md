@@ -15,6 +15,9 @@ All notable changes to Brev are documented here.
 
 ### Highlights
 
+- **Keep your place in long inboxes.** Brev keeps a smaller set of rows on screen as older mail loads and restores the visible message when new mail arrives. Background maintenance waits for the inbox to open.
+- **Paper and Graphite** now pair a blue action color with distinct navigation and reading surfaces. Selected rows keep a visible highlight when focus moves, and compact lists have larger text.
+
 - **Calendar, Contacts and Tasks live in the main window.** Switch between them and Mail with four buttons. Edit one date of a repeating event or the whole series, work offline, and choose read-only or editing for each service.
 - **More of your mail is encrypted on this device.** Brev encrypts messages, drafts and attachments in its mail databases with a key in your Keychain. Downloaded message text and drafts for IMAP accounts are still plain files that rely on FileVault or iPhone data protection. See [PRIVACY.md](PRIVACY.md).
 - **Gmail works like Gmail.** Create, rename and nest labels, edit filters and auto-replies, block senders, empty Trash and Spam, send with S/MIME, and get new mail within seconds.
@@ -171,6 +174,10 @@ All notable changes to Brev are documented here.
 - Repeating CalDAV events with moved dates sync without a crash. An incomplete server answer no longer hides events you already have.
 
 ### Ask Brev and AI Writer
+
+- Keep separate conversations in **Inbox**, **This thread** and **This sender**. Opening other mail leaves your Inbox conversation in place. Brev saves completed questions and answers encrypted on this device. Use **Start Over** to clear one conversation or **Chat History** to turn off saving and remove all saved chats.
+- Ask Brev updates long answers in batches and leaves the sender history alone while you chat. Mail tools check the selected mailbox and conversation before returning results.
+- On Mac, Brev checks the connector, sign-in, session and mail bridge before changing your assistant. If setup stops, Settings explains how to sign in and try again.
 
 - The assistant is called **Ask Brev** on every device. It starts with examples, shows the messages behind an answer, and has **Try Again** and **Start Over**.
 - AI Writer keeps your signature and the message you reply to. Before, **Replace Draft** removed both, and your own text was improved together with the quoted message.

@@ -60,46 +60,56 @@ struct AssistantTranscript: View {
     let onAskAgain: (String) -> Void
 
     private static let edge = BrevSpacing.lg
+    @State private var topExchange: Int?
 
     var body: some View {
         let exchanges = AssistantExchange.split(controller.turns)
         let services = Self.serviceChanges(in: controller.turns, current: currentService)
+        let key = controller.conversationKey
         GeometryReader { proxy in
-            ScrollViewReader { scroller in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: BrevSpacing.xl) {
-                        ForEach(exchanges) { exchange in
-                            let isLatest = exchange.id == exchanges.last?.id
-                            exchangeView(exchange, services: services, isLatest: isLatest)
-                                // The latest question can always scroll to the top, and
-                                // its answer grows in the space below it.
-                                .frame(
-                                    maxWidth: .infinity,
-                                    minHeight: isLatest ? max(0, proxy.size.height - 2 * Self.edge) : 0,
-                                    alignment: .topLeading
-                                )
-                                .id(exchange.id)
-                        }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: BrevSpacing.xl) {
+                    ForEach(exchanges) { exchange in
+                        let isLatest = exchange.id == exchanges.last?.id
+                        exchangeView(exchange, services: services, isLatest: isLatest)
+                            // The latest question can always scroll to the top, and
+                            // its answer grows in the space below it.
+                            .frame(
+                                maxWidth: .infinity,
+                                minHeight: isLatest ? max(0, proxy.size.height - 2 * Self.edge) : 0,
+                                alignment: .topLeading
+                            )
+                            .id(exchange.id)
                     }
-                    .frame(maxWidth: maxWidth, alignment: .leading)
-                    .padding(Self.edge)
-                    .frame(maxWidth: .infinity)
                 }
-                .scrollContentBackground(.hidden)
-                #if os(iOS)
-                    .scrollDismissesKeyboard(.interactively)
-                #endif
-                    .onAppear {
-                        if exchanges.count > 1, let latest = exchanges.last { scroller.scrollTo(latest.id, anchor: .top) }
-                    }
-                    .onChange(of: exchanges.last?.id) { _, latest in
-                        guard let latest else { return }
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
-                            scroller.scrollTo(latest, anchor: .top)
-                        }
-                    }
+                .scrollTargetLayout()
+                .frame(maxWidth: maxWidth, alignment: .leading)
+                .padding(Self.edge)
+                .frame(maxWidth: .infinity)
             }
+            .scrollContentBackground(.hidden)
+            #if os(iOS)
+                .scrollDismissesKeyboard(.interactively)
+            #endif
+                .scrollPosition(id: $topExchange, anchor: .top)
+                .onChange(of: key, initial: true) { _, newKey in
+                    if let newKey, let position = controller.readingPosition(for: newKey),
+                       exchanges.contains(where: { $0.id == position }) {
+                        topExchange = position
+                    } else {
+                        topExchange = exchanges.last?.id
+                    }
+                }
+                .onChange(of: topExchange) { _, position in
+                    guard let key, let position else { return }
+                    controller.setReadingPosition(position, for: key)
+                }
+                .onChange(of: exchanges.last?.id) { old, latest in
+                    guard let old, let latest, latest > old else { return }
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { topExchange = latest }
+                }
         }
+        .id(key)
     }
 
     private func exchangeView(_ exchange: AssistantExchange, services: [Int: String], isLatest: Bool) -> some View {
@@ -170,7 +180,7 @@ private struct AssistantTurnView: View {
     @Environment(\.brevTheme) private var theme
 
     let turn: MailboxChatTurnKind
-    @ObservedObject var controller: MailboxChatController
+    let controller: MailboxChatController
     let folderName: (String) -> String?
     let onOpen: (AssistantConversationCard) -> Void
     let onReply: ((AssistantConversationCard) -> Void)?
@@ -182,13 +192,20 @@ private struct AssistantTurnView: View {
             question(text)
         case .streaming(let text, let status, _):
             VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                if !text.isEmpty { AssistantAnswerText(text: text) }
+                if !text.isEmpty {
+                    // Render partial Markdown as inert text once per coalesced paint.
+                    Text(verbatim: text)
+                        .brevFont(.body, desktopSize: 14)
+                        .lineSpacing(4)
+                        .foregroundStyle(theme.textPrimary.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 AssistantProgressRow(status: status)
             }
         case .answer(let text, let citations, _):
             answer(text, presentation: AssistantAnswerCardsBuilder.build(citations: citations))
         case .clarification(let text, _):
-            AssistantAnswerText(text: text)
+            AssistantAnswerText(text: text).equatable()
         case .error(let text, _):
             BrevInlineStatus(
                 message: text,
@@ -297,7 +314,7 @@ private struct AssistantTurnView: View {
                 .padding(.horizontal, BrevSpacing.md)
                 .padding(.vertical, BrevSpacing.sm)
                 .background(
-                    theme.accent.color.opacity(theme.mode == .dark ? 0.24 : 0.12),
+                    theme.selection.color,
                     in: RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
                 )
                 .accessibilityLabel(Text("You asked: \(text)", bundle: .module))
@@ -306,7 +323,7 @@ private struct AssistantTurnView: View {
 
     private func answer(_ text: String, presentation: AssistantAnswerPresentation) -> some View {
         VStack(alignment: .leading, spacing: BrevSpacing.md) {
-            AssistantAnswerText(text: text)
+            AssistantAnswerText(text: text).equatable()
             if !presentation.sections.isEmpty {
                 AssistantSourceList(presentation: presentation, onOpen: onOpen)
             }
@@ -457,15 +474,17 @@ private struct AssistantSourceRow: View {
 
 /// An answer's words. Bold text and lists that a service writes as Markdown are
 /// drawn as such; see ``AssistantAnswerFormatter`` for links.
-struct AssistantAnswerText: View {
+struct AssistantAnswerText: View, Equatable {
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.text == rhs.text }
+
     @Environment(\.brevTheme) private var theme
 
     let text: String
 
     var body: some View {
         Text(AssistantAnswerFormatter.attributed(text))
-            .brevFont(.body)
-            .lineSpacing(2)
+            .brevFont(.body, desktopSize: 14)
+            .lineSpacing(4)
             .foregroundStyle(theme.textPrimary.color)
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)

@@ -114,7 +114,7 @@ struct MailboxMailContextScopeWiringTests {
             actionSourceScope: actionSourceScope
         )
 
-        #expect(context.defaultChipKind == .sender)
+        #expect(context.defaultChipKind == .folder)
         #expect(context.isChipEnabled(.account))
     }
 

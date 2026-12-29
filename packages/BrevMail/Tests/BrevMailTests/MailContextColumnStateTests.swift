@@ -41,7 +41,7 @@ struct MailContextColumnStateTests {
         ))
 
         restored.senderEmail = "grace@example.com"
-        #expect(chat.selectedChip(in: restored) == .sender)
+        #expect(chat.selectedChip(in: restored) == .account)
         chat.configure(scope: .account, sourceID: source, aiBackend: nil, aiRouteRevision: 2, search: { _, _ in [] })
         #expect(chat.turns.isEmpty)
         #expect(chat.actionConfirmations.isEmpty)
@@ -56,23 +56,8 @@ struct MailContextColumnStateTests {
         #expect(chat.actionConfirmations.isEmpty)
     }
 
-    @Test("inspector drafts stay with their source when a window switches layout or mailbox")
-    func windowDrafts() {
-        var drafts = MailContextDrafts()
-        let home = MailSourceID(accountID: "private", mailboxID: "inbox")
-        let work = MailSourceID(accountID: "work", mailboxID: "inbox")
-        drafts[home] = "Lunch?"
-        #expect(drafts[work].isEmpty)
-        #expect(drafts[nil].isEmpty)
-        drafts[work] = "Project"
-        #expect(drafts[home] == "Lunch?")
-        drafts[home] = ""
-        #expect(drafts[home].isEmpty)
-        #expect(drafts[work] == "Project")
-    }
-
-    @Test("selected message defaults chat to its sender")
-    func selectedMessageDefaultsChatToSender() {
+    @Test("selected message provides the available sender scope")
+    func selectedMessageSuppliesSenderScope() {
         let selected = Self.header(senderEmail: "ada@example.com")
 
         let scope = MailContextColumnScopePolicy.chatScope(

@@ -721,6 +721,11 @@ public final class AppSession {
         localMCPBroker = broker
         #if os(macOS)
         localMCPServer = LocalMCPUnixSocketServer(broker: broker)
+        broker.startProbeServer = { [weak self] in
+            guard let server = self?.localMCPServer else { throw MailboxToolError.accountUnavailable }
+            try server.start()
+        }
+        broker.reconcileAfterProbe = { [weak self] in self?.reconcileLocalMCPServer() }
         localAssistant = LocalAssistant(defaults: aiSettingsDefaults, broker: broker)
         agentAccessSettingsObserver = notificationCenter.addObserver(
             forName: .brevAgentAccessSettingsDidChange,
@@ -1274,6 +1279,7 @@ public final class AppSession {
     /// Forgets which assistant a removed account had, and ends its conversations.
     private func removeAssistantChoice(accountID: String) async {
         AIAssistantChoiceStore(defaults: aiSettingsDefaults).removeAccount(accountID)
+        await MailboxChatStore.shared.removeAccount(accountID)
         #if os(macOS)
         await localAssistant?.endSessions(accountID: accountID)
         #endif
@@ -1291,6 +1297,10 @@ public final class AppSession {
     /// Runs AI apps through a stand-in instead of Brev's helper.
     func useAgentHelperForTesting(_ helper: any AgentHelping) {
         guard let localMCPBroker else { return }
+        // The scripted helper uses the in-process broker. Parallel fixtures must
+        // never start a listener on the running app's socket, even during setup.
+        localMCPServer = nil
+        localMCPBroker.startProbeServer = nil
         localAssistant = LocalAssistant(helper: helper, defaults: aiSettingsDefaults, broker: localMCPBroker)
     }
     #endif
@@ -1886,7 +1896,8 @@ public final class AppSession {
     /// Runs the user-private socket for Brev's mail tools while something may use it: the AI app that helps with mail,
     /// or programs outside Brev if the user has let them in (off by default, ADR-0095 §1).
     public func reconcileLocalMCPServer() {
-        if AgentAccessSettings.load(from: aiSettingsDefaults).isEnabled
+        if localMCPBroker?.hasAssistantProbe == true
+            || AgentAccessSettings.load(from: aiSettingsDefaults).isEnabled
             || LocalAssistantSettings.load(from: aiSettingsDefaults).clientID != nil {
             do {
                 try localMCPServer?.start()

@@ -35,7 +35,7 @@ struct MailInspectorChatSession: ViewModifier {
 
     let route: Route
     @State private var chat = MailboxChatController(
-        scope: .account, sourceID: nil, aiBackend: nil, search: { _, _ in [] }
+        scope: .account, sourceID: nil, aiBackend: nil, store: .shared, search: { _, _ in [] }
     )
 
     func body(content: Content) -> some View {
@@ -44,16 +44,6 @@ struct MailInspectorChatSession: ViewModifier {
                 // The panel's configuration task doesn't run while the inspector is hidden.
                 chat.discardIfRouteChanged(sourceID: route.sourceID, provider: route.provider, revision: route.revision)
             }
-    }
-}
-
-/// Window-local draft text survives transitions between Mail layouts.
-struct MailContextDrafts {
-    private var drafts: [MailSourceID?: String] = [:]
-
-    subscript(sourceID: MailSourceID?) -> String {
-        get { drafts[sourceID] ?? "" }
-        set { drafts[sourceID] = newValue.isEmpty ? nil : newValue }
     }
 }
 
@@ -95,7 +85,6 @@ struct MailContextColumn: View {
     /// nil draws them at the top of the column.
     var tabSelection: Binding<MailContextColumnTab>?
     var usesInlineTabs = false
-    var chatDraft: Binding<String>?
 
     @State private var inlineTab = MailContextColumnTab.sender
     @State private var hasMountedChat = false
@@ -163,20 +152,22 @@ struct MailContextColumn: View {
         let isChatSelected = activeTab.wrappedValue == .chat
         let effectiveChatHeader = isChatSelected ? selectedHeader : chatSelectedHeader
         return ZStack {
-            tabPane(.sender) {
-                SenderContextTabPane(
-                    selectedHeader: selectedHeader,
-                    sourceID: sourceID,
-                    backend: backend,
-                    folderNameByID: folderNameByID,
-                    composeActions: composeActions,
-                    onOpenMessage: onOpenMessage,
-                    onShowAllFromSender: onShowAllFromSender,
-                    contactActions: contactActions,
-                    onOpenCalendar: onOpenCalendar,
-                    onOpenContacts: onOpenContacts,
-                    onOpenChat: { activeTab.wrappedValue = .chat }
-                )
+            if !isChatSelected {
+                tabPane(.sender) {
+                    SenderContextTabPane(
+                        selectedHeader: selectedHeader,
+                        sourceID: sourceID,
+                        backend: backend,
+                        folderNameByID: folderNameByID,
+                        composeActions: composeActions,
+                        onOpenMessage: onOpenMessage,
+                        onShowAllFromSender: onShowAllFromSender,
+                        contactActions: contactActions,
+                        onOpenCalendar: onOpenCalendar,
+                        onOpenContacts: onOpenContacts,
+                        onOpenChat: { activeTab.wrappedValue = .chat }
+                    )
+                }
             }
             tabPane(.chat) {
                 if hasMountedChat || isChatSelected {
@@ -186,7 +177,6 @@ struct MailContextColumn: View {
                                 selectedHeader: effectiveChatHeader,
                                 focusedFolder: focusedFolder
                             ),
-                            draft: chatDraft,
                             sharedController: inspectorChat,
                             sourceID: sourceID,
                             senderDisplayName: resolvedSenderDisplayName(for: effectiveChatHeader),
@@ -207,11 +197,14 @@ struct MailContextColumn: View {
                                 selectedThreadID: effectiveChatHeader?.threadID,
                                 selectedSenderName: effectiveChatHeader?.from.name,
                                 selectedSenderEmail: effectiveChatHeader?.from.email,
-                                selectedFolderID: focusedFolder?.id,
+                                selectedFolderID: effectiveChatHeader?.folderID ?? focusedFolder?.id,
                                 selectedFolderName: focusedFolder?.name
                             ),
                             undoQueue: undoQueue,
                             search: mailboxChatSearch,
+                            threadSearch: MailboxChatSearchBridge.threadSearch(
+                                backend: backend, anchor: effectiveChatHeader, sourceID: sourceID
+                            ),
                             onOpenCitation: { citation in
                                 onOpenMessage(citation.recentItem)
                             },
@@ -671,7 +664,6 @@ struct MailContextInspectorModifier: ViewModifier {
     var onOpenCalendar: (() -> Void)?
     var onOpenContacts: (() -> Void)?
     var showsOverlay = false
-    var chatDraft: Binding<String>?
     var onScheduleFollowUpReminder: (@MainActor (FollowUpReminder, String) -> Void)?
     var toolRuntime: MailboxToolRuntime?
     var memoryStore: AgentMemoryStore?
@@ -749,8 +741,7 @@ struct MailContextInspectorModifier: ViewModifier {
             // The opt-in AppKit toolbar has no SwiftUI items, so the
             // column draws its own tabs there.
             tabSelection: $selectedTab,
-            usesInlineTabs: showsOverlay || BrevMailToolbarRuntime.usesNativeToolbar,
-            chatDraft: chatDraft
+            usesInlineTabs: showsOverlay || BrevMailToolbarRuntime.usesNativeToolbar
         )
 
         if platform == .macOS, let width = MailPaneColumnWidthPolicy.mailContext(platform: platform) {
@@ -865,7 +856,6 @@ private struct MailContextColumnHost: View {
     let onScheduleFollowUpReminder: (@MainActor (FollowUpReminder, String) -> Void)?
     let tabSelection: Binding<MailContextColumnTab>?
     let usesInlineTabs: Bool
-    let chatDraft: Binding<String>?
 
     var body: some View {
         if isActive {
@@ -893,8 +883,7 @@ private struct MailContextColumnHost: View {
                 onOpenContacts: onOpenContacts,
                 onScheduleFollowUpReminder: onScheduleFollowUpReminder,
                 tabSelection: tabSelection,
-                usesInlineTabs: usesInlineTabs,
-                chatDraft: chatDraft
+                usesInlineTabs: usesInlineTabs
             )
         } else {
             Color.clear
