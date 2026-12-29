@@ -53,6 +53,11 @@ private struct BrevSwitch: ViewModifier {
     @Environment(\.brevTheme) private var theme
 
     func body(content: Content) -> some View {
+        #if os(macOS)
         content.toggleStyle(.switch).tint(theme.switchFill.color)
+        #else
+        // A toggle is already a switch on iPhone and iPad.
+        content.tint(theme.switchFill.color)
+        #endif
     }
 }
