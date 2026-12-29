@@ -75,7 +75,7 @@ struct ReaderQuickReplyBottomFade: View {
                     stops: [
                         .init(color: Color.clear, location: 0),
                         .init(
-                            color: theme.bgPrimary.color.opacity(0.95),
+                            color: theme.bgPrimary.color,
                             location: min(1, Self.fadeHeight / max(1, proxy.size.height))
                         )
                     ],
