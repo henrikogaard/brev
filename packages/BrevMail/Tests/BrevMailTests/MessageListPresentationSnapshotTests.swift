@@ -19,6 +19,122 @@ import Testing
 
 @Suite("Message list presentation snapshot")
 struct MessageListPresentationSnapshotTests {
+    private struct Row: Identifiable {
+        let id: String
+    }
+
+    private struct Section: Identifiable {
+        let id: Int
+        let rows: [Row]
+    }
+
+    @Test("a deep list stays bounded in both directions and keeps the full keyboard range", arguments: [false, true])
+    func bidirectionalWindow(grouped: Bool) throws {
+        let rows = (0 ..< 10000).map { Row(id: String($0)) }
+        let groups = grouped ? stride(from: 0, to: rows.count, by: 1000).map {
+            Section(id: $0, rows: Array(rows[$0 ..< $0 + 1000]))
+        } : []
+        func makeWindow(startID: String?) -> MessageListWindow<Section, Row> {
+            MessageListWindow(rows: rows, sections: groups, members: \.rows, startID: startID)
+        }
+        var window = makeWindow(startID: nil)
+        for forward in [true, false] {
+            var traversed = Set<String>()
+            for _ in 0 ..< 100 {
+                let rendered = grouped ? window.groups.flatMap(\.rows) : window.rows
+                try #require(rendered.count == MessageListViewport.capacity)
+                #expect(rendered.map(\.id) == rows[window.bounds].map(\.id))
+                traversed.formUnion(rendered.map(\.id))
+                if !(forward ? window.hasOlder : window.hasNewer) { break }
+                let next = makeWindow(startID: window.startID(movingForward: forward))
+                #expect(next.bounds.overlaps(window.bounds))
+                window = next
+            }
+            #expect(traversed.count == rows.count)
+        }
+        let last = try #require(window.index(of: "9999"))
+        let jumped = makeWindow(startID: window.startID(at: last - MessageListViewport.capacity / 2))
+        #expect(jumped.bounds.contains(last))
+    }
+
+    @Test("a prepend preserves the start identity and a collapsed section keeps its disclosure")
+    func prependedWindow() {
+        let rows = (0 ..< 1000).map { Row(id: String($0)) }
+        let inserted = [Row(id: "new")] + rows
+        let groups = [
+            Section(id: 1, rows: Array(inserted.prefix(400))),
+            Section(id: 2, rows: []),
+            Section(id: 3, rows: Array(inserted.dropFirst(400)))
+        ]
+        let window = MessageListWindow(rows: inserted, sections: groups, members: \.rows, startID: "100")
+        #expect(window.groups.map(\.id) == [1, 2, 3])
+        #expect(window.groups.first?.rows.first?.id == "100")
+        #expect(window.bounds.lowerBound == 101)
+    }
+
+    @Test("10k-row cached inbox consumes an older page through the production projection and navigation path")
+    @MainActor
+    func deepTailBudget() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let key = Self.key(collapsedDateSectionIDs: [], calendarDay: Self.calendar.startOfDay(for: now))
+        let initial = (0 ..< 10000).map { Self.header(id: "m-\($0)", date: now.addingTimeInterval(-Double($0))) }
+        let page = (10000 ..< 10200).map { Self.header(id: "m-\($0)", date: now.addingTimeInterval(-Double($0))) }
+        let cache = MessageListPresentationSnapshotCache()
+        _ = cache.snapshot(for: key, headers: initial) { Self.snapshot(headers: initial, collapsedDateSectionIDs: []) }
+        let navigation = MailNavigationState(
+            selectedFolderID: "inbox",
+            selectedMessageID: "m-9000",
+            currentFolderHeaders: initial
+        )
+        #expect(navigation.selectedHeader?.id == "m-9000")
+        let clock = ContinuousClock()
+        let start = clock.now
+        let contains = navigation.pageMembership(for: initial)
+        let new = page.filter { !contains($0.id) }
+        let combined = initial + new
+        try #require(cache.appendTailInPlace(previousHeaders: initial, appended: new, newHeaders: combined,
+                                             calendar: Self.calendar, now: now))
+        let projection = cache.snapshot(for: key, headers: combined) { Self.snapshot(headers: [], collapsedDateSectionIDs: []) }
+        navigation.adoptAppendedHeaders(projection.navigationHeaders, after: initial)
+        let elapsed = clock.now - start
+        #expect(projection.headers.sharesRetainedBuffer(with: combined))
+        #expect(navigation.currentFolderHeaders.sharesRetainedBuffer(with: combined))
+        #expect(navigation.selectedHeader?.id == "m-9000")
+        #expect(navigation.currentFolderHeaders.last?.id == "m-10199")
+        #expect(elapsed < .milliseconds(250))
+    }
+
+    @Test("ordered pages share one source buffer and preserve thread offsets after replies and metadata edits")
+    func sharedTailBuffer() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let key = Self.key(collapsedDateSectionIDs: [], calendarDay: Self.calendar.startOfDay(for: now))
+        let first = [Self.header(id: "a", date: now)]
+        let second = [Self.header(id: "b", date: now)]
+        let combined = first + second
+        let cache = MessageListPresentationSnapshotCache()
+        _ = cache.snapshot(for: key, headers: first) { Self.snapshot(headers: first, collapsedDateSectionIDs: []) }
+        try #require(cache.appendTailInPlace(previousHeaders: first, appended: second, newHeaders: combined,
+                                             calendar: Self.calendar, now: now))
+        let joined = cache.snapshot(for: key, headers: combined) { Self.snapshot(headers: [], collapsedDateSectionIDs: []) }
+        #expect(joined.headers.sharesRetainedBuffer(with: combined))
+        #expect(joined.filteredUngroupedHeaders.sharesRetainedBuffer(with: combined))
+        #expect(joined.navigationHeaders.sharesRetainedBuffer(with: combined))
+        let replies = [Self.header(id: "c", threadID: "a", date: now.addingTimeInterval(-60)),
+                       Self.header(id: "d", threadID: "a", date: now.addingTimeInterval(-120))]
+        let extended = combined + replies
+        try #require(cache.appendTailInPlace(previousHeaders: combined, appended: replies, newHeaders: extended,
+                                             calendar: Self.calendar, now: now))
+        let grouped = cache.snapshot(for: key, headers: extended) { Self.snapshot(headers: [], collapsedDateSectionIDs: []) }
+        #expect(grouped.headersByThreadID.count(for: "a") == 3)
+        #expect(grouped.headersByThreadID["a"]?.map(\.id) == ["d", "c", "a"])
+        #expect(joined.headersByThreadID["a"] == first)
+        var changed = replies[0]
+        changed.snippet = "New preview"
+        let patched = grouped.updatingMetadataInPlace(updatedByID: ["c": changed], unreadDelta: 0)
+        #expect(patched.headersByThreadID["a"]?[1] == changed)
+        #expect(grouped.headersByThreadID["a"]?[1] == replies[0])
+    }
+
     @Test("row representation does not change the reader target or expansion state")
     @MainActor
     func selectionTargetIsUnchanged() {

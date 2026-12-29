@@ -17,6 +17,36 @@ import Testing
 
 @Suite("MessageListRefreshMerge")
 struct MessageListRefreshMergeTests {
+    @Test("only a burst of newer messages can displace the whole first page without dropping a reading window")
+    func fullPageBurst() {
+        let loaded = [4, 3, 2, 1]
+            .map { Self.makeHeader(id: String($0), subject: "", date: Date(timeIntervalSince1970: Double($0))) }
+        func displaced(_ dates: [Int], sameFolder: Bool = true, next: String? = "2") -> Bool {
+            let arrivals = dates
+                .map { Self.makeHeader(id: String($0), subject: "", date: Date(timeIntervalSince1970: Double($0))) }
+            return MessageListRefreshMerge.displacedWindow(
+                sameFolder: sameFolder, previousIDs: ["4", "3"], refreshedIDs: Set(arrivals.map(\.id)),
+                previous: loaded, refreshed: arrivals, next: next
+            )
+        }
+        #expect(displaced([6, 5]))
+        #expect(!displaced([6, 5], sameFolder: false))
+        #expect(!displaced([6, 5], next: nil))
+        #expect(!displaced([5, 4]))
+        #expect(!displaced([2, 1]))
+    }
+
+    @MainActor
+    @Test("page membership skips prior messages and duplicate IDs from the same response")
+    func indexedPage() async throws {
+        let rows = ["a", "b", "b", "c"].map { Self.makeHeader(id: $0, subject: "", date: .now) }
+        let page = try await MessageListRefreshMerge.olderPage(start: "2", containsLoadedID: { $0 == "a" }, visited: []) { _ in
+            (rows, nil)
+        }
+        #expect(page.headers.map(\.id) == ["b", "c"])
+        #expect(page.next == nil)
+    }
+
     @Test("An identical first page retains the loaded buffer, but a preview change is visible")
     func unchangedPrefix() {
         let rows = ["a", "b"].map { Self.makeHeader(id: $0, subject: $0, date: .now) }

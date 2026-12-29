@@ -32,7 +32,15 @@ final class ListRowSelectionFlag {
 /// Rows read their own flag instead, and a step changes only two flags.
 @MainActor
 final class ListRowSelection<ID: Hashable> {
-    private var flags: [ID: ListRowSelectionFlag] = [:]
+    // List already owns each live row. Do not retain a flag forever for every
+    // message the user has ever scrolled past.
+    private struct WeakFlag {
+        weak var value: ListRowSelectionFlag?
+    }
+
+    private var flags: [ID: WeakFlag] = [:]
+    private var nextSweep = 128
+    private var suppressedReveal: (message: MessageHeader.ID, source: MailSourceID?)?
     private(set) var selectedID: ID?
 
     var flagCount: Int { flags.count }
@@ -41,18 +49,38 @@ final class ListRowSelection<ID: Hashable> {
     ///
     /// Creating a flag publishes nothing, so a list body may call this.
     func flag(for id: ID) -> ListRowSelectionFlag {
-        if let flag = flags[id] { return flag }
+        if let flag = flags[id]?.value { return flag }
+        if flags.count >= nextSweep {
+            flags = flags.filter { $0.value.value != nil }
+            nextSweep = flags.count + 128
+        }
         let flag = ListRowSelectionFlag(isSelected: id == selectedID)
-        flags[id] = flag
+        flags[id] = WeakFlag(value: flag)
         return flag
     }
 
     /// Moves the selection to `id`, changing only the old and the new row's flag.
     func select(_ id: ID?) {
         guard id != selectedID else { return }
-        if let selectedID { flags[selectedID]?.isSelected = false }
+        if let selectedID { flags[selectedID]?.value?.isSelected = false }
         selectedID = id
-        if let id { flags[id]?.isSelected = true }
+        if let id { flags[id]?.value?.isSelected = true }
+    }
+
+    /// Pointer clicks and automatic replacement of a vanished selection are
+    /// local highlight changes. Bind suppression to their exact target so a
+    /// click on the selected message cannot swallow the next arrow key.
+    func suppressReveal(of id: MessageHeader.ID?, in source: MailSourceID?) {
+        suppressedReveal = id.map { ($0, source) }
+    }
+
+    func shouldReveal(
+        from old: ListRowSelectionTracking<ID>.Selection, to new: ListRowSelectionTracking<ID>.Selection
+    ) -> Bool {
+        defer { suppressedReveal = nil }
+        guard new.rowID != nil, old.messageID != new.messageID || old.sourceID != new.sourceID else { return false }
+        guard let suppressedReveal else { return true }
+        return suppressedReveal.message != new.messageID || suppressedReveal.source != new.sourceID
     }
 
     /// Drops the flags of rows that are no longer listed. The selected row's
@@ -84,6 +112,7 @@ struct ListRowSelectionTracking<ID: Hashable>: ViewModifier {
     struct Selection: Equatable {
         let messageID: MessageHeader.ID?
         let rowID: ID?
+        var sourceID: MailSourceID?
     }
 
     let navigation: MailNavigationState
@@ -95,7 +124,8 @@ struct ListRowSelectionTracking<ID: Hashable>: ViewModifier {
 
     func body(content: Content) -> some View {
         let messageID = navigation.selectedMessageID
-        let current = Selection(messageID: messageID, rowID: resolveRowID(messageID, navigation.selectedSourceID))
+        let sourceID = navigation.selectedSourceID
+        let current = Selection(messageID: messageID, rowID: resolveRowID(messageID, sourceID), sourceID: sourceID)
         content.onChange(of: current, initial: true) { old, new in
             selection.select(new.rowID)
             if old != new {

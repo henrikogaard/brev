@@ -17,6 +17,23 @@ import Testing
 
 @Suite("Unified Inbox pagination")
 struct UnifiedInboxPaginationTests {
+    @Test("a mixed-account page can land above older mail and only a strict tail disables repositioning")
+    func mixedAccountPage() {
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        func item(_ n: Int, account: String = "a") -> UnifiedInboxItem {
+            Self.item(sourceID: Self.sourceID(account: account, mailbox: "primary"), folder: inbox,
+                      messageID: String(n), date: Date(timeIntervalSince1970: Double(n)))
+        }
+        let previous = [item(10), item(7), item(3, account: "b")]
+        let mixed = UnifiedInboxPagination.mergePage([item(5), item(8), item(3)], into: previous)
+        #expect(mixed.items.map(\.id) == [item(10), item(8), item(7), item(5), item(3, account: "b"), item(3)].map(\.id))
+        #expect(!mixed.tailOnly)
+        let tail = UnifiedInboxPagination.mergePage([item(1), item(2)], into: previous)
+        #expect(tail.items == previous + [item(2), item(1)])
+        #expect(tail.tailOnly)
+        #expect(UnifiedInboxPagination.mergePage([], into: previous).items.sharesRetainedBuffer(with: previous))
+    }
+
     @Test("page cursors preserve source context for later pages")
     func pageCursorsPreserveSourceContextForLaterPages() {
         let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)

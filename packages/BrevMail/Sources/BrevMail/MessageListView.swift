@@ -93,7 +93,13 @@ public struct MessageListView: View {
     @State private var blockSenderRetryHeader: MessageHeader?
     @State private var headers: [MessageHeader] = []
     @State private var isLoading = false
-    @State private var isLoadingMore = false
+    @State private var viewport = MessageListViewport()
+    @State private var pageProgress = MessageListPageProgress()
+    private var isLoadingMore: Bool {
+        get { pageProgress.isLoading }
+        nonmutating set { pageProgress.isLoading = newValue }
+    }
+
     @State private var nextPageToken: String?
     @State private var hasMore = false
     @State private var folderLoadGeneration: UInt64 = 0
@@ -114,6 +120,7 @@ public struct MessageListView: View {
     /// currently loaded. Used to detect a folder/account switch so a refresh
     /// merge never carries one mailbox's messages into another.
     @State private var loadedFolderIdentity: String?
+    @State private var loadedBackendIdentity: ObjectIdentifier?
     @State private var errorMessage: String?
     /// Isolated error banner state read only inside `MessageListMutationErrorBanner`
     /// (and equality-guarded on pagination clears) so banner updates don't re-diff rows.
@@ -405,6 +412,7 @@ public struct MessageListView: View {
                 guard MessageListReloadPolicy.searchChangeNeedsReload(
                     oldSearchText: old.text, newSearchText: new.text
                 ) else { return }
+                viewport.reset()
                 Task { await reloadForSearchChange() }
             }
         #if os(iOS)
@@ -467,13 +475,16 @@ public struct MessageListView: View {
                     BlockedSendersSettings.load().blockedEmails.map { $0.lowercased() }
                 )
             }
-            .onChange(of: headers) {
-                rowSelection.prune(keeping: Set(headers.map(\.id)))
+            .onChange(of: headers) { previous, current in
+                if current.count < previous.count {
+                    rowSelection.prune(keeping: Set(current.lazy.map(\.id)))
+                }
                 guard !searchProgress.isSearching else { return }
                 refreshPinnedMessageIDSet()
                 rebuildProactiveTriageThreadIndex()
             }
             .onDisappear {
+                viewport.cancelRestore()
                 searchWork.cancel()
                 invalidatePendingSnoozeLookup()
             }
@@ -928,99 +939,66 @@ public struct MessageListView: View {
     }
 
     @ViewBuilder
-    private func peopleUpdatesListRows(
+    private func updatesListRows(
         presentation: MessageListPresentationSnapshot,
         signInCodeSettings: SignInCodeSettings
     ) -> some View {
-        if activePeopleUpdatesTab == .updates {
-            // Build bundles strictly from filtered ungrouped Updates headers
-            // before thread-context expansion adds non-Updates conversation
-            // siblings, so archiving a bundle never moves People messages (#295).
-            let bundles = cachedUpdatesBundles(in: presentation)
-            ForEach(bundles) { bundle in
-                if bundle.headers.count > 1 {
-                    UpdatesBundleRowView(
-                        bundle: bundle,
-                        isExpanded: expandedUpdateBundleIDs.contains(bundle.id),
-                        canArchive: archiveFolder != nil && !isMutationActionBlocked,
-                        onToggleExpanded: {
-                            if expandedUpdateBundleIDs.contains(bundle.id) {
-                                expandedUpdateBundleIDs.remove(bundle.id)
-                                let selectable = renderedSelectableHeaders(in: presentation)
-                                navigation.bulkSelection.formIntersection(Set(selectable.map(\.id)))
-                            } else {
-                                expandedUpdateBundleIDs.insert(bundle.id)
-                            }
-                        },
-                        onArchiveBundle: {
-                            Task { await archiveUpdateBundle(bundle) }
-                        },
-                        onMoveSenderToPeople: {
-                            senderCategoryOverrideStore.set(.people, forSenderEmail: bundle.senderEmail)
-                            inboxCategoryOverrideRevision += 1
+        // Build bundles strictly from filtered ungrouped Updates headers
+        // before thread-context expansion adds non-Updates conversation
+        // siblings, so archiving a bundle never moves People messages (#295).
+        let bundles = cachedUpdatesBundles(in: presentation)
+        ForEach(bundles) { bundle in
+            if bundle.headers.count > 1 {
+                UpdatesBundleRowView(
+                    bundle: bundle,
+                    isExpanded: expandedUpdateBundleIDs.contains(bundle.id),
+                    canArchive: archiveFolder != nil && !isMutationActionBlocked,
+                    onToggleExpanded: {
+                        if expandedUpdateBundleIDs.contains(bundle.id) {
+                            expandedUpdateBundleIDs.remove(bundle.id)
+                            let selectable = renderedSelectableHeaders(in: presentation)
+                            navigation.bulkSelection.formIntersection(Set(selectable.map(\.id)))
+                        } else {
+                            expandedUpdateBundleIDs.insert(bundle.id)
                         }
-                    ) {
-                        ForEach(bundle.headers) { childHeader in
-                            parentMessageRow(
-                                for: childHeader,
-                                visibleIndex: presentation.visibleIndex(for: childHeader.id) ?? 0,
-                                visibleCount: presentation.headers.count,
-                                signInCodeSettings: signInCodeSettings
-                            )
-                        }
+                    },
+                    onArchiveBundle: {
+                        Task { await archiveUpdateBundle(bundle) }
+                    },
+                    onMoveSenderToPeople: {
+                        senderCategoryOverrideStore.set(.people, forSenderEmail: bundle.senderEmail)
+                        inboxCategoryOverrideRevision += 1
                     }
-                    .messageListThemedRowBackground()
-                } else if let singleHeader = bundle.headers.first {
-                    parentMessageRow(
-                        for: singleHeader,
-                        visibleIndex: presentation.visibleIndex(for: singleHeader.id) ?? 0,
-                        visibleCount: presentation.headers.count,
-                        signInCodeSettings: signInCodeSettings
-                    )
+                ) {
+                    ForEach(bundle.headers) { childHeader in
+                        parentMessageRow(
+                            for: childHeader,
+                            visibleIndex: presentation.visibleIndex(for: childHeader.id) ?? 0,
+                            visibleCount: presentation.headers.count,
+                            signInCodeSettings: signInCodeSettings
+                        )
+                    }
                 }
-            }
-        } else if PeopleUpdatesListLayoutPolicy.usesDateSectionHeaders(
-            showsPeopleUpdatesBar: showsPeopleUpdatesBar,
-            activeTab: activePeopleUpdatesTab,
-            groupByDate: groupByDate
-        ) {
-            ForEach(presentation.dateSections) { section in
-                dateSectionHeaderRow(section, sections: presentation.dateSections)
-                messageRows(
-                    section.visibleHeaders, presentation: presentation, signInCodeSettings: signInCodeSettings
+                .messageListThemedRowBackground()
+            } else if let singleHeader = bundle.headers.first {
+                parentMessageRow(
+                    for: singleHeader,
+                    visibleIndex: presentation.visibleIndex(for: singleHeader.id) ?? 0,
+                    visibleCount: presentation.headers.count,
+                    signInCodeSettings: signInCodeSettings
                 )
             }
-        } else {
-            messageRows(
-                presentation.headers, presentation: presentation, signInCodeSettings: signInCodeSettings
-            )
-        }
-        if hasMore,
-           !isLoadingMore,
-           loadMoreErrorStatus == nil,
-           navigation.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            loadOlderMessagesRow
-                .onAppear {
-                    guard !needsManualPageContinuation else { return }
-                    Task { await loadMore() }
-                }
         }
     }
 
-    private var loadOlderMessagesRow: some View {
-        HStack {
-            Spacer()
-            Button(String(localized: "Load Older Messages", bundle: .module)) {
-                Task { await loadMore() }
-            }
-            .buttonStyle(.borderless)
-            .brevFont(.caption)
-            .foregroundStyle(theme.accent.color)
-            Spacer()
+    @ViewBuilder
+    private var olderMessagesFooter: some View {
+        if let loadMoreErrorStatus {
+            MessageListFooterStatusView(status: loadMoreErrorStatus) { Task { await loadMore() } }
+        } else if hasMore, trimmedSearchText.isEmpty {
+            MessageListPageFooter(progress: pageProgress) { Task { await loadMore() } }
+                .disabled(isLoading)
         }
-        .padding(.vertical, BrevSpacing.sm)
-        .listRowSeparator(.hidden)
-        .messageListThemedRowBackground()
     }
 
     private var mailboxFolderStatsDetail: MailboxFolderStatsDetail {
@@ -1280,65 +1258,52 @@ public struct MessageListView: View {
                     navigation.searchText = ""
                     navigation.mailboxFilter.clear()
                 }
-                if showsPeopleUpdatesBar,
-                   activePeopleUpdatesTab != .all,
-                   hasMore,
-                   navigation.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    if isLoadingMore {
-                        ProgressView()
-                            .controlSize(.small)
-                            .padding(.bottom, BrevSpacing.md)
-                    } else {
-                        BrevButton("Load Older Messages", style: .secondary, size: .compact, bundle: .module) {
-                            Task { await loadMore() }
-                        }
-                        .padding(.bottom, BrevSpacing.md)
-                    }
-                }
+                olderMessagesFooter
             }
         } else {
             let signInCodeSettings = signInCodeSettings
+            let window: MessageListWindow<MessageListVisibleDateSection, MessageHeader> = MessageListWindow(
+                rows: presentation.headers, sections: presentation.dateSections,
+                members: \.visibleHeaders, startID: viewport.startID,
+                enabled: !(showsPeopleUpdatesBar && activePeopleUpdatesTab == .updates),
+                position: collapsedDateSectionIDs.isEmpty && presentation.pinnedHeaderCount == 0 ? presentation
+                    .visibleIndex(for:) : nil
+            )
             // The stage sits outside the List, so rows keep their structural identity.
             MailRenderStage {
                 ScrollViewReader { proxy in
                     List {
-                        if showsPeopleUpdatesBar && activePeopleUpdatesTab != .all {
-                            peopleUpdatesListRows(
+                        if window.hasNewer {
+                            MessageListWindowEdge(newer: true) { viewport.move(to: window.startID(movingForward: false)) }
+                        }
+                        if showsPeopleUpdatesBar && activePeopleUpdatesTab == .updates {
+                            updatesListRows(
                                 presentation: presentation,
                                 signInCodeSettings: signInCodeSettings
                             )
                         } else if groupByDate {
-                            ForEach(presentation.dateSections) { section in
-                                dateSectionHeaderRow(section, sections: presentation.dateSections)
+                            ForEach(window.groups) { group in
+                                dateSectionHeaderRow(group.section, sections: presentation.dateSections)
                                 messageRows(
-                                    section.visibleHeaders, presentation: presentation,
+                                    group.rows, presentation: presentation,
                                     signInCodeSettings: signInCodeSettings
                                 )
                             }
                         } else {
                             messageRows(
-                                presentation.headers, presentation: presentation,
+                                window.rows, presentation: presentation,
                                 signInCodeSettings: signInCodeSettings
                             )
                         }
-                        if isLoadingMore {
-                            ProgressView()
-                                .controlSize(.small)
-                                .padding(BrevSpacing.md)
+                        if window.hasOlder {
+                            MessageListWindowEdge(newer: false) { viewport.move(to: window.startID(movingForward: true)) }
+                        } else {
+                            olderMessagesFooter
                                 .listRowSeparator(.hidden)
                                 .messageListThemedRowBackground()
-                        } else if needsManualPageContinuation, hasMore, loadMoreErrorStatus == nil,
-                                  navigation.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                                  !(showsPeopleUpdatesBar && activePeopleUpdatesTab != .all) {
-                            loadOlderMessagesRow
-                        } else if let loadMoreErrorStatus {
-                            MessageListFooterStatusView(status: loadMoreErrorStatus) {
-                                Task { await loadMore() }
-                            }
-                            .listRowSeparator(.hidden)
-                            .messageListThemedRowBackground()
                         }
                     }
+                    .onChange(of: viewport.revision) { viewport.restore(proxy: proxy, in: window) }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
                     #if os(macOS)
@@ -1357,34 +1322,12 @@ public struct MessageListView: View {
                         }
                         // Reads the selection in its own body, so a selection step re-renders
                         // the two rows whose flags change instead of this whole list (#269).
-                        .modifier(ListRowSelectionTracking(
-                            navigation: navigation,
-                            selection: rowSelection,
-                            resolveRowID: { messageID, sourceID in
-                                presentation.selectedRowID(
-                                    selectedMessageID: messageID, selectedSourceID: sourceID,
-                                    expandedThreadIDs: expandedThreadIDs
-                                )
-                            },
-                            onChange: { old, new in
-                                #if os(macOS)
-                                if old.messageID != new.messageID, navigation.bulkSelection.isEmpty {
-                                    resetRangeAnchor(to: new.messageID)
-                                }
-                                if rangeState.suppressNextSelectionScroll {
-                                    rangeState.suppressNextSelectionScroll = false
-                                    return
-                                }
-                                guard let selectedRowID = new.rowID else { return }
-                                proxy.scrollTo(selectedRowID)
-                                #endif
-                            }
-                        ))
+                        .modifier(selectionTracking(presentation, window: window, proxy: proxy))
                     #if os(macOS)
                         .modifier(MessageListRangeCursorScroll(range: rangeState) { cursor in
                             // Shift-arrow can run past the visible rows.
                             guard let cursor, !navigation.bulkSelection.isEmpty else { return }
-                            proxy.scrollTo(cursor)
+                            viewport.reveal(cursor, parent: nil, in: window, proxy: proxy)
                         })
                     #endif
                 }
@@ -1466,6 +1409,35 @@ public struct MessageListView: View {
         navigation.updateHeaders(ids: updatedIDs) { $0.isRead = mutation.isRead }
     }
 
+    private func selectionTracking(
+        _ presentation: MessageListPresentationSnapshot,
+        window: MessageListWindow<MessageListVisibleDateSection, MessageHeader>,
+        proxy: ScrollViewProxy
+    ) -> ListRowSelectionTracking<String> {
+        ListRowSelectionTracking(
+            navigation: navigation,
+            selection: rowSelection,
+            resolveRowID: { messageID, sourceID in
+                presentation.selectedRowID(
+                    selectedMessageID: messageID, selectedSourceID: sourceID,
+                    expandedThreadIDs: expandedThreadIDs
+                )
+            },
+            onChange: { old, new in
+                #if os(macOS)
+                if old.messageID != new.messageID, navigation.bulkSelection.isEmpty {
+                    resetRangeAnchor(to: new.messageID)
+                }
+                guard rowSelection.shouldReveal(from: old, to: new), let selectedRowID = new.rowID else { return }
+                let parent = presentation.selectedRowID(
+                    selectedMessageID: new.messageID, selectedSourceID: new.sourceID, expandedThreadIDs: []
+                )
+                viewport.reveal(selectedRowID, parent: parent, in: window, proxy: proxy)
+                #endif
+            }
+        )
+    }
+
     private func dateSectionHeaderRow(
         _ section: MessageListVisibleDateSection, sections: [MessageListVisibleDateSection]
     ) -> some View {
@@ -1538,7 +1510,16 @@ public struct MessageListView: View {
     }
 
     private func visibleProactiveTriageBatch() -> [MessageHeader] {
-        let filteredVisible = renderedSelectableHeaders(in: presentationSnapshot)
+        let presentation = presentationSnapshot
+        if collapsedDateSectionIDs.isEmpty, presentation.pinnedHeaderCount == 0,
+           !(showsPeopleUpdatesBar && activePeopleUpdatesTab == .updates) {
+            return ProactiveTriageVisibleWindow.indexedBatch(
+                from: presentation.headers, visibleIDs: triageViewportTracker.visibleIDs,
+                position: presentation.visibleIndex(for:),
+                cacheKey: { OnDeviceThreadTriageStore.cacheKey(accountID: backend.account.id, header: $0) }
+            )
+        }
+        let filteredVisible = renderedSelectableHeaders(in: presentation)
         return ProactiveTriageVisibleWindow.selectBatch(
             from: filteredVisible,
             visibleIDs: triageViewportTracker.visibleIDs,
@@ -1623,12 +1604,13 @@ public struct MessageListView: View {
                 signInCodeSettings: signInCodeSettings,
                 rowThreadCount: rowThreadCount
             )
+            .background(MessageListViewportMarker(id: header.id, viewport: viewport).allowsHitTesting(false))
             #if os(iOS)
-            .background {
-                MessageRowMoreDialog(subject: header.subject, isPresented: isSwipeMorePresented(for: header.id)) {
-                    swipeMoreActionButtons(for: header)
+                .background {
+                    MessageRowMoreDialog(subject: header.subject, isPresented: isSwipeMorePresented(for: header.id)) {
+                        swipeMoreActionButtons(for: header)
+                    }
                 }
-            }
             #endif
         }
         .messageListRowContent(
@@ -1698,8 +1680,9 @@ public struct MessageListView: View {
             ) else { return }
             // Several rows near the end appear at once. Only the page they asked for may load.
             let token = nextPageToken
+            let generation = folderLoadGeneration
             Task {
-                guard token == nextPageToken else { return }
+                guard generation == folderLoadGeneration, token == nextPageToken else { return }
                 await loadMore()
             }
         }
@@ -1770,7 +1753,7 @@ public struct MessageListView: View {
                         )
                     }
                     #if os(macOS)
-                    rangeState.suppressNextSelectionScroll = true
+                    rowSelection.suppressReveal(of: header.id, in: sourceID)
                     listKeyboardFocus = true
                     #endif
                     selectMessage(header, expandsSelectedMessage: false)
@@ -2468,6 +2451,7 @@ public struct MessageListView: View {
                             if folder?.role == .drafts, composeActions.openDraft(child, sourceID: sourceID) {
                                 return
                             }
+                            rowSelection.suppressReveal(of: child.id, in: sourceID)
                             selectMessage(child)
                         } else {
                             toggleSelection(for: child)
@@ -3015,7 +2999,7 @@ public struct MessageListView: View {
         guard groupByThread,
               backend.groupsMessagesIntoThreads
         else { return 1 }
-        return presentation.headersByThreadID[header.threadID]?.count ?? 1
+        return max(1, presentation.headersByThreadID.count(for: header.threadID))
     }
 
     private func selectMessage(_ header: MessageHeader, expandsSelectedMessage: Bool = true) {
@@ -3342,14 +3326,23 @@ public struct MessageListView: View {
             rememberReloadAfterWorkUnblocks()
             return
         }
-        let isSameFolder = loadedFolderIdentity == request.identityKey
+        let isSameFolder = loadedFolderIdentity == request.identityKey && loadedBackendIdentity == request.backendIdentity
         if !isSameFolder {
+            viewport.reset()
             clearRefreshArrivals()
             hasLoadedFirstPage = false
         }
         needsReloadAfterWorkUnblocks = false
         folderLoadGeneration &+= 1
         activeFolderLoadRequest = request
+        defer {
+            // Metadata can advance even while a fetch fails or is cancelled.
+            // Never strand this owner or clear the replacement's loading flag.
+            if activeFolderLoadRequest == request {
+                if !Task.isCancelled { restartFolderLoadIfSupersededBySourceRevision(request) }
+                finishFolderLoad(request)
+            }
+        }
         activeSearchRequest = nil
         isLoading = true
         errorMessage = nil
@@ -3410,11 +3403,17 @@ public struct MessageListView: View {
                 return
             }
             try Task.checkCancellation()
-            let keepOlderPages = isSameFolder && (!hasPagedBeyondFirstPage || unchangedFirstPage || checksBoundary)
+            let displacedWindow = MessageListRefreshMerge.displacedWindow(
+                sameFolder: isSameFolder, previousIDs: firstPageHeaderIDs, refreshedIDs: refreshedIDs,
+                previous: loadedFolderHeaders, refreshed: finalHeaders, next: page.nextPageToken
+            )
+            let keepOlderPages = isSameFolder &&
+                (!hasPagedBeyondFirstPage || unchangedFirstPage || checksBoundary || displacedWindow)
                 && page.nextPageToken != nil
             var mergedHeaders = MessageListRefreshMerge.headers(
                 refreshedFirstPage: finalHeaders, previousLoadedHeaders: loadedFolderHeaders,
-                previousFirstPageHeaderIDs: firstPageHeaderIDs.subtracting(displacedIDs), isSameFolder: keepOlderPages
+                previousFirstPageHeaderIDs: displacedWindow ? [] : firstPageHeaderIDs.subtracting(displacedIDs),
+                isSameFolder: keepOlderPages
             )
             let arrivalIDs = unchangedFirstPage ? [] : MessageListRefreshArrivalPolicy.arrivalIDs(
                 refreshedFirstPageIDs: finalHeaders.map(\.id),
@@ -3480,38 +3479,46 @@ public struct MessageListView: View {
                 )
             }
             if !loadedFolderHeaders.sharesRetainedBuffer(with: mergedHeaders) { loadedFolderHeaders = mergedHeaders }
-            if !headers.sharesRetainedBuffer(with: mergedHeaders) { headers = mergedHeaders }
+            if !headers.sharesRetainedBuffer(with: mergedHeaders) {
+                if isSameFolder, !unchangedFirstPage { viewport.preservePosition() }
+                headers = mergedHeaders
+            }
             // Learn only the refreshed first page. Older loaded rows are
             // already indexed by their own page load, so scanning the complete
             // visible cache here makes recipient suggestions scale with mailbox
             // size instead of the 50-row refresh budget.
             recordRecentRecipients(from: finalHeaders)
+            let previousSelection = navigation.selectedMessageID
             navigation.replaceCurrentFolderHeaders(
                 navigationHeaders(for: mergedHeaders),
                 selectFirstIfNeeded: selectsFirstMessageWhenNeeded
             )
+            if isSameFolder, previousSelection != navigation.selectedMessageID {
+                rowSelection.suppressReveal(of: navigation.selectedMessageID, in: sourceID)
+            }
             let recheckExhausted = unchangedFirstPage && hasPagedBeyondFirstPage && nextPageToken == nil && page
                 .nextPageToken != nil
-            if checksBoundary {
+            if checksBoundary || recheckExhausted {
                 // Re-read the last loaded page: offset cursors may shift after a deletion.
                 // This also works with opaque keyset cursors, without parsing provider tokens.
                 pageReplayFallback = page.nextPageToken
                 nextPageToken = lastOlderPageStart ?? page.nextPageToken
                 visitedOlderPageTokens.removeAll()
                 needsManualPageContinuation = false
-            } else if recheckExhausted || !unchangedFirstPage || !hasPagedBeyondFirstPage {
+            } else if !unchangedFirstPage || !hasPagedBeyondFirstPage {
                 nextPageToken = page.nextPageToken
                 lastOlderPageStart = nil
                 pageReplayFallback = nil
                 visitedOlderPageTokens.removeAll()
                 needsManualPageContinuation = false
-                hasPagedBeyondFirstPage = recheckExhausted
+                hasPagedBeyondFirstPage = displacedWindow
             }
             hasMore = nextPageToken != nil
             firstPageToken = page.nextPageToken
             firstPageHeaderIDs = refreshedIDs
             hasLoadedFirstPage = true
             loadedFolderIdentity = request.identityKey
+            loadedBackendIdentity = request.backendIdentity
             MailUIPerformanceDiagnostics.logListFinished(
                 surface: .messageList,
                 path: .reload,
@@ -3631,14 +3638,16 @@ public struct MessageListView: View {
         }
         needsReloadAfterWorkUnblocks = false
         activeLoadMoreRequest = request
+        defer { finishLoadMore(request) }
         isLoadingMore = true
         loadMoreErrorStatus = nil
         let interval = MailUIPerformanceDiagnostics.beginInterval("Message List Load More")
         defer { MailUIPerformanceDiagnostics.endInterval(interval) }
         do {
-            let knownBeforeFetch = Set(headers.map(\.id))
+            let headersAtStart = headers
             let result = try await MessageListRefreshMerge.olderPage(
-                start: token, knownIDs: knownBeforeFetch, visited: visitedOlderPageTokens, fallbackStart: pageReplayFallback
+                start: token, containsLoadedID: navigation.pageMembership(for: headersAtStart),
+                visited: visitedOlderPageTokens, fallbackStart: pageReplayFallback
             ) { cursor in
                 let page = try await messages(in: folder, pageToken: cursor)
                 guard canApplyPageResponse(request) else { throw CancellationError() }
@@ -3654,30 +3663,42 @@ public struct MessageListView: View {
             }
             guard canApplyPageResponse(request) else { return }
             let previousHeaders = headers
-            let currentIDs = previousHeaders.count == knownBeforeFetch.count
-                ? knownBeforeFetch
-                : Set(previousHeaders.map(\.id))
-            let new = result.headers.filter { !currentIDs.contains($0.id) }
-            if !new.isEmpty {
-                loadedFolderHeaders.append(contentsOf: new)
-                headers.append(contentsOf: new)
-                presentationSnapshotCache.appendTailInPlace(
-                    previousHeaders: previousHeaders,
-                    appended: new,
-                    newHeaders: headers,
-                    calendar: calendar,
-                    now: Date()
-                )
-                recordRecentRecipients(from: new)
-                reconcileNavigationHeaders()
+            let new: [MessageHeader]
+            if headersAtStart.sharesRetainedBuffer(with: previousHeaders) {
+                new = result.headers
+            } else {
+                // A wake or local mutation may have changed IDs mid-fetch.
+                let contains = navigation.pageMembership(for: previousHeaders)
+                new = result.headers.filter { !contains($0.id) }
             }
-            pageReplayFallback = nil
-            lastOlderPageStart = result.lastStart
-            visitedOlderPageTokens = result.visited
-            needsManualPageContinuation = new.isEmpty && result.next != nil
-            hasPagedBeyondFirstPage = true
-            nextPageToken = result.next
-            hasMore = result.next != nil
+            let extended = new.isEmpty ? previousHeaders : previousHeaders + new
+            let appendedToTail = presentationSnapshotCache.appendTailInPlace(
+                previousHeaders: previousHeaders, appended: new,
+                newHeaders: extended, calendar: calendar, now: Date()
+            )
+            let tailOnly = appendedToTail && expandedThreadIDs.isEmpty
+            withTransaction(MessageListPageProgress.publication(tailOnly: tailOnly)) {
+                if !new.isEmpty {
+                    loadedFolderHeaders = loadedFolderHeaders.sharesRetainedBuffer(with: previousHeaders)
+                        ? extended : loadedFolderHeaders + new
+                    if !tailOnly { viewport.preservePosition() }
+                    headers = extended
+                    let projected = navigationHeaders(for: extended)
+                    if appendedToTail, projected.sharesRetainedBuffer(with: extended) {
+                        navigation.adoptAppendedHeaders(extended, after: previousHeaders)
+                    } else {
+                        navigation.replaceCurrentFolderHeaders(projected)
+                    }
+                }
+                pageReplayFallback = nil
+                lastOlderPageStart = result.lastStart
+                visitedOlderPageTokens = result.visited
+                needsManualPageContinuation = new.isEmpty && result.next != nil
+                hasPagedBeyondFirstPage = true
+                nextPageToken = result.next
+                hasMore = result.next != nil
+            }
+            if !new.isEmpty { recordRecentRecipients(from: new) }
             MailUIPerformanceDiagnostics.logListFinished(
                 surface: .messageList,
                 path: .loadMore,
@@ -3685,10 +3706,8 @@ public struct MessageListView: View {
                 hasMore: hasMore,
                 durationMilliseconds: MailUIPerformanceDiagnostics.durationMilliseconds(since: interval.startedAt)
             )
-            finishLoadMore(request)
         } catch is CancellationError {
-            guard canApplyPageResponse(request) else { return }
-            finishLoadMore(request)
+            return
         } catch {
             guard canApplyPageResponse(request) else { return }
             loadMoreErrorStatus = MessageListPresentation.loadMoreErrorStatus(for: error)
@@ -3699,7 +3718,6 @@ public struct MessageListView: View {
                 error: error,
                 durationMilliseconds: MailUIPerformanceDiagnostics.durationMilliseconds(since: interval.startedAt)
             )
-            finishLoadMore(request)
         }
     }
 
@@ -5980,21 +5998,25 @@ struct MessageListRow: View {
                         ? MessageLabelPresentation.rowChips(from: header.labels)
                         : nil
                     let hasVisibleChips = chips.map { !$0.visible.isEmpty } ?? false
-                    if !preview.isEmpty || hasVisibleChips {
-                        HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.xs) {
-                            if !preview.isEmpty {
-                                Text(preview)
-                                    .font(fontFamily.font(size: detailPointSize))
-                                    .foregroundStyle(isSelected ? selectionPalette.detail.color : theme.textTertiary.color)
-                                    .lineLimit(usesAccessibilityLayout ? max(2, contentPresentation.previewLineCount) :
-                                        contentPresentation
-                                        .previewLineCount)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            if let chips, hasVisibleChips {
-                                labelChips(chips)
-                                    .fixedSize(horizontal: true, vertical: false)
-                            }
+                    // Reserve the configured preview lines while a snippet
+                    // is missing or short. Loading text must not push every
+                    // subsequent row down. Accessibility sizes can grow freely.
+                    let lines = contentPresentation.previewLineCount
+                    HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.xs) {
+                        if !preview.isEmpty || !usesAccessibilityLayout {
+                            Text(verbatim: preview.isEmpty ? " " : preview)
+                                .font(fontFamily.font(size: detailPointSize))
+                                .foregroundStyle(isSelected ? selectionPalette.detail.color : theme.textTertiary.color)
+                                .lineLimit(
+                                    usesAccessibilityLayout ? max(2, lines) : lines,
+                                    reservesSpace: !usesAccessibilityLayout
+                                )
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .accessibilityHidden(preview.isEmpty)
+                        }
+                        if let chips, hasVisibleChips {
+                            labelChips(chips)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
                     }
                 } else if contentPresentation.showsLabelChips {
@@ -6014,8 +6036,10 @@ struct MessageListRow: View {
                     hoverState: hoverState,
                     isSelected: isSelected,
                     selectionFill: rowSelectionFill,
-                    selectionBorder: isSelected && contrast == .increased ? theme.controlBorder.color : nil,
-                    hoverFill: theme.bgSecondary.color,
+                    selectionBorder: isSelected ? selectionPalette.edge(
+                        in: theme, increasedContrast: contrast == .increased
+                    )?.color : nil,
+                    hoverFill: (theme.usesLayeredSurfaces ? theme.bgTertiary : theme.bgSecondary).color,
                     chrome: .current
                 )
                 if isThreadExpanded, threadCount > 1 {
@@ -6987,7 +7011,7 @@ private struct MessageListRowThreadControlView: View {
     }
 }
 
-/// The Shift-range ends and the click-scroll guard of the macOS message list. They live in
+/// The Shift-range ends of the macOS message list. They live in
 /// a class instead of `@State` values because every selection step moves the range ends,
 /// and a `@State` write re-ran the whole list body (#269).
 @Observable @MainActor
@@ -6996,9 +7020,6 @@ final class MessageListRangeState {
     var anchorID: MessageHeader.ID?
     /// Moving end of the current Shift range.
     var cursorID: MessageHeader.ID?
-    /// Skips the next programmatic scroll after the user clicked a visible row, which
-    /// avoids `scrollTo` jitter.
-    @ObservationIgnored var suppressNextSelectionScroll = false
 }
 
 /// Follows the Shift-arrow range cursor. It reads the cursor in its own body, so moving the

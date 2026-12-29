@@ -124,7 +124,12 @@ struct UnifiedInboxListView: View {
     @FocusState private var listKeyboardFocus: Bool
     @State private var errorMessage: String?
     @State private var pageCursors: [MailSourceID: UnifiedInboxPageCursor] = [:]
-    @State private var isLoadingMore = false
+    @State private var viewport = MessageListViewport()
+    @State private var pageProgress = MessageListPageProgress()
+    private var isLoadingMore: Bool {
+        get { pageProgress.isLoading }
+        nonmutating set { pageProgress.isLoading = newValue }
+    }
 
     @State private var activeSearchRequest: UnifiedInboxSearchRequest?
     @State private var loadedSavedQuery: SmartMailbox.SavedQuery?
@@ -353,17 +358,14 @@ struct UnifiedInboxListView: View {
     }
 
     private func visibleUnifiedProactiveTriageBatch() -> [UnifiedInboxItem] {
-        let filteredVisible = presentationSnapshot.visibleItems.filter { item in
-            guard let aiBackend = aiBackendsByAccountID[item.sourceID.accountID],
-                  aiBackend.isOnDeviceZeroNetwork,
-                  !OnDeviceThreadTriageStore.isExcludedFolder(item.folder)
-            else { return false }
-            return true
-        }
-        return ProactiveTriageVisibleWindow.selectBatch(
-            from: filteredVisible,
-            visibleIDs: triageViewportTracker.visibleIDs,
-            itemID: \.id,
+        let presentation = presentationSnapshot
+        return ProactiveTriageVisibleWindow.indexedBatch(
+            from: presentation.visibleItems, visibleIDs: triageViewportTracker.visibleIDs,
+            position: presentation.visibleIndex(for:),
+            eligible: { item in
+                aiBackendsByAccountID[item.sourceID.accountID]?.isOnDeviceZeroNetwork == true
+                    && !OnDeviceThreadTriageStore.isExcludedFolder(item.folder)
+            },
             cacheKey: { OnDeviceThreadTriageStore.cacheKey(accountID: $0.sourceID.accountID, header: $0.header) }
         )
     }
@@ -463,8 +465,10 @@ struct UnifiedInboxListView: View {
                     signInCodeSettings = latest
                 }
             }
-            .onChange(of: items) { _, _ in
-                rowSelection.prune(keeping: Set(items.map(\.id)))
+            .onChange(of: items) { previous, current in
+                if current.count < previous.count {
+                    rowSelection.prune(keeping: Set(current.lazy.map(\.id)))
+                }
                 rebuildUnifiedProactiveTriageThreadIndex()
             }
             .task(id: unifiedProactiveTriageTaskKey) {
@@ -573,139 +577,58 @@ struct UnifiedInboxListView: View {
                     BrevSkeletonList(rowCount: 8)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if presentation.visibleItems.isEmpty {
-                    MessageListEmptyStateView(
-                        status: MessageListPresentation.emptyStatus(
-                            searchText: navigation.searchText,
-                            filtersActive: navigation.mailboxFilter != (smartView?.query ?? .none),
-                            smartView: smartView,
-                            isSavedSearch: savedSearchTitle != nil
-                        )
-                    ) {
-                        navigation.searchText = ""
-                        // On a smart view its saved query is the baseline, so
-                        // clearing restores it rather than wiping the view.
-                        navigation.mailboxFilter = smartView?.query ?? .none
+                    VStack(spacing: BrevSpacing.md) {
+                        MessageListEmptyStateView(
+                            status: MessageListPresentation.emptyStatus(
+                                searchText: navigation.searchText,
+                                filtersActive: navigation.mailboxFilter != (smartView?.query ?? .none),
+                                smartView: smartView,
+                                isSavedSearch: savedSearchTitle != nil
+                            )
+                        ) {
+                            navigation.searchText = ""
+                            // On a smart view its saved query is the baseline, so
+                            // clearing restores it rather than wiping the view.
+                            navigation.mailboxFilter = smartView?.query ?? .none
+                        }
+                        olderMessagesFooter
                     }
                 } else {
-                    let signInCodeSettings = signInCodeSettings
-                    let accountDotColorsBySourceID = makeAccountDotColorsBySourceID()
-                    // The stage sits outside the List, so rows keep their structural identity.
-                    MailRenderStage {
-                        ScrollViewReader { proxy in
-                            List {
-                                if groupByDate {
-                                    ForEach(presentation.dateSections) { section in
-                                        dateSectionHeaderRow(section, sections: presentation.dateSections)
-                                        messageRows(
-                                            section.visibleItems, presentation: presentation,
-                                            accountDotColorsBySourceID: accountDotColorsBySourceID,
-                                            signInCodeSettings: signInCodeSettings
-                                        )
-                                    }
-                                } else {
-                                    messageRows(
-                                        presentation.visibleItems, presentation: presentation,
-                                        accountDotColorsBySourceID: accountDotColorsBySourceID,
-                                        signInCodeSettings: signInCodeSettings
-                                    )
-                                }
-                                if isLoadingMore {
-                                    ProgressView()
-                                        .controlSize(.small)
-                                        .padding(BrevSpacing.md)
-                                        .listRowSeparator(.hidden)
-                                        .messageListThemedRowBackground()
-                                } else if hasMorePages, loadMoreErrorStatus == nil, trimmedSearchText.isEmpty {
-                                    // Keep a manual path when the next page entirely overlaps
-                                    // the loaded window and no new row can fire onAppear.
-                                    Button(String(localized: "Load Older Messages", bundle: .module)) {
-                                        Task { await loadMore() }
-                                    }
-                                    .buttonStyle(.borderless)
-                                    .brevFont(.caption)
-                                    .foregroundStyle(theme.accent.color)
-                                    .frame(maxWidth: .infinity)
-                                    .disabled(isLoading || isMutating)
-                                    .brevDisabledFade(isLoading || isMutating)
-                                    .listRowSeparator(.hidden)
-                                    .messageListThemedRowBackground()
-                                } else if let loadMoreErrorStatus {
-                                    MessageListFooterStatusView(status: loadMoreErrorStatus) {
-                                        Task { await loadMore() }
-                                    }
-                                    .listRowSeparator(.hidden)
-                                    .messageListThemedRowBackground()
-                                }
-                            }
-                            .listStyle(.plain)
-                            .scrollContentBackground(.hidden)
-                            // Keep a realistic row-height floor for date headers (~26 pt)
-                            // so NSTableView does not collapse row estimation to 1 pt.
-                            .environment(\.defaultMinListRowHeight, 26)
-                            #if os(macOS)
-                                .scrollClipDisabled()
-                            #endif
-                                .refreshable { await pullToRefresh() }
-                                .brevIOSSoftScrollEdge()
-                                .brevBottomControls {
-                                    #if os(iOS)
-                                    if isInSelectionMode { selectionActionBar }
-                                    #endif
-                                }
-                                // A selection step re-renders the two rows whose flags
-                                // change, not this list (#269).
-                                .modifier(ListRowSelectionTracking(
-                                    navigation: navigation,
-                                    selection: rowSelection,
-                                    resolveRowID: { messageID, sourceID in
-                                        presentation.selectedRowID(
-                                            selectedMessageID: messageID, selectedSourceID: sourceID,
-                                            expandedThreadIDs: expandedThreadKeys
-                                        )
-                                    },
-                                    onChange: { _, new in
-                                        #if os(macOS)
-                                        guard let selectedRowID = new.rowID else { return }
-                                        proxy.scrollTo(selectedRowID)
-                                        #endif
-                                    }
-                                ))
-                        }
-                    }
+                    scrollingList(presentation)
                     #if os(macOS)
-                    // The List's AppKit backing never joins the key loop, so
-                    // the focus machinery lives on this wrapping container —
-                    // the same contract MessageListView uses: Tab-reachable,
-                    // with arrow input claiming the keyboard session.
-                    .focusSection()
-                    .focusable()
-                    .focused($listKeyboardFocus)
-                    .mailPaneFocus(listKeyboardFocus, navigation: navigation)
-                    .modifier(MailSingleKeyShortcutModifier(focused: listKeyboardFocus, perform: performSingleKeyShortcut))
-                    .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
-                        listKeyboardFocus = true
-                        selectAdjacentItem(forward: press.key == .downArrow)
-                        return .handled
-                    }
-                    .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
-                        handleThreadDisclosureKey(press)
-                    }
-                    .onKeyPress(.return) {
-                        listKeyboardFocus = true
-                        activateSelectedItemFromKeyboard()
-                        return .handled
-                    }
-                    .onChange(of: navigation.messageListFocusRequestID, initial: true) { _, _ in
-                        // Mailbox activation from the sidebar (Return / → on
-                        // a leaf, or a click) hands the keyboard to this list,
-                        // even when the list mounts or finishes loading after
-                        // the request fired. Guard on `isUnifiedInboxSelected`
-                        // so a tearing-down unified list never consumes a
-                        // focus request meant for a regular folder list.
-                        if navigation.isUnifiedInboxSelected, navigation.consumePendingMessageListFocusRequest() {
+                        // The List's AppKit backing never joins the key loop, so
+                        // the focus machinery lives on this wrapping container —
+                        // the same contract MessageListView uses: Tab-reachable,
+                        // with arrow input claiming the keyboard session.
+                        .focusSection()
+                        .focusable()
+                        .focused($listKeyboardFocus)
+                        .mailPaneFocus(listKeyboardFocus, navigation: navigation)
+                        .modifier(MailSingleKeyShortcutModifier(focused: listKeyboardFocus, perform: performSingleKeyShortcut))
+                        .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
                             listKeyboardFocus = true
+                            selectAdjacentItem(forward: press.key == .downArrow)
+                            return .handled
                         }
-                    }
+                        .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
+                            handleThreadDisclosureKey(press)
+                        }
+                        .onKeyPress(.return) {
+                            listKeyboardFocus = true
+                            activateSelectedItemFromKeyboard()
+                            return .handled
+                        }
+                        .onChange(of: navigation.messageListFocusRequestID, initial: true) { _, _ in
+                            // Mailbox activation from the sidebar (Return / → on
+                            // a leaf, or a click) hands the keyboard to this list,
+                            // even when the list mounts or finishes loading after
+                            // the request fired. Guard on `isUnifiedInboxSelected`
+                            // so a tearing-down unified list never consumes a
+                            // focus request meant for a regular folder list.
+                            if navigation.isUnifiedInboxSelected, navigation.consumePendingMessageListFocusRequest() {
+                                listKeyboardFocus = true
+                            }
+                        }
                     #endif
                 }
             }
@@ -745,6 +668,7 @@ struct UnifiedInboxListView: View {
             applyLocalReadStateMutation(mutation)
         }
         .onDisappear {
+            viewport.cancelRestore()
             searchWork.cancel()
             invalidatePendingSnoozeLookup()
         }
@@ -755,6 +679,7 @@ struct UnifiedInboxListView: View {
             guard !isWorkBlocked, !isMutating else { return }
             let request = loadOwnership.begin()
             if changedScope {
+                viewport.reset()
                 requestedScope = scope
                 if !selectedItemIDs.isEmpty || !navigation.bulkSelection.isEmpty {
                     navigation.endSelection()
@@ -1174,6 +1099,96 @@ struct UnifiedInboxListView: View {
     }
 
     // MARK: - Date grouping
+
+    private func scrollingList(_ presentation: UnifiedInboxPresentationSnapshot) -> some View {
+        let signInCodeSettings = signInCodeSettings
+        let accountDotColorsBySourceID = makeAccountDotColorsBySourceID()
+        let window: MessageListWindow<UnifiedInboxDateSection, UnifiedInboxItem> = MessageListWindow(
+            rows: presentation.visibleItems, sections: presentation.dateSections,
+            members: \.visibleItems, startID: viewport.startID,
+            position: collapsedDateSectionIDs.isEmpty && presentation.pinnedItemCount == 0 ? presentation.visibleIndex(for:) : nil
+        )
+        // The stage sits outside the List, so rows keep their structural identity.
+        return MailRenderStage {
+            ScrollViewReader { proxy in
+                List {
+                    if window.hasNewer {
+                        MessageListWindowEdge(newer: true) { viewport.move(to: window.startID(movingForward: false)) }
+                    }
+                    if groupByDate {
+                        ForEach(window.groups) { group in
+                            dateSectionHeaderRow(group.section, sections: presentation.dateSections)
+                            messageRows(
+                                group.rows, presentation: presentation,
+                                accountDotColorsBySourceID: accountDotColorsBySourceID,
+                                signInCodeSettings: signInCodeSettings
+                            )
+                        }
+                    } else {
+                        messageRows(
+                            window.rows, presentation: presentation,
+                            accountDotColorsBySourceID: accountDotColorsBySourceID,
+                            signInCodeSettings: signInCodeSettings
+                        )
+                    }
+                    if window.hasOlder {
+                        MessageListWindowEdge(newer: false) { viewport.move(to: window.startID(movingForward: true)) }
+                    } else {
+                        olderMessagesFooter
+                            .listRowSeparator(.hidden)
+                            .messageListThemedRowBackground()
+                    }
+                }
+                .onChange(of: viewport.revision) { viewport.restore(proxy: proxy, in: window) }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                // Keep a realistic row-height floor for date headers (~26 pt)
+                // so NSTableView does not collapse row estimation to 1 pt.
+                .environment(\.defaultMinListRowHeight, 26)
+                #if os(macOS)
+                    .scrollClipDisabled()
+                #endif
+                    .refreshable { await pullToRefresh() }
+                    .brevIOSSoftScrollEdge()
+                    .brevBottomControls {
+                        #if os(iOS)
+                        if isInSelectionMode { selectionActionBar }
+                        #endif
+                    }
+                    // A selection step re-renders the two rows whose flags
+                    // change, not this list (#269).
+                    .modifier(selectionTracking(presentation, window: window, proxy: proxy))
+            }
+        }
+    }
+
+    private func selectionTracking(
+        _ presentation: UnifiedInboxPresentationSnapshot,
+        window: MessageListWindow<UnifiedInboxDateSection, UnifiedInboxItem>,
+        proxy: ScrollViewProxy
+    ) -> ListRowSelectionTracking<String> {
+        ListRowSelectionTracking(
+            navigation: navigation,
+            selection: rowSelection,
+            resolveRowID: { messageID, sourceID in
+                presentation.selectedRowID(
+                    selectedMessageID: messageID, selectedSourceID: sourceID,
+                    expandedThreadIDs: expandedThreadKeys
+                )
+            },
+            onChange: { old, new in
+                #if os(macOS)
+                guard rowSelection.shouldReveal(from: old, to: new),
+                      let selectedRowID = new.rowID else { return }
+                let parent = presentation.selectedRowID(
+                    selectedMessageID: new.messageID, selectedSourceID: new.sourceID,
+                    expandedThreadIDs: []
+                )
+                viewport.reveal(selectedRowID, parent: parent, in: window, proxy: proxy)
+                #endif
+            }
+        )
+    }
 
     private func dateSectionHeaderRow(
         _ section: UnifiedInboxDateSection, sections: [UnifiedInboxDateSection]
@@ -1898,6 +1913,7 @@ struct UnifiedInboxListView: View {
                                composeActions.openDraft(child.header, sourceID: child.sourceID) {
                                 return
                             }
+                            rowSelection.suppressReveal(of: child.header.id, in: child.sourceID)
                             selectMessage(child)
                         } else {
                             toggleSelection(for: child)
@@ -1946,12 +1962,13 @@ struct UnifiedInboxListView: View {
                 accountDotColor: accountDotColor,
                 signInCodeSettings: signInCodeSettings
             )
+            .background(MessageListViewportMarker(id: item.id, viewport: viewport).allowsHitTesting(false))
             #if os(iOS)
-            .background {
-                MessageRowMoreDialog(subject: item.header.subject, isPresented: isSwipeMorePresented(for: item.id)) {
-                    swipeMoreActionButtons(for: item)
+                .background {
+                    MessageRowMoreDialog(subject: item.header.subject, isPresented: isSwipeMorePresented(for: item.id)) {
+                        swipeMoreActionButtons(for: item)
+                    }
                 }
-            }
             #endif
         }
         .messageListRowContent()
@@ -1993,7 +2010,12 @@ struct UnifiedInboxListView: View {
                 visibleIndex: visibleIndex,
                 visibleCount: visibleCount
             ) else { return }
-            Task { await loadMore() }
+            let generation = loadOwnership.current
+            let cursors = pageCursors
+            Task {
+                guard loadOwnership.accepts(generation), pageCursors == cursors else { return }
+                await loadMore()
+            }
         }
         .onDisappear {
             triageViewportTracker.rowDisappeared(
@@ -2067,6 +2089,7 @@ struct UnifiedInboxListView: View {
                         hasUnfoldedReader: hasUnfoldedReader,
                         in: &expandedThreadKeys
                     )
+                    rowSelection.suppressReveal(of: item.header.id, in: item.sourceID)
                     selectMessage(item, expandsSelectedMessage: false)
                 } else {
                     toggleSelection(for: item)
@@ -2734,6 +2757,7 @@ struct UnifiedInboxListView: View {
                 loadedItems = UnifiedInboxPagination.preservingConcurrentItems(
                     items, in: loadedItems, from: activeSources, baselineItemIDs: itemIDsAtLoadStart
                 )
+                if !items.isEmpty { viewport.preservePosition() }
                 items = loadedItems
                 if navigation.selectedSourceID == section.id { reconcileNavigationAfterItemsChanged() }
             case .failure(let message):
@@ -2847,6 +2871,7 @@ struct UnifiedInboxListView: View {
             return
         }
         if !items.sharesRetainedBuffer(with: loadedItems) {
+            viewport.preservePosition()
             items = UnifiedInboxPagination.preservingConcurrentItems(
                 items, in: loadedItems, from: activeSources, baselineItemIDs: itemIDsAtLoadStart
             )
@@ -3498,7 +3523,21 @@ struct UnifiedInboxListView: View {
         isLoading = false
     }
 
-    private var hasMorePages: Bool { pageCursors.values.contains { $0.nextPageToken != nil } }
+    @ViewBuilder
+    private var olderMessagesFooter: some View {
+        if let loadMoreErrorStatus {
+            MessageListFooterStatusView(status: loadMoreErrorStatus) { Task { await loadMore() } }
+        } else if hasMorePages, trimmedSearchText.isEmpty {
+            MessageListPageFooter(progress: pageProgress) { Task { await loadMore() } }
+                .disabled(isLoading || isMutating)
+        }
+    }
+
+    private var hasMorePages: Bool { pageCursors.values.contains(where: canPage) }
+
+    private func canPage(_ cursor: UnifiedInboxPageCursor) -> Bool {
+        cursor.nextPageToken != nil && navigation.mailboxFilter.sourceIDs?.contains(cursor.sourceID) != false
+    }
 
     private func loadMore() async {
         guard !isWorkBlocked, !isMutating,
@@ -3519,8 +3558,9 @@ struct UnifiedInboxListView: View {
         let interval = MailUIPerformanceDiagnostics.beginInterval("Unified Inbox Load More")
         defer { MailUIPerformanceDiagnostics.endInterval(interval) }
 
-        let orderedCursors = sourceSections.compactMap { pageCursors[$0.id] }.filter { $0.nextPageToken != nil }
-        let known = items.reduce(into: [MailSourceID: Set<MessageHeader.ID>]()) { ids, item in
+        let orderedCursors = sourceSections.compactMap { pageCursors[$0.id] }.filter(canPage)
+        let itemsAtStart = items
+        let known = itemsAtStart.reduce(into: [MailSourceID: Set<MessageHeader.ID>]()) { ids, item in
             ids[item.sourceID, default: []].insert(item.header.id)
         }
         let backendsByAccountID = Dictionary(backends.map { ($0.account.id, $0) }) { _, latest in latest }
@@ -3580,14 +3620,24 @@ struct UnifiedInboxListView: View {
                 durationMilliseconds: MailUIPerformanceDiagnostics.durationMilliseconds(since: interval.startedAt)
             )
         } else {
-            items = UnifiedInboxPagination.appendUniquePage(loadedItems, to: items)
-            reconcileNavigationAfterItemsChanged()
+            let merged = items.sharesRetainedBuffer(with: itemsAtStart)
+                ? UnifiedInboxPagination.mergePage(loadedItems, into: items)
+                : (items: UnifiedInboxPagination.appendUniquePage(loadedItems, to: items), tailOnly: false)
+            let tailOnly = merged.tailOnly && expandedThreadKeys.isEmpty && mailboxSortOrder == .newestFirst
+                && pinnedMessageIDSet.isEmpty && localMessageWorkflowState == .defaults
+            withTransaction(MessageListPageProgress.publication(tailOnly: tailOnly)) {
+                if !items.sharesRetainedBuffer(with: merged.items) {
+                    if !tailOnly { viewport.preservePosition() }
+                    items = merged.items
+                    reconcileNavigationAfterItemsChanged()
+                }
+                pageCursors = updatedCursors
+            }
             if let firstError {
                 partialLoadErrorStatus = MessageListPresentation.partialLoadErrorStatus(
                     for: firstError
                 )
             }
-            pageCursors = updatedCursors
             MailUIPerformanceDiagnostics.logListFinished(
                 surface: .unifiedInbox,
                 path: .loadMore,
@@ -3751,10 +3801,14 @@ struct UnifiedInboxListView: View {
                 selectMessage(first, claimsKeyboardFocus: false, expandsSelectedMessage: false)
                 return
             }
+            let previousSelection = navigation.selectedMessageID
             navigation.replaceCurrentFolderHeaders(
                 sourceHeaders,
                 selectFirstIfNeeded: selectFirstIfNeeded
             )
+            if isLoading, !startsAtTop, previousSelection != navigation.selectedMessageID {
+                rowSelection.suppressReveal(of: navigation.selectedMessageID, in: selectedSourceID)
+            }
             if navigation.selectedMessageID != nil {
                 return
             }

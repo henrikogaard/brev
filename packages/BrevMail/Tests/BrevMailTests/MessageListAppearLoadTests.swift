@@ -11,6 +11,7 @@
  */
 
 import BrevBackend
+import BrevDesign
 @testable import BrevMail
 import SwiftUI
 import Testing
@@ -20,6 +21,86 @@ import AppKit
 @Suite("Message list appear load", .serialized)
 @MainActor
 struct MessageListAppearLoadTests {
+    @Test("a prepend keeps a partially visible message at the same pixel away from the top", .timeLimit(.minutes(1)))
+    func prependKeepsOffset() async throws {
+        let ids = (0 ..< 70).map { "m\($0)" }
+        let list = HostedList(ids: ids)
+        defer { list.close() }
+        try await list.waitForHeaders(ids)
+        try await list.settle()
+        let table = try #require(list.table)
+        let clip = try #require(table.enclosingScrollView?.contentView)
+        let row = 35
+        clip.scroll(to: CGPoint(x: 0, y: table.rect(ofRow: row).minY + 12))
+        try await list.settle()
+        let original = table.rect(ofRow: row).minY - clip.bounds.minY
+        try #require(clip.bounds.minY > 0)
+        list.backend.insertNewest("first")
+        list.backend.insertNewest("second")
+        list.navigation.requestReload()
+        try await list.waitForHeaders(["second", "first"] + ids)
+        try await list.settle()
+        let current = table.rect(ofRow: row + 2).minY - clip.bounds.minY
+        #expect(abs(current - original) <= 1)
+    }
+
+    @Test("a refresh of a deep exhausted folder rechecks the last cursor", .timeLimit(.minutes(1)))
+    func refreshDeepExhaustedFolder() async throws {
+        let list = HostedList(pageSize: 1, ids: ["a", "b", "c", "d"])
+        defer { list.close() }
+        try await list.waitForHeaders(["a", "b", "c", "d"])
+        list.backend.appendOlder("e")
+        list.navigation.requestReload()
+        try await list.waitForHeaders(["a", "b", "c", "d", "e"])
+        #expect(list.backend.firstPageFetchCount == 2)
+    }
+
+    @Test("a full page of arrivals leaves the selected older message in the reading window", .timeLimit(.minutes(1)))
+    func fullPageArrivals() async throws {
+        let list = HostedList(pageSize: 2)
+        defer { list.close() }
+        try await list.waitForHeaders(["a", "b", "c"])
+        list.navigation.selectedMessageID = "c"
+        list.backend.insertNewest("first")
+        list.backend.insertNewest("second")
+        // The first page alone must retain the reading window, before
+        // automatic pagination gets a chance to rediscover the old messages.
+        list.backend.rejectOlderPage = { _ in true }
+        list.navigation.requestReload()
+        for _ in 0 ..< 500 where list.navigation.currentFolderHeaders.first?.id != "second" {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(list.navigation.currentFolderHeaders.map(\.id) == ["second", "first", "a", "b", "c"])
+        #expect(list.navigation.selectedHeader?.id == "c")
+    }
+
+    @Test("compact parent and reply rows keep the same height as previews load")
+    func compactPreviewGeometry() {
+        for size in MailboxTextSize.allCases {
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            func heights(_ snippet: String) -> [CGFloat] {
+                let header = MessageHeader(id: "a", threadID: "t", folderID: "inbox",
+                                           from: Correspondent(name: "Ada Lovelace", email: "ada@example.org"),
+                                           subject: "Review", snippet: snippet, date: now)
+                let parent = MessageListRow(
+                    header: header, threadCount: 2, isSelected: false, isChecked: false, isInSelectionMode: false,
+                    isPinned: false, isThreadExpanded: true, showAvatar: true, previewLineCount: 2,
+                    fontFamily: .system, textSize: size, density: .compact, showsAbsoluteArrivalTime: false,
+                    sourceContext: nil, isBlockedSender: false, hasFollowUp: false, referenceDate: now,
+                    onActivate: {}, onToggleCheck: {}, onToggleThread: {}
+                )
+                let child = ThreadInlineChildRow(header: header, isSelected: false, onSelect: {},
+                                                 textSize: size, density: .compact, referenceDate: now)
+                return [NSHostingView(rootView: parent.frame(width: 300)).fittingSize.height,
+                        NSHostingView(rootView: child.frame(width: 300)).fittingSize.height]
+            }
+            let empty = heights("")
+            #expect(empty.allSatisfy { $0 > 0 })
+            #expect(heights("Short preview") == empty)
+            #expect(heights(String(repeating: "Long preview ", count: 10)) == empty)
+        }
+    }
+
     @Test("successive saves update the selected draft without changing its ID", .timeLimit(.minutes(1)))
     func sameDraftRefresh() async throws {
         let list = HostedList(folder: Folder(id: "drafts", name: "Drafts", role: .drafts))
@@ -183,8 +264,17 @@ private struct HostedList {
     let navigation = MailNavigationState()
     private let window: NSWindow
 
-    init(searchText: String = "", pageSize: Int? = nil, folder: Folder = Folder(id: "inbox", name: "Inbox", role: .inbox)) {
-        let headers = ["a", "b", "c"].enumerated().map { index, id in
+    var table: NSTableView? {
+        func find(in view: NSView) -> NSTableView? {
+            if let table = view as? NSTableView { return table }
+            return view.subviews.lazy.compactMap { find(in: $0) }.first
+        }
+        return window.contentView.flatMap { find(in: $0) }
+    }
+
+    init(searchText: String = "", pageSize: Int? = nil, ids: [String] = ["a", "b", "c"],
+         folder: Folder = Folder(id: "inbox", name: "Inbox", role: .inbox)) {
+        let headers = ids.enumerated().map { index, id in
             MessageHeader(id: id, threadID: id, folderID: folder.id,
                           from: Correspondent(email: "fixture@example.org"),
                           subject: id, snippet: "", date: Date(timeIntervalSince1970: Double(300 - index)),

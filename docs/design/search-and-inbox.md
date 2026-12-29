@@ -4,6 +4,10 @@
 
 ## Conversation View
 
+- Folder and unified lists present overlapping windows of up to 480 parent rows. Expanded replies and Updates bundles are separate. Compact header and membership indexes remain available outside the rendered window for navigation, matching and grouping. Tail pages use the incremental projection or a sorted merge. Pagination follows the source cursor even when a page only extends a collapsed thread.
+- Before a prepend or window shift, the list captures visible row identities and offsets from realized cells. It restores the first surviving anchor after layout. An explicit keyboard reveal supersedes restoration. A new representative of the same selection cannot request a reveal.
+- Cached workspace metadata opens the startup gate. The first folder headers enable live sync, with a 350 ms fallback for empty folders. Maintenance waits another 750 ms. Moving into maintenance does not restart live subscriptions.
+
 - Unified Inbox tracks a page cursor per source, inbox and backend instance. Refresh checks the page boundary before dropping displaced rows. A failed source keeps its loaded window, while a disconnected source loses it. Scene-local changes update retained rows by source and message ID.
 - The visible snapshot indexes keyboard targets in order, rebuilding the index when thread expansion or the snapshot changes. Multi-message actions group by source and folder and reuse those groups for Undo.
 

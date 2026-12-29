@@ -21,6 +21,34 @@ import Testing
 @Suite("List row selection")
 @MainActor
 struct ListRowSelectionTests {
+    @Test("changing a collapsed representative or clicking a visible row never pulls the viewport away")
+    func revealIntent() {
+        typealias Selection = ListRowSelectionTracking<String>.Selection
+        let state = ListRowSelection<String>()
+        let old = Selection(messageID: "one", rowID: "one")
+        let reply = Selection(messageID: "one", rowID: "new-reply")
+        let next = Selection(messageID: "two", rowID: "two")
+        #expect(!state.shouldReveal(from: old, to: reply))
+        state.suppressReveal(of: "two", in: nil)
+        #expect(!state.shouldReveal(from: reply, to: next))
+        state.suppressReveal(of: "two", in: nil)
+        #expect(state.shouldReveal(from: next, to: old))
+        #expect(state.shouldReveal(from: old, to: next))
+    }
+
+    @Test("transient row flags stay bounded even after visiting thousands of rows")
+    func releasedRows() {
+        let state = ListRowSelection<Int>()
+        let first = state.flag(for: 0)
+        for id in 1 ... 10000 {
+            _ = state.flag(for: id)
+        }
+        #expect(state.flagCount < 256)
+        #expect(state.flag(for: 0) === first)
+        state.select(9000)
+        #expect(state.flag(for: 9000).isSelected)
+    }
+
     @Test("a row created after the selection was set starts selected")
     func flagCreatedAfterSelectionStartsSelected() {
         let selection = ListRowSelection<String>()

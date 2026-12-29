@@ -164,17 +164,18 @@ final class MessageListPresentationSnapshotCache {
         )
     }
 
-    /// Incrementally extends the cached snapshot in O(appended.count) when an older
+    /// Reuses the existing sort, grouping and sections when an older
     /// pagination batch (`loadMore`) appends strictly older rows under standard
     /// newest-first unfiltered browsing. Leaves the cache untouched on any
     /// non-trivial condition so the next `snapshot(...)` call runs a full build.
+    @discardableResult
     func appendTailInPlace(
         previousHeaders: [MessageHeader],
         appended: [MessageHeader],
         newHeaders: [MessageHeader],
         calendar: Calendar,
         now: Date
-    ) {
+    ) -> Bool {
         guard !appended.isEmpty,
               let key,
               let currentHeaders = headers,
@@ -191,6 +192,8 @@ final class MessageListPresentationSnapshotCache {
               calendar.startOfDay(for: now) == key.calendarDay,
               let extended = currentValue.appendingOlderTailPage(
                   appended,
+                  previousHeaders: previousHeaders,
+                  newHeaders: newHeaders,
                   groupByThread: key.groupByThread && key.supportsThreadGrouping,
                   pinnedMessageIDs: key.pinnedMessageIDs,
                   groupByDate: key.groupByDate,
@@ -199,10 +202,57 @@ final class MessageListPresentationSnapshotCache {
                   calendar: calendar
               )
         else {
-            return
+            return false
         }
         headers = newHeaders
         value = extended
+        return true
+    }
+}
+
+/// One source buffer backs every conversation, including singletons. Only
+/// expanded conversations need to materialize an array of full headers.
+struct MessageListThreadIndex {
+    fileprivate var source: [MessageHeader]
+    private var first: [String: Int] = [:]
+    private var conversations: [String: [Int]] = [:]
+
+    init(_ headers: [MessageHeader]) {
+        source = headers
+        first.reserveCapacity(headers.count)
+        for index in headers.indices {
+            let key = headers[index].threadID
+            if let previous = first[key] {
+                conversations[key, default: [previous]].append(index)
+            } else {
+                first[key] = index
+            }
+        }
+        for key in conversations.keys {
+            conversations[key]?.sort { headers[$0].date < headers[$1].date }
+        }
+    }
+
+    subscript(key: String) -> [MessageHeader]? {
+        if let members = conversations[key] { return members.map { source[$0] } }
+        return first[key].map { [source[$0]] }
+    }
+
+    func count(for key: String) -> Int {
+        conversations[key]?.count ?? (first[key] == nil ? 0 : 1)
+    }
+
+    /// Only the new page can contribute a position. Keep equal dates stable.
+    fileprivate mutating func insert(at index: Int) {
+        let row = source[index]
+        let key = row.threadID
+        guard let previous = first[key] else {
+            first[key] = index
+            return
+        }
+        let position = conversations[key]?.firstIndex { source[$0].date > row.date }
+            ?? (conversations[key]?.count ?? (source[previous].date > row.date ? 0 : 1))
+        conversations[key, default: [previous]].insert(index, at: position)
     }
 }
 
@@ -226,7 +276,7 @@ struct MessageListPresentationSnapshot {
     /// All source headers grouped by thread, each bucket sorted oldest →
     /// newest. An expanded row reads its children from the bucket in
     /// O(thread size) instead of filtering the whole folder per render.
-    let headersByThreadID: [String: [MessageHeader]]
+    let headersByThreadID: MessageListThreadIndex
 
     private let visibleIndexesByHeaderID: [MessageHeader.ID: Int]
     private var selectionProjection: MessageListSelectionProjection<MessageHeader.ID>
@@ -259,11 +309,7 @@ struct MessageListPresentationSnapshot {
         pinnedHeaderCount = pinnedMessageIDs.isEmpty ? 0 : sourceHeaders.reduce(into: 0) { count, header in
             count += pinnedMessageIDs.contains(header.id) ? 1 : 0
         }
-        var threads = Dictionary(grouping: sourceHeaders, by: \.threadID)
-        for index in threads.indices where threads.values[index].count > 1 {
-            threads.values[index].sort { $0.date < $1.date }
-        }
-        headersByThreadID = threads
+        headersByThreadID = MessageListThreadIndex(sourceHeaders)
         visibleIndexesByHeaderID = Dictionary(
             headers.enumerated().map { ($0.element.id, $0.offset) },
             uniquingKeysWith: { first, _ in first }
@@ -352,12 +398,8 @@ struct MessageListPresentationSnapshot {
             )
         }
         var patchedThreads = headersByThreadID
-        var touchedThreads = Set<String>()
-        for header in updatedByID.values where touchedThreads.insert(header.threadID).inserted {
-            if let bucket = patchedThreads[header.threadID] {
-                patchedThreads[header.threadID] = patch(bucket)
-            }
-        }
+        patchedThreads.source = headersByThreadID.source.sharesRetainedBuffer(with: filteredUngroupedHeaders)
+            ? patchedFiltered : patch(headersByThreadID.source)
         return MessageListPresentationSnapshot(
             headers: patchedHeaders,
             filteredUngroupedHeaders: patchedFiltered,
@@ -373,10 +415,12 @@ struct MessageListPresentationSnapshot {
         )
     }
 
-    /// Incrementally appends an older pagination slice in O(appended.count),
+    /// Incrementally appends an older pagination slice,
     /// returning `nil` if any row could reorder existing rows or requires a full rebuild.
     fileprivate func appendingOlderTailPage(
         _ appended: [MessageHeader],
+        previousHeaders: [MessageHeader],
+        newHeaders: [MessageHeader],
         groupByThread: Bool,
         pinnedMessageIDs: Set<MessageHeader.ID>,
         groupByDate: Bool,
@@ -385,16 +429,17 @@ struct MessageListPresentationSnapshot {
         calendar: Calendar
     ) -> MessageListPresentationSnapshot? {
         guard ungroupedDateOverrides.isEmpty else { return nil }
-        var previousTailDate = headers.last?.date
+        var previousTail = headers.last
         var seenBatchIDs = Set<MessageHeader.ID>()
         seenBatchIDs.reserveCapacity(appended.count)
 
         var newVisibleParentRows: [MessageHeader] = []
         newVisibleParentRows.reserveCapacity(appended.count)
         var updatedThreads = headersByThreadID
+        updatedThreads.source = newHeaders
         var addedUnreadCount = 0
 
-        for row in appended {
+        for (offset, row) in appended.enumerated() {
             guard !pinnedMessageIDs.contains(row.id),
                   seenBatchIDs.insert(row.id).inserted,
                   visibleIndexesByHeaderID[row.id] == nil
@@ -412,47 +457,31 @@ struct MessageListPresentationSnapshot {
                     else {
                         return nil
                     }
-                    var bucket = existingBucket
-                    let insertIndex = bucket.firstIndex(where: { $0.date > row.date }) ?? bucket.endIndex
-                    bucket.insert(row, at: insertIndex)
-                    updatedThreads[row.threadID] = bucket
+                    updatedThreads.insert(at: previousHeaders.count + offset)
                     if !row.isRead { addedUnreadCount += 1 }
                     continue
                 }
             }
-            // Strictly older than current visible tail avoids any tie-break ambiguity.
-            if let tailDate = previousTailDate, row.date >= tailDate {
-                return nil
-            }
-            previousTailDate = row.date
+            if let previousTail, MessageListSortPolicy.newestThenID(row, previousTail) { return nil }
+            previousTail = row
             newVisibleParentRows.append(row)
-            if var bucket = updatedThreads[row.threadID] {
-                let insertIndex = bucket.firstIndex(where: { $0.date > row.date }) ?? bucket.endIndex
-                bucket.insert(row, at: insertIndex)
-                updatedThreads[row.threadID] = bucket
-            } else {
-                updatedThreads[row.threadID] = [row]
-            }
+            updatedThreads.insert(at: previousHeaders.count + offset)
             if !row.isRead { addedUnreadCount += 1 }
         }
 
-        var extendedHeaders = headers
         var extendedIndexes = visibleIndexesByHeaderID
-        for row in newVisibleParentRows {
-            extendedIndexes[row.id] = extendedHeaders.count
-            extendedHeaders.append(row)
+        for (offset, row) in newVisibleParentRows.enumerated() {
+            extendedIndexes[row.id] = headers.count + offset
         }
 
-        var extendedFiltered = filteredUngroupedHeaders
-        extendedFiltered.append(contentsOf: appended)
-        let extendedNavigation: [MessageHeader]
-        if navigationHeaders.sharesRetainedBuffer(with: filteredUngroupedHeaders) {
-            extendedNavigation = extendedFiltered
-        } else {
-            var nav = navigationHeaders
-            nav.append(contentsOf: appended)
-            extendedNavigation = nav
-        }
+        // Keep the common unfiltered case on a single backing allocation.
+        // Each separate append to an immutable snapshot would copy the entire folder.
+        let extendedHeaders = headers.sharesRetainedBuffer(with: previousHeaders) && newVisibleParentRows.count == appended.count
+            ? newHeaders : headers + newVisibleParentRows
+        let extendedFiltered = filteredUngroupedHeaders.sharesRetainedBuffer(with: previousHeaders)
+            ? newHeaders : filteredUngroupedHeaders + appended
+        let extendedNavigation = navigationHeaders.sharesRetainedBuffer(with: filteredUngroupedHeaders)
+            ? extendedFiltered : navigationHeaders + appended
 
         var extendedDateSections = dateSections
         var newlyVisibleSectionRows: [MessageHeader] = []
@@ -525,7 +554,7 @@ struct MessageListPresentationSnapshot {
         dateSections: [MessageListVisibleDateSection],
         unreadHeaderCount: Int,
         pinnedHeaderCount: Int,
-        headersByThreadID: [String: [MessageHeader]],
+        headersByThreadID: MessageListThreadIndex,
         visibleIndexesByHeaderID: [MessageHeader.ID: Int],
         selectionProjection: MessageListSelectionProjection<MessageHeader.ID>,
         sourceID: MailSourceID?
@@ -586,7 +615,7 @@ enum MessageListVisibleHeaders {
         for header in headers where seen.insert(header.threadID).inserted {
             result.append(header)
         }
-        return promotedPinnedHeaders(result, pinnedIDs: pinnedIDs)
+        return promotedPinnedHeaders(result.count == headers.count ? headers : result, pinnedIDs: pinnedIDs)
     }
 
     private static func promotedPinnedHeaders(

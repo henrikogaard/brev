@@ -140,16 +140,44 @@ enum UnifiedInboxPagination {
         items.sorted { $0.header.date > $1.header.date }
     }
 
+    /// The network path has already excluded known IDs per source. Sort
+    /// only the incoming page and merge it into the existing chronological
+    /// window. A quiet account can have older rows than a busy account's
+    /// next page, so blindly appending every result is incorrect.
+    static func mergePage(_ additions: [UnifiedInboxItem], into existing: [UnifiedInboxItem])
+        -> (items: [UnifiedInboxItem], tailOnly: Bool) {
+        guard !additions.isEmpty else { return (existing, true) }
+        let page = sortedItems(additions)
+        guard let oldest = existing.last, let newest = page.first else { return (page, true) }
+        if existing.indices.dropFirst().contains(where: { existing[$0].header.date > existing[$0 - 1].header.date }) {
+            return (sortedItems(existing + page), false)
+        }
+        if oldest.header.date >= newest.header.date {
+            return (existing + page, oldest.header.date > newest.header.date)
+        }
+        var merged = [UnifiedInboxItem]()
+        merged.reserveCapacity(existing.count + page.count)
+        var cursor = 0
+        for item in page {
+            let start = cursor
+            while cursor < existing.count, existing[cursor].header.date >= item.header.date {
+                cursor += 1
+            }
+            merged.append(contentsOf: existing[start ..< cursor])
+            merged.append(item)
+        }
+        merged.append(contentsOf: existing[cursor...])
+        return (merged, false)
+    }
+
     static func appendUniquePage(
         _ pageItems: [UnifiedInboxItem],
         to existingItems: [UnifiedInboxItem]
     ) -> [UnifiedInboxItem] {
         var seenIDs = Set(existingItems.map(\.id))
-        var merged = existingItems
-        for item in pageItems where seenIDs.insert(item.id).inserted {
-            merged.append(item)
-        }
-        return sortedItems(merged)
+        let additions = pageItems.filter { seenIDs.insert($0.id).inserted }
+        if additions.isEmpty { return sortedItems(existingItems) }
+        return mergePage(additions, into: existingItems).items
     }
 
     static func preservingConcurrentItems(

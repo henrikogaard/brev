@@ -20,6 +20,22 @@ import Testing
 @Suite("MailNavigationState")
 @MainActor
 struct MailNavigationStateTests {
+    @Test("an indexed tail keeps the shared folder buffer and respects filtered and concurrent changes")
+    func adoptIndexedTail() {
+        let rows = [Self.makeHeader(id: "a", threadID: "t"), Self.makeHeader(id: "b")]
+        let state = MailNavigationState(selectedMessageID: "a", currentFolderHeaders: rows)
+        let previous = state.pageMembership(for: rows)
+        let extended = rows + [Self.makeHeader(id: "c", threadID: "t")]
+        state.adoptAppendedHeaders(extended, after: rows)
+        #expect(state.currentFolderHeaders.sharesRetainedBuffer(with: extended))
+        #expect(state.selectedThreadHeaders.map(\.id) == ["a", "c"])
+        #expect(!previous("c"))
+        #expect(state.pageMembership(for: extended)("c"))
+        #expect(!state.pageMembership(for: [rows[0]])("b"))
+        state.selectedMessageID = "c"
+        #expect(state.selectedHeader?.id == "c")
+    }
+
     @Test("Home keeps the reader tied to its account without changing the Today filter")
     func homeSelection() {
         let state = MailNavigationState(searchText: "old query")
