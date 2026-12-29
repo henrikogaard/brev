@@ -13,19 +13,46 @@
 import BrevDesign
 import SwiftUI
 
-/// The neutral rounded selection fill shared by the PIM lists
+/// The rounded selection fill shared by the PIM lists
 /// (calendar agenda, contacts, tasks) so they match the mail list's
 /// selection instead of the system accent List highlight. It has no bar at
 /// the leading edge, where an agenda row has the colour of its calendar.
 struct PIMSelectionRowBackground: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
+    #if os(macOS)
+    @Environment(\.controlActiveState) private var controlActiveState
+    #endif
     let isSelected: Bool
+
+    private var selectionEdge: Color? {
+        #if os(macOS)
+        let active = controlActiveState != .inactive
+        #else
+        let active = true
+        #endif
+        return BrevSelectionPalette(theme: theme, isActive: active)
+            .edge(in: theme, increasedContrast: contrast == .increased)?.color
+    }
+
+    private var selection: Color {
+        #if os(macOS)
+        MailAccentHierarchyPolicy.macOSSelectionFill(
+            isFocused: controlActiveState != .inactive, in: theme, fallback: theme.selection.color
+        )
+        #else
+        MailAccentHierarchyPolicy.iOSSidebarSelectionFill(in: theme)
+        #endif
+    }
 
     var body: some View {
         if isSelected {
             let chrome = MessageListRowSelectionChrome.current
-            RoundedRectangle(cornerRadius: chrome.cornerRadius, style: .continuous)
-                .fill(BrevSelectionPalette(theme: theme).background.color)
+            let shape = RoundedRectangle(cornerRadius: chrome.cornerRadius, style: .continuous)
+            shape.fill(selection)
+                .overlay {
+                    if let selectionEdge { shape.strokeBorder(selectionEdge) }
+                }
                 .padding(.horizontal, chrome.horizontalInset)
                 .padding(.vertical, chrome.verticalInset)
                 .allowsHitTesting(false)

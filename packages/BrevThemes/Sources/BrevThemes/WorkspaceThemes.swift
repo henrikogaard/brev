@@ -28,10 +28,10 @@ public extension BrevTheme {
     /// Grouping for the shared theme browser. Custom palettes remain discoverable.
     var group: BrevThemeGroup {
         switch id {
-        case "graphite", "carbon", "ash", "brev-mono-light", "brev-mono-grey",
+        case "paper", "graphite", "carbon", "ash", "brev-mono-light", "brev-mono-grey",
              "zenwritten-light", "zenwritten-dark", "tomorrow-day", "tomorrow-night", "pearl-light":
             .neutrals
-        case "paper", "brev-paper", "gruvbox-light", "gruvbox-dark", "solarized-light",
+        case "brev-paper", "gruvbox-light", "gruvbox-dark", "solarized-light",
              "amber-terminal", "mirage-ember", "tender":
             .warm
         case "obsidian", "brev-mono-dark", "carbon-night", "midnight-terminal":
@@ -41,10 +41,19 @@ public extension BrevTheme {
         }
     }
 
-    /// Everyday graphite with a silver action color.
+    /// The default pair separates navigation surfaces from the reading canvas.
+    var usesLayeredSurfaces: Bool { id == "graphite" || id == "paper" }
+
+    /// Keep selection visible after the keyboard moves to another pane.
+    var inactiveSelection: BrevColor {
+        guard usesLayeredSurfaces else { return bgSecondary }
+        return bgTertiary.mixed(with: textPrimary, amount: mode == .dark ? 0.065 : 0.055)
+    }
+
+    /// Cool charcoal with a blue action color.
     static let graphite = workspace(
-        "Graphite", canvas: "#1C1C1D", control: "#262627", hover: "#333334", selected: "#39393B",
-        text: "#F3F2F0", detail: "#BBBBC0", action: "#C9C9CD", danger: "#FF7F76"
+        "Graphite", canvas: "#171B22", control: "#202630", hover: "#2B3340", selected: "#213D60",
+        text: "#F3F6FA", detail: "#C1CCDC", action: "#91C3FF", danger: "#FF998F"
     )
 
     /// Deep neutral charcoal.
@@ -71,10 +80,10 @@ public extension BrevTheme {
         text: "#F2EEF4", detail: "#C9BECE", action: "#D5BFE2", danger: "#FF8A80"
     )
 
-    /// Warm light canvas, independent of the original Brev Paper palette.
+    /// White reading canvas and a cool, softly shaded sidebar.
     static let paper = workspace(
-        "Paper", mode: .light, canvas: "#FAF9F6", control: "#EFEDE8", hover: "#E5E3DC", selected: "#E1DFD8",
-        text: "#232220", detail: "#5D5A53", action: "#75552F", danger: "#B3261E"
+        "Paper", mode: .light, canvas: "#FFFFFF", control: "#F2F5FA", hover: "#E9EFF6", selected: "#D8E8FF",
+        text: "#182234", detail: "#46556A", action: "#0755B4", danger: "#B3261E"
     )
 
     private static func workspace(
@@ -86,15 +95,18 @@ public extension BrevTheme {
         let selection = BrevColor(selected)
         let secondary = BrevColor(detail)
         let dark = mode == .dark
+        let layered = name == "Graphite" || name == "Paper"
+        let inactive = BrevColor(hover).mixed(with: ink, amount: dark ? 0.065 : 0.055)
+        let surfaces = layered ? [selection, inactive, BrevColor(control), BrevColor(hover)] : [selection]
         let subdued = secondary.mixed(with: base, amount: 0.13)
-            .adjustedToward(ink, reaching: 4.5, on: [selection])
+            .adjustedToward(ink, reaching: 4.5, on: surfaces)
         return BrevTheme(
             id: name.lowercased(), name: name, mode: mode, author: "Brev contributors", license: "MIT",
             bgPrimary: base, bgSecondary: BrevColor(control), bgTertiary: BrevColor(hover),
             textPrimary: ink, textSecondary: secondary, textTertiary: subdued,
             accent: BrevColor(action), accentMuted: secondary,
             success: BrevColor(dark ? "#7ED796" : "#24753F"), warning: BrevColor(dark ? "#F2C94C" : "#8A5200"),
-            danger: BrevColor(danger), info: BrevColor(dark ? "#C6B8E7" : "#644A8D"),
+            danger: BrevColor(danger), info: BrevColor(layered ? action : (dark ? "#C6B8E7" : "#644A8D")),
             border: base.mixed(with: ink, amount: 0.21), separator: base.mixed(with: ink, amount: 0.11),
             selection: selection,
             avatarPalette: [0.10, 0.15, 0.12, 0.18, 0.14, 0.11, 0.16, 0.13].map { base.mixed(with: ink, amount: $0) }

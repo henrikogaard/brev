@@ -169,9 +169,9 @@ enum MessageReaderLayoutPolicy {
     ) -> MessageReaderLayout {
         switch platform {
         case .macOS:
-            boundedLayout(maximumContentWidth: 760, density: density, usesCardSurface: false)
+            boundedLayout(maximumContentWidth: 824, density: density, usesCardSurface: false)
         case .iPad:
-            touchLayout(maximumContentWidth: 760)
+            touchLayout(maximumContentWidth: 824)
         case .iPhone:
             touchLayout(maximumContentWidth: nil)
         }

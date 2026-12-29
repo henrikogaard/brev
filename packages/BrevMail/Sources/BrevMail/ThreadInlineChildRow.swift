@@ -378,10 +378,11 @@ struct ThreadInlineChildRow: View {
 
     private var rowSelectionFill: Color {
         #if os(macOS)
-        if isSelected, !isFocusedPane, controlActiveState != .inactive {
-            return theme.bgTertiary.color
-        }
-        return selectionPalette.background.color
+        let focused = isFocusedPane && controlActiveState != .inactive
+        return MailAccentHierarchyPolicy.macOSSelectionFill(
+            isFocused: focused, in: theme,
+            fallback: isSelected && !focused ? theme.bgTertiary.color : selectionPalette.background.color
+        )
         #else
         MailAccentHierarchyPolicy.iOSMessageListSelectionFill(
             in: theme,
@@ -494,10 +495,12 @@ struct ThreadInlineChildRow: View {
                         .fixedSize(horizontal: true, vertical: false)
                 }
 
-                Text(MessageListPresentation.previewText(from: header.snippet, subject: header.subject))
+                let preview = MessageListPresentation.previewText(from: header.snippet, subject: header.subject)
+                Text(verbatim: preview.isEmpty ? " " : preview)
                     .font(fontFamily.font(size: previewPointSize))
                     .foregroundStyle(isHighlighted ? selectionPalette.detail.color : theme.textTertiary.color)
-                    .lineLimit(usesAccessibilityLayout ? 2 : 1)
+                    .lineLimit(usesAccessibilityLayout ? 2 : 1, reservesSpace: !usesAccessibilityLayout)
+                    .accessibilityHidden(preview.isEmpty)
                     .truncationMode(.tail)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -519,8 +522,10 @@ struct ThreadInlineChildRow: View {
                     topOpeningSpacing: topOpeningSpacing,
                     bottomClosingSpacing: bottomClosingSpacing,
                     selectionFill: rowSelectionFill,
-                    selectionBorder: isHighlighted && contrast == .increased ? theme.controlBorder.color : nil,
-                    hoverFill: theme.bgSecondary.color,
+                    selectionBorder: isHighlighted ? selectionPalette.edge(
+                        in: theme, increasedContrast: contrast == .increased
+                    )?.color : nil,
+                    hoverFill: (theme.usesLayeredSurfaces ? theme.bgTertiary : theme.bgSecondary).color,
                     restingWellFill: theme.bgSecondary.color.opacity(0.55),
                     innerSeparatorColor: theme.separator.color.opacity(0.75)
                 )

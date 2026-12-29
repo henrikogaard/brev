@@ -25,11 +25,47 @@ struct MonoMailSelectionSnapshotTests {
     @Test("selected rows and thread children keep readable metadata",
           arguments: [BrevTheme.brevMonoLight, BrevTheme.brevMonoDark], [true, false])
     func selection(theme: BrevTheme, active: Bool) {
+        let view = rows(theme: theme, active: active)
+        let host = NSHostingController(rootView: view)
+        host.view.frame = CGRect(x: 0, y: 0, width: 420, height: 160)
+        assertSnapshot(of: host, as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 420, height: 160)),
+                       named: "\(theme.id)-\(active ? "active" : "inactive")",
+                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+    }
+
+    /// Sample the rendered rows against the token. This catches a native highlight
+    /// painting over Brev's selection even if both text colours still pass contrast.
+    @Test("Paper and Graphite paint the same selection in parent and child rows",
+          arguments: [BrevTheme.paper, BrevTheme.graphite], [true, false])
+    func defaultSelection(theme: BrevTheme, active: Bool) throws {
+        let renderer = ImageRenderer(content: rows(theme: theme, active: active))
+        renderer.scale = 1
+        let image = try #require(renderer.cgImage)
+        let bitmap = NSBitmapImageRep(cgImage: image)
+        let expected = try #require(NSColor(MailSelectionPalette(theme: theme, isActive: active).background.color)
+            .usingColorSpace(.sRGB))
+        for range in [0 ..< image.height / 2, image.height / 2 ..< image.height] {
+            var hits = 0
+            for y in stride(from: range.lowerBound, to: range.upperBound, by: 4) {
+                for x in stride(from: 60, to: image.width - 8, by: 4) {
+                    guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                    if abs(pixel.redComponent - expected.redComponent) < 0.012,
+                       abs(pixel.greenComponent - expected.greenComponent) < 0.012,
+                       abs(pixel.blueComponent - expected.blueComponent) < 0.012 {
+                        hits += 1
+                    }
+                }
+            }
+            #expect(hits > 100)
+        }
+    }
+
+    private func rows(theme: BrevTheme, active: Bool) -> some View {
         let header = MessageHeader(id: "same", threadID: "thread", folderID: "inbox",
                                    from: Correspondent(name: "Ingrid Halvorsen", email: "ingrid@example.com"),
                                    subject: "The launch plan is ready for review",
                                    snippet: "The rollback plan and support rota are ready.", date: .distantPast)
-        let view = VStack(spacing: 8) {
+        return VStack(spacing: 8) {
             MessageListRow(header: header, threadCount: 2, isSelected: true, isChecked: false,
                            isInSelectionMode: false, isPinned: false, isThreadExpanded: true,
                            showAvatar: false, previewLineCount: 1, fontFamily: .system, textSize: .medium,
@@ -47,11 +83,6 @@ struct MonoMailSelectionSnapshotTests {
         .background(theme.bgPrimary.color)
         .brevTheme(theme)
         .environment(\.controlActiveState, active ? .key : .inactive)
-        let host = NSHostingController(rootView: view)
-        host.view.frame = CGRect(x: 0, y: 0, width: 420, height: 160)
-        assertSnapshot(of: host, as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 420, height: 160)),
-                       named: "\(theme.id)-\(active ? "active" : "inactive")",
-                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 }
 #endif

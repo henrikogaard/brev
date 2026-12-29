@@ -53,7 +53,7 @@ struct AppearanceThemeSettingsTests {
         let theme = settings.resolvedTheme(prefersDark: true)
         #expect(theme.accent.isAchromatic)
         #expect(theme.accent != theme.info)
-        #expect(theme.accent.hex == "#C9C9CD")
+        #expect(theme.accent.hex == "#91C3FF")
         let high = settings.resolvedTheme(prefersDark: true, increasedContrast: true)
         #expect(high.accent.contrastRatio(against: high.bgTertiary) >= 7)
         settings.accentSource = .custom
