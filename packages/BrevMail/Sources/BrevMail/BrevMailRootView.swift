@@ -1799,7 +1799,8 @@ public struct BrevMailRootView: View {
         return horizontalSizeClass == .regular && unfoldedDivision == nil && unfoldedEditor == nil
             && readingPanePresentation == .splitDetailColumn
         #else
-        return true
+        // Subscriptions and All Attachments fill the window without a reader.
+        return !showsStandaloneBrowser
         #endif
     }
 
