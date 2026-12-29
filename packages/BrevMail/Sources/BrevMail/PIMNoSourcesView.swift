@@ -31,6 +31,20 @@ struct WorkspacePlaceholderIcon: View {
     }
 }
 
+/// The shared page while Calendar, Contacts or Tasks opens.
+struct PIMLoadingState: View {
+    /// What is loading, already localized.
+    let title: String
+
+    var body: some View {
+        BrevLoadingState(title)
+        #if os(iOS)
+            // A column without a list has the system's own background, not the theme's.
+            .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
+        #endif
+    }
+}
+
 /// The shared empty state for Calendar, Contacts and Tasks without sources.
 struct PIMNoSourcesView: View {
     @Environment(\.brevTheme) private var theme

@@ -75,6 +75,37 @@ struct MessageListPagingIOSTests {
         #expect(!showsNotice())
     }
 
+    @Test("a long sender name keeps the time on its line while selecting", arguments: [false, true])
+    func longSenderKeepsRowHeight(isCompactWidth: Bool) {
+        // From a narrow iPhone to the list column of an iPad.
+        for width in stride(from: 320, through: 440, by: 20) as StrideThrough<CGFloat> {
+            let short = Self.selectionRowHeight(sender: "Sigrid", width: width, isCompactWidth: isCompactWidth)
+            let long = Self.selectionRowHeight(
+                sender: "Hemsedal Cabin Owners and Harbour View Residents", width: width, isCompactWidth: isCompactWidth
+            )
+            #expect(short > 0)
+            #expect(long == short, "the row grew at \(width) pt")
+        }
+    }
+
+    private static func selectionRowHeight(sender: String, width: CGFloat, isCompactWidth: Bool) -> CGFloat {
+        let date = Date(timeIntervalSince1970: 1_779_960_600)
+        let row = MessageListRow(
+            header: MessageHeader(
+                id: "m1", threadID: "t1", folderID: "inbox",
+                from: Correspondent(name: sender, email: "fixture@example.org"),
+                subject: "Board meeting", snippet: "The agenda is attached.", date: date, isRead: false
+            ),
+            threadCount: 1, isSelected: false, isChecked: false, isInSelectionMode: true, isPinned: false,
+            isThreadExpanded: false, showAvatar: true, previewLineCount: 1, isCompactWidth: isCompactWidth,
+            fontFamily: .system, textSize: .medium, density: .comfortable, showsAbsoluteArrivalTime: true,
+            sourceContext: nil, isBlockedSender: false, hasFollowUp: false, referenceDate: date,
+            onActivate: {}, onToggleCheck: {}, onToggleThread: {}
+        )
+        return UIHostingController(rootView: row)
+            .sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
+    }
+
     /// The message and the Try Again button of the list's error banner as a phone lays them out.
     @available(iOS 18, *)
     private static func notice(for error: any Error) throws -> [TextPrint] {

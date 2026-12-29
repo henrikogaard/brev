@@ -53,7 +53,7 @@ struct RecentRecipientsPage: View {
             }
         }
         #if os(iOS)
-        .searchable(text: $filter, prompt: Text(verbatim: Self.filterTitle))
+        .settingsFilter(text: $filter, prompt: Self.filterTitle)
         #endif
     }
 

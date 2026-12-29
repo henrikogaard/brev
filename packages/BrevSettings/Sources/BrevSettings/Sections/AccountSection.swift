@@ -99,7 +99,7 @@ struct AccountSection: View {
             Text(verbatim: AccountsSectionPresentation.signOutMessage(consequences))
         }
         .confirmationDialog(
-            String(localized: "Remove \(account.emailAddress) from Brev?", bundle: .module),
+            String(localized: "Remove \(account.emailAddress)?", bundle: .module),
             isPresented: isAsking(.remove),
             titleVisibility: .visible
         ) {

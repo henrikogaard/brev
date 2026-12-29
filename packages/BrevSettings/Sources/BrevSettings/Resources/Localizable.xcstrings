@@ -9958,6 +9958,23 @@
         }
       }
     },
+    "Remove %@?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove %@?"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fjerne %@?"
+          }
+        }
+      }
+    },
     "Remove Account…" : {
       "extractionState" : "manual",
       "localizations" : {

@@ -192,7 +192,7 @@ public struct ContactsRootView: View {
     private var content: some View {
         let sections = model.sections
         if model.isLoading, model.contacts.isEmpty {
-            BrevLoadingState(String(localized: "loading.contacts", defaultValue: "Loading contacts…", bundle: .module))
+            PIMLoadingState(title: String(localized: "loading.contacts", defaultValue: "Loading contacts…", bundle: .module))
         } else if !model.hasSources {
             PIMNoSourcesView(
                 kind: .contacts,

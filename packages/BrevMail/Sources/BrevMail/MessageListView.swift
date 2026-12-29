@@ -6508,9 +6508,20 @@ struct MessageListRow: View {
         }
         .frame(
             minWidth: usesAccessibilityLayout ? nil : senderMinimumWidth,
+            idealWidth: usesAccessibilityLayout ? nil : idealSenderWidth(minimum: senderMinimumWidth),
             maxWidth: .infinity,
             alignment: .leading
         )
+    }
+
+    /// `ViewThatFits` measures the ideal width, which is the whole name unless this says otherwise. On iPad a long
+    /// name then moved the time to a line of its own while selecting, and the rows got different heights.
+    private func idealSenderWidth(minimum: CGFloat) -> CGFloat? {
+        #if os(iOS)
+        minimum
+        #else
+        nil
+        #endif
     }
 
     /// The attachment clip and arrival time stay pinned flush-right at priority 1 so long sender names truncate

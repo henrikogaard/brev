@@ -166,7 +166,7 @@ struct FoldersSection: View {
             }
         }
         #if os(iOS)
-        .searchable(text: $filter, prompt: Text(verbatim: Self.filterTitle))
+        .settingsFilter(text: $filter, prompt: Self.filterTitle)
         #endif
         .task(id: scope.id) { await model.open(scope) }
         .onChange(of: scope.folders) { _, folders in model.list.update(folders: folders) }

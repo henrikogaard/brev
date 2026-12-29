@@ -100,7 +100,7 @@ All notable changes to Brev are documented here.
 - On Mac, the lines between rows, the cards and the color swatches show again in windows with transparency.
 - On iPhone, an open message has one bar with Archive, Delete, Move and Reply, and the text gets the rest of the screen. Tap Reply to write under the message, or hold it for Reply All and Forward. The field folds away when it is empty and stays when you have written something.
 - On iPhone and iPad, the button for a new message has a fixed place beside Mail, Calendar, Contacts and Tasks. It is there in every mailbox, in Mailboxes and on Home.
-- On iPhone and iPad, choose **Select Messages** in the sort and filter menu to select several messages. Mark, Move, Archive and Delete have names and sit at the bottom, within reach of your thumb.
+- On iPhone and iPad, choose **Select Messages** in the sort and filter menu to select several messages. Mark, Move, Archive and Delete have names and sit at the bottom, within reach of your thumb. The time stays on the sender's line, however long the name is.
 - On iPhone, you can select messages in search results and then choose Select All or Cancel. Before, both were hidden during a search.
 - On iPhone and iPad, **More** in a message's swipe actions opens at that message.
 - On iPhone and iPad, a search says how many results it found above the first one. On iPhone, the choice between one mailbox and all mailboxes sits right above the search field.
