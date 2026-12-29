@@ -97,6 +97,7 @@ public struct BrevWindowSurfaceBackground: View {
 }
 
 public struct BrevWindowTranslucencyConfigurator: View {
+    @Environment(\.brevTheme) private var theme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     @AppStorage(WindowAppearancePreferenceKey.mode) private var modeRaw = WindowTranslucencyMode.solid.rawValue
@@ -119,7 +120,8 @@ public struct BrevWindowTranslucencyConfigurator: View {
             preferences: preferences,
             windowRole: windowRole,
             reduceTransparency: reduceTransparency,
-            transparentMainTitlebar: transparentMainTitlebar
+            transparentMainTitlebar: transparentMainTitlebar,
+            themeBackground: NSColor(theme.bgPrimary.color)
         )
         .frame(width: 0, height: 0)
         .accessibilityHidden(true)
@@ -603,13 +605,15 @@ private struct WindowConfiguratorView: NSViewRepresentable {
     let windowRole: WindowSurfaceRole
     let reduceTransparency: Bool
     let transparentMainTitlebar: Bool
+    let themeBackground: NSColor
 
     func makeNSView(context: Context) -> WindowConfigurationProbe {
         WindowConfigurationProbe(
             preferences: preferences,
             windowRole: windowRole,
             reduceTransparency: reduceTransparency,
-            transparentMainTitlebar: transparentMainTitlebar
+            transparentMainTitlebar: transparentMainTitlebar,
+            themeBackground: themeBackground
         )
     }
 
@@ -618,6 +622,7 @@ private struct WindowConfiguratorView: NSViewRepresentable {
         view.windowRole = windowRole
         view.reduceTransparency = reduceTransparency
         view.transparentMainTitlebar = transparentMainTitlebar
+        view.themeBackground = themeBackground
         view.applyConfiguration()
     }
 }
@@ -629,12 +634,14 @@ private final class WindowConfigurationProbe: NSView {
         let windowRole: WindowSurfaceRole
         let reduceTransparency: Bool
         let transparentMainTitlebar: Bool
+        let themeBackground: NSColor
     }
 
     var preferences: WindowAppearancePreferences
     var windowRole: WindowSurfaceRole
     var reduceTransparency: Bool
     var transparentMainTitlebar: Bool
+    var themeBackground: NSColor
 
     private var lastAppliedConfiguration: AppliedConfiguration?
     private var pendingReapplyWorkItems: [DispatchWorkItem] = []
@@ -643,12 +650,14 @@ private final class WindowConfigurationProbe: NSView {
         preferences: WindowAppearancePreferences,
         windowRole: WindowSurfaceRole,
         reduceTransparency: Bool,
-        transparentMainTitlebar: Bool
+        transparentMainTitlebar: Bool,
+        themeBackground: NSColor
     ) {
         self.preferences = preferences
         self.windowRole = windowRole
         self.reduceTransparency = reduceTransparency
         self.transparentMainTitlebar = transparentMainTitlebar
+        self.themeBackground = themeBackground
         super.init(frame: .zero)
     }
 
@@ -680,7 +689,8 @@ private final class WindowConfigurationProbe: NSView {
             preferences: preferences,
             windowRole: windowRole,
             reduceTransparency: reduceTransparency,
-            transparentMainTitlebar: transparentMainTitlebar
+            transparentMainTitlebar: transparentMainTitlebar,
+            themeBackground: themeBackground
         )
         guard configuration != lastAppliedConfiguration else { return }
         lastAppliedConfiguration = configuration
@@ -690,7 +700,8 @@ private final class WindowConfigurationProbe: NSView {
             to: window,
             for: windowRole,
             reduceTransparency: reduceTransparency,
-            transparentMainTitlebar: transparentMainTitlebar
+            transparentMainTitlebar: transparentMainTitlebar,
+            themeBackground: themeBackground
         )
         reapplyConfigurationAfterSwiftUISceneSettles(to: window)
     }
@@ -719,7 +730,8 @@ private final class WindowConfigurationProbe: NSView {
                     to: window,
                     for: windowRole,
                     reduceTransparency: reduceTransparency,
-                    transparentMainTitlebar: transparentMainTitlebar
+                    transparentMainTitlebar: transparentMainTitlebar,
+                    themeBackground: themeBackground
                 )
             }
             pendingReapplyWorkItems.append(workItem)
@@ -750,7 +762,8 @@ public enum BrevWindowChromeApplier {
         to window: NSWindow,
         for role: WindowSurfaceRole,
         reduceTransparency: Bool,
-        transparentMainTitlebar: Bool
+        transparentMainTitlebar: Bool,
+        themeBackground: NSColor? = nil
     ) {
         let usesTransparentChrome = WindowTransparentChromePolicy.usesTransparentChrome(
             preferences: preferences,
@@ -773,8 +786,11 @@ public enum BrevWindowChromeApplier {
 
         let backgroundAlpha = usesTransparentChrome ? 0.0 : 1.0
         window.isOpaque = !usesTransparentChrome
-        window.backgroundColor = .windowBackgroundColor.withAlphaComponent(CGFloat(backgroundAlpha))
-        window.titlebarAppearsTransparent = usesUnifiedTitlebar
+        // In a small window the title bar stands above the content and shows the window's own color.
+        let titlebarBackground = role == .utility ? themeBackground : nil
+        window.backgroundColor = (titlebarBackground ?? .windowBackgroundColor)
+            .withAlphaComponent(CGFloat(backgroundAlpha))
+        window.titlebarAppearsTransparent = usesUnifiedTitlebar || titlebarBackground != nil
             || (role != .mainWindow && role != .settings && usesTransparentChrome)
         WindowTrafficLightPolicy.apply(to: window, for: role)
         WindowTrafficLightPolicy.reapplyAfterSwiftUISceneSettles(to: window, for: role)

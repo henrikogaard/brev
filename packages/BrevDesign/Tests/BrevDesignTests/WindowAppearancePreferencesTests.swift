@@ -370,6 +370,33 @@ struct WindowAppearancePreferencesTests {
         #expect(window.isOpaque)
         #expect(window.backgroundColor.alphaComponent == 1)
     }
+
+    @MainActor
+    @Test("a small window shows the theme's color behind its title bar, and the main window keeps the system's")
+    func smallWindowHasThemeColorBehindTitleBar() {
+        let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let theme = NSColor(srgbRed: 0.2, green: 0.1, blue: 0.3, alpha: 1)
+
+        func apply(_ mode: WindowTranslucencyMode, _ role: WindowSurfaceRole) {
+            BrevWindowChromeApplier.apply(
+                preferences: WindowAppearancePreferences(mode: mode, scope: .allWindows),
+                to: window,
+                for: role,
+                reduceTransparency: false,
+                transparentMainTitlebar: true,
+                themeBackground: theme
+            )
+        }
+        apply(.solid, .utility)
+        #expect(window.backgroundColor == theme)
+        #expect(window.titlebarAppearsTransparent)
+        apply(.glass, .utility)
+        #expect(window.backgroundColor.alphaComponent == 0)
+        apply(.solid, .mainWindow)
+        #expect(window.backgroundColor == .windowBackgroundColor.withAlphaComponent(1))
+    }
     #endif
 
     @Test("dense reading surfaces avoid live material under translucent modes")
