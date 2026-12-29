@@ -31,37 +31,10 @@ struct TriageItem: Identifiable, Equatable, Sendable {
     /// UIDs, preserving all header fields while updating restored IDs.
     func remapped(using idMap: [MessageHeader.ID: MessageHeader.ID]) -> TriageItem {
         guard !idMap.isEmpty else { return self }
-        func remap(_ original: MessageHeader) -> MessageHeader {
-            guard let restoredID = idMap[original.id], restoredID != original.id else { return original }
-            let restoredThreadID = original.threadID == original.id ? restoredID : original.threadID
-            return MessageHeader(
-                id: restoredID,
-                threadID: restoredThreadID,
-                folderID: original.folderID,
-                from: original.from,
-                replyTo: original.replyTo,
-                to: original.to,
-                cc: original.cc,
-                bcc: original.bcc,
-                subject: original.subject,
-                snippet: original.snippet,
-                date: original.date,
-                isRead: original.isRead,
-                isFlagged: original.isFlagged,
-                isAnswered: original.isAnswered,
-                isForwarded: original.isForwarded,
-                hasAttachments: original.hasAttachments,
-                flagColor: original.flagColor,
-                messageID: original.messageID,
-                inReplyTo: original.inReplyTo,
-                references: original.references,
-                labels: original.labels
-            )
-        }
         return TriageItem(
             sourceID: sourceID,
-            header: remap(header),
-            threadHeaders: threadHeaders.map(remap)
+            header: header.remapped(using: idMap),
+            threadHeaders: threadHeaders.map { $0.remapped(using: idMap) }
         )
     }
 }

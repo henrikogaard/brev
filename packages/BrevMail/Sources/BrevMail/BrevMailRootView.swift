@@ -479,6 +479,7 @@ public struct BrevMailRootView: View {
     @State private var sourceLoadTimeoutTask: Task<Void, Never>?
     @State private var shouldRefreshAfterSheetDismissal = false
     @State private var undoQueue = UndoQueue()
+    @State private var restoredSubscription: RestoredSubscription?
     @State private var triageSession: TriageSession?
     @State private var triageReaderNavigation = MailNavigationState()
     @State private var folderExportController = MailFolderExportController()
@@ -3892,6 +3893,7 @@ public struct BrevMailRootView: View {
             guard let unsubscribeProvider = owner.extensionService(CachedListUnsubscribeProviding.self) else {
                 continue
             }
+            let archiveScope = SubscriptionsArchiveScope(folders: section.folders, capabilities: owner.capabilities)
             var memberships: [MessageHeader] = []
             for folder in section.folders
                 where folder.role != .trash && folder.role != .spam && folder.role != .drafts && folder.role != .sent {
@@ -3906,7 +3908,10 @@ public struct BrevMailRootView: View {
             guard !Task.isCancelled else { return [] }
             for header in memberships {
                 if let value = options[header.id], !value.methods.isEmpty {
-                    candidates.append(SubscriptionsCandidate(sourceID: section.id, header: header, listUnsubscribe: value))
+                    candidates.append(SubscriptionsCandidate(
+                        sourceID: section.id, header: header, listUnsubscribe: value,
+                        isArchived: archiveScope?.isArchived(folderID: header.folderID) ?? false
+                    ))
                 }
             }
         }
@@ -3922,7 +3927,8 @@ public struct BrevMailRootView: View {
             in: group,
             folders: section.folders,
             backend: owner,
-            undoQueue: undoQueue
+            undoQueue: undoQueue,
+            onUndone: { restoredSubscription = RestoredSubscription(group: $0) }
         )
         await loadFolders()
         navigation.requestReload()
@@ -4160,7 +4166,8 @@ public struct BrevMailRootView: View {
                 #if os(iOS)
                 if workspaceLayout.usesDrawer { showsPortraitDrawer = false }
                 #endif
-            }
+            },
+            restored: restoredSubscription
         )
     }
 

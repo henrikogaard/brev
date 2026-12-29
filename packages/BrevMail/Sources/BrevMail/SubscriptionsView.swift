@@ -21,6 +21,38 @@ struct SubscriptionsCandidate: Equatable, Sendable {
     let sourceID: MailSourceID
     let header: MessageHeader
     let listUnsubscribe: ListUnsubscribeOptions?
+    var isArchived = false
+}
+
+/// Tells archived mail from mail that Archive all still has to move.
+struct SubscriptionsArchiveScope {
+    let archiveFolder: Folder
+    private let rolesByFolderID: [Folder.ID: FolderRole]
+    private let archivedFolderIDs: Set<Folder.ID>
+
+    /// Nil when the account has nowhere to archive to.
+    init?(folders: [Folder], capabilities: BackendCapabilities) {
+        guard let archive = MailArchiveFolderPolicy.resolve(in: folders, capabilities: capabilities) else { return nil }
+        archiveFolder = archive
+        rolesByFolderID = Dictionary(folders.map { ($0.id, $0.role) }, uniquingKeysWith: { first, _ in first })
+        var archived: Set<Folder.ID> = [archive.id]
+        var pending = [archive.id]
+        while let parent = pending.popLast() {
+            for folder in folders where folder.parentID == parent && archived.insert(folder.id).inserted {
+                pending.append(folder.id)
+            }
+        }
+        archivedFolderIDs = archived
+    }
+
+    func isArchived(folderID: Folder.ID) -> Bool {
+        if archivedFolderIDs.contains(folderID) { return true }
+        let role = rolesByFolderID[folderID]
+        // Gmail archives by taking mail out of Inbox. Its stars and labels stay on the message.
+        if archiveFolder.role == .allMail { return role != .inbox }
+        // Starred and All Mail list mail that lives in another folder.
+        return role == .starred || role == .allMail
+    }
 }
 
 /// One newsletter/subscription sender row in the Subscriptions view (#295).
@@ -41,9 +73,47 @@ struct SubscriptionSenderGroup: Identifiable, Equatable, Sendable {
     }
 }
 
+/// The senders on the Subscriptions page, including one that Undo just brought back.
+struct SubscriptionsListState: Equatable {
+    private(set) var groups: [SubscriptionSenderGroup]
+    /// Undo can finish before the local cache has the mail again, so a reload alone would lose the sender.
+    private var restored: [SubscriptionSenderGroup] = []
+
+    init(groups: [SubscriptionSenderGroup] = []) { self.groups = groups }
+
+    mutating func apply(loaded: [SubscriptionSenderGroup]) {
+        let loadedIDs = Set(loaded.map(\.id))
+        restored.removeAll { loadedIDs.contains($0.id) }
+        groups = (loaded + restored).sorted(by: SubscriptionsCatalogBuilder.newestFirst)
+    }
+
+    mutating func remove(id: SubscriptionSenderGroup.ID) {
+        restored.removeAll { $0.id == id }
+        groups.removeAll { $0.id == id }
+    }
+
+    mutating func restore(_ group: SubscriptionSenderGroup) {
+        remove(id: group.id)
+        restored.append(group)
+        groups = (groups + [group]).sorted(by: SubscriptionsCatalogBuilder.newestFirst)
+    }
+}
+
+/// One finished Undo of Archive all.
+struct RestoredSubscription: Equatable {
+    let id = UUID()
+    let group: SubscriptionSenderGroup
+}
+
 /// Builds the Subscriptions catalog strictly from locally cached headers and
 /// cached `List-Unsubscribe` metadata — never fetches from the network (#295, ADR-0006).
 enum SubscriptionsCatalogBuilder {
+    static func newestFirst(_ lhs: SubscriptionSenderGroup, _ rhs: SubscriptionSenderGroup) -> Bool {
+        if lhs.lastReceived != rhs.lastReceived { return lhs.lastReceived > rhs.lastReceived }
+        return lhs.senderName.localizedCaseInsensitiveCompare(rhs.senderName) == .orderedAscending
+    }
+
+    /// Leaves out senders whose mail is all archived.
     static func build(candidates: [SubscriptionsCandidate]) -> [SubscriptionSenderGroup] {
         struct SenderKey: Hashable {
             let sourceID: MailSourceID
@@ -60,6 +130,7 @@ enum SubscriptionsCatalogBuilder {
         }
 
         return grouped.compactMap { key, members in
+            guard members.contains(where: { !$0.isArchived }) else { return nil }
             let sorted = members.sorted { lhs, rhs in
                 if lhs.header.date != rhs.header.date { return lhs.header.date > rhs.header.date }
                 return lhs.header.id < rhs.header.id
@@ -77,10 +148,30 @@ enum SubscriptionsCatalogBuilder {
                 unsubscribeOptions: options
             )
         }
-        .sorted { lhs, rhs in
-            if lhs.lastReceived != rhs.lastReceived { return lhs.lastReceived > rhs.lastReceived }
-            return lhs.senderName.localizedCaseInsensitiveCompare(rhs.senderName) == .orderedAscending
-        }
+        .sorted(by: newestFirst)
+    }
+}
+
+private extension SubscriptionSenderGroup {
+    func remapped(using idMap: [MessageHeader.ID: MessageHeader.ID]) -> SubscriptionSenderGroup {
+        SubscriptionSenderGroup(
+            id: id,
+            sourceID: sourceID,
+            senderName: senderName,
+            senderEmail: senderEmail,
+            headers: headers.map { $0.remapped(using: idMap) },
+            lastReceived: lastReceived,
+            unsubscribeOptions: unsubscribeOptions
+        )
+    }
+}
+
+/// Collects the IDs that Undo gives the messages, folder by folder.
+private actor RestoredMessageIDs {
+    private(set) var idMap: [MessageHeader.ID: MessageHeader.ID] = [:]
+
+    func add(_ ids: [MessageHeader.ID: MessageHeader.ID]) {
+        idMap.merge(ids) { _, new in new }
     }
 }
 
@@ -121,23 +212,23 @@ enum SubscriptionsActions {
 
     /// Archives every non-archived message in `group` across all source folders
     /// and registers one combined `UndoQueue` entry. Returns `true` only when
-    /// every folder move succeeds without error (#295).
+    /// every folder move succeeds without error (#295). `onUndone` gets the group
+    /// with its restored message IDs once Undo has moved everything back.
     @MainActor
     @discardableResult
     static func archiveAllMessages(
         in group: SubscriptionSenderGroup,
         folders: [Folder],
         backend: any MailBackend,
-        undoQueue: UndoQueue
+        undoQueue: UndoQueue,
+        onUndone: @escaping @MainActor @Sendable (SubscriptionSenderGroup) -> Void = { _ in }
     ) async -> Bool {
-        guard let archiveFolder = MailArchiveFolderPolicy.resolve(
-            in: folders,
-            capabilities: backend.capabilities
-        ) else {
+        guard let scope = SubscriptionsArchiveScope(folders: folders, capabilities: backend.capabilities) else {
             return false
         }
+        let archiveFolder = scope.archiveFolder
         let byFolder = Dictionary(grouping: group.headers, by: \.folderID)
-            .filter { $0.key != archiveFolder.id }
+            .filter { !scope.isArchived(folderID: $0.key) }
             .sorted { $0.key < $1.key }
         guard !byFolder.isEmpty else { return true }
 
@@ -165,11 +256,17 @@ enum SubscriptionsActions {
         // Preserve every folder's optional receipt so `MailMoveUndoRegistration`
         // suppresses partial Undo if any completed move lacks an Undo receipt.
         if !receipts.isEmpty {
-            undoQueue.registerMoves(
-                receipts,
-                description: String(localized: "Archived", bundle: .module),
-                lease: lease
-            )
+            let description = String(localized: "Archived", bundle: .module)
+            let restoredIDs = RestoredMessageIDs()
+            var actions: [UndoableMutation?] = receipts.map { receipt in
+                receipt.map { receipt in
+                    UndoableMutation(description: description) { try await restoredIDs.add(receipt.restore()) }
+                }
+            }
+            actions.append(UndoableMutation(description: description) {
+                await onUndone(group.remapped(using: restoredIDs.idMap))
+            })
+            undoQueue.registerBatch(actions, description: description, lease: lease)
         }
         return allSucceeded
     }
@@ -194,8 +291,10 @@ struct SubscriptionsView: View {
     let onArchiveAll: (SubscriptionSenderGroup) async -> Bool
     let onConfirmedUnsubscribe: (SubscriptionSenderGroup, ListUnsubscribeMethod) -> Void
     let onSelectMessage: (MailSourceID, MessageHeader) -> Void
+    /// Changes when Undo has brought a sender's mail back.
+    let restored: RestoredSubscription?
 
-    @State private var groups: [SubscriptionSenderGroup] = []
+    @State private var listState = SubscriptionsListState()
     @State private var isLoading = false
     @State private var pendingConfirmationGroup: SubscriptionSenderGroup?
     @State private var archiveErrorGroupID: String?
@@ -207,6 +306,7 @@ struct SubscriptionsView: View {
         onArchiveAll: @escaping (SubscriptionSenderGroup) async -> Bool,
         onConfirmedUnsubscribe: @escaping (SubscriptionSenderGroup, ListUnsubscribeMethod) -> Void,
         onSelectMessage: @escaping (MailSourceID, MessageHeader) -> Void,
+        restored: RestoredSubscription? = nil,
         preloaded: [SubscriptionSenderGroup]? = nil
     ) {
         self.refreshKey = refreshKey
@@ -215,8 +315,11 @@ struct SubscriptionsView: View {
         self.onArchiveAll = onArchiveAll
         self.onConfirmedUnsubscribe = onConfirmedUnsubscribe
         self.onSelectMessage = onSelectMessage
-        _groups = State(initialValue: preloaded ?? [])
+        self.restored = restored
+        _listState = State(initialValue: SubscriptionsListState(groups: preloaded ?? []))
     }
+
+    private var groups: [SubscriptionSenderGroup] { listState.groups }
 
     var body: some View {
         Group {
@@ -234,8 +337,11 @@ struct SubscriptionsView: View {
             if groups.isEmpty { isLoading = true }
             let loaded = await load()
             guard !Task.isCancelled else { return }
-            groups = loaded
+            listState.apply(loaded: loaded)
             isLoading = false
+        }
+        .onChange(of: restored) { _, restored in
+            if let group = restored?.group { listState.restore(group) }
         }
         .unsubscribeAlert(for: $pendingConfirmationGroup, question: \.unsubscribeQuestion) { group, method in
             onConfirmedUnsubscribe(group, method)
@@ -420,12 +526,12 @@ struct SubscriptionsView: View {
             archiveErrorGroupID = nil
             let succeeded = await onArchiveAll(group)
             if succeeded {
-                groups.removeAll { $0.id == group.id }
+                listState.remove(id: group.id)
             } else {
                 archiveErrorGroupID = group.id
                 let reloaded = await load()
                 guard !Task.isCancelled else { return }
-                groups = reloaded
+                listState.apply(loaded: reloaded)
             }
         }
     }
