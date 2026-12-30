@@ -19,6 +19,25 @@ struct MailboxMailContextScopeWiringTests {
     private let sourceID = MailSourceID(accountID: "account-1", mailboxID: "mailbox-1")
     private let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
 
+    @Test("the prompt identifies the mailbox when there is no scope menu")
+    func singleMailboxPrompt() {
+        let source = MailboxMailContextScopeWiring.actionSourceScope(
+            sourceID: sourceID, sourceSections: [Self.workSection(sourceID: sourceID)]
+        )
+        var context = MailboxMailContextScopeWiring.chatScopeContext(
+            mailboxChatScope: .account, sourceID: sourceID, focusedFolder: nil, actionSourceScope: source
+        )
+        let fixed = context.promptScope(selected: .account) { _ in }
+        #expect(fixed.title == "me@example.com")
+        #expect(fixed.choices.isEmpty)
+
+        context.inbox = inbox
+        let menu = context.promptScope(selected: .account) { _ in }
+        #expect(menu.title == "All folders")
+        #expect(menu.choices.map(\.kind) == [.inbox, .account])
+        #expect(menu.choices.last?.accessibilityLabel == "All folders in me@example.com")
+    }
+
     @Test("root inspector wiring enables account chip when mailbox source is selected")
     func rootInspectorWiringEnablesAccountChipWhenMailboxSourceIsSelected() {
         let sections = [Self.workSection(sourceID: sourceID)]
@@ -114,7 +133,7 @@ struct MailboxMailContextScopeWiringTests {
             actionSourceScope: actionSourceScope
         )
 
-        #expect(context.defaultChipKind == .sender)
+        #expect(context.defaultChipKind == .folder)
         #expect(context.isChipEnabled(.account))
     }
 

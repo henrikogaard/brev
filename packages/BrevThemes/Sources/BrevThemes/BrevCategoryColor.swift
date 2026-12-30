@@ -75,6 +75,18 @@ public extension BrevTheme {
         }
     }
 
+    /// Preserve the calendar's hue while keeping small event dots visible on the day cell.
+    func calendarMarkerColor(_ providerHex: String?, selected: Bool) -> BrevColor {
+        let hex = providerHex ?? info.hex
+        return DerivedColorCache.shared.color(.calendarMarker(hex, selected: selected), in: self) {
+            let surface = selected ? selection : bgPrimary
+            // A provider can include alpha. The marker needs an opaque fill.
+            let rgb = hex.trimmingCharacters(in: .whitespacesAndNewlines).drop(while: { $0 == "#" })
+            let tone = BrevColor(rgb.count == 8 ? String(rgb.prefix(6)) : hex)
+            return tone.adjustedToward(surface.contrastingForeground, reaching: 3, on: [surface])
+        }
+    }
+
     /// The tinted background of a category chip (label chips).
     func categoryChipFill(_ category: BrevCategoryColor) -> BrevColor {
         DerivedColorCache.shared.color(.chipFill(category), in: self) {
@@ -129,6 +141,7 @@ extension BrevColor {
 final class DerivedColorCache: @unchecked Sendable {
     enum Role: Hashable {
         case icon(BrevCategoryColor)
+        case calendarMarker(String, selected: Bool)
         case chipFill(BrevCategoryColor)
         case text(BrevCategoryColor)
         /// A text colour on fills of `textPrimary` that lie on top of each other.

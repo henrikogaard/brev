@@ -47,13 +47,21 @@ struct AppearanceThemeSettingsTests {
         }
     }
 
-    @Test("dark mode distinguishes actions from text and honors Increase Contrast and custom grays")
+    @Test("Paper and Graphite distinguish blue actions from text and informational status")
+    func defaultActionColors() {
+        let settings = AppearanceThemeSettings.defaults
+        for (dark, expected) in [(false, "#0755B4"), (true, "#91C3FF")] {
+            let theme = settings.resolvedTheme(prefersDark: dark)
+            #expect(theme.accent.hex == expected)
+            #expect(!theme.accent.isAchromatic)
+            #expect(theme.accent != theme.textPrimary)
+            #expect(theme.accent != theme.info)
+        }
+    }
+
+    @Test("dark mode honors Increase Contrast and custom grays")
     func darkActionContrast() {
         var settings = AppearanceThemeSettings.defaults
-        let theme = settings.resolvedTheme(prefersDark: true)
-        #expect(theme.accent.isAchromatic)
-        #expect(theme.accent != theme.info)
-        #expect(theme.accent.hex == "#C9C9CD")
         let high = settings.resolvedTheme(prefersDark: true, increasedContrast: true)
         #expect(high.accent.contrastRatio(against: high.bgTertiary) >= 7)
         settings.accentSource = .custom
@@ -61,6 +69,7 @@ struct AppearanceThemeSettingsTests {
             settings.accentHex = gray
             let custom = settings.resolvedTheme(prefersDark: true)
             #expect(custom.accent.hex == gray)
+            #expect(custom.accent.isAchromatic)
             #expect(custom.semanticAccent == custom.accent)
         }
     }

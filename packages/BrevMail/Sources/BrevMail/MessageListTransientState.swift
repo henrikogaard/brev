@@ -16,6 +16,45 @@ import BrevThemes
 import Observation
 import SwiftUI
 
+/// Only the continuation row observes the spinner. Starting a request must
+/// not insert a row or make List walk the loaded mailbox again.
+@Observable
+final class MessageListPageProgress {
+    var isLoading = false
+
+    /// An append below the viewport must not compensate for a change in the
+    /// total content height. Keep native positioning for insertions above it.
+    static func publication(tailOnly: Bool) -> Transaction {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        if tailOnly, #available(iOS 18, macOS 15, *) {
+            transaction.scrollContentOffsetAdjustmentBehavior = .disabled
+        }
+        return transaction
+    }
+}
+
+/// Keep the same row, height and hit target while a page is in flight. A
+/// manual path is always reachable, even after a page of collapsed replies.
+struct MessageListPageFooter: View {
+    @Environment(\.brevTheme) private var theme
+    let progress: MessageListPageProgress
+    let loadMore: () -> Void
+
+    var body: some View {
+        Button(String(localized: "Load Older Messages", bundle: .module), action: loadMore)
+            .buttonStyle(.borderless)
+            .brevFont(.caption)
+            .foregroundStyle(theme.accent.color)
+            .disabled(progress.isLoading)
+            .opacity(progress.isLoading ? 0 : 1)
+            .frame(maxWidth: .infinity, minHeight: BrevHitTarget.minimum)
+            .overlay {
+                if progress.isLoading { ProgressView().controlSize(.small) }
+            }
+    }
+}
+
 /// Isolated `@Observable` container for transient error banners in `MessageListView`
 /// so clearing or updating mutation/pagination status avoids invalidating the full list.
 @MainActor
@@ -264,5 +303,24 @@ struct MessageListDialogsHost: View {
                 if !isPresented { dialogState.clearPendingSnooze() }
             }
         )
+    }
+}
+
+/// Moving through already loaded rows does not make another backend request.
+struct MessageListWindowEdge: View {
+    @Environment(\.brevTheme) private var theme
+    let newer: Bool
+    let move: () -> Void
+
+    var body: some View {
+        Button(newer ? String(localized: "Load Newer Messages", bundle: .module)
+            : String(localized: "Load Older Messages", bundle: .module), action: move)
+            .buttonStyle(.borderless)
+            .brevFont(.caption)
+            .foregroundStyle(theme.accent.color)
+            .frame(maxWidth: .infinity, minHeight: BrevHitTarget.minimum)
+            .listRowSeparator(.hidden)
+            .messageListThemedRowBackground()
+            .onAppear(perform: move)
     }
 }

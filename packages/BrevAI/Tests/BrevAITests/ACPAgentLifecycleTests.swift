@@ -25,6 +25,12 @@ private final class ScriptedAgent: ACPTransport, @unchecked Sendable {
         var mode = ""
         var refusesModes = false
         var newSessionError: String?
+        var errorCode = -32603
+        var protocolVersion: Int? = 1
+        var authMethods: [[String: String]] = []
+        var authState: String?
+        var supportsClose = false
+        var silentMethod: String?
         /// The agent ends instead of opening a session.
         var endsEarly = false
         /// The program reads what it is sent and never answers.
@@ -40,6 +46,7 @@ private final class ScriptedAgent: ACPTransport, @unchecked Sendable {
     private let lock = NSLock()
     private var sent: [[String: Any]] = []
     private var closed = false
+    private var authenticated = false
 
     init(_ script: Script = Script()) {
         self.script = script
@@ -56,6 +63,7 @@ private final class ScriptedAgent: ACPTransport, @unchecked Sendable {
     }
 
     var isClosed: Bool { lock.withLock { closed } }
+    private var hasAuthenticated: Bool { lock.withLock { authenticated } }
     var lastWords: String? { get async { script.lastWords } }
 
     /// The program ends on its own.
@@ -74,11 +82,24 @@ private final class ScriptedAgent: ACPTransport, @unchecked Sendable {
             sent.append(frame)
             return sent.count(where: { $0["method"] as? String == "session/new" })
         }
-        guard !script.isSilent, let id = frame["id"], let method = frame["method"] as? String else { return }
+        guard !script.isSilent, let id = frame["id"], let method = frame["method"] as? String,
+              method != script.silentMethod else { return }
         switch method {
+        case "initialize":
+            var capabilities: [String: Any] = [:]
+            if script.authState != nil { capabilities["auth"] = ["status": [:]] }
+            if script.supportsClose { capabilities["sessionCapabilities"] = ["close": [:]] }
+            var result: [String: Any] = ["agentCapabilities": capabilities, "authMethods": script.authMethods]
+            result["protocolVersion"] = script.protocolVersion
+            reply(id, result: result)
+        case "auth/status":
+            reply(id, result: ["state": script.authState ?? "unknown"])
+        case "authenticate":
+            lock.withLock { authenticated = true }
+            reply(id, result: [:])
         case "session/new" where script.endsEarly:
             crash()
-        case "session/new" where script.newSessionError != nil:
+        case "session/new" where script.newSessionError != nil && !hasAuthenticated:
             reply(id, error: script.newSessionError)
         case "session/new":
             var result: [String: Any] = ["sessionId": "session-\(sessions)"]
@@ -106,7 +127,7 @@ private final class ScriptedAgent: ACPTransport, @unchecked Sendable {
     private func reply(_ id: Any, result: [String: Any]? = nil, error: String? = nil) {
         var frame: [String: Any] = ["jsonrpc": "2.0", "id": id]
         frame["result"] = result
-        frame["error"] = error.map { ["code": -32000, "message": $0] as [String: Any] }
+        frame["error"] = error.map { ["code": script.errorCode, "message": $0] as [String: Any] }
         if let data = try? JSONSerialization.data(withJSONObject: frame) { feed.yield(data) }
     }
 }
@@ -115,12 +136,18 @@ private final class ScriptedAgent: ACPTransport, @unchecked Sendable {
 private actor RecordingTools: ACPToolAccess {
     private(set) var attachmentsAllowed: [Bool] = []
     private(set) var hasEnded = false
+    private(set) var opened: [AIAgentMailScope?] = []
+    private(set) var revoked: [AIAgentMailScope?] = []
 
-    func open(accountID: String) -> ACPSessionTools {
-        ACPSessionTools(
-            server: .brevMCP(helperPath: "/h/brev-mcp", socketPath: "/s/mcp.sock", sessionToken: accountID)
+    func open(accountID: String, mailScope: AIAgentMailScope?) -> ACPSessionTools {
+        opened.append(mailScope)
+        return ACPSessionTools(
+            server: .brevMCP(helperPath: "/h/brev-mcp", socketPath: "/s/mcp.sock", sessionToken: accountID),
+            revoke: { await self.revoke(mailScope) }
         ) { await self.setAttachments($0) }
     }
+
+    private func revoke(_ scope: AIAgentMailScope?) { revoked.append(scope) }
 
     func end() { hasEnded = true }
 
@@ -401,10 +428,129 @@ struct ACPAgentLifecycleTests {
         #expect(agent.frames("session/prompt").isEmpty)
     }
 
+    @Test("A missing or unsupported ACP version closes the transport before any session", arguments: [nil, 2] as [Int?])
+    func rejectsProtocol(version: Int?) async throws {
+        let starter = Starter(.init(protocolVersion: version))
+        await #expect(throws: ACPError.incompatibleProtocol) { try await backend(starter).prepare() }
+        let agent = try #require(await starter.agents.first)
+        #expect(agent.isClosed)
+        #expect(agent.frames("session/new").isEmpty)
+    }
+
+    @Test("An advertised sign-in check distinguishes missing credentials from a slow check")
+    func authenticationStatus() async throws {
+        let agent = ScriptedAgent(.init(authState: "unauthenticated"))
+        let client = ACPClient(transport: agent, clientID: "codex")
+        await #expect(throws: ACPError.providerSignIn("codex")) { try await client.initialize() }
+        #expect(agent.frames("auth/status").count == 1)
+        #expect(agent.frames("authenticate").isEmpty)
+        #expect(agent.frames("session/new").isEmpty)
+
+        let starter = Starter(.init(authState: "unknown"))
+        try await backend(starter).prepare()
+        #expect(try #require(await starter.agents.first).frames("session/new").count == 1)
+    }
+
+    @Test("ACP sign-in uses provider guidance for non-English errors and never executes a terminal method",
+          arguments: ["mistral-vibe", "antigravity", "gemini-cli", "codex", "grok"])
+    func providerSignIn(clientID: String) async throws {
+        let agent = ScriptedAgent(.init(
+            newSessionError: "Logg inn", errorCode: -32000,
+            authMethods: [["id": "cached_token", "type": "terminal"], ["id": "open-browser"]]
+        ))
+        let client = ACPClient(transport: agent, clientID: clientID)
+        let info = try await client.initialize()
+        #expect(info.authenticationMethods == ["open-browser"])
+        await #expect(throws: ACPError.providerSignIn(clientID)) {
+            try await client.newSession(cwd: "/work", toolServer: nil)
+        }
+        #expect(agent.frames("authenticate").isEmpty)
+        #expect(agent.frames("auth/status").isEmpty)
+    }
+
+    @Test("Only built-in sign-in commands may be offered to the user")
+    func signInCommands() {
+        #expect(ACPError.providerSignIn("mistral-vibe").signInCommand == "vibe-acp --setup")
+        #expect(ACPError.providerSignIn("antigravity").signInCommand == "agy acp --login")
+        #expect(ACPError.providerSignIn("codex").signInCommand == "codex login")
+        #expect(ACPError.providerSignIn("gemini-cli").signInCommand == "gemini")
+        #expect(ACPError.providerSignIn("custom").signInCommand == nil)
+        #expect(ACPError.remoteError(code: -32000, message: "run me").signInCommand == nil)
+    }
+
+    @Test("Grok may retry with a cached login when asked, never a key or interactive sign-in")
+    func cachedLogin() async throws {
+        let agent = ScriptedAgent(.init(
+            newSessionError: "Logg inn", errorCode: -32000,
+            authMethods: [["id": "open-browser"], ["id": "cached_token"]]
+        ))
+        let client = ACPClient(transport: agent, clientID: "grok")
+        try await client.initialize()
+        _ = try await client.newSession(cwd: "/work", toolServer: nil)
+        let auth = agent.parameters("authenticate")
+        #expect(auth.count == 1)
+        #expect(auth.first?["methodId"] as? String == "cached_token")
+        #expect(auth.first?["_meta"] as? [String: Bool] == ["headless": true])
+        #expect(agent.frames("session/new").count == 2)
+    }
+
+    @Test("A silent agent cannot block real questions forever", arguments: ["initialize", "session/new", "session/prompt"])
+    func silentRPC(method: String) async throws {
+        let agent = ScriptedAgent(.init(silentMethod: method))
+        let client = ACPClient(transport: agent, requestTimeout: .milliseconds(100), promptIdleTimeout: .milliseconds(100))
+        let tools = RecordingTools()
+        let backend = ACPAgentBackend(identifier: "test", displayName: "Test") {
+            ACPConnection(client: client, folder: "/work", tools: tools)
+        }
+        await #expect(throws: ACPError.timedOut(method)) { try await ask(backend) }
+        try await eventually { agent.isClosed }
+        if method == "session/new" { #expect(await tools.revoked.count == 1) }
+    }
+
+    @Test("Distinct mail restrictions never share grants. Clearing one chat leaves other partitions intact")
+    func scopedGrants() async throws {
+        let starter = Starter(.init(supportsClose: true))
+        let backend = backend(starter)
+        let first = AIAgentMailScope(mailboxID: "one", threadID: "same")
+        let second = AIAgentMailScope(mailboxID: "two", threadID: "same")
+        let sender = AIAgentMailScope(senderEmail: "example@example.org")
+        func send(_ scope: AIAgentMailScope, key: String) async throws {
+            for try await _ in backend.streamTurn(AIAgentTurnRequest(
+                messages: [.user("Hi")], sessionPartitionKey: key, sessionAccountID: "work", mailScope: scope
+            )) {}
+        }
+        try await send(first, key: "thread")
+        try await send(second, key: "thread")
+        try await send(sender, key: "sender")
+        await backend.invalidateConversation(accountID: "work", partitionKey: "thread")
+        #expect(await starter.tools.revoked == [first, second])
+        let agent = try #require(await starter.agents.first)
+        try await eventually { agent.frames("session/close").count == 2 }
+        try await send(sender, key: "sender")
+        try await send(first, key: "thread")
+        #expect(await starter.tools.opened == [first, second, sender, first])
+        await backend.shutDown()
+        #expect(await starter.tools.revoked.count == 4)
+    }
+
+    @Test("Brev keeps eight recently used conversations and revokes evicted access without session/close support")
+    func limitsWarmSessions() async throws {
+        let starter = Starter()
+        let backend = backend(starter)
+        for index in Array(0 ..< 8) + [0, 8] {
+            for try await _ in backend.streamTurn(AIAgentTurnRequest(
+                messages: [.user("Hi")], sessionPartitionKey: "chat", sessionAccountID: "work",
+                mailScope: AIAgentMailScope(threadID: String(index))
+            )) {}
+        }
+        #expect(await starter.tools.revoked == [AIAgentMailScope(threadID: "1")])
+        #expect(try #require(await starter.agents.first).frames("session/close").isEmpty)
+    }
+
     @Test("A missing sign-in is told apart from other problems", arguments: [
         ("Authentication required", ACPError.signInRequired),
         ("Not logged in. Run /login", .signInRequired),
-        ("No model selected", .remoteError(code: -32000, message: "No model selected")),
+        ("No model selected", .remoteError(code: -32603, message: "No model selected")),
     ])
     func reportsMissingSignIn(message: String, expected: ACPError) async {
         let starter = Starter(.init(newSessionError: message))
@@ -447,10 +593,13 @@ struct LocalAssistantConnectionTests {
         private let script: ScriptedAgent.Script
         /// macOS may stop the helper there until the user has answered a question.
         private let isStuck: Bool
+        private let untilReady: AsyncStream<Void>?
+        private(set) var stopped: [String] = []
 
-        init(_ script: ScriptedAgent.Script = .init(), isStuck: Bool = false) {
+        init(_ script: ScriptedAgent.Script = .init(), isStuck: Bool = false, untilReady: AsyncStream<Void>? = nil) {
             self.script = script
             self.isStuck = isStuck
+            self.untilReady = untilReady
         }
 
         func start(
@@ -458,6 +607,10 @@ struct LocalAssistantConnectionTests {
         ) async throws -> AgentRun {
             started.append((choice, toolSocket))
             if isStuck { try await Task.sleep(for: .seconds(3600)) }
+            if let untilReady {
+                // A delayed XPC reply that doesn't observe the requester's cancellation.
+                await Task { for await _ in untilReady {} }.value
+            }
             let agent = ScriptedAgent(script)
             self.agent = agent
             self.onEnd = onEnd
@@ -466,7 +619,8 @@ struct LocalAssistantConnectionTests {
 
         func send(_ line: Data, to _: String) async { try? await agent?.sendLine(line) }
 
-        func stop(_: String) async {
+        func stop(_ id: String) async {
+            stopped.append(id)
             await agent?.close()
             onEnd?(nil)
         }
@@ -476,6 +630,42 @@ struct LocalAssistantConnectionTests {
         func removeConnector(for _: String) {}
         func runLocalModel(at _: String, instructions _: String, prompt _: String, maxTokens _: Int) -> String { "" }
         func removeOldBridge() {}
+    }
+
+    @Test("A helper ignoring cancellation cannot hold up setup or leak a late launch")
+    func lateLaunch() async throws {
+        let (gate, release) = AsyncStream.makeStream(of: Void.self)
+        let helper = Helper(untilReady: gate)
+        let fallback = Task {
+            try await Task.sleep(for: .seconds(5))
+            release.finish()
+        }
+        defer { fallback.cancel() }
+        await #expect(throws: ACPError.timedOut("start")) {
+            try await helper.startWithDeadline(.known("codex"), toolSocket: "/s", limit: .milliseconds(20)) { _ in }
+        }
+        #expect(await helper.stopped.isEmpty)
+        release.finish()
+        for _ in 0 ..< 1000 where await helper.stopped.isEmpty {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(await helper.stopped == ["run"])
+    }
+
+    @Test("Custom providers never share a conversation ID or expose their arguments")
+    func customProviderIdentity() {
+        func identifier(_ command: String, _ args: [String]) -> String {
+            ACPAgentBackend(
+                choice: .custom(command: command, arguments: args), displayName: "Custom",
+                helper: Helper(), toolSocket: "/s/mcp.sock"
+            ) { RecordingTools() }.identifier
+        }
+        let key = identifier("/example", ["provider one"])
+        #expect(key == identifier("/example", ["provider one"]))
+        #expect(key != identifier("/example", ["provider", "one"]))
+        #expect(key != identifier("/other", ["provider one"]))
+        #expect(!key.contains("provider"))
+        #expect(!key.contains("example"))
     }
 
     @Test("The helper starts the chosen app with Brev's socket, and access to mail ends when it stops")

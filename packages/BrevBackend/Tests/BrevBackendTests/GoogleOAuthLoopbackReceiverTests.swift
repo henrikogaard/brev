@@ -98,21 +98,23 @@ struct GoogleOAuthLoopbackReceiverTests {
         let receiver = GoogleOAuthLoopbackReceiver()
         _ = try await receiver.start()
         receiver.cancel()
-        try await Task.sleep(for: .milliseconds(50))
-        let startedAt = Date()
-        let fallbackCancellation = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(500))
-            receiver.cancel()
-        }
-        defer { fallbackCancellation.cancel() }
 
-        await #expect(throws: GoogleOAuthLoopbackReceiverError.cancelled) {
-            try await receiver.waitForCallback()
+        // Both calls run on the main actor. A retained cancellation throws
+        // before the waiter suspends, so the rescue task never needs to run.
+        let rescue = Task { @MainActor in
+            guard !Task.isCancelled else { return false }
+            receiver.cancel()
+            return true
         }
-        // The retained cancellation resolves immediately; the 500ms
-        // fallback keeps the bound meaningful while leaving room for
-        // scheduling jitter on shared CI runners.
-        #expect(Date().timeIntervalSince(startedAt) < 0.25)
+        do {
+            _ = try await receiver.waitForCallback()
+            Issue.record("A cancelled receiver returned a callback")
+        } catch let error as GoogleOAuthLoopbackReceiverError {
+            #expect(error == .cancelled)
+        }
+        rescue.cancel()
+        let neededRescue = await rescue.value
+        #expect(!neededRescue, "The waiter needed a second cancellation")
     }
 
     @Test("only the first concurrent callback is accepted")

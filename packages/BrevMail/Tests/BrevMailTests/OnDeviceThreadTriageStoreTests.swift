@@ -216,6 +216,29 @@ private actor GatedViewportTriageBackend: AIBackend {
 @Suite("On-device thread triage store")
 @MainActor
 struct OnDeviceThreadTriageStoreTests {
+    @Test("a deep viewport indexes only visible IDs and skips ineligible accounts before computing cache keys")
+    func indexedVisibleBatch() {
+        var lookedUp: Set<String> = []
+        var keyed: [Int] = []
+        let batch = ProactiveTriageVisibleWindow.indexedBatch(
+            from: Array(0 ..< 10000),
+            visibleIDs: ["8000", "8001", "8002", "stale"],
+            position: { id in
+                lookedUp.insert(id)
+                return Int(id)
+            },
+            eligible: { $0.isMultiple(of: 2) },
+            cacheKey: { id in
+                keyed.append(id)
+                return String(id)
+            },
+            maxBatchSize: 4
+        )
+        #expect(lookedUp == ["8000", "8001", "8002", "stale"])
+        #expect(batch == [8000, 8002, 8004, 8006])
+        #expect(keyed == batch)
+    }
+
     private let enabledSettings = AIWriterSettings(
         isEnabled: true,
         consentGiven: true,

@@ -87,6 +87,8 @@ struct SenderContextPanel: View {
                     let recent = SenderContextRecentPolicy.visible(snapshot.recent, openMessageID: header.id)
                     if !recent.isEmpty {
                         recentSection(recent, sender: header.from.email)
+                    } else {
+                        emptyState
                     }
                 case .failed(_, let message):
                     errorState(message)
@@ -142,19 +144,21 @@ struct SenderContextPanel: View {
                     .foregroundStyle(theme.textPrimary.color)
                     .lineLimit(2)
                     .textSelection(.enabled)
-                if let contact, contact != name {
+                if let contact, contact != name, name.caseInsensitiveCompare(email) != .orderedSame {
                     Text(name)
                         .brevFont(.callout, desktopSize: 13)
                         .foregroundStyle(theme.textSecondary.color)
                         .lineLimit(1)
                 }
-                Text(email)
-                    .brevFont(.body, desktopSize: 14)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .textSelection(.enabled)
-                    .help(email)
+                if (contact ?? name).caseInsensitiveCompare(email) != .orderedSame {
+                    Text(email)
+                        .brevFont(.body, desktopSize: 14)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                        .help(email)
+                }
 
                 HStack(spacing: 6) {
                     SenderInspectorActionButton(

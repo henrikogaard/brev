@@ -164,7 +164,14 @@ private struct BrevJoinedSegments<Value: Hashable>: View {
                         .frame(maxWidth: expands ? .infinity : nil, minHeight: metrics.height)
                         .background {
                             if isSelected {
-                                shape.fill(theme.textPrimary.color.opacity(BrevStateOpacity.chosenSegmentFill(mode: theme.mode)))
+                                if theme.usesLayeredSurfaces {
+                                    shape.fill(theme.selection.color)
+                                    shape.strokeBorder(theme.accent.color.opacity(0.65))
+                                } else {
+                                    shape
+                                        .fill(theme.textPrimary.color
+                                            .opacity(BrevStateOpacity.chosenSegmentFill(mode: theme.mode)))
+                                }
                                 if contrast == .increased {
                                     shape.strokeBorder(theme.textPrimary.color, lineWidth: 2)
                                 }

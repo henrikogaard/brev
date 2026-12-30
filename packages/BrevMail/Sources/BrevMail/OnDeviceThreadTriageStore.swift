@@ -133,32 +133,46 @@ public enum ProactiveTriageVisibleWindow {
     ) -> [Item] {
         guard maxBatchSize > 0, !filteredItems.isEmpty else { return [] }
 
-        let anchorIndices: [Int]
-        if visibleIDs.isEmpty {
-            anchorIndices = Array(filteredItems.indices)
-        } else {
-            let matching = filteredItems.indices.filter { visibleIDs.contains(itemID(filteredItems[$0])) }
-            if let firstVisible = matching.first, let lastVisible = matching.last {
-                // Prioritize currently visible rows first, then look ahead/behind in the filtered list.
-                let after = Array((lastVisible + 1) ..< filteredItems.count)
-                let before = Array((0 ..< firstVisible).reversed())
-                anchorIndices = matching + after + before
-            } else {
-                anchorIndices = Array(filteredItems.indices)
-            }
-        }
+        let matching = visibleIDs.isEmpty ? [] : filteredItems.indices.filter { visibleIDs.contains(itemID(filteredItems[$0])) }
+        return select(from: filteredItems, matching: matching, eligible: { _ in true },
+                      cacheKey: cacheKey, maxBatchSize: maxBatchSize)
+    }
 
+    /// The normal list projection already indexes row IDs. Look up just the
+    /// realized cells, then walk only as far as the bounded batch needs.
+    static func indexedBatch<Item>(
+        from items: [Item],
+        visibleIDs: Set<String>,
+        position: (String) -> Int?,
+        eligible: (Item) -> Bool = { _ in true },
+        cacheKey: (Item) -> String,
+        maxBatchSize: Int = defaultMaxBatchSize
+    ) -> [Item] {
+        guard maxBatchSize > 0, !items.isEmpty else { return [] }
+        let matching = visibleIDs.compactMap(position).filter { items.indices.contains($0) && eligible(items[$0]) }.sorted()
+        return select(from: items, matching: matching, eligible: eligible, cacheKey: cacheKey, maxBatchSize: maxBatchSize)
+    }
+
+    private static func select<Item>(
+        from items: [Item], matching: [Int], eligible: (Item) -> Bool, cacheKey: (Item) -> String, maxBatchSize: Int
+    ) -> [Item] {
         var seenKeys = Set<String>()
         var selected: [Item] = []
-        selected.reserveCapacity(min(maxBatchSize, filteredItems.count))
-        for index in anchorIndices {
-            let item = filteredItems[index]
-            let key = cacheKey(item)
-            guard seenKeys.insert(key).inserted else { continue }
-            selected.append(item)
-            if selected.count >= maxBatchSize {
-                break
+        selected.reserveCapacity(min(maxBatchSize, items.count))
+        func append(_ indices: some Sequence<Int>) {
+            for index in indices {
+                let item = items[index]
+                guard eligible(item), seenKeys.insert(cacheKey(item)).inserted else { continue }
+                selected.append(item)
+                if selected.count == maxBatchSize { return }
             }
+        }
+        if let first = matching.first, let last = matching.last {
+            append(matching)
+            if selected.count < maxBatchSize { append((last + 1) ..< items.count) }
+            if selected.count < maxBatchSize { append((0 ..< first).reversed()) }
+        } else {
+            append(items.indices)
         }
         return selected
     }

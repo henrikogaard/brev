@@ -1378,6 +1378,116 @@
           }
         }
       }
+    },
+    "Run vibe-acp --setup in Terminal to sign in to Mistral Vibe, then try again." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kjør vibe-acp --setup i Terminal for å logge på Mistral Vibe. Prøv deretter igjen."
+          }
+        }
+      }
+    },
+    "Run agy acp --login in Terminal, then try again. Brev uses a separate settings folder and needs a sign-in available in Keychain." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kjør agy acp --login i Terminal, og prøv igjen. Brev bruker en egen innstillingsmappe og trenger en pålogging som er tilgjengelig i Nøkkelring."
+          }
+        }
+      }
+    },
+    "Open Gemini CLI in Terminal, sign in with Google, then try again." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Åpne Gemini CLI i Terminal, logg på med Google og prøv igjen."
+          }
+        }
+      }
+    },
+    "Run codex login in Terminal to sign in, then try again." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kjør codex login i Terminal for å logge på. Prøv deretter igjen."
+          }
+        }
+      }
+    },
+    "This assistant needs a different ACP version. Check for updates to Brev and the assistant." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne assistenten trenger en annen ACP-versjon. Se etter oppdateringer av Brev og assistenten."
+          }
+        }
+      }
+    },
+    "The assistant started but didn't answer the ACP handshake. Check the app or connector and try again." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Assistenten startet, men svarte ikke da Brev prøvde å koble til via ACP. Sjekk appen eller koblingen og prøv igjen."
+          }
+        }
+      }
+    },
+    "The assistant couldn't check your sign-in in time. Try again." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Assistenten rakk ikke å sjekke påloggingen din. Prøv igjen."
+          }
+        }
+      }
+    },
+    "The assistant stopped responding. Try sending your question again." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Assistenten sluttet å svare. Prøv å sende spørsmålet på nytt."
+          }
+        }
+      }
+    },
+    "Brev couldn't connect to its mail tools. Reopen Brev and check the connection again." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev fikk ikke kontakt med e-postverktøyene. Åpne Brev på nytt og sjekk tilkoblingen igjen."
+          }
+        }
+      }
+    },
+    "Brev's helper couldn't start the assistant in time. Try again." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hjelpeprogrammet til Brev rakk ikke å starte assistenten. Prøv igjen."
+          }
+        }
+      }
+    },
+    "The assistant didn't finish opening the conversation. Try again." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Assistenten rakk ikke å åpne samtalen. Prøv igjen."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

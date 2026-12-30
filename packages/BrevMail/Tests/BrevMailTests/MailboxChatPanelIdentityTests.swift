@@ -34,7 +34,7 @@ struct MailboxChatPanelIdentityTests {
             mailboxAddress: "me@example.com"
         )
 
-        let baseline = MailboxChatPanel.controllerConfigurationID(
+        let baseline = MailboxChatConfigurationID(
             selectedChipKind: .sender,
             scopeTitle: "ada@example.com",
             sourceID: sourceID,
@@ -44,7 +44,7 @@ struct MailboxChatPanelIdentityTests {
             actionSourceScope: baseScope
         )
 
-        let folderIdentity = MailboxChatPanel.controllerConfigurationID(
+        let folderIdentity = MailboxChatConfigurationID(
             selectedChipKind: .sender,
             scopeTitle: "ada@example.com",
             sourceID: sourceID,
@@ -53,7 +53,7 @@ struct MailboxChatPanelIdentityTests {
             focusedFolder: nil,
             actionSourceScope: baseScope
         )
-        let focusedFolderIdentity = MailboxChatPanel.controllerConfigurationID(
+        let focusedFolderIdentity = MailboxChatConfigurationID(
             selectedChipKind: .sender,
             scopeTitle: "ada@example.com",
             sourceID: sourceID,
@@ -62,7 +62,7 @@ struct MailboxChatPanelIdentityTests {
             focusedFolder: Folder(id: "archive", name: "Archive", role: .archive),
             actionSourceScope: baseScope
         )
-        let sourceScopeIdentity = MailboxChatPanel.controllerConfigurationID(
+        let sourceScopeIdentity = MailboxChatConfigurationID(
             selectedChipKind: .sender,
             scopeTitle: "ada@example.com",
             sourceID: sourceID,
@@ -76,7 +76,7 @@ struct MailboxChatPanelIdentityTests {
         #expect(focusedFolderIdentity != baseline)
         #expect(sourceScopeIdentity != baseline)
 
-        let folderChipIdentity = MailboxChatPanel.controllerConfigurationID(
+        let folderChipIdentity = MailboxChatConfigurationID(
             selectedChipKind: .folder,
             scopeTitle: "Inbox",
             sourceID: sourceID,

@@ -15,6 +15,24 @@ import BrevThemes
 import Testing
 
 struct MailSelectionPaletteTests {
+    @Test("Default palettes separate hover, inactive selection and keyboard focus",
+          arguments: [BrevTheme.paper, BrevTheme.graphite])
+    func layeredSelection(theme: BrevTheme) {
+        let active = MailSelectionPalette(theme: theme)
+        let inactive = MailSelectionPalette(theme: theme, isActive: false)
+        #expect(active.background != inactive.background)
+        #expect(active.focusEdge == theme.accent)
+        #expect(inactive.focusEdge == nil)
+        #expect(inactive.edge(in: theme, increasedContrast: true) == theme.controlBorder)
+        #expect(inactive.background != theme.bgTertiary)
+        #expect(inactive.background != theme.bgSecondary)
+        for fill in [active.background, inactive.background] {
+            for ink in [theme.textPrimary, theme.textSecondary, theme.textTertiary, theme.accent] {
+                #expect(ink.contrastRatio(against: fill) >= 4.5)
+            }
+        }
+    }
+
     @Test("accent overrides and inactive windows preserve readable selected text",
           arguments: [BrevTheme.brevMonoLight, BrevTheme.brevMonoDark])
     func selectedRoles(theme: BrevTheme) {

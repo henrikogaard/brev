@@ -22,19 +22,18 @@ import SwiftUI
 /// ``AssistantDestinationView``.
 struct MailboxChatPanel: View {
     @Environment(\.locale) private var locale
+    @Environment(\.mailboxChatProfileID) private var profileID
 
     @AppStorage(AIWriterSettings.Key.isEnabled) private var aiEnabled = false
     @AppStorage(AIWriterSettings.Key.consentGiven) private var aiConsentGiven = false
 
     let scope: MailboxChatScope
     let sourceID: MailSourceID?
-    /// Display name of the sender in `scope`, shown on the sender chip.
-    let senderDisplayName: String?
+    private let scopeContext: MailboxChatScopeContext
     let aiBackend: (any AIBackend)?
     let aiRouteRevision: Int
     let actionFolders: [Folder]
     let focusedFolder: Folder?
-    let focusedFolderDisplayName: String?
     let actionSourceScope: MailboxActionAgentSourceScope
     /// Whether archiving means moving to All Mail, as in Gmail.
     let supportsAllMailArchive: Bool
@@ -45,14 +44,13 @@ struct MailboxChatPanel: View {
     let activeContext: MailboxAgentActiveContext?
     let undoQueue: UndoQueue?
     let search: MailboxChatSearch
+    let threadSearch: MailboxChatThreadSearch?
     let onOpenCitation: (MailboxChatCitation) -> Void
     /// Absent when the host has no Settings to open; the setup button is then left out.
     let onOpenSettings: (() -> Void)?
     let onScheduleFollowUpReminder: (@MainActor (FollowUpReminder, String) -> Void)?
 
-    @State private var localDraft = ""
-    private let sharedDraft: Binding<String>?
-    private var draft: Binding<String> { sharedDraft ?? $localDraft }
+    private var draft: Binding<String> { $controller.draft }
     @State private var showAIConsent = false
     @State private var chosenStarter: AssistantStarterPrompt?
     @FocusState private var isFieldFocused: Bool
@@ -63,7 +61,6 @@ struct MailboxChatPanel: View {
 
     init(
         scope: MailboxChatScope,
-        draft: Binding<String>? = nil,
         sharedController: MailboxChatController? = nil,
         sourceID: MailSourceID? = nil,
         senderDisplayName: String? = nil,
@@ -81,6 +78,7 @@ struct MailboxChatPanel: View {
         activeContext: MailboxAgentActiveContext? = nil,
         undoQueue: UndoQueue? = nil,
         search: @escaping MailboxChatSearch = { _, _ in [] },
+        threadSearch: MailboxChatThreadSearch? = nil,
         initialTurns: [MailboxChatTurnKind] = [],
         onOpenCitation: @escaping (MailboxChatCitation) -> Void = { _ in },
         onOpenSettings: (() -> Void)? = nil,
@@ -92,20 +90,20 @@ struct MailboxChatPanel: View {
             focusedFolder: focusedFolder,
             folderDisplayName: focusedFolderDisplayName,
             actionSourceScope: actionSourceScope,
-            senderName: senderDisplayName
+            senderName: senderDisplayName,
+            activeContext: activeContext,
+            actionFolders: actionFolders
         )
         let initialChipKind = context.defaultChipKind
         let initialScope = context.scope(for: initialChipKind) ?? scope
 
         self.scope = scope
-        sharedDraft = draft
         self.sourceID = sourceID
-        self.senderDisplayName = senderDisplayName
+        scopeContext = context
         self.aiBackend = aiBackend
         self.aiRouteRevision = aiRouteRevision
         self.actionFolders = actionFolders
         self.focusedFolder = focusedFolder
-        self.focusedFolderDisplayName = focusedFolderDisplayName
         self.actionSourceScope = actionSourceScope
         self.supportsAllMailArchive = supportsAllMailArchive
         self.actionProviderLabel = actionProviderLabel
@@ -115,6 +113,7 @@ struct MailboxChatPanel: View {
         self.activeContext = activeContext
         self.undoQueue = undoQueue
         self.search = search
+        self.threadSearch = threadSearch
         self.onOpenCitation = onOpenCitation
         self.onOpenSettings = onOpenSettings
         self.onScheduleFollowUpReminder = onScheduleFollowUpReminder
@@ -124,7 +123,7 @@ struct MailboxChatPanel: View {
             aiBackend: aiBackend,
             aiRouteRevision: aiRouteRevision,
             actionFolders: actionFolders,
-            focusedFolder: focusedFolder,
+            focusedFolder: context.inbox ?? focusedFolder,
             actionSourceScope: actionSourceScope,
             supportsAllMailArchive: supportsAllMailArchive,
             actionProviderLabel: actionProviderLabel,
@@ -135,6 +134,7 @@ struct MailboxChatPanel: View {
             undoQueue: undoQueue,
             onScheduleFollowUpReminder: onScheduleFollowUpReminder,
             turns: initialTurns,
+            store: initialTurns.isEmpty ? .shared : nil,
             search: search
         ))
     }
@@ -150,6 +150,7 @@ struct MailboxChatPanel: View {
         }
 
         VStack(spacing: 0) {
+            if controller.historyUnavailable { MailboxChatStorageWarning() }
             if showsCurrentSession, !controller.turns.isEmpty {
                 AssistantTranscript(
                     controller: controller,
@@ -178,6 +179,7 @@ struct MailboxChatPanel: View {
                 )
             } else {
                 suggestions
+                    .disabled(!showsCurrentSession)
                 promptBar
                     .padding(BrevSpacing.md)
             }
@@ -185,14 +187,17 @@ struct MailboxChatPanel: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .aiConsentPrompt(isPresented: $showAIConsent, backend: aiBackend) { isFieldFocused = true }
         .task(id: controllerConfigurationID) {
+            let thread = await controller.prepareHistory(
+                scope: effectiveScope, sourceID: sourceID, threadSearch: threadSearch
+            )
             guard !Task.isCancelled else { return }
             controller.configure(
-                scope: effectiveScope ?? scope,
+                scope: effectiveScope,
                 sourceID: sourceID,
                 aiBackend: aiBackend,
                 aiRouteRevision: aiRouteRevision,
                 actionFolders: actionFolders,
-                focusedFolder: focusedFolder,
+                focusedFolder: chatFolder,
                 actionSourceScope: actionSourceScope,
                 supportsAllMailArchive: supportsAllMailArchive,
                 actionProviderLabel: actionProviderLabel,
@@ -202,14 +207,14 @@ struct MailboxChatPanel: View {
                 activeContext: activeContext,
                 undoQueue: undoQueue,
                 onScheduleFollowUpReminder: onScheduleFollowUpReminder,
+                profileID: profileID,
+                thread: thread,
                 search: controllerSearch
             )
         }
-        .onChange(of: selectedChipKind) { _, _ in
-            includeAttachmentsForNextMessage = false
-        }
         .onChange(of: controllerConfigurationID) { _, _ in
             includeAttachmentsForNextMessage = false
+            chosenStarter = nil
         }
         .task(id: attachmentConsentAccountID) {
             includeAttachmentsForNextMessage = false
@@ -225,7 +230,7 @@ struct MailboxChatPanel: View {
         GeometryReader { proxy in
             ScrollView {
                 AssistantSuggestionList(
-                    suggestions: AssistantStarterPrompt.suggestions(for: effectiveScope ?? scope, locale: locale)
+                    suggestions: AssistantStarterPrompt.suggestions(for: effectiveScope, locale: locale)
                 ) { starter in
                     chosenStarter = starter
                     draft.wrappedValue = starter.title
@@ -240,40 +245,25 @@ struct MailboxChatPanel: View {
 
     private var promptBar: some View {
         AssistantPromptBar(
-            text: draft,
+            text: showsCurrentSession ? draft : .constant(""),
             isFocused: $isFieldFocused,
-            prompt: fieldPrompt,
+            prompt: effectiveScope.fieldPrompt,
             scope: promptScope,
             includesAttachments: canIncludeAttachmentsForNextMessage ? $includeAttachmentsForNextMessage : nil,
             service: aiBackend.map { AssistantPromptService(label: $0.transparencyLabel) },
             isWorking: controller.isSending,
             onSend: { ask(draft.wrappedValue) },
             onStop: { controller.cancel() },
-            onStartOver: controller.turns.isEmpty ? nil : { controller.startOver() }
+            onStartOver: controller.turns.isEmpty ? nil : { controller.startOver() },
+            savesHistory: controller.supportsPersistence ? $controller.savesHistory : nil
         )
         .disabled(!showsCurrentSession)
     }
 
     private var promptScope: AssistantPromptScope {
-        let choices = MailboxChatScopeChipPolicy.chips(context: scopeContext, selected: selectedChipKind)
-        let selected = choices.first(where: \.isSelected)
-        return AssistantPromptScope(
-            title: selected?.title ?? scopeTitle,
-            systemImage: selectedChipKind.symbolName,
-            choices: choices
-        ) { kind in
+        scopeContext.promptScope(selected: selectedChipKind) { kind in
             includeAttachmentsForNextMessage = false
             controller.selectChip(kind, in: scopeContext)
-        }
-    }
-
-    private var fieldPrompt: String {
-        switch effectiveScope ?? scope {
-        case .sender: String(localized: "Ask about this sender…", bundle: .module)
-        case .folder: String(localized: "Ask about this folder…", bundle: .module)
-        case .account: String(
-                localized: "askYourMail.prompt", defaultValue: "Ask about your mail…", bundle: .module
-            )
         }
     }
 
@@ -282,7 +272,7 @@ struct MailboxChatPanel: View {
     }
 
     private var canIncludeAttachmentsForNextMessage: Bool {
-        isAttachmentIndexingEnabled
+        toolRuntime != nil && isAttachmentIndexingEnabled
             && MailboxAgentRunner.supportsPerMessageAttachmentReading(for: aiBackend)
     }
 
@@ -309,72 +299,32 @@ struct MailboxChatPanel: View {
 
     private var showsCurrentSession: Bool {
         controller.matchesSession(
-            scope: effectiveScope ?? scope, sourceID: sourceID, aiBackend: aiBackend,
-            aiRouteRevision: aiRouteRevision, focusedFolder: focusedFolder
+            scope: effectiveScope, sourceID: sourceID, aiBackend: aiBackend,
+            aiRouteRevision: aiRouteRevision, focusedFolder: chatFolder, profileID: profileID
         )
     }
 
-    private var controllerConfigurationID: String {
-        Self.controllerConfigurationID(
+    private var controllerConfigurationID: MailboxChatConfigurationID {
+        MailboxChatConfigurationID(
             selectedChipKind: selectedChipKind,
-            scopeTitle: effectiveScopeTitle,
+            scopeTitle: scopeContext.chipTitle(for: selectedChipKind),
             sourceID: sourceID,
             aiBackendIdentifier: aiBackend?.identifier,
             aiRouteRevision: aiRouteRevision,
             actionFolders: actionFolders,
             focusedFolder: focusedFolder,
             actionSourceScope: actionSourceScope,
-            selectedMessageID: activeContext?.selectedMessageID,
-            selectedThreadID: activeContext?.selectedThreadID,
-            selectedSenderEmail: activeContext?.selectedSenderEmail
+            activeContext: activeContext,
+            profileID: profileID
         )
     }
 
-    private var scopeContext: MailboxChatScopeContext {
-        MailboxMailContextScopeWiring.chatScopeContext(
-            mailboxChatScope: scope,
-            sourceID: sourceID,
-            focusedFolder: focusedFolder,
-            folderDisplayName: focusedFolderDisplayName,
-            actionSourceScope: actionSourceScope,
-            senderName: senderDisplayName
-        )
+    private var effectiveScope: MailboxChatScope {
+        scopeContext.scope(for: selectedChipKind) ?? scope
     }
 
-    private var effectiveScope: MailboxChatScope? {
-        scopeContext.scope(for: selectedChipKind)
-    }
-
-    private var effectiveScopeTitle: String {
-        guard let effectiveScope else { return scopeTitle }
-        switch effectiveScope {
-        case .sender(let email):
-            return email
-        case .folder:
-            if let focusedFolderDisplayName,
-               !focusedFolderDisplayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return focusedFolderDisplayName
-            }
-            if let focusedFolder {
-                return FolderAliasPreferencesPolicy.standardDisplayName(for: focusedFolder.role)
-                    ?? focusedFolder.name
-            }
-            return String(localized: "Current folder", bundle: .module)
-        case .account:
-            return actionSourceScope.accountName
-                ?? String(localized: "Current account", bundle: .module)
-        }
-    }
-
-    private var scopeTitle: String {
-        switch scope {
-        case .sender(let email):
-            return email
-        case .folder:
-            return String(localized: "Current folder", bundle: .module)
-        case .account:
-            return String(localized: "All folders", bundle: .module)
-        }
+    private var chatFolder: Folder? {
+        selectedChipKind == .inbox ? scopeContext.inbox : focusedFolder
     }
 
     private func ask(_ question: String) {
@@ -402,56 +352,18 @@ struct MailboxChatPanel: View {
             }
         }
     }
+}
 
-    static func controllerConfigurationID(
-        selectedChipKind: MailboxChatScopeChipKind,
-        scopeTitle: String,
-        sourceID: MailSourceID?,
-        aiBackendIdentifier: String?,
-        aiRouteRevision: Int = 0,
-        actionFolders: [Folder],
-        focusedFolder: Folder?,
-        actionSourceScope: MailboxActionAgentSourceScope,
-        selectedMessageID: String? = nil,
-        selectedThreadID: String? = nil,
-        selectedSenderEmail: String? = nil
-    ) -> String {
-        let accountPart: String = sourceID?.accountID ?? "no-account"
-        let mailboxPart: String = sourceID?.mailboxID ?? "no-mailbox"
-        let backendPart: String = aiBackendIdentifier ?? "no-ai"
-        let messagePart: String = selectedMessageID ?? "no-msg"
-        let threadPart: String = selectedThreadID ?? "no-thread"
-        let senderPart: String = selectedSenderEmail ?? "no-sender"
-        let folderSignature: String = actionFolders
-            .map { "\($0.id):\($0.name):\(String(describing: $0.role))" }
-            .joined(separator: ",")
-        let focusedFolderSignature: String = focusedFolder
-            .map { "\($0.id):\($0.name):\(String(describing: $0.role))" } ?? "no-focused-folder"
-        let parts: [String] = [
-            selectedChipKind.rawValue,
-            scopeTitle,
-            accountPart,
-            mailboxPart,
-            backendPart,
-            String(aiRouteRevision),
-            messagePart,
-            threadPart,
-            senderPart,
-            folderSignature,
-            focusedFolderSignature,
-            sourceScopeIdentity(actionSourceScope),
-        ]
-        return parts.joined(separator: "|")
-    }
-
-    private static func sourceScopeIdentity(_ scope: MailboxActionAgentSourceScope) -> String {
-        [
-            scope.sourceID?.accountID ?? "no-scope-account",
-            scope.sourceID?.mailboxID ?? "no-scope-mailbox",
-            scope.accountName ?? "no-account-name",
-            scope.mailboxName ?? "no-mailbox-name",
-            scope.mailboxAddress ?? "no-mailbox-address"
-        ]
-        .joined(separator: ":")
-    }
+/// Compare the folder array by value, avoiding stringifying every folder on every streamed update.
+struct MailboxChatConfigurationID: Equatable {
+    let selectedChipKind: MailboxChatScopeChipKind
+    let scopeTitle: String
+    let sourceID: MailSourceID?
+    let aiBackendIdentifier: String?
+    var aiRouteRevision = 0
+    let actionFolders: [Folder]
+    let focusedFolder: Folder?
+    let actionSourceScope: MailboxActionAgentSourceScope
+    var activeContext: MailboxAgentActiveContext?
+    var profileID = MailProfile.allMailboxesID
 }

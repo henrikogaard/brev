@@ -19,14 +19,22 @@ public struct BrevSelectionPalette: Equatable {
     public let detail: BrevColor
     public let indicator: BrevColor
 
+    /// Selection remains recognizable without relying on hue alone.
+    public let focusEdge: BrevColor?
+
+    /// Increased contrast also outlines the selection of an inactive pane.
+    public func edge(in theme: BrevTheme, increasedContrast: Bool) -> BrevColor? {
+        increasedContrast ? theme.controlBorder : focusEdge
+    }
+
     /// Resolves selection colors while keeping accent preferences independent.
     /// `isActive: false` (window inactive, or the pane does not hold keyboard
-    /// focus) demotes the fill to `bgSecondary`, the Apple Mail
-    /// focused-pane-owns-the-selection cue — no focus ring is drawn.
+    /// focus) uses a quieter fill while preserving the selected row.
     public init(theme: BrevTheme, isActive: Bool = true) {
-        background = isActive ? theme.selection : theme.bgSecondary
+        background = isActive ? theme.selection : theme.inactiveSelection
         text = theme.textPrimary
         detail = theme.textSecondary
         indicator = isActive ? theme.textPrimary : theme.textSecondary
+        focusEdge = isActive && theme.usesLayeredSurfaces ? theme.accent : nil
     }
 }

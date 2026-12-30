@@ -29,6 +29,30 @@ mention accessibility 3 or 5 describe references that no longer exist.
 
 ## Compared on iOS 27.2
 
+The December 30 [Paper and Graphite review](https://github.com/henrikogaard/brev/pull/546)
+used [the iPhone 17 Pro comparison](https://github.com/henrikogaard/brev/actions/runs/52656725753/job/162976564837)
+with Xcode 27.2, iOS 27.2 and English (US). The 74 refreshed images keep the
+same dimensions. Paper now uses a white canvas, Graphite uses charcoal, and
+both use blue for actions and unread markers.
+
+- In 26 mail and utility images, Home, search results, selection controls,
+  import notices, folded messages and sheets retain their text, order and
+  state. The light Move To capture omits the native search prompt in both versions.
+- In 24 Calendar, Contacts, Tasks and workspace images, the selected contact
+  gains an outline. Calendar positions, task dates, split panes and dock
+  placement stay fixed.
+- In 24 Settings images, the theme previews and sidebar show the new surfaces.
+  Custom accents, switch states, warnings and the selected theme stay the same.
+  The disabled Apply label in the dark theme picker is dark in both captures.
+
+The [follow-up comparison](https://github.com/henrikogaard/brev/actions/runs/52667993453/job/163011476276)
+matched all 74 references above. We reviewed and refreshed the two remaining
+Graphite images on the same simulator. Only the mailbox label and three event
+dots changed from the previous run. Ask Brev shows the mailbox address when
+there is no scope menu, with all four suggestions and the provider still visible
+at 340 pt. In Month view, the dots on the selected day now measure 3.004:1
+against the highlight in sRGB, up from 2.627:1.
+
 The December 26 mail shortcuts pass uses Xcode 27.2 and the iPhone 17 simulator on iOS 27.2 in English (US). These fixed-width fixtures cover the From address and account color in Quick Reply, a translated subject and body, the Join action on Home and the typed time field in Schedule Send and Create Meeting. The translation fixture uses sample text and requires no language download.
 
 The Home pass uses Xcode 27.2 and the iPhone 17 Pro simulator on iOS 27.2 in English (US). Check the new Home row above Favorites, including large text and the iPad sidebar. On this runtime the compact setup block sits four points higher in the native list. Two captures matched, and correcting for that offset left the block pixel-identical. The dock and toolbar stay fixed.

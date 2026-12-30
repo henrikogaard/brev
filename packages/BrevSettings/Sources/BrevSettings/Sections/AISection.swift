@@ -113,6 +113,7 @@ struct AISection: View {
                 isInUse: model.isInUse(entry),
                 isBusy: model.busyID == entry.id,
                 problem: model.problem?.id == entry.id ? model.problem?.message : nil,
+                signInCommand: model.problem?.id == entry.id ? model.problem?.signInCommand : nil,
                 actions: actions(for: entry),
                 choose: { choose(entry) }
             )
@@ -148,10 +149,18 @@ struct AISection: View {
                 }]
         case .client(let clientID):
             #if os(macOS)
-            guard entry.hasConnector else { return [] }
-            return [.init(title: String(localized: "Remove Connector", bundle: .module), isDestructive: true) {
-                Task { await model.removeConnector(for: clientID) }
-            }]
+            var actions: [AIAssistantRow.Action] = []
+            if model.isInUse(entry), entry.state == .ready {
+                actions.append(.init(title: String(localized: "Check Connection", bundle: .module)) {
+                    Task { await model.use(entry.id) }
+                })
+            }
+            if entry.hasConnector {
+                actions.append(.init(title: String(localized: "Remove Connector", bundle: .module), isDestructive: true) {
+                    Task { await model.removeConnector(for: clientID) }
+                })
+            }
+            return actions
             #else
             return []
             #endif

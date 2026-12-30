@@ -21,6 +21,39 @@ import UIKit
 @Suite("Message list paging on iOS", .serialized)
 @MainActor
 struct MessageListPagingIOSTests {
+    @Test("appending an older page preserves a visible row and its offset")
+    func tailAppendKeepsReadingPosition() async throws {
+        let ids = (0 ..< 160).map { "m\($0)" }
+        let list = PhoneList(ids: ids, pageSize: 80)
+        defer { list.close() }
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        list.backend.olderPageGate = gate
+        defer { release.finish() }
+        await list.render { list.shows(ids.prefix(80)) }
+        try #require(list.shows(ids.prefix(80)))
+        try #require(list.backend.olderPageFetchCount == 0)
+
+        // UIKit revises the estimated content height as it measures rows.
+        // Stop scrolling as soon as the list requests the next page, then
+        // measure the settled viewport before allowing that page to arrive.
+        await list.render {
+            if list.backend.olderPageFetchCount > 0 { return true }
+            list.scrollToEnd()
+            return false
+        }
+        try #require(list.backend.olderPageFetchCount == 1)
+        await list.settle()
+        try #require(list.shows(ids.prefix(80)))
+        let anchor = try #require(list.visibleAnchor())
+        release.finish()
+        await list.render { list.shows(ids) }
+        try #require(list.shows(ids))
+        await list.settle()
+        #expect(list.backend.olderPageFetchCount == 1)
+        let offset = try #require(list.screenOffset(of: anchor.id))
+        #expect(abs(offset - anchor.offset) <= 1)
+    }
+
     @Test("scrolling to the end loads one older page at a time until the folder ends")
     func scrollingLoadsOlderPages() async throws {
         // A page has far more rows than a phone shows, so only scrolling reaches the next one.
@@ -168,6 +201,22 @@ private struct PhoneList {
     /// Whether exactly these messages are loaded and the list has a row for each of them.
     func shows(_ ids: some Collection<String>) -> Bool {
         loadedIDs == Array(ids) && rowCount >= ids.count && table?.visibleCells.isEmpty == false
+    }
+
+    /// The fixture contains one date group. A middle cell survives the
+    /// removal of the continuation footer when the last page arrives.
+    func visibleAnchor() -> (id: IndexPath, offset: CGFloat)? {
+        guard let table else { return nil }
+        let visible = table.indexPathsForVisibleItems.sorted()
+        guard !visible.isEmpty else { return nil }
+        let id = visible[visible.count / 2]
+        guard let offset = screenOffset(of: id) else { return nil }
+        return (id, offset)
+    }
+
+    func screenOffset(of id: IndexPath) -> CGFloat? {
+        guard let table, let cell = table.cellForItem(at: id) else { return nil }
+        return cell.convert(cell.bounds, to: window).minY
     }
 
     func scrollToEnd() {

@@ -56,6 +56,7 @@ public struct FolderSidebar: View {
     #endif
 
     @Environment(\.brevTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var selectionContrast
     @Environment(\.networkMonitor) private var monitor
     @AppStorage("folder.disclosureState") private var disclosureStateData = Data()
     @AppStorage("mailbox.disclosureState") private var mailboxDisclosureData = Data()
@@ -802,6 +803,12 @@ public struct FolderSidebar: View {
                 style: .continuous
             )
             .fill(folderSelectionColor)
+            .overlay {
+                if let selectionEdge {
+                    RoundedRectangle(cornerRadius: FolderSidebarIOSPresentation.selectionCornerRadius, style: .continuous)
+                        .strokeBorder(selectionEdge)
+                }
+            }
             .padding(.horizontal, FolderSidebarIOSPresentation.selectionHorizontalInset)
             .padding(.vertical, FolderSidebarIOSPresentation.selectionVerticalInset)
         } else {
@@ -2198,8 +2205,11 @@ public struct FolderSidebar: View {
         )
         .background {
             if isSelected {
-                RoundedRectangle(cornerRadius: FolderSidebarSelectionPresentation.cornerRadius, style: .continuous)
-                    .fill(globalActionSelectionColor)
+                let shape = RoundedRectangle(cornerRadius: FolderSidebarSelectionPresentation.cornerRadius, style: .continuous)
+                shape.fill(globalActionSelectionColor)
+                    .overlay {
+                        if let selectionEdge { shape.strokeBorder(selectionEdge) }
+                    }
             } else {
                 SidebarRowHoverFill()
             }
@@ -2222,6 +2232,16 @@ public struct FolderSidebar: View {
         )
     }
     #endif
+
+    private var selectionEdge: Color? {
+        #if os(macOS)
+        let active = controlActiveState != .inactive && sidebarKeyboardFocus
+        #else
+        let active = true
+        #endif
+        return BrevSelectionPalette(theme: theme, isActive: active)
+            .edge(in: theme, increasedContrast: selectionContrast == .increased)?.color
+    }
 
     private var folderSelectionColor: Color {
         #if os(iOS)
@@ -2566,8 +2586,11 @@ public struct FolderSidebar: View {
         )
         .background {
             if selected {
-                RoundedRectangle(cornerRadius: FolderSidebarSelectionPresentation.cornerRadius, style: .continuous)
-                    .fill(folderSelectionColor)
+                let shape = RoundedRectangle(cornerRadius: FolderSidebarSelectionPresentation.cornerRadius, style: .continuous)
+                shape.fill(folderSelectionColor)
+                    .overlay {
+                        if let selectionEdge { shape.strokeBorder(selectionEdge) }
+                    }
             } else {
                 SidebarRowHoverFill()
             }

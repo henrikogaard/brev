@@ -14,6 +14,7 @@ import BrevBackend
 import Foundation
 
 enum MailboxChatScope: Equatable, Sendable {
+    case thread(id: String)
     case sender(email: String)
     case folder
     case account

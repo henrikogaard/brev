@@ -165,7 +165,7 @@ enum MessageListSortPolicy {
         }
     }
 
-    private static func newestThenID(
+    static func newestThenID(
         _ lhs: MessageHeader,
         _ rhs: MessageHeader,
         leftDate: Date? = nil,

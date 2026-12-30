@@ -267,9 +267,6 @@ public struct BrevMailRootView: View {
     // Keep the window's last mailbox width when an organizer replaces the split view.
     @State private var switcherWidth = MailPaneColumnWidthPolicy.macSidebar.ideal
     @State private var inspectorOverlayPresented = false
-    // The pane can move between the detail column and an overlay. Keep
-    // unsent text in this window, scoped to the mailbox that owns it.
-    @State private var inspectorDrafts = MailContextDrafts()
 
     /// Whether the AI Sidebar lies over the reader instead of beside it.
     ///
@@ -976,13 +973,14 @@ public struct BrevMailRootView: View {
         // On iPhone the reader is pushed onto the message list's navigation
         // stack as the split view's detail column, not layered over the workspace.
         mailRootContent
+            .environment(\.mailboxChatProfileID, normalizedActiveProfileID)
         #if os(macOS)
-        // The quick-reply bar keeps its text in memory: closing the main
-        // window or quitting saves it as a draft, like a docked reply.
-        .background {
-            MacDockedComposeTeardownBridge { saveQuickRepliesForTeardown() }
-                .frame(width: 0, height: 0)
-        }
+            // The quick-reply bar keeps its text in memory: closing the main
+            // window or quitting saves it as a draft, like a docked reply.
+            .background {
+                MacDockedComposeTeardownBridge { saveQuickRepliesForTeardown() }
+                    .frame(width: 0, height: 0)
+            }
         #endif
     }
 
@@ -1212,6 +1210,25 @@ public struct BrevMailRootView: View {
             .task(id: fetchIntervalRaw) { await runPeriodicFetchScheduler() }
             .task(id: rootWorkBlockSnapshot) {
                 await recoverFromStaleRootWorkBlockIfNeeded(snapshot: rootWorkBlockSnapshot)
+            }
+            .onChange(of: navigation.hasCurrentFolderHeaders) { _, hasRows in
+                if hasRows, startupPhase.phase == .cachedUsable { startupPhase.advance(to: .interactive) }
+            }
+            .task(id: startupPhase.phase) {
+                switch startupPhase.phase {
+                case .cachedUsable:
+                    // Empty and uncached folders still need live sync. A cached first page
+                    // opens the gate immediately and cancels this fallback.
+                    if !navigation.hasCurrentFolderHeaders {
+                        try? await Task.sleep(for: .milliseconds(350))
+                    }
+                    if !Task.isCancelled { startupPhase.advance(to: .interactive) }
+                case .interactive:
+                    try? await Task.sleep(for: .milliseconds(750))
+                    if !Task.isCancelled { startupPhase.advance(to: .background) }
+                case .cold, .background:
+                    break
+                }
             }
             // Live change streams start only after first usable content,
             // tear down cleanly on macOS sleep or iOS backgrounding, and
@@ -1872,7 +1889,7 @@ public struct BrevMailRootView: View {
                     ),
                     sourceID: navigation.selectedSourceID,
                     senderDisplayName: navigation.selectedHeader?.from.name,
-                    aiBackend: selectedAIBackend,
+                    aiBackend: chatAIBackend,
                     aiRouteRevision: aiBackendsGeneration,
                     actionFolders: mailboxActionFolders(for: navigation.selectedSourceID),
                     focusedFolder: selectedFolder,
@@ -1882,8 +1899,8 @@ public struct BrevMailRootView: View {
                     executeAction: { plan in
                         try await executeMailboxAction(plan: plan)
                     },
-                    toolRuntime: mailboxToolRuntime,
-                    memoryStore: agentMemoryStore,
+                    toolRuntime: briefingScope.restricted ? nil : mailboxToolRuntime,
+                    memoryStore: briefingScope.restricted ? nil : agentMemoryStore,
                     activeContext: MailboxAgentActiveContext(
                         accountID: navigation.selectedSourceID?.accountID,
                         sourceID: navigation.selectedSourceID,
@@ -1891,7 +1908,7 @@ public struct BrevMailRootView: View {
                         selectedThreadID: navigation.selectedHeader?.threadID,
                         selectedSenderName: navigation.selectedHeader?.from.name,
                         selectedSenderEmail: navigation.selectedHeader?.from.email,
-                        selectedFolderID: selectedFolder?.id,
+                        selectedFolderID: navigation.selectedHeader?.folderID ?? selectedFolder?.id,
                         selectedFolderName: selectedFolder?.name
                     ),
                     undoQueue: undoQueue,
@@ -1901,6 +1918,9 @@ public struct BrevMailRootView: View {
                         }
                         return try await chatBackend.search(query)
                     },
+                    threadSearch: MailboxChatSearchBridge.threadSearch(
+                        backend: chatBackend, anchor: navigation.selectedHeader, sourceID: navigation.selectedSourceID
+                    ),
                     onOpenCitation: { citation in
                         openMailContextMessage(citation.recentItem)
                     },
@@ -2590,7 +2610,9 @@ public struct BrevMailRootView: View {
             else { throw MailboxToolError.accountUnavailable }
             return owner
         }
-        let anchorHeader = navigation.selectedHeader ?? navigation.assistantAnchorHeader
+        let anchorSource = navigation.isAssistantSelected ? navigation.assistantSourceID : navigation.selectedSourceID
+        let anchorHeader = anchorSource == resolvedSource && resolvedSource != nil
+            ? navigation.selectedHeader ?? navigation.assistantAnchorHeader : nil
         return AssistantDestinationView(
             sourceID: resolvedSource,
             aiBackend: resolvedAIBackend,
@@ -2611,11 +2633,14 @@ public struct BrevMailRootView: View {
                 selectedThreadID: anchorHeader?.threadID,
                 selectedSenderName: anchorHeader?.from.name,
                 selectedSenderEmail: anchorHeader?.from.email,
-                selectedFolderID: selectedFolder?.id,
+                selectedFolderID: anchorHeader?.folderID ?? selectedFolder?.id,
                 selectedFolderName: selectedFolder?.name
             ),
             undoQueue: undoQueue,
             search: assistantSearch,
+            threadSearch: MailboxChatSearchBridge.threadSearch(
+                backend: resolvedOwner, anchor: anchorHeader, sourceID: resolvedSource
+            ),
             onOpenCard: { card in
                 #if os(iOS)
                 handleHomeCard(card, reply: false)
@@ -2677,7 +2702,7 @@ public struct BrevMailRootView: View {
             selectedHeader: { navigation.selectedHeader },
             sourceID: navigation.selectedSourceID,
             backend: selectedBackend,
-            aiBackend: selectedAIBackend,
+            aiBackend: chatAIBackend,
             aiRouteRevision: aiBackendsGeneration,
             actionFolders: mailboxActionFolders(for: navigation.selectedSourceID),
             focusedFolder: selectedFolder,
@@ -2695,10 +2720,9 @@ public struct BrevMailRootView: View {
             onOpenCalendar: onOpenCalendar,
             onOpenContacts: onOpenContacts,
             showsOverlay: usesInspectorOverlay && showsMailInspector,
-            chatDraft: $inspectorDrafts[navigation.selectedSourceID],
             onScheduleFollowUpReminder: scheduleCommittedFollowUpReminder,
-            toolRuntime: mailboxToolRuntime,
-            memoryStore: agentMemoryStore,
+            toolRuntime: briefingScope.restricted ? nil : mailboxToolRuntime,
+            memoryStore: briefingScope.restricted ? nil : agentMemoryStore,
             undoQueue: undoQueue
         )
     }
@@ -6003,6 +6027,14 @@ public struct BrevMailRootView: View {
         return backends.first { $0.account.id == sourceID?.accountID } ?? backend
     }
 
+    /// A restricted profile has no broker for global tools or cross-profile memory.
+    private var chatAIBackend: (any AIBackend)? {
+        guard let provider = selectedAIBackend,
+              !(briefingScope.restricted && provider.capabilities.contains(.externalAgentSession))
+        else { return nil }
+        return provider
+    }
+
     private var selectedAIBackend: (any AIBackend)? {
         aiBackend(for: selectedBackend.account)
     }
@@ -7678,9 +7710,9 @@ public struct BrevMailRootView: View {
 
     private var liveChangeSubscriptionTaskID: String {
         #if os(macOS)
-        "\(backendTaskID):\(isSystemAsleep):\(liveSubscriptionWakeGeneration)"
+        "\(backendSessionIDs):\(startupPhase.allows(.interactive)):\(isSystemAsleep):\(liveSubscriptionWakeGeneration)"
         #else
-        "\(backendTaskID):\(scenePhase == .background)"
+        "\(backendSessionIDs):\(startupPhase.allows(.interactive)):\(scenePhase == .background)"
         #endif
     }
 
@@ -7721,12 +7753,7 @@ public struct BrevMailRootView: View {
         // Only advance on a usable local snapshot (folders or source sections).
         let hasUsableContent = !sourceSections.isEmpty || !folders.isEmpty || !mailboxes.isEmpty
         guard hasUsableContent else { return }
-        if startupPhase.advance(to: .cachedUsable) {
-            // Immediately allow interactive streams once cache is usable.
-            _ = startupPhase.advance(to: .interactive)
-            // Then open background maintenance.
-            _ = startupPhase.advance(to: .background)
-        }
+        startupPhase.advance(to: .cachedUsable)
     }
 
     private func startLiveChangeSubscriptionIfNeeded() async {
@@ -8161,11 +8188,13 @@ public struct BrevMailRootView: View {
         }
         let refreshedByID = Dictionary(refreshedSections.map { ($0.id, $0) }) { _, latest in latest }
         let existingSectionIDs = Set(sourceSections.map(\.id))
-        sourceSectionsRevision += 1
-        sourceSections = sourceSections.map { refreshedByID[$0.id] ?? $0 }
+        let updated = sourceSections.map { refreshedByID[$0.id] ?? $0 }
             + refreshedSections.filter { section in
                 !existingSectionIDs.contains(section.id)
             }
+        guard updated != sourceSections else { return }
+        sourceSectionsRevision += 1
+        sourceSections = updated
         updateUnreadBadge()
     }
 
@@ -8228,10 +8257,11 @@ public struct BrevMailRootView: View {
 
     private func applyLoadedFolders(_ result: [Folder]) {
         let sortedFolders = Self.sorted(result)
-        sourceSectionsRevision += 1
-        folders = sortedFolders
+        if folders != sortedFolders { folders = sortedFolders }
         if let sourceID = navigation.selectedSourceID,
-           let index = sourceSections.firstIndex(where: { $0.id == sourceID }) {
+           let index = sourceSections.firstIndex(where: { $0.id == sourceID }),
+           sourceSections[index].folders != sortedFolders {
+            sourceSectionsRevision += 1
             let section = sourceSections[index]
             sourceSections[index] = MailSourceSection(
                 id: section.id,
@@ -8343,8 +8373,10 @@ public struct BrevMailRootView: View {
 
     private func applyLoadedSourceSections(_ sections: [MailSourceSection]) {
         defer { consumePendingNotificationRoute(pendingNotificationRoute?.wrappedValue) }
-        sourceSectionsRevision += 1
-        sourceSections = sections
+        if sourceSections != sections {
+            sourceSectionsRevision += 1
+            sourceSections = sections
+        }
         presentInitialMailboxSelectionIfNeeded(for: sections)
         normalizeActiveProfileID()
         let visibleSections = visibleSourceSections

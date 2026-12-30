@@ -76,7 +76,9 @@ public struct BrevWindowSurfaceBackground: View {
         switch role {
         case .card:
             theme.bgSecondary.color
-        case .mainWindow, .sidebar, .content, .messageContent, .settings, .utility:
+        case .sidebar:
+            (theme.usesLayeredSurfaces ? theme.bgSecondary : theme.bgPrimary).color
+        case .mainWindow, .content, .messageContent, .settings, .utility:
             theme.bgPrimary.color
         }
     }

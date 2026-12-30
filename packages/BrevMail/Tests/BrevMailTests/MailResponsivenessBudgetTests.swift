@@ -96,7 +96,7 @@ struct MailResponsivenessBudgetTests {
         #expect(elapsed < .milliseconds(150))
     }
 
-    @Test("10k-header J/K selection lookup and tail-page append stay within budget")
+    @Test("10k-header J/K selection and production tail-page adoption stay within budget")
     func tenThousandHeaderSelectionAndPaginationBudget() {
         let initialHeaders: [MessageHeader] = (0 ..< 10000).map { idx in
             MessageHeader(
@@ -106,7 +106,7 @@ struct MailResponsivenessBudgetTests {
                 from: Correspondent(email: "s\(idx % 50)@example.org"),
                 subject: "Row \(idx)",
                 snippet: "Preview \(idx)",
-                date: Date(timeIntervalSince1970: 1_780_000_000 + Double(idx))
+                date: Date(timeIntervalSince1970: 1_780_000_000 - Double(idx))
             )
         }
         let navigation = MailNavigationState(
@@ -132,10 +132,12 @@ struct MailResponsivenessBudgetTests {
                 from: Correspondent(email: "s\(idx % 50)@example.org"),
                 subject: "Row \(idx)",
                 snippet: "Preview \(idx)",
-                date: Date(timeIntervalSince1970: 1_780_000_000 + Double(idx))
+                date: Date(timeIntervalSince1970: 1_780_000_000 - Double(idx))
             )
         }
-        navigation.appendCurrentFolderHeaders(appendedPage)
+        let extended = initialHeaders + appendedPage
+        navigation.adoptAppendedHeaders(extended, after: initialHeaders)
+        #expect(navigation.currentFolderHeaders.sharesRetainedBuffer(with: extended))
         navigation.selectedMessageID = "INBOX:10199"
         let elapsed = clock.now - start
 

@@ -23,11 +23,13 @@ struct MailboxChatScopeContext: Equatable, Sendable {
     /// The sender's display name, when the message carries one; the sender chip
     /// shows it instead of the address's local part.
     var senderName: String?
+    var threadID: String?
+    var inbox: Folder?
 
     var defaultChipKind: MailboxChatScopeChipKind {
-        if senderEmail != nil {
-            return .sender
-        }
+        if inbox != nil { return .inbox }
+        if folder?.role == .inbox { return .folder }
+        if senderEmail != nil { return .sender }
         if folder != nil {
             return .folder
         }
@@ -39,10 +41,14 @@ struct MailboxChatScopeContext: Equatable, Sendable {
 
     func isChipEnabled(_ kind: MailboxChatScopeChipKind) -> Bool {
         switch kind {
+        case .thread:
+            return threadID != nil
+        case .inbox:
+            return inbox != nil
         case .sender:
             return senderEmail != nil
         case .folder:
-            return folder != nil
+            return folder != nil && folder?.id != inbox?.id
         case .account:
             return sourceID != nil
         }
@@ -50,6 +56,11 @@ struct MailboxChatScopeContext: Equatable, Sendable {
 
     func scope(for chip: MailboxChatScopeChipKind) -> MailboxChatScope? {
         switch chip {
+        case .thread:
+            guard let threadID else { return nil }
+            return .thread(id: threadID)
+        case .inbox:
+            return inbox == nil ? nil : .folder
         case .sender:
             guard let senderEmail else { return nil }
             return .sender(email: senderEmail)
@@ -64,6 +75,10 @@ struct MailboxChatScopeContext: Equatable, Sendable {
 
     func chipTitle(for kind: MailboxChatScopeChipKind) -> String {
         switch kind {
+        case .inbox:
+            return FolderAliasPreferencesPolicy.standardDisplayName(for: .inbox) ?? String(localized: "Inbox", bundle: .module)
+        case .thread:
+            return String(localized: "This thread", bundle: .module)
         case .sender:
             return senderEmail ?? String(localized: "Sender", bundle: .module)
         case .folder:
@@ -103,14 +118,17 @@ struct MailboxChatScopeContext: Equatable, Sendable {
                 return String(parts[1])
             }
             return localPart
-        case .folder, .account:
+        case .folder, .account, .thread, .inbox:
             return chipTitle(for: kind)
         }
     }
 
     func chipAccessibilityLabel(for kind: MailboxChatScopeChipKind) -> String {
         switch kind {
-        case .sender, .folder:
+        case .sender:
+            return String(localized: "chat.scope.sender", defaultValue: "This sender", bundle: .module) + " · " +
+                chipTitle(for: kind)
+        case .folder, .thread, .inbox:
             return chipTitle(for: kind)
         case .account:
             if let accountLabel {
@@ -170,6 +188,9 @@ enum MailboxChatScopeSearchPolicy {
         }
 
         switch scope {
+        case .thread:
+            // The controller resolves these through its cache-only conversation lookup.
+            return SearchQuery(hasAttachments: hasAttachments, execution: .cacheOnly)
         case .sender(let email):
             return SearchQuery(
                 text: queryText,
@@ -249,7 +270,7 @@ enum MailboxChatScopeSearchPolicy {
                 localized: "I couldn't find any mail in \(name) on this device that answers that.",
                 bundle: .module
             )
-        case .account:
+        case .account, .thread:
             return String(
                 localized: "I couldn't find any mail on this device that answers that.",
                 bundle: .module
@@ -263,6 +284,8 @@ enum MailboxChatScopeSearchPolicy {
         accountLabel: String?
     ) -> String {
         switch scope {
+        case .thread:
+            "the selected conversation"
         case .sender(let email):
             email
         case .folder:

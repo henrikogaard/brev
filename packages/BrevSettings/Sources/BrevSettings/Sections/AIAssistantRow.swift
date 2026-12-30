@@ -10,6 +10,9 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+#if os(macOS)
+import AppKit
+#endif
 import BrevDesign
 import BrevThemes
 import SwiftUI
@@ -71,6 +74,7 @@ struct AIAssistantRow: View {
     let isBusy: Bool
     /// Why it could not be used.
     let problem: String?
+    var signInCommand: String?
     var actions: [Action] = []
     let choose: () -> Void
 
@@ -103,7 +107,19 @@ struct AIAssistantRow: View {
             .onTapGesture { if actionTitle != nil, !isBusy { choose() } }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(isInUse ? .isSelected : [])
-            trailing
+            if let signInCommand {
+                VStack(alignment: .trailing, spacing: BrevSpacing.xs) {
+                    SettingsButton(String(localized: "Copy Command and Open Terminal", bundle: .module)) {
+                        // Only the user can paste and run this. No shell, arguments, or agent-supplied text.
+                        NSPasteboard.general.clearContents()
+                        guard NSPasteboard.general.setString(signInCommand, forType: .string) else { return }
+                        NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"))
+                    }
+                    trailing
+                }
+            } else {
+                trailing
+            }
             menu
         }
         #endif

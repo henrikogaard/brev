@@ -11,6 +11,7 @@
  */
 
 import Foundation
+import Observation
 
 /// Ordered startup phases for Apple Mail-class cold/warm launch.
 ///
@@ -31,7 +32,8 @@ public enum MailStartupPhase: Int, Sendable, Comparable {
     }
 }
 
-@MainActor
+/// Observable gates for work that can wait until after the first mailbox paint.
+@MainActor @Observable
 public final class MailStartupPhaseController {
     public private(set) var phase: MailStartupPhase = .cold
 

@@ -348,12 +348,12 @@ struct BuiltInThemeTests {
         let themes = BrevTheme.brevBuiltIns
         #expect(Set(themes.map(\.group)) == Set(BrevThemeGroup.allCases))
         for (id, canvas, selected, action) in [
-            ("graphite", "#1C1C1D", "#39393B", "#C9C9CD"),
+            ("graphite", "#171B22", "#213D60", "#91C3FF"),
             ("carbon", "#101011", "#2D2D30", "#CECDD2"),
             ("obsidian", "#080808", "#292929", "#E5E5E5"),
             ("ash", "#292929", "#464646", "#E2D4BE"),
             ("plum", "#211E23", "#43394A", "#D5BFE2"),
-            ("paper", "#FAF9F6", "#E1DFD8", "#75552F")
+            ("paper", "#FFFFFF", "#D8E8FF", "#0755B4")
         ] {
             let theme = try #require(themes.first { $0.id == id })
             #expect(theme.bgPrimary.hex == canvas)

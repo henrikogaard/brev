@@ -42,6 +42,11 @@ public actor ACPClient {
     public static let protocolVersion = 1
 
     private let transport: any ACPTransport
+    private let clientID: String?
+    private let requestTimeout: Duration
+    private let promptIdleTimeout: Duration
+    private var lastPromptProgress = ContinuousClock.now
+    private var negotiated: ACPInitializeResult?
     private let cancelDrainTimeoutNanoseconds: UInt64
     private var nextRequestID = 1
     private var pendingResponses: [Int: CheckedContinuation<[String: Any], Error>] = [:]
@@ -67,9 +72,15 @@ public actor ACPClient {
     /// Creates an ACP client bound to `transport`.
     public init(
         transport: any ACPTransport,
+        clientID: String? = nil,
+        requestTimeout: Duration = .seconds(30),
+        promptIdleTimeout: Duration = .seconds(90),
         cancelDrainTimeoutNanoseconds: UInt64 = 2_000_000_000
     ) {
         self.transport = transport
+        self.clientID = clientID
+        self.requestTimeout = requestTimeout
+        self.promptIdleTimeout = promptIdleTimeout
         self.cancelDrainTimeoutNanoseconds = cancelDrainTimeoutNanoseconds
     }
 
@@ -80,10 +91,13 @@ public actor ACPClient {
 
     /// Marks `sessionID` unusable so future prompts cannot reuse it (e.g. after consent revocation).
     public func invalidateSession(_ sessionID: String) {
-        taintedSessionIDs.insert(sessionID)
+        guard taintedSessionIDs.insert(sessionID).inserted else { return }
         if activeSessionID == sessionID {
             activeSessionID = nil
         }
+        guard negotiated?.supportsSessionClose == true, !isTransportClosed else { return }
+        // Access has already been revoked locally. Cleanup must never delay switching conversations.
+        Task { _ = try? await sendRequest(method: "session/close", params: ["sessionId": sessionID]) }
     }
 
     /// Returns `true` when `sessionID` is still valid and has not been tainted by an unacknowledged cancel timeout.
@@ -119,13 +133,54 @@ public actor ACPClient {
             ] as [String: Any],
             "clientInfo": ["name": clientName, "version": clientVersion],
         ])
-        let result = response["result"] as? [String: Any] ?? [:]
+        guard let result = response["result"] as? [String: Any], let version = result["protocolVersion"] as? Int,
+              version == Self.protocolVersion else {
+            await close()
+            throw ACPError.incompatibleProtocol
+        }
         let agent = result["agentInfo"] as? [String: Any]
-        return ACPInitializeResult(
-            protocolVersion: result["protocolVersion"] as? Int ?? Self.protocolVersion,
+        let capabilities = result["agentCapabilities"] as? [String: Any]
+        let auth = capabilities?["auth"] as? [String: Any]
+        let sessions = capabilities?["sessionCapabilities"] as? [String: Any]
+        let methods = (result["authMethods"] as? [[String: Any]] ?? []).compactMap { method -> String? in
+            guard (method["type"] as? String ?? "agent") == "agent" else { return nil }
+            return method["id"] as? String
+        }
+        let info = ACPInitializeResult(
+            protocolVersion: version,
             agentName: agent?["name"] as? String,
-            agentVersion: agent?["version"] as? String
+            agentVersion: agent?["version"] as? String,
+            authenticationMethods: methods,
+            supportsAuthenticationStatus: auth?["status"] is [String: Any],
+            supportsSessionClose: sessions?["close"] is [String: Any]
         )
+        negotiated = info
+        if info.supportsAuthenticationStatus {
+            let status = try await sendRequest(method: "auth/status", params: [:])
+            // "unknown" is normal when credential lookup is still in progress.
+            if (status["result"] as? [String: Any])?["state"] as? String == "unauthenticated" {
+                await close()
+                throw signInError
+            }
+        }
+        return info
+    }
+
+    private var signInError: ACPError {
+        clientID.map(ACPError.providerSignIn) ?? .signInRequired
+    }
+
+    /// Only the catalog's Grok supports this headless reuse of a cached login. Never select an
+    /// arbitrary advertised method, start a browser, or execute a command supplied by a provider.
+    private func requestSession(_ params: [String: Any]) async throws -> [String: Any] {
+        do {
+            return try await sendRequest(method: "session/new", params: params)
+        } catch ACPError.providerSignIn("grok") where negotiated?.authenticationMethods.contains("cached_token") == true {
+            _ = try await sendRequest(method: "authenticate", params: [
+                "methodId": "cached_token", "_meta": ["headless": true],
+            ])
+            return try await sendRequest(method: "session/new", params: params)
+        }
     }
 
     /// Modes in which an agent asks before it uses a tool, the most careful first.
@@ -152,7 +207,7 @@ public actor ACPClient {
         if let options {
             params["_meta"] = try JSONSerialization.jsonObject(with: Data(options.utf8))
         }
-        let response = try await sendRequest(method: "session/new", params: params)
+        let response = try await requestSession(params)
         guard let result = response["result"] as? [String: Any],
               let sessionID = result["sessionId"] as? String,
               !sessionID.isEmpty
@@ -163,7 +218,12 @@ public actor ACPClient {
         let modes = result["modes"] as? [String: Any]
         let available = (modes?["availableModes"] as? [[String: Any]])?.compactMap { $0["id"] as? String } ?? []
         if let mode = Self.askingModes.first(where: available.contains), mode != modes?["currentModeId"] as? String {
-            _ = try await sendRequest(method: "session/set_mode", params: ["sessionId": sessionID, "modeId": mode])
+            do {
+                _ = try await sendRequest(method: "session/set_mode", params: ["sessionId": sessionID, "modeId": mode])
+            } catch {
+                invalidateSession(sessionID)
+                throw error
+            }
         }
         taintedSessionIDs.remove(sessionID)
         activeSessionID = sessionID
@@ -178,12 +238,20 @@ public actor ACPClient {
         sessionID: String? = nil,
         text: String
     ) -> AsyncThrowingStream<AIStreamEvent, Error> {
+        prompt(sessionID: sessionID, text: text, tools: nil, mayReadAttachments: false)
+    }
+
+    nonisolated func prompt(
+        sessionID: String?, text: String, tools: ACPSessionTools?, mayReadAttachments: Bool
+    ) -> AsyncThrowingStream<AIStreamEvent, Error> {
         AsyncThrowingStream { continuation in
             let runner = Task {
                 do {
                     try await self.executePrompt(
                         sessionID: sessionID,
                         text: text,
+                        tools: tools,
+                        mayReadAttachments: mayReadAttachments,
                         continuation: continuation
                     )
                     continuation.finish()
@@ -208,8 +276,8 @@ public actor ACPClient {
     public func close() async {
         readerTask?.cancel()
         readerTask = nil
-        await transport.close()
         failAllPending(ACPError.transportClosed)
+        await transport.close()
     }
 
     // MARK: - Private JSON-RPC machinery
@@ -269,6 +337,8 @@ public actor ACPClient {
     private func executePrompt(
         sessionID: String?,
         text: String,
+        tools: ACPSessionTools?,
+        mayReadAttachments: Bool,
         continuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation
     ) async throws {
         guard !isTransportClosed else {
@@ -321,10 +391,16 @@ public actor ACPClient {
                 activePromptRequestID = nil
             }
         }
+        // The permission is for this turn alone. Never enable it while another prompt holds the queue.
+        await tools?.allowAttachments(mayReadAttachments)
         do {
+            try Task.checkCancellation()
+            guard !taintedSessionIDs.contains(targetSessionID) else { throw ACPError.sessionNotInitialized }
             _ = try await sendPromptRequest(id: requestID, params: params)
+            await tools?.allowAttachments(false)
             continuation.yield(.completed(usage: nil))
         } catch is CancellationError {
+            await tools?.allowAttachments(false)
             if activePromptRequestID == requestID {
                 activeStreamContinuation = nil
             }
@@ -337,6 +413,9 @@ public actor ACPClient {
                 }
             }
             throw CancellationError()
+        } catch {
+            await tools?.allowAttachments(false)
+            throw error
         }
     }
 
@@ -351,6 +430,9 @@ public actor ACPClient {
             "params": params,
         ]
         let data = try JSONSerialization.data(withJSONObject: frame)
+        lastPromptProgress = .now
+        let timer = watchdog(id: id, method: "session/prompt")
+        defer { timer.cancel() }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[String: Any], Error>) in
                 guard !isTransportClosed else {
@@ -452,6 +534,8 @@ public actor ACPClient {
             "params": params,
         ]
         let data = try JSONSerialization.data(withJSONObject: frame)
+        let timer = watchdog(id: id, method: method)
+        defer { timer.cancel() }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[String: Any], Error>) in
                 guard !isTransportClosed else {
@@ -470,6 +554,27 @@ public actor ACPClient {
         } onCancel: {
             Task {
                 await self.failPending(id: id, error: CancellationError())
+            }
+        }
+    }
+
+    /// A steady stream may run for minutes. One timer per request checks the last update rather
+    /// than allocating a new task for every token. A silent process is discarded so retry starts clean.
+    private func watchdog(id: Int, method: String) -> Task<Void, Never> {
+        Task {
+            let isPrompt = method == "session/prompt"
+            var deadline = ContinuousClock.now + (isPrompt ? promptIdleTimeout : requestTimeout)
+            while !Task.isCancelled {
+                do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+                guard pendingResponses[id] != nil else { return }
+                if isPrompt {
+                    deadline = lastPromptProgress + promptIdleTimeout
+                    if deadline > .now { continue }
+                }
+                if isPrompt { activeStreamContinuation?.finish(throwing: ACPError.timedOut(method)) }
+                failPending(id: id, error: ACPError.timedOut(method))
+                if method != "session/close" { await close() }
+                return
             }
         }
     }
@@ -521,10 +626,10 @@ public actor ACPClient {
             }
             guard let continuation = pendingResponses.removeValue(forKey: rawID) else { return }
             if let errorObj = object["error"] as? [String: Any] {
-                let code = (errorObj["code"] as? Int) ?? -32000
+                let code = (errorObj["code"] as? Int) ?? -32603
                 let message = (errorObj["message"] as? String) ?? ""
-                if code == -32001 || Self.isAboutSigningIn(message) {
-                    continuation.resume(throwing: ACPError.signInRequired)
+                if code == -32000 || Self.isAboutSigningIn(message) {
+                    continuation.resume(throwing: signInError)
                 } else {
                     continuation.resume(throwing: ACPError.remoteError(code: code, message: message))
                 }
@@ -591,6 +696,7 @@ public actor ACPClient {
             toolCalls[id] = ACPToolPermission.combined(toolCalls[id] ?? [:], with: update)
         }
         guard let continuation = activeStreamContinuation else { return }
+        lastPromptProgress = .now
 
         switch kind {
         case "agent_message_chunk":

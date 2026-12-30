@@ -11,10 +11,33 @@
  */
 
 @testable import BrevMail
+import Observation
 import Testing
 
 @Suite("MailStartupPhase")
 struct MailStartupPhaseTests {
+    @Test("Opening live sync waits for cached content and does not restart for maintenance")
+    @MainActor
+    func readinessGates() async {
+        let controller = MailStartupPhaseController()
+        controller.advance(to: .cachedUsable)
+        #expect(!controller.allows(.interactive))
+        #expect(!controller.allows(.background))
+        await confirmation("interactive gate invalidated") { observed in
+            withObservationTracking {
+                _ = controller.allows(.interactive)
+            } onChange: {
+                observed()
+            }
+            controller.advance(to: .interactive)
+        }
+        let live = controller.allows(.interactive)
+        #expect(live)
+        #expect(!controller.allows(.background))
+        controller.advance(to: .background)
+        #expect(live == controller.allows(.interactive))
+    }
+
     @Test("phase controller advances only forward")
     @MainActor
     func phaseControllerAdvancesOnlyForward() {

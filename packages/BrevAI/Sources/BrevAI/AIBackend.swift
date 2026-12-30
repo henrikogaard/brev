@@ -340,6 +340,29 @@ public enum AIAgentMessage: Equatable, Hashable, Sendable {
     case toolResult(AIToolResult)
 }
 
+/// Restrictions on mail tools for one conversation, within its account.
+/// These travel to the local tool broker independently of model-generated text.
+public struct AIAgentMailScope: Hashable, Sendable {
+    public let mailboxID: String?
+    public let folderID: String?
+    public let senderEmail: String?
+    public let threadID: String?
+    /// Validated cached members keyed by folder. Missing for an unresolved native thread.
+    public let threadMembers: [String: Set<String>]?
+
+    /// Combines the specified restrictions. An omitted field adds no restriction.
+    public init(
+        mailboxID: String? = nil, folderID: String? = nil, senderEmail: String? = nil, threadID: String? = nil,
+        threadMembers: [String: Set<String>]? = nil
+    ) {
+        self.mailboxID = mailboxID
+        self.folderID = folderID
+        self.senderEmail = senderEmail
+        self.threadID = threadID
+        self.threadMembers = threadMembers
+    }
+}
+
 /// Request payload passed to `AIBackend.streamTurn(_:)`.
 public struct AIAgentTurnRequest: Equatable, Sendable {
     public let messages: [AIAgentMessage]
@@ -353,6 +376,8 @@ public struct AIAgentTurnRequest: Equatable, Sendable {
     public let sessionPartitionKey: String?
     /// Optional active mail account ID bound to this session partition.
     public let sessionAccountID: String?
+    /// Additional restrictions enforced by Brev's mail tools for this conversation.
+    public let mailScope: AIAgentMailScope?
     /// Whether the user has included attachments in this message. Only for apps that read mail through Brev's own
     /// tools. Others get the text of attachments from ``tools``.
     public let mayReadAttachments: Bool
@@ -365,6 +390,7 @@ public struct AIAgentTurnRequest: Equatable, Sendable {
         temperature: Double? = nil,
         sessionPartitionKey: String? = nil,
         sessionAccountID: String? = nil,
+        mailScope: AIAgentMailScope? = nil,
         mayReadAttachments: Bool = false
     ) {
         self.messages = messages
@@ -373,6 +399,7 @@ public struct AIAgentTurnRequest: Equatable, Sendable {
         self.temperature = temperature
         self.sessionPartitionKey = sessionPartitionKey
         self.sessionAccountID = sessionAccountID
+        self.mailScope = mailScope
         self.mayReadAttachments = mayReadAttachments
     }
 }

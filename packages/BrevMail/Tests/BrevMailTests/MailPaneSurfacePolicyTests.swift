@@ -137,7 +137,7 @@ struct MailPaneSurfacePolicyTests {
             density: .spacious
         )
 
-        #expect(compact.maximumContentWidth == 760)
+        #expect(compact.maximumContentWidth == 824)
         #expect(!compact.usesCardSurface)
         #expect(compact.outerHorizontalPadding == 12)
         #expect(spacious.outerHorizontalPadding == 24)
@@ -151,7 +151,7 @@ struct MailPaneSurfacePolicyTests {
                 platform: .iPad,
                 density: density
             )
-            #expect(layout.maximumContentWidth == 760)
+            #expect(layout.maximumContentWidth == 824)
             #expect(!layout.usesCardSurface)
         }
     }

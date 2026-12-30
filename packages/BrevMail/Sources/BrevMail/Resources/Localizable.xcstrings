@@ -3582,6 +3582,23 @@
         }
       }
     },
+    "Ask about this thread…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ask about this thread…"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spør om denne tråden …"
+          }
+        }
+      }
+    },
     "Ask about your cached mail. Answers link to real conversations and never run until you press Send." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4818,6 +4835,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Å endre én enkelt senere dato for en gjentakende hendelse er ikke tilgjengelig ennå. Velg den første datoen for å endre hele serien."
+          }
+        }
+      }
+    },
+    "Chat History" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chat History"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Samtalelogg"
+          }
+        }
+      }
+    },
+    "Chat history is unavailable. New answers may only be kept until you quit Brev." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chat history is unavailable. New answers may only be kept until you quit Brev."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Samtaleloggen er utilgjengelig. Nye svar kan gå tapt når du avslutter Brev."
           }
         }
       }
@@ -11325,6 +11376,23 @@
         }
       }
     },
+    "Load Newer Messages" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Load Newer Messages"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Last inn nyere meldinger"
+          }
+        }
+      }
+    },
     "Load Older Messages" : {
       "localizations" : {
         "en" : {
@@ -16008,6 +16076,23 @@
         }
       }
     },
+    "Remove Saved Chats" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove Saved Chats"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fjern lagrede samtaler"
+          }
+        }
+      }
+    },
     "Remove Schedule" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -16591,6 +16676,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Lagre endringer i denne hendelsen?"
+          }
+        }
+      }
+    },
+    "Save chat history on this device" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save chat history on this device"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lagre samtaler på denne enheten"
           }
         }
       }
@@ -17527,6 +17629,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Velg en melding for å spørre om avsenderen."
+          }
+        }
+      }
+    },
+    "Select a message to ask about its thread." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select a message to ask about its thread."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg en melding for å spørre om tråden."
           }
         }
       }
@@ -19317,6 +19436,23 @@
         }
       }
     },
+    "Stop saving chats on this device?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop saving chats on this device?"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slutt å lagre samtaler på denne enheten?"
+          }
+        }
+      }
+    },
     "Street" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -19475,6 +19611,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Oppsummer nylige samtaler"
+          }
+        }
+      }
+    },
+    "Summarize this thread" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Summarize this thread"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oppsummer denne tråden"
           }
         }
       }
@@ -21353,6 +21506,40 @@
         }
       }
     },
+    "This removes saved chats for all accounts on this device. Current chats stay open until you quit Brev." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This removes saved chats for all accounts on this device. Current chats stay open until you quit Brev."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dette fjerner lagrede samtaler for alle kontoer på denne enheten. Åpne samtaler beholdes til du avslutter Brev."
+          }
+        }
+      }
+    },
+    "chat.scope.sender" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This sender"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne avsenderen"
+          }
+        }
+      }
+    },
     "This sign-in link opens %@ in your browser." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -21382,6 +21569,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Denne oppgaven gjentas. Alle forekomstene blir slettet, også de som er endret."
+          }
+        }
+      }
+    },
+    "This thread" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This thread"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne tråden"
           }
         }
       }

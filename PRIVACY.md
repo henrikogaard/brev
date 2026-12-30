@@ -958,6 +958,24 @@ assistant change, invalidated immediately if indexing consent is revoked
 mid-turn, and never inferred from free text). The same applies when an AI app on
 your Mac answers. Programs outside Brev follow **Use Brev from other AI apps**
 instead, see "Local agent access via MCP" below.
+
+**Chat history on this device**
+
+By default Brev keeps the last 16 completed questions and answers per conversation
+(up to 64 KiB of text) for up to 128 conversations. It removes sign-in codes,
+encrypts the archive with a device key, and excludes it from backups. Conversations
+are separate for each account, mailbox, profile, assistant and selected scope.
+Follow-up questions can include earlier turns from that conversation. Switching
+assistants starts or resumes that assistant's own history.
+
+Unsent text, message links and reading position stay in memory. Brev leaves
+tool output, pending approvals and turns with attachment reading enabled out
+of the archive. **Start Over** clears the current conversation. Removing an
+account clears its conversations. In the question field's **Chat History**
+menu, turning off **Save chat history on this device** removes all saved chats
+after confirmation. Chats in memory remain available until you quit. These
+controls do not erase anything held separately by a provider or its app.
+
 Brev does not run cloud mailbox chat in the background, widen searches to the
 mail server implicitly, persist chat answers as mailbox metadata, send mail
 automatically, or send transcripts to a Brev service.
@@ -1006,14 +1024,18 @@ it looks.
 
 - **What the app gets:** Your question or draft, the earlier turns of the same
   conversation, and what the app looks up through Brev's mail tools to answer
-  you. In a conversation those tools cover cached mail in the account you ask
-  about, your calendar and tasks, and your memory in Brev unless it is off.
+  you. Brev limits mail reads to the selected mailbox and any folder, sender
+  or thread you chose. Inbox and folder chats can also use your calendar and
+  tasks. Account-wide chat can use your memory in Brev unless it is off.
   Attachments are included only in a question you send with **Read attachments
   for the next question**. Trash, Spam and sign-in codes are left out.
 - **Where it goes:** The app sends this to its own provider, with the sign-in you
   already have there. That provider's privacy policy applies. Brev never sees
   your password or key for it. When you choose an app, Brev starts it once
   without asking it anything, and the app may contact its provider then.
+  The setup check uses a temporary session with no accounts or mail tools.
+  If sign-in is needed, you can copy a command supplied by Brev and run
+  it yourself in Terminal.
 - **What the app keeps:** AI apps normally store their conversations on your Mac,
   in their own folders. Mail text the app was shown can be part of that. Brev
   can't remove it. Use the app itself or its folder to do that.

@@ -340,25 +340,23 @@ public final class MailNavigationState {
                 let prefixMatch = isAppendingCurrentFolderHeadersTail
                     ? (matchesIDs: true, matchesThreads: true)
                     : Self.prefixExtensionMatch(oldValue, in: currentFolderHeaders)
-                if var existingIndex = headerIndexByIDCache, prefixMatch.matchesIDs {
+                if headerIndexByIDCache != nil, prefixMatch.matchesIDs {
                     for position in oldValue.count ..< currentFolderHeaders.count {
                         let id = currentFolderHeaders[position].id
-                        if existingIndex[id] == nil {
-                            existingIndex[id] = position
+                        if headerIndexByIDCache?[id] == nil {
+                            headerIndexByIDCache?[id] = position
                         }
                     }
-                    headerIndexByIDCache = existingIndex
                 } else {
                     headerIndexByIDCache = nil
                 }
-                if var existingThreadIndex = threadIndicesByThreadIDCache,
+                if threadIndicesByThreadIDCache != nil,
                    prefixMatch.matchesIDs,
                    prefixMatch.matchesThreads {
                     for position in oldValue.count ..< currentFolderHeaders.count {
                         let threadID = currentFolderHeaders[position].threadID
-                        existingThreadIndex[threadID, default: []].append(position)
+                        threadIndicesByThreadIDCache?[threadID, default: []].append(position)
                     }
-                    threadIndicesByThreadIDCache = existingThreadIndex
                 } else {
                     threadIndicesByThreadIDCache = nil
                 }
@@ -398,6 +396,28 @@ public final class MailNavigationState {
         isAppendingCurrentFolderHeadersTail = true
         defer { isAppendingCurrentFolderHeadersTail = false }
         currentFolderHeaders.append(contentsOf: tail)
+    }
+
+    /// Adopt a verified tail append from the list without appending the same
+    /// page to another copy of the folder, or rechecking every prior ID.
+    func adoptAppendedHeaders(_ extended: [MessageHeader], after previous: [MessageHeader]) {
+        guard currentFolderHeaders.sharesRetainedBuffer(with: previous), previous.count < extended.count else {
+            replaceCurrentFolderHeaders(extended)
+            return
+        }
+        isAppendingCurrentFolderHeadersTail = true
+        defer { isAppendingCurrentFolderHeadersTail = false }
+        currentFolderHeaders = extended
+    }
+
+    /// An unfiltered list can use the reader's existing index. Filtered
+    /// projections need all source IDs, including messages the reader omits.
+    func pageMembership(for headers: [MessageHeader]) -> (MessageHeader.ID) -> Bool {
+        if headers.sharesRetainedBuffer(with: currentFolderHeaders) {
+            if let first = headers.first { _ = currentFolderIndex(of: first.id) }
+            if let index = headerIndexByIDCache { return { index[$0] != nil } }
+        }
+        return Set(headers.lazy.map(\.id)).contains
     }
 
     /// Lightweight presence flag updated only when `currentFolderHeaders` transitions
@@ -1205,9 +1225,7 @@ public final class MailNavigationState {
             }
             return
         }
-        if headers.contains(where: { $0.id == selected }) {
-            return
-        }
+        if currentFolderIndex(of: selected) != nil { return }
         if let selectedIndex {
             selectedMessageID = startsAtTop
                 ? headers.first?.id

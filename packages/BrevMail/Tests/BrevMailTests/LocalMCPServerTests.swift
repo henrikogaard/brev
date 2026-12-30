@@ -10,6 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevAI
 import BrevBackend
 @testable import BrevMail
 import BrevSettings
@@ -86,6 +87,97 @@ struct LocalMCPServerTests {
         ])
         #expect((hiddenResp["error"] as? [String: Any])?["code"] as? Int == -32002)
         #expect(auditStore.entries().first?.outcome == .blockedAccount)
+    }
+
+    @Test("Setup probe advertises no tools even with external MCP enabled")
+    func setupProbeHasNoGrants() async throws {
+        let backend = MockBackend()
+        let settings = AgentAccessSettings(isEnabled: true, enabledAccountIDs: [backend.account.id])
+        let broker = LocalMCPBroker(backendsProvider: { [backend] }, settingsProvider: { settings },
+                                    auditStore: AgentAccessAuditLogStore(fileURL: nil, postsChangeNotification: false))
+        let token = try broker.openAssistantProbe()
+        #expect(broker.hasAssistantProbe)
+        let list = try await sendRPC(broker, [
+            "jsonrpc": "2.0", "id": 1, "method": "tools/list", "_brevSessionToken": token
+        ])
+        let result = try #require(list["result"] as? [String: Any])
+        #expect((result["tools"] as? [Any])?.isEmpty == true)
+        let response = try await sendRPC(broker, [
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call", "_brevSessionToken": token,
+            "params": ["name": "list_accounts", "arguments": [:]]
+        ])
+        #expect(response["error"] != nil)
+        broker.endAssistantSession(token: token)
+        #expect(!broker.hasAssistantProbe)
+    }
+
+    @Test("Assistant keys bind search, direct reads, tool visibility and revocation to the chat")
+    func scopedAssistantTools() async throws {
+        let account = BrevAccount(id: "one", displayName: "One", emailAddress: "one@example.org")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        func header(_ id: String, thread: String, sender: String) -> MessageHeader {
+            MessageHeader(id: id, threadID: thread, folderID: inbox.id,
+                          from: Correspondent(name: "Jo", email: sender),
+                          subject: "Project", snippet: "Agenda", date: Date())
+        }
+        let headers = [
+            header("a", thread: "shared", sender: "jo@example.org"),
+            header("b", thread: "shared", sender: "other@example.org"),
+            header("c", thread: "other", sender: "jo@example.org")
+        ]
+        let backend = MCPBodyStubBackend(
+            wrapped: MockBackend(account: account, folders: [inbox], messagesByFolder: [inbox.id: headers]),
+            bodies: Dictionary(uniqueKeysWithValues: headers.map { ($0.id, MessageBody(messageID: $0.id, plainText: $0.id)) })
+        )
+        let broker = LocalMCPBroker(
+            backendsProvider: { [backend] }, settingsProvider: { .defaults },
+            auditStore: AgentAccessAuditLogStore(fileURL: nil, postsChangeNotification: false)
+        )
+        func call(_ token: String, _ name: String, _ arguments: [String: String] = [:]) async throws -> [String: Any] {
+            try await sendRPC(broker, [
+                "jsonrpc": "2.0", "id": 1, "_brevSessionToken": token, "method": "tools/call",
+                "params": ["name": name, "arguments": arguments.merging(["account_id": account.id]) { _, new in new }]
+            ])
+        }
+        func ids(_ response: [String: Any]) throws -> Set<String> {
+            let messages = try #require(parseToolTextPayload(response)["messages"] as? [[String: Any]])
+            return Set(messages.compactMap { $0["message_id"] as? String })
+        }
+        let thread = broker.openAssistantSession(accountID: account.id, mailScope: .init(threadID: "shared"))
+        let sender = broker.openAssistantSession(accountID: account.id, mailScope: .init(senderEmail: "JO@EXAMPLE.ORG"))
+        let folder = broker.openAssistantSession(accountID: account.id, mailScope: .init(folderID: "inbox"))
+        let wrongBox = broker.openAssistantSession(accountID: account.id, mailScope: .init(mailboxID: "different"))
+        let search = try await call(thread, "search_messages", ["query": "Project"])
+        #expect(try ids(search) == ["a", "b"])
+        let resolved = broker.openAssistantSession(
+            accountID: account.id, mailScope: .init(threadID: "shared", threadMembers: [inbox.id: ["a", "c"]])
+        )
+        let linked = try await call(resolved, "search_messages", ["query": "Project"])
+        #expect(try ids(linked) == ["a", "c"])
+        let reply = try await call(resolved, "read_message", ["message_id": "c"])
+        #expect(reply["error"] == nil)
+        let unlinked = try await call(resolved, "read_message", ["message_id": "b"])
+        #expect(unlinked["error"] != nil)
+        let scoped = try await call(sender, "read_thread", ["message_id": "a"])
+        #expect(try ids(scoped) == ["a"])
+        let direct = try await call(thread, "read_message", ["message_id": "c"])
+        #expect(direct["error"] != nil)
+        let wrongFolder = try await call(folder, "search_messages", ["folder_id": "elsewhere"])
+        #expect(wrongFolder["error"] != nil)
+        let invalid = try await call(wrongBox, "list_accounts")
+        #expect(invalid["error"] != nil)
+        let list = try await sendRPC(broker, [
+            "jsonrpc": "2.0", "id": 2, "_brevSessionToken": thread, "method": "tools/list"
+        ])
+        let tools = try #require((list["result"] as? [String: Any])?["tools"] as? [[String: Any]])
+        let names = Set(tools.compactMap { $0["name"] as? String })
+        #expect(names.contains("read_thread"))
+        #expect(!names.contains("read_user_memory"))
+        let denied = try await call(thread, "read_user_memory")
+        #expect(denied["error"] != nil)
+        broker.endAssistantSession(token: thread)
+        let revoked = try await call(thread, "list_accounts")
+        #expect((revoked["error"] as? [String: Any])?["code"] as? Int == -32001)
     }
 
     @Test("read tools search cache-only, cap at 50, return plain text, and redact sign-in codes (ADR-0088)")

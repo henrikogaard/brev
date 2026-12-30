@@ -41,6 +41,9 @@ enum MailAccentHierarchyPolicy {
     /// Monochrome rows share their tint across the sidebar and message list.
     /// Chromatic themes supply their own focused and inactive fills.
     static func macOSSelectionFill(isFocused: Bool, in theme: BrevTheme, fallback: Color) -> Color {
+        if theme.usesLayeredSurfaces {
+            return BrevSelectionPalette(theme: theme, isActive: isFocused).background.color
+        }
         guard usesTintedSelection(theme) else { return fallback }
         let opacity = theme.mode == .dark ? 0.31 : 0.22
         return theme.semanticAccent.color.opacity(isFocused ? opacity : opacity * 0.68)

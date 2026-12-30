@@ -23,12 +23,35 @@ enum MessageListRefreshMerge {
             && (previousIDs != refreshedIDs || previousToken != refreshedToken)
     }
 
+    /// A burst can replace the entire first page before the next refresh.
+    /// Keep the reading window and walk forward from the new cursor to fill
+    /// the gap. A shift to older mail can instead mean bulk deletion.
+    static func displacedWindow(
+        sameFolder: Bool, previousIDs: Set<MessageHeader.ID>, refreshedIDs: Set<MessageHeader.ID>,
+        previous: [MessageHeader], refreshed: [MessageHeader], next: String?
+    ) -> Bool {
+        guard sameFolder, next != nil, !previousIDs.isEmpty, previousIDs.isDisjoint(with: refreshedIDs),
+              let newest = previous.prefix(previousIDs.count).map(\.date).max(),
+              let oldestArrival = refreshed.map(\.date).min() else { return false }
+        return oldestArrival >= newest
+    }
+
     /// Follow at most two overlapping pages per action. Keep visited tokens for subsequent manual continuations.
     @MainActor
     static func olderPage(start: String, knownIDs: Set<MessageHeader.ID>, visited: Set<String>, fallbackStart: String? = nil,
                           fetch: (String) async throws -> (headers: [MessageHeader], nextPageToken: String?))
         async throws -> (headers: [MessageHeader], next: String?, lastStart: String, visited: Set<String>) {
-        var seen = knownIDs
+        try await olderPage(start: start, containsLoadedID: knownIDs.contains, visited: visited,
+                            fallbackStart: fallbackStart, fetch: fetch)
+    }
+
+    /// Look up membership in the immutable pre-fetch index. Deduplication
+    /// within a page only needs a small set for the returned batch.
+    @MainActor
+    static func olderPage(start: String, containsLoadedID: (MessageHeader.ID) -> Bool, visited: Set<String>,
+                          fallbackStart: String? = nil,
+                          fetch: (String) async throws -> (headers: [MessageHeader], nextPageToken: String?))
+        async throws -> (headers: [MessageHeader], next: String?, lastStart: String, visited: Set<String>) {
         var tokens = visited
         var token: String? = start
         var lastStart = start
@@ -51,12 +74,13 @@ enum MessageListRefreshMerge {
                 continue
             }
             try Task.checkCancellation()
-            if let fallback, !page.headers.contains(where: { seen.contains($0.id) }) {
+            if let fallback, !page.headers.contains(where: { containsLoadedID($0.id) }) {
                 tokens.removeAll()
                 token = fallback
                 continue
             }
-            let new = page.headers.filter { seen.insert($0.id).inserted }
+            var seen = Set<MessageHeader.ID>()
+            let new = page.headers.filter { !containsLoadedID($0.id) && seen.insert($0.id).inserted }
             token = page.nextPageToken.flatMap { tokens.contains($0) ? nil : $0 }
             if !new.isEmpty { return (new, token, current, tokens) }
         }

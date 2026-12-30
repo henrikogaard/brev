@@ -19,18 +19,18 @@ struct MailListTypography {
     let density: MailboxListDensity
 
     var isCompact: Bool { density == .compact }
-    var folder: CGFloat { isCompact ? 10.5 : 15 }
-    var section: CGFloat { isCompact ? 10 : 14 }
-    var folderCount: CGFloat { isCompact ? 10 : 12 }
+    var folder: CGFloat { isCompact ? 12 : 15 }
+    var section: CGFloat { isCompact ? 11 : 14 }
+    var folderCount: CGFloat { isCompact ? 11 : 12 }
     var symbol: CGFloat { isCompact ? 12 : 14 }
     var folderSymbol: CGFloat { isCompact ? symbol : 16 }
     var title: CGFloat { isCompact ? 13 : 23 }
     var titleCount: CGFloat { isCompact ? 11 : 17 }
-    var context: CGFloat { isCompact ? 10.5 : 13 }
+    var context: CGFloat { isCompact ? 11.5 : 13 }
     var searchSize: BrevSearchFieldSize { isCompact ? .compact : .full }
 
     func sender(_ size: MailboxTextSize) -> CGFloat {
-        isCompact ? size.bodyPointSize - 3 : size.bodyPointSize
+        isCompact ? max(12, size.bodyPointSize - 2) : size.bodyPointSize
     }
 
     func subject(_ size: MailboxTextSize) -> CGFloat {
@@ -38,7 +38,7 @@ struct MailListTypography {
     }
 
     func preview(_ size: MailboxTextSize) -> CGFloat {
-        isCompact ? size.listDetailPointSize - 2 : size.listDetailPointSize
+        isCompact ? max(11.5, size.listDetailPointSize - 1) : size.listDetailPointSize
     }
 
     func childSender(_ size: MailboxTextSize) -> CGFloat {
@@ -50,6 +50,6 @@ struct MailListTypography {
     }
 
     func timestamp(_ size: MailboxTextSize) -> CGFloat {
-        isCompact ? size.listDetailPointSize - 2.5 : max(12, size.listDetailPointSize)
+        isCompact ? max(11, size.listDetailPointSize - 1.5) : max(12, size.listDetailPointSize)
     }
 }

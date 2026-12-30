@@ -97,6 +97,98 @@ struct MailboxAgentRunnerTests {
         return (backend, runtime, memoryStore)
     }
 
+    @Test("IMAP thread tools share resolved membership and exclude unlinked messages with the same raw thread ID")
+    func referenceLinkedThreadTools() async throws {
+        let account = BrevAccount(id: "work", displayName: "Work", emailAddress: "work@example.org")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        func header(_ id: String, thread: String, parent: String? = nil) -> MessageHeader {
+            MessageHeader(
+                id: id, threadID: thread, folderID: inbox.id, from: Correspondent(email: "ada@example.org"),
+                subject: "Project", snippet: "Excerpt for \(id)", date: baseDate,
+                messageID: "<\(id)@example.org>", inReplyTo: parent
+            )
+        }
+        let reply = header("reply", thread: "reply@example.org", parent: "<root@example.org>")
+        let headers = [header("root", thread: "root@example.org"), reply, header("outside", thread: reply.threadID)]
+        let mail = MockBackend(
+            account: account, extendedCapabilities: [.cachedConversations],
+            folders: [inbox], messagesByFolder: [inbox.id: headers]
+        )
+        let source = try await mail.sourceID(for: mail.currentMailbox())
+        mail.cachedConversationHandler = { member, includeSpam in
+            #expect(!includeSpam)
+            return try ConversationMembershipResolver.cached(
+                around: member, candidates: headers.map { ConversationMember(sourceID: source, header: $0) }
+            )
+        }
+        let backend = ScriptedAgentAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(id: "a", name: "search_messages", argumentsJSON: "{}")),
+                .toolCallRequested(AIToolCall(id: "b", name: "read_thread", argumentsJSON: #"{"message_id":"reply"}"#)),
+                .toolCallRequested(AIToolCall(id: "c", name: "read_thread", argumentsJSON: #"{"message_id":"outside"}"#)),
+                .completed(usage: nil)
+            ],
+            [.textDelta("One conversation."), .completed(usage: nil)]
+        ])
+        let scope = MailboxChatScope.thread(id: reply.threadID)
+        let controller = MailboxChatController(
+            scope: scope, sourceID: source, aiBackend: backend, search: { _, _ in [] }
+        )
+        let snapshot = await controller.prepareHistory(
+            scope: scope, sourceID: source,
+            threadSearch: MailboxChatSearchBridge.threadSearch(backend: mail, anchor: reply, sourceID: source)
+        )
+        controller.configure(
+            scope: scope, sourceID: source, aiBackend: backend, toolRuntime: MailboxToolRuntime(backendsProvider: { [mail] }),
+            activeContext: MailboxAgentActiveContext(
+                accountID: account.id, sourceID: source, selectedMessageID: reply.id, selectedThreadID: reply.threadID
+            ),
+            thread: snapshot, search: { _, _ in [] }
+        )
+        await controller.send(userText: "Summarize this thread")
+        let requests = await backend.recordedRequests
+        let request = try #require(requests.last)
+        #expect(request.mailScope?.threadMembers == [inbox.id: ["root", "reply"]])
+        let results = request.messages.compactMap { message -> AIToolResult? in
+            guard case .toolResult(let result) = message else { return nil }
+            return result
+        }
+        #expect(results.count == 3)
+        #expect(results.last?.isError == true)
+        for result in results.prefix(2) {
+            #expect(result.content.contains("[reply]"))
+            #expect(result.content.contains("[root]"))
+            #expect(!result.content.contains("[outside]"))
+        }
+    }
+
+    @Test("A thread turn cannot retrieve a different conversation or read global tools")
+    func hardThreadScope() async throws {
+        let (_, runtime, memory) = makeFixture()
+        let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memory, now: { [baseDate] in baseDate })
+        let backend = ScriptedAgentAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(id: "a", name: "search_messages", argumentsJSON: #"{"query":""}"#)),
+                .toolCallRequested(AIToolCall(id: "b", name: "read_message", argumentsJSON: #"{"message_id":"msg-spam-1"}"#)),
+                .toolCallRequested(AIToolCall(id: "c", name: "list_tasks", argumentsJSON: "{}")),
+                .completed(usage: nil)
+            ],
+            [.textDelta("One conversation."), .completed(usage: nil)]
+        ])
+        let context = MailboxAgentActiveContext(accountID: "acct-main", sourceID: nil, restrictedThreadID: "t-contract")
+        let outcome = try await runner.runTurn(userText: "Summarize", history: [], activeContext: context, aiBackend: backend)
+        #expect(outcome.citations.map(\.id) == ["msg-contract"])
+        let requests = await backend.recordedRequests
+        let request = try #require(requests.last)
+        #expect(request.mailScope?.threadID == "t-contract")
+        #expect(!request.tools.contains { $0.name == "list_tasks" })
+        let errors = request.messages.compactMap { message -> String? in
+            guard case .toolResult(let result) = message, result.isError else { return nil }
+            return result.name
+        }
+        #expect(Set(errors) == ["read_message", "list_tasks"])
+    }
+
     @Test("runs multi-step tool loop, redacts OTPs in tool outputs, streams text, and returns grounded citations")
     func multiStepToolLoopAndGroundedCitations() async throws {
         let (_, runtime, memoryStore) = makeFixture()

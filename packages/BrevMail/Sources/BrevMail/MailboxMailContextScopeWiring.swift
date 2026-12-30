@@ -34,18 +34,20 @@ enum MailboxMailContextScopeWiring {
         focusedFolder: Folder?,
         folderDisplayName: String? = nil,
         actionSourceScope: MailboxActionAgentSourceScope,
-        senderName: String? = nil
+        senderName: String? = nil,
+        activeContext: MailboxAgentActiveContext? = nil,
+        actionFolders: [Folder] = []
     ) -> MailboxChatScopeContext {
-        MailboxChatScopeContext(
-            senderEmail: senderEmail(from: mailboxChatScope),
+        let threadID = activeContext?.selectedThreadID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return MailboxChatScopeContext(
+            senderEmail: senderEmail(from: mailboxChatScope) ?? activeContext?.selectedSenderEmail,
             folder: focusedFolder,
             folderDisplayName: folderDisplayName,
-            accountLabel: accountChipLabel(
-                sourceID: sourceID,
-                actionSourceScope: actionSourceScope
-            ),
+            accountLabel: sourceID == nil ? nil : actionSourceScope.displayText,
             sourceID: sourceID,
-            senderName: senderName
+            senderName: senderName ?? activeContext?.selectedSenderName,
+            threadID: threadID?.isEmpty == false ? threadID : activeContext?.selectedMessageID,
+            inbox: actionFolders.first { $0.role == .inbox }
         )
     }
 
@@ -54,22 +56,5 @@ enum MailboxMailContextScopeWiring {
             return email
         }
         return nil
-    }
-
-    private static func accountChipLabel(
-        sourceID: MailSourceID?,
-        actionSourceScope: MailboxActionAgentSourceScope
-    ) -> String? {
-        guard sourceID != nil else { return nil }
-        if let mailboxName = actionSourceScope.mailboxName {
-            return mailboxName
-        }
-        if let accountName = actionSourceScope.accountName {
-            return accountName
-        }
-        if let mailboxAddress = actionSourceScope.mailboxAddress {
-            return mailboxAddress
-        }
-        return String(localized: "Account", bundle: .module)
     }
 }
