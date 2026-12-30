@@ -45,9 +45,13 @@ both use blue for actions and unread markers.
   Custom accents, switch states, warnings and the selected theme stay the same.
   The disabled Apply label in the dark theme picker is dark in both captures.
 
-Two captures need another comparison after fixes. Ask Brev must still name
-the mailbox when there is no scope menu. In the dark month grid the calendar
-dots must reach 3:1 contrast against the selected day.
+The [follow-up comparison](https://github.com/henrikogaard/brev/actions/runs/52667993453/job/163011476276)
+matched all 74 references above. We reviewed and refreshed the two remaining
+Graphite images on the same simulator. Only the mailbox label and three event
+dots changed from the previous run. Ask Brev shows the mailbox address when
+there is no scope menu, with all four suggestions and the provider still visible
+at 340 pt. In Month view, the dots on the selected day now measure 3.004:1
+against the highlight in sRGB, up from 2.627:1.
 
 The December 26 mail shortcuts pass uses Xcode 27.2 and the iPhone 17 simulator on iOS 27.2 in English (US). These fixed-width fixtures cover the From address and account color in Quick Reply, a translated subject and body, the Join action on Home and the typed time field in Schedule Send and Create Meeting. The translation fixture uses sample text and requires no language download.
 
