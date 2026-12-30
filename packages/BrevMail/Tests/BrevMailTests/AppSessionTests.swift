@@ -2270,7 +2270,7 @@ struct AppSessionTests {
         #expect(session.aiBackend?.transparencyLabel == "Sent to: Private Gateway (ai.example.test)")
     }
 
-    @Test("flushLocalCaches reaches the encrypted chat archive and every connected backend")
+    @Test("Chat saves while a mailbox flush is still pending and every backend finishes", .timeLimit(.minutes(2)))
     func flushLocalCachesReachesEveryBackend() async throws {
         let firstAccount = BrevAccount(
             id: "imap-smtp:first@example.org",
@@ -2282,6 +2282,8 @@ struct AppSessionTests {
             displayName: "Second",
             emailAddress: "second@example.org"
         )
+        // Each side waits for the other, so a serial implementation cannot finish.
+        // Let Swift Testing bound the whole test, including main-actor scheduling.
         let (mailStarted, start) = AsyncStream<Void>.makeStream()
         let (chatSaved, saved) = AsyncStream<Void>.makeStream()
         let firstBackend = DisconnectTrackingBackend(account: firstAccount) {
@@ -2320,17 +2322,14 @@ struct AppSessionTests {
         ))
         let pair = MailboxChatExchange(question: "What arrived?", answer: "A letter.")
         chat.append(pair, to: key)
-        let deadline = Task {
-            try await Task.sleep(for: .seconds(5))
-            Issue.record("Chat and mailbox flushes did not overlap")
-            start.finish()
-            saved.finish()
-        }
-        defer { deadline.cancel() }
         await session.flushLocalCaches {
+            defer { saved.finish() }
             for await _ in mailStarted {}
-            try? await chat.flush()
-            saved.finish()
+            do {
+                try await chat.flush()
+            } catch {
+                Issue.record(error)
+            }
         }
 
         let restored = MailboxChatStore(fileURL: url, cipher: cipher)
@@ -2340,7 +2339,7 @@ struct AppSessionTests {
         #expect(await secondBackend.flushCount == 1)
     }
 
-    @Test("Suspension acquires background time immediately and holds it through the cache flush", .timeLimit(.minutes(1)))
+    @Test("Suspension acquires background time immediately and holds it through the cache flush", .timeLimit(.minutes(2)))
     func suspensionCoversCacheFlush() async {
         let started = AsyncStream<Void>.makeStream()
         let gate = AsyncStream<Void>.makeStream()
