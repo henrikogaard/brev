@@ -331,7 +331,7 @@ private struct HostedList {
 }
 #endif
 
-/// Counts first-page fetches. It answers on the main actor without suspending, like a
+/// Counts page fetches. By default it answers on the main actor without suspending, like a
 /// backend serving the page from a warm cache, so a load has always finished before the
 /// next main-actor job runs and a redundant one cannot hide behind the in-flight check.
 /// `MessageListPagingIOSTests` pages through it too.
@@ -344,6 +344,8 @@ final class FirstPageCountingBackend: MailBackend, @unchecked Sendable {
     @MainActor var rejectFirstPage = false
     @MainActor var firstPageError: any Error = URLError(.networkConnectionLost)
     @MainActor var rejectOlderPage: (String?) -> Bool = { _ in false }
+    @MainActor var olderPageGate: AsyncStream<Void>?
+    @MainActor private(set) var olderPageFetchCount = 0
     @MainActor private(set) var rejectedPageCount = 0
     @MainActor private(set) var firstPageFetchCount = 0
     @MainActor private(set) var searchCount = 0
@@ -380,13 +382,16 @@ final class FirstPageCountingBackend: MailBackend, @unchecked Sendable {
     @MainActor
     func messages(in _: Folder, pageToken: String?) async throws
         -> (headers: [MessageHeader], nextPageToken: String?) {
-        if pageToken != nil, rejectOlderPage(headers.first?.id) {
-            rejectedPageCount += 1
-            throw URLError(.networkConnectionLost)
-        }
         if pageToken == nil {
             firstPageFetchCount += 1
             if rejectFirstPage { throw firstPageError }
+        } else {
+            olderPageFetchCount += 1
+            if let olderPageGate { for await _ in olderPageGate {} }
+            if rejectOlderPage(headers.first?.id) {
+                rejectedPageCount += 1
+                throw URLError(.networkConnectionLost)
+            }
         }
         guard let pageSize else { return (headers, nil) }
         let start = pageToken.flatMap(Int.init) ?? 0
