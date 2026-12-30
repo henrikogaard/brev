@@ -5,8 +5,8 @@ usage:
   launch_stats.py summary <out-dir> [--json]
   launch_stats.py compare <out-dir> --base <label> --candidate <label> [--metric ready_ms] [--json]
 
-Times are milliseconds from just before `open` to the first `ui.list finished`
-(list_ms) and `ui.startup.ready` (ready_ms) line of the launched PID.
+Times are milliseconds from just before `open` to each first marker of the
+launched PID. row_ms measures an attached, visible row in a Debug build.
 p95 is nearest-rank and reported only for n >= 20, as in the live-run guide.
 compare pairs runs by pair number and applies a two-sided exact sign test.
 """
@@ -20,7 +20,7 @@ from pathlib import Path
 import statistics
 import sys
 
-MARKERS = {"list_ms": "ui.list finished", "ready_ms": "ui.startup.ready"}
+MARKERS = {"list_ms": "ui.list finished", "ready_ms": "ui.startup.ready", "row_ms": "ui.list.visible"}
 METRICS = tuple(MARKERS)
 
 

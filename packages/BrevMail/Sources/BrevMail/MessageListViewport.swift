@@ -67,6 +67,12 @@ struct MessageListWindow<Section: Identifiable, Item: Identifiable> where Item.I
             return Self.index(of: id, rows: rows, groups: original)
         }
         func resolve(_ start: MessageListWindowStart) -> Int {
+            // Pinned and collapsed sections cannot use the full-list index.
+            // Tail loads and redraws usually leave the anchor at its old offset.
+            if position == nil, (0 ..< total).contains(start.offset),
+               Self.row(at: start.offset, rows: rows, groups: original)?.id == start.id {
+                return start.offset
+            }
             if let row = index(start.id) ?? start.successorID.flatMap(index) { return row }
             // A disclosure can hide the entire slice within a large date
             // group. Keep its header reachable so the user can reopen it.
@@ -110,17 +116,17 @@ struct MessageListWindow<Section: Identifiable, Item: Identifiable> where Item.I
 
     func start(at offset: Int) -> MessageListWindowStart? {
         let first = min(offset, count - MessageListViewport.capacity)
-        guard first > 0, let firstRow = row(at: first) else { return nil }
+        guard first > 0, let firstRow = Self.row(at: first, rows: allRows, groups: allGroups) else { return nil }
         return MessageListWindowStart(
-            id: firstRow.id, successorID: row(at: first + 1)?.id,
+            id: firstRow.id, successorID: Self.row(at: first + 1, rows: allRows, groups: allGroups)?.id,
             sectionID: firstRow.sectionID, offset: first
         )
     }
 
-    private func row(at offset: Int) -> (id: String, sectionID: AnyHashable?)? {
-        if allGroups.isEmpty { return (allRows[offset].id, nil) }
+    private static func row(at offset: Int, rows: [Item], groups: [Group]) -> (id: String, sectionID: AnyHashable?)? {
+        if groups.isEmpty { return (rows[offset].id, nil) }
         var position = offset
-        for group in allGroups {
+        for group in groups {
             if position < group.rows.count { return (group.rows[position].id, AnyHashable(group.id)) }
             position -= group.rows.count
         }
@@ -354,8 +360,47 @@ struct MessageListViewportMarker {
 }
 
 #if os(macOS)
+/// An opt-in marker for the isolated launch harness. Loading headers can
+/// finish well before AppKit attaches the first row in the visible area.
+#if DEBUG
+private final class FirstRowMarker: NSView {
+    static var pending = ProcessInfo.processInfo.environment["BREV_PERF_FIRST_ROW"] == "1"
+    private var scheduled = false
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        checkVisibilityAfterLayout()
+    }
+
+    override func layout() {
+        super.layout()
+        // A row may attach with an empty frame and receive its size later.
+        checkVisibilityAfterLayout()
+    }
+
+    private func checkVisibilityAfterLayout() {
+        guard Self.pending, !scheduled, window != nil else { return }
+        scheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            scheduled = false
+            guard Self.pending, window != nil, visibleRect.height > 0,
+                  enclosingScrollView != nil else { return }
+            Self.pending = false
+            MailUIPerformanceDiagnostics.logFirstVisibleRow()
+        }
+    }
+}
+#endif
+
 extension MessageListViewportMarker: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { NSView() }
+    func makeNSView(context: Context) -> NSView {
+        #if DEBUG
+        if FirstRowMarker.pending { return FirstRowMarker() }
+        #endif
+        return NSView()
+    }
+
     func updateNSView(_ view: NSView, context: Context) { viewport.register(view, id: id) }
 }
 #else

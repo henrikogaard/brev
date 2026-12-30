@@ -78,6 +78,12 @@ enum MailUIPerformanceDiagnostics {
         )
     }
 
+    #if DEBUG && os(macOS)
+    static func logFirstVisibleRow() {
+        logger.info("ui.list.visible")
+    }
+    #endif
+
     static func logListFinished(
         surface: Surface,
         path: ListPath,

@@ -105,26 +105,9 @@ struct MessageListSelectionProjection<ID: Hashable> {
         id: (Row) -> ID, threadKey: (Row) -> String?,
         canExpand: (String) -> Bool = { _ in true }
     ) {
-        let visibleIDs = Set(visibleRows.map(id))
-        var representatives: [String: ID] = [:]
-        for row in visibleRows {
-            if let key = threadKey(row), representatives[key] == nil {
-                representatives[key] = id(row)
-            }
-        }
-        var entries: [ID: Entry] = [:]
-        entries.reserveCapacity(sourceRows.count)
-        for row in sourceRows {
-            let rowID = id(row)
-            if visibleIDs.contains(rowID) {
-                entries[rowID] = Entry(representativeID: rowID, expandableThreadKey: nil)
-            } else if let key = threadKey(row), let representative = representatives[key] {
-                entries[rowID] = Entry(representativeID: representative,
-                                       expandableThreadKey: canExpand(key) ? key : nil)
-            }
-        }
-        self.entries = entries
-        representativesByThreadKey = representatives
+        entries = Dictionary(minimumCapacity: sourceRows.count)
+        representativesByThreadKey = [:]
+        appendTail(sourceRows: sourceRows, visibleRows: visibleRows, id: id, threadKey: threadKey, canExpand: canExpand)
     }
 
     /// Incrementally registers newly appended tail rows in O(sourceRows.count).
@@ -135,12 +118,23 @@ struct MessageListSelectionProjection<ID: Hashable> {
         threadKey: (Row) -> String?,
         canExpand: (String) -> Bool = { _ in true }
     ) {
-        let visibleIDs = Set(visibleRows.map(id))
+        // The usual unfiltered list has no hidden rows to resolve. In that
+        // case collect entries in one pass without a second set of every ID.
+        let allVisible = sourceRows.sharesRetainedBuffer(with: visibleRows)
+        var visibleIDs = Set<ID>()
+        if !allVisible { visibleIDs.reserveCapacity(visibleRows.count) }
         for row in visibleRows {
+            let rowID = id(row)
+            if allVisible {
+                entries[rowID] = Entry(representativeID: rowID, expandableThreadKey: nil)
+            } else {
+                visibleIDs.insert(rowID)
+            }
             if let key = threadKey(row), representativesByThreadKey[key] == nil {
-                representativesByThreadKey[key] = id(row)
+                representativesByThreadKey[key] = rowID
             }
         }
+        guard !allVisible else { return }
         for row in sourceRows {
             let rowID = id(row)
             if visibleIDs.contains(rowID) {

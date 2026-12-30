@@ -176,7 +176,8 @@ struct UnifiedInboxPresentationSnapshot {
             : []
         selectionProjection = MessageListSelectionProjection(
             sourceRows: eligibleItems,
-            visibleRows: groupByDate ? dateSections.flatMap(\.visibleItems) : visibleItems,
+            visibleRows: groupByDate && (!pinnedMessageIDs.isEmpty || !collapsedDateSectionIDs.isEmpty)
+                ? dateSections.flatMap(\.visibleItems) : visibleItems,
             id: { SourceMessageID(sourceID: $0.sourceID, messageID: $0.header.id) },
             threadKey: {
                 let key = UnifiedInboxThreadGrouping.key(for: $0)
@@ -198,11 +199,17 @@ struct UnifiedInboxPresentationSnapshot {
     }
 
     func visibleBulkRowIDs(expandedThreadKeys: Set<String>) -> Set<UnifiedInboxItem.ID> {
-        Set(displayedRows(expandedThreadKeys: expandedThreadKeys).lazy.map(\.id))
+        Set(displayedRows(parents: displayedParents, expandedThreadKeys: expandedThreadKeys).lazy.map(\.id))
     }
 
-    private func displayedRows(expandedThreadKeys: Set<String>) -> [UnifiedInboxItem] {
-        let parents = dateSections.isEmpty ? visibleItems : dateSections.flatMap(\.visibleItems)
+    private var displayedParents: [UnifiedInboxItem] {
+        guard !dateSections.isEmpty, !pinnedMessageIDs.isEmpty || dateSections.contains(where: \.isCollapsed) else {
+            return visibleItems
+        }
+        return dateSections.flatMap(\.visibleItems)
+    }
+
+    private func displayedRows(parents: [UnifiedInboxItem], expandedThreadKeys: Set<String>) -> [UnifiedInboxItem] {
         let expanded = expandedThreadKeys.filter { (threadCounts[$0] ?? 1) > 1 }
         return UnifiedInboxListView.keyboardNavigableSequence(
             parents: parents, members: { itemsByThreadKey[$0] ?? [] }, expandedThreadKeys: expanded
@@ -222,7 +229,7 @@ struct UnifiedInboxPresentationSnapshot {
     @MainActor
     func keyboardOrder(expandedThreadKeys: Set<String>) -> UnifiedInboxKeyboardOrder {
         if let order = keyboard.order, keyboard.keys == expandedThreadKeys { return order }
-        let parents = dateSections.isEmpty ? visibleItems : dateSections.flatMap(\.visibleItems)
+        let parents = displayedParents
         let model = MessageListThreadKeyboardModel<UnifiedInboxItem.ID>.flattened(
             parents: parents,
             expandedThreadKeys: expandedThreadKeys,
@@ -233,7 +240,8 @@ struct UnifiedInboxPresentationSnapshot {
             },
             members: { itemsByThreadKey[$0] ?? [] }
         )
-        let order = UnifiedInboxKeyboardOrder(model: model, items: displayedRows(expandedThreadKeys: expandedThreadKeys))
+        let items = displayedRows(parents: parents, expandedThreadKeys: expandedThreadKeys)
+        let order = UnifiedInboxKeyboardOrder(model: model, items: items)
         keyboard.keys = expandedThreadKeys
         keyboard.order = order
         return order

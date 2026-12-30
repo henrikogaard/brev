@@ -164,7 +164,12 @@ scripts/perf/time_profile.py runs "$OUT/scroll/time-profile.xml"
 
 - `launch-timing.sh` times `open` to the first `ui.list finished` and
   `ui.startup.ready` lines of the launched PID, with 10k mock messages by
-  default. With two apps it runs them in pairs and alternates which goes first.
+  default. In Debug builds it also enables `BREV_PERF_FIRST_ROW`. Use
+  `--metric row_ms` to compare the first main-queue callback with an attached
+  list row in the visible area (`ui.list.visible`). This approximates layout
+  readiness. Actual frame presentation and successful input need separate
+  checks. Older builds and empty lists leave that measurement blank.
+  With two apps it runs them in pairs and alternates which goes first.
   Each app first gets one unrecorded warm-up launch, because a new copy's
   first launch also pays for its container and registration. Compare two
   separate builds rather than two copies of one build.

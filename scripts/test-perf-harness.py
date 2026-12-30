@@ -36,9 +36,12 @@ class LaunchStatsTests(unittest.TestCase):
             "not json\n",
             log_line(42, "ui.list finished surface=messageList", "2026-12-18 13:00:00.735000+0100"),
             log_line(42, "ui.list finished surface=messageList", "2026-12-18 13:00:00.900000+0100"),
+            log_line(7, "ui.list.visible", "2026-12-18 13:00:00.921000+0100"),
+            log_line(42, "ui.list.visible", "2026-12-18 13:00:01.120000+0100"),
+            log_line(42, "ui.list.visible", "2026-12-18 13:00:01.141000+0100"),
             log_line(42, "ui.startup.ready surface=workspace", "2026-12-18 13:00:01.456000+0100"),
         ]
-        self.assertEqual(STATS.first_marks(lines, 42, t0), {"list_ms": 735, "ready_ms": 1456})
+        self.assertEqual(STATS.first_marks(lines, 42, t0), {"list_ms": 735, "ready_ms": 1456, "row_ms": 1120})
 
     def test_p95_only_from_twenty_samples(self):
         self.assertNotIn("p95", STATS.describe(list(range(1, 20))))
@@ -82,6 +85,7 @@ class LaunchStatsTests(unittest.TestCase):
                 f"a\t1\t1\t9\t{t0}\t260\tlogs/a-1.ndjson\n")
             [run] = STATS.load_runs(out)
         self.assertEqual((run["ready_ms"], run["list_ms"], run["rss_mb"]), (1250, None, 260))
+        self.assertIsNone(run["row_ms"])
 
 
 TRACE = """<?xml version="1.0"?>

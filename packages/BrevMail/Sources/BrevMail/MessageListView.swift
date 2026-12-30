@@ -3166,14 +3166,9 @@ public struct MessageListView: View {
     /// The rows the arrow keys walk: visible parents in list order, with each
     /// expanded thread's replies right after their parent, as rendered.
     private func threadKeyboardModel() -> MessageListThreadKeyboardModel<MessageHeader.ID> {
-        let presentation = presentationSnapshot
-        let threaded = groupByThread && backend.groupsMessagesIntoThreads
-        return .flattened(
-            parents: renderedSelectableHeaders(in: presentation),
-            expandedThreadKeys: threaded ? expandedThreadIDs : [],
-            id: \.id,
-            threadKey: { threaded && threadCount(for: $0, in: presentation) > 1 ? $0.threadID : nil },
-            members: { presentation.headersByThreadID[$0] ?? [] }
+        presentationSnapshot.keyboardModel(
+            threaded: groupByThread && backend.groupsMessagesIntoThreads,
+            expandedThreadIDs: expandedThreadIDs
         )
     }
 
@@ -4906,8 +4901,8 @@ public struct MessageListView: View {
             if allowsInPlacePatch {
                 presentationSnapshotCache.patchMetadataInPlace(
                     ids: ids,
-                    newHeaders: updatedHeaders,
-                    mutate: mutate
+                    previousHeaders: headers,
+                    newHeaders: updatedHeaders
                 )
             }
             headers = updatedHeaders

@@ -52,6 +52,7 @@ enum UnifiedInboxThreadGrouping {
         from items: [UnifiedInboxItem],
         counts: [String: Int]
     ) -> [UnifiedInboxItem] {
+        guard counts.values.contains(where: { $0 > 1 }) else { return items }
         var seen = Set<String>()
         return items.filter { item in
             let key = key(for: item)

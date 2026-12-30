@@ -116,6 +116,15 @@ final class HTMLBodyWebViewStore: ObservableObject {
     /// the skeleton and record `ui.body.visible` before the body painted).
     private(set) var prewarmNavigation: WKNavigation?
 
+    /// Let the inbox finish its first layout. An automatic selection or a
+    /// disappearing reader cancels the placeholder's task before WebKit starts.
+    func prewarmWhenIdle() async {
+        guard !isPrewarmed, !hasScheduledContentLoad else { return }
+        try? await Task.sleep(for: .milliseconds(150))
+        guard !Task.isCancelled else { return }
+        prewarm()
+    }
+
     /// Starts WebKit with a local empty document. This performs no network
     /// access and is safe to call repeatedly.
     func prewarm() {

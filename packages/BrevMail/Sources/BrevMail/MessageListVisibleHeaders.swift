@@ -117,7 +117,7 @@ final class MessageListPresentationSnapshotCache {
         guard !changes.isEmpty else { return snapshot }
         // A patch is keyed by message ID. Duplicate IDs need the normal first-wins rebuild.
         guard new.lazy.filter({ changes[$0.id] != nil }).count == changes.count else { return nil }
-        return snapshot.updatingMetadataInPlace(updatedByID: changes, unreadDelta: 0)
+        return snapshot.updatingMetadataInPlace(updatedByID: changes, unreadDelta: 0, updatedSource: new)
     }
 
     /// Patches read/flag metadata in place without re-sorting, re-grouping
@@ -125,13 +125,14 @@ final class MessageListPresentationSnapshotCache {
     /// order do not depend on read or flag state.
     func patchMetadataInPlace(
         ids: Set<MessageHeader.ID>,
-        newHeaders: [MessageHeader],
-        mutate: (inout MessageHeader) -> Void
+        previousHeaders: [MessageHeader],
+        newHeaders: [MessageHeader]
     ) {
         guard !ids.isEmpty,
               let key,
               let currentHeaders = headers,
               let currentValue = value,
+              currentHeaders.sharesRetainedBuffer(with: previousHeaders),
               currentHeaders.count == newHeaders.count,
               !key.mailboxFilter.activeFilters.contains(.unread),
               !key.mailboxFilter.activeFilters.contains(.flagged),
@@ -142,11 +143,12 @@ final class MessageListPresentationSnapshotCache {
         var unreadDelta = 0
         var updatedByID: [MessageHeader.ID: MessageHeader] = [:]
         updatedByID.reserveCapacity(ids.count)
-        for header in currentHeaders where ids.contains(header.id) {
-            var copy = header
-            mutate(&copy)
+        for index in currentHeaders.indices where ids.contains(currentHeaders[index].id) {
+            let header = currentHeaders[index]
+            let copy = newHeaders[index]
             // Only patch in place when structural grouping/sorting keys are unchanged.
-            guard copy.date == header.date,
+            guard copy.id == header.id,
+                  copy.date == header.date,
                   copy.threadID == header.threadID,
                   copy.folderID == header.folderID
             else { return }
@@ -160,7 +162,8 @@ final class MessageListPresentationSnapshotCache {
         headers = newHeaders
         value = currentValue.updatingMetadataInPlace(
             updatedByID: updatedByID,
-            unreadDelta: unreadDelta
+            unreadDelta: unreadDelta,
+            updatedSource: newHeaders
         )
     }
 
@@ -248,6 +251,16 @@ typealias MessageListThreadIndex = MailThreadIndex<MessageHeader>
 extension MailThreadIndex where Row == MessageHeader {
     init(_ headers: [MessageHeader]) {
         self.init(headers, key: \.threadID, date: \.date)
+    }
+
+    /// Check an incoming reply against offsets, without copying the entire
+    /// conversation into a temporary header array for each reply on the page.
+    fileprivate func existingThread(for row: MessageHeader) -> (newest: Date, duplicate: Bool)? {
+        guard let firstIndex = first[row.threadID] else { return nil }
+        guard let members = conversations[row.threadID], let newest = members.last else {
+            return (source[firstIndex].date, source[firstIndex].id == row.id)
+        }
+        return (source[newest].date, members.contains { source[$0].id == row.id })
     }
 
     /// Only the new page can contribute a position. Keep equal dates stable.
@@ -344,6 +357,9 @@ struct MessageListPresentationSnapshot {
 
     fileprivate mutating func applyDisclosure(_ collapsed: Set<String>, source: [MessageHeader], threaded: Bool) {
         guard !dateSections.isEmpty else { return }
+        #if os(macOS)
+        keyboard = KeyboardCache()
+        #endif
         for index in dateSections.indices {
             dateSections[index].isCollapsed = collapsed.contains(dateSections[index].id)
         }
@@ -352,6 +368,37 @@ struct MessageListPresentationSnapshot {
             id: { $0.id }, threadKey: { threaded ? $0.threadID : nil }
         )
     }
+
+    #if os(macOS)
+    /// Retain only the current displayed order. A different page or date disclosure
+    /// gets its own cache, while a read, flag or preview edit leaves row IDs intact.
+    private final class KeyboardCache {
+        var threaded = false
+        var expanded = Set<String>()
+        var model: MessageListThreadKeyboardModel<MessageHeader.ID>?
+    }
+
+    private var keyboard = KeyboardCache()
+
+    @MainActor
+    func keyboardModel(
+        threaded: Bool, expandedThreadIDs: Set<String>
+    ) -> MessageListThreadKeyboardModel<MessageHeader.ID> {
+        let expanded = threaded ? expandedThreadIDs : []
+        if let model = keyboard.model, keyboard.threaded == threaded, keyboard.expanded == expanded { return model }
+        let model = MessageListThreadKeyboardModel<MessageHeader.ID>.flattened(
+            parents: dateSections.isEmpty ? headers : dateSections.flatMap(\.visibleHeaders),
+            expandedThreadKeys: expanded,
+            id: \.id,
+            threadKey: { threaded && headersByThreadID.count(for: $0.threadID) > 1 ? $0.threadID : nil },
+            members: { headersByThreadID[$0] ?? [] }
+        )
+        keyboard.threaded = threaded
+        keyboard.expanded = expanded
+        keyboard.model = model
+        return model
+    }
+    #endif
 
     func selectedRowID(
         selectedMessageID: MessageHeader.ID?, selectedSourceID: MailSourceID?,
@@ -378,9 +425,13 @@ struct MessageListPresentationSnapshot {
     /// existing ordering, thread buckets, date sections, and selection projections.
     func updatingMetadataInPlace(
         updatedByID: [MessageHeader.ID: MessageHeader],
-        unreadDelta: Int
+        unreadDelta: Int,
+        updatedSource: [MessageHeader]? = nil
     ) -> MessageListPresentationSnapshot {
         func patch(_ array: [MessageHeader]) -> [MessageHeader] {
+            // The caller has already applied the mutation to the folder buffer.
+            // Preserve its identity so the next page can append to one shared array.
+            if let updatedSource, array.sharesRetainedBuffer(with: headersByThreadID.source) { return updatedSource }
             var copy = array
             for idx in copy.indices {
                 if let replacement = updatedByID[copy[idx].id] {
@@ -408,7 +459,7 @@ struct MessageListPresentationSnapshot {
         var patchedThreads = headersByThreadID
         patchedThreads.source = headersByThreadID.source.sharesRetainedBuffer(with: filteredUngroupedHeaders)
             ? patchedFiltered : patch(headersByThreadID.source)
-        return MessageListPresentationSnapshot(
+        var patched = MessageListPresentationSnapshot(
             headers: patchedHeaders,
             filteredUngroupedHeaders: patchedFiltered,
             ungroupedDateOverrides: ungroupedDateOverrides,
@@ -421,6 +472,10 @@ struct MessageListPresentationSnapshot {
             selectionProjection: selectionProjection,
             sourceID: sourceID
         )
+        #if os(macOS)
+        patched.keyboard = keyboard
+        #endif
+        return patched
     }
 
     /// Incrementally appends an older pagination slice,
@@ -454,17 +509,13 @@ struct MessageListPresentationSnapshot {
             else {
                 return nil
             }
-            if let existingBucket = updatedThreads[row.threadID] {
-                guard !existingBucket.contains(where: { $0.id == row.id }) else { return nil }
+            if let existing = updatedThreads.existingThread(for: row) {
+                guard !existing.duplicate else { return nil }
                 if groupByThread {
                     // Older message joining an already-visible thread: valid in-place
                     // only when its date does not exceed the thread's newest message
                     // (which would otherwise promote the thread's sort position).
-                    guard let newestInThread = existingBucket.last,
-                          row.date <= newestInThread.date
-                    else {
-                        return nil
-                    }
+                    guard row.date <= existing.newest else { return nil }
                     updatedThreads.insert(at: previousHeaders.count + offset)
                     if !row.isRead { addedUnreadCount += 1 }
                     continue
@@ -617,13 +668,19 @@ enum MessageListVisibleHeaders {
         guard groupByThread else {
             return promotedPinnedHeaders(headers, pinnedIDs: pinnedIDs)
         }
+        // A mailbox of single-message threads needs no second header array.
         var seen = Set<String>()
+        seen.reserveCapacity(headers.count)
+        guard let duplicate = headers.firstIndex(where: { !seen.insert($0.threadID).inserted }) else {
+            return promotedPinnedHeaders(headers, pinnedIDs: pinnedIDs)
+        }
         var result: [MessageHeader] = []
-        result.reserveCapacity(headers.count)
-        for header in headers where seen.insert(header.threadID).inserted {
+        result.reserveCapacity(headers.count - 1)
+        result.append(contentsOf: headers[..<duplicate])
+        for header in headers[(duplicate + 1)...] where seen.insert(header.threadID).inserted {
             result.append(header)
         }
-        return promotedPinnedHeaders(result.count == headers.count ? headers : result, pinnedIDs: pinnedIDs)
+        return promotedPinnedHeaders(result, pinnedIDs: pinnedIDs)
     }
 
     private static func promotedPinnedHeaders(

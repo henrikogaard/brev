@@ -20,6 +20,24 @@ import Testing
 @Suite("MailNavigationState")
 @MainActor
 struct MailNavigationStateTests {
+    @Test("automatic selection and indexed navigation agree on the first occurrence")
+    func automaticSelection() {
+        let rows = [
+            Self.makeHeader(id: "a", threadID: "first"),
+            Self.makeHeader(id: "b", threadID: "other"),
+            Self.makeHeader(id: "a", threadID: "duplicate")
+        ]
+        let state = MailNavigationState()
+        state.replaceCurrentFolderHeaders(rows, selectFirstIfNeeded: true)
+        #expect(state.selectedHeader == rows.first)
+        #expect(state.pageMembership(for: rows)("b"))
+        state.selectedMessageID = "b"
+        #expect(state.selectedHeader == rows[1])
+        state.selectedMessageID = "a"
+        #expect(state.selectedHeader == rows.first)
+        #expect(state.selectedThreadHeaders == [rows[0]])
+    }
+
     @Test("an indexed tail keeps the shared folder buffer and respects filtered and concurrent changes")
     func adoptIndexedTail() {
         let rows = [Self.makeHeader(id: "a", threadID: "t"), Self.makeHeader(id: "b")]
