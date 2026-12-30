@@ -158,6 +158,9 @@ final class MessageListViewport {
     @ObservationIgnored private var anchors: [(id: String, offset: CGFloat)] = []
     @ObservationIgnored private var markers = NSMapTable<MessageListMarker, NSString>.weakToStrongObjects()
 
+    /// A second window shift must wait for the final offset correction or cancellation.
+    var hasPendingRestore: Bool { !anchors.isEmpty }
+
     fileprivate func register(_ marker: MessageListMarker, id: String) {
         markers.setObject(id as NSString, forKey: marker)
     }
@@ -174,7 +177,7 @@ final class MessageListViewport {
     /// Capture immediately before changing the data, never before an
     /// asynchronous fetch. Someone at the very top should see new arrivals.
     func preservePosition(includingTop: Bool = false) {
-        guard anchors.isEmpty else { return }
+        guard !hasPendingRestore else { return }
         var candidates: [(id: String, offset: CGFloat)] = []
         for case let marker as MessageListMarker in markers.keyEnumerator() {
             guard let key = markers.object(forKey: marker), let frame = geometry(of: marker),
@@ -188,7 +191,7 @@ final class MessageListViewport {
     }
 
     func move(to newStart: MessageListWindowStart?) {
-        guard start != newStart, anchors.isEmpty else { return }
+        guard start != newStart, !hasPendingRestore else { return }
         preservePosition(includingTop: true)
         withTransaction(MessageListPageProgress.publication(tailOnly: false)) { start = newStart }
     }
@@ -220,13 +223,13 @@ final class MessageListViewport {
         }
         let generation = revision
         DispatchQueue.main.async { [weak self] in
-            guard let self, revision == generation, !anchors.isEmpty else { return }
+            guard let self, revision == generation, hasPendingRestore else { return }
             if !correctOffset(of: anchor.id, to: anchor.offset) {
                 // Large bursts and window shifts may have recycled the cell.
                 proxy.scrollTo(anchor.id, anchor: .top)
             }
             DispatchQueue.main.async { [weak self] in
-                guard let self, revision == generation, !anchors.isEmpty else { return }
+                guard let self, revision == generation, hasPendingRestore else { return }
                 _ = correctOffset(of: anchor.id, to: anchor.offset)
                 anchors.removeAll()
             }

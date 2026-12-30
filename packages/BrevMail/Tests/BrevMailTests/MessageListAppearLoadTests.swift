@@ -35,10 +35,14 @@ struct MessageListAppearLoadTests {
             try await Task.sleep(for: .milliseconds(10))
         }
         let table = try #require(findTable(in: host))
+        try #require(table.numberOfRows == MessageListViewport.capacity)
         let clip = try #require(table.enclosingScrollView?.contentView)
         let row = MessageListViewport.capacity * 2 / 3
         clip.scroll(to: CGPoint(x: 0, y: table.rect(ofRow: row).minY + 13))
-        try await Task.sleep(for: .milliseconds(300))
+        while table.rowView(atRow: row, makeIfNecessary: false) == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        host.layoutSubtreeIfNeeded()
         let offset = table.rect(ofRow: row).minY - clip.bounds.minY
         try #require(offset < 0 && offset > -table.rect(ofRow: row).height)
         for forward in [true, false] {
@@ -46,7 +50,13 @@ struct MessageListAppearLoadTests {
             let revision = fixture.viewport.revision
             fixture.viewport.move(to: start)
             try #require(fixture.viewport.revision != revision)
-            try await Task.sleep(for: .milliseconds(300))
+            // Under load a wall-clock delay can expire before SwiftUI delivers onChange
+            // or before the second main-queue correction has released the anchors.
+            while fixture.viewport.hasPendingRestore {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            host.layoutSubtreeIfNeeded()
+            try #require(fixture.viewport.start == start)
             let index = row - fixture.slice.bounds.lowerBound
             #expect(abs(table.rect(ofRow: index).minY - clip.bounds.minY - offset) <= 1)
         }
