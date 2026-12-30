@@ -2861,6 +2861,49 @@ struct MailboxAgentRunnerTests {
         #expect(firstKey != secondKey)
     }
 
+    @Test("A queued question keeps the selection at Send while browsing the same inbox or sender",
+          arguments: [MailboxChatScope.folder, .sender(email: "ada@example.org")])
+    func queuedSelection(scope: MailboxChatScope) async throws {
+        let (_, runtime, memoryStore) = makeFixture()
+        let backend = RecordingExternalSessionAIBackend()
+        let source = MailSourceID(accountID: "acct-main", mailboxID: "default")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let controller = MailboxChatController(
+            scope: scope, sourceID: source, aiBackend: backend, store: MailboxChatStore(fileURL: nil),
+            search: { _, _ in [] }
+        )
+        func context(_ id: String) -> MailboxAgentActiveContext {
+            MailboxAgentActiveContext(
+                accountID: source.accountID, sourceID: source, selectedMessageID: id,
+                selectedSenderEmail: "ada@example.org", selectedFolderID: inbox.id
+            )
+        }
+        func select(_ id: String) {
+            controller.configure(
+                scope: scope, sourceID: source, aiBackend: backend, focusedFolder: inbox,
+                toolRuntime: runtime, memoryStore: memoryStore,
+                activeContext: context(id),
+                search: { _, _ in [] }
+            )
+        }
+        select("previous-selection")
+        controller.draft = "Summarize this message"
+        let task = controller.submit(
+            userText: controller.draft, starterIntent: nil, allowAttachmentReading: false,
+            visibleSelection: (context("original-selection"), inbox)
+        )
+        select("later-selection")
+        controller.draft = "Follow up"
+        await task.value
+        let requests = await backend.recordedRequests
+        try #require(requests.count == 1)
+        let prompt = requests[0].messages.compactMap { if case .system(let text) = $0 { text } else { nil } }.joined()
+        #expect(prompt.contains("original-selection"))
+        #expect(!prompt.contains("previous-selection"))
+        #expect(!prompt.contains("later-selection"))
+        #expect(controller.draft == "Follow up")
+    }
+
     @Test("An assistant session opens one account, and nothing once it has ended")
     func localMCPBrokerEnforcesSessionAccountScopeAndRevocation() async throws {
         let inboxA = Folder(id: "inbox-a", name: "Inbox", role: .inbox)

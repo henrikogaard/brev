@@ -10,6 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevBackend
 import Foundation
 import Observation
 
@@ -36,6 +37,7 @@ public enum MailStartupPhase: Int, Sendable, Comparable {
 @MainActor @Observable
 public final class MailStartupPhaseController {
     public private(set) var phase: MailStartupPhase = .cold
+    @ObservationIgnored private var sweptSources: Set<MailSourceID> = []
 
     public init() {}
 
@@ -48,5 +50,17 @@ public final class MailStartupPhaseController {
 
     public func allows(_ minimum: MailStartupPhase) -> Bool {
         phase >= minimum
+    }
+
+    func retentionRevision(loadingSources: Bool, sourceRevision: Int) -> Int? {
+        allows(.background) && !loadingSources ? sourceRevision : nil
+    }
+
+    func needsInitialRetention(for source: MailSourceID) -> Bool {
+        !sweptSources.contains(source)
+    }
+
+    func finishedInitialRetention(for source: MailSourceID) {
+        if !Task.isCancelled { sweptSources.insert(source) }
     }
 }

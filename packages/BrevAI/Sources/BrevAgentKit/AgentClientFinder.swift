@@ -55,7 +55,10 @@ public struct AgentPlaces: Equatable, Sendable {
 
     /// The single mail socket the client may reach. Long home paths can put even the compact
     /// group socket over the Unix path limit. Mirror AgentAccessSocketConfiguration's fallback.
-    func toolSocket(_ path: String, temporaryDirectory: String = NSTemporaryDirectory()) -> String? {
+    func toolSocket(
+        _ path: String, temporaryDirectory: String = NSTemporaryDirectory(),
+        helperBundleID: String? = Bundle.main.bundleIdentifier
+    ) -> String? {
         let folder = AgentContainment.realPath((path as NSString).deletingLastPathComponent)
         let name = (path as NSString).lastPathComponent
         let socket = folder + "/" + name
@@ -64,7 +67,12 @@ public struct AgentPlaces: Equatable, Sendable {
         let prefix = "b-\(getuid())"
         let tag: String
         guard name.hasSuffix(".sock") else { return nil }
-        if folder == AgentContainment.realPath(temporaryDirectory), name.hasPrefix(prefix + "-") {
+        let temporary = AgentContainment.realPath(temporaryDirectory)
+        // The sandboxed host can have its own subdirectory under the XPC helper's temporary directory.
+        // Match the canonical folder to the helper's own bundle identity before granting this one socket.
+        let isHostTemporary = (folder as NSString).deletingLastPathComponent == temporary
+            && helperBundleID == (folder as NSString).lastPathComponent + AgentHelperService.nameSuffix
+        if folder == temporary || isHostTemporary, name.hasPrefix(prefix + "-") {
             tag = String(name.dropFirst(prefix.count + 1).dropLast(5))
         } else if folder == AgentContainment.realPath("/tmp") + "/" + prefix {
             tag = String(name.dropLast(5))

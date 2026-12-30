@@ -344,7 +344,10 @@ struct MailboxChatPanel: View {
             let starter = !allowAttachments && chosenStarter?.title == question ? chosenStarter?.intent : nil
             includeAttachmentsForNextMessage = false
             chosenStarter = nil
-            controller.submit(userText: question, starterIntent: starter, allowAttachmentReading: allowAttachments)
+            controller.submit(
+                userText: question, starterIntent: starter, allowAttachmentReading: allowAttachments,
+                visibleSelection: (activeContext, chatFolder)
+            )
         }
     }
 }

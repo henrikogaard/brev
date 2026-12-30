@@ -483,7 +483,10 @@ struct AssistantDestinationView: View {
             includeAttachmentsForNextMessage = false
             chosenStarter = nil
             promptFocused = false
-            controller.submit(userText: trimmed, starterIntent: starterIntent, allowAttachmentReading: allowAttachmentReading)
+            controller.submit(
+                userText: trimmed, starterIntent: starterIntent, allowAttachmentReading: allowAttachmentReading,
+                visibleSelection: (activeContext, chatFolder)
+            )
         }
     }
 

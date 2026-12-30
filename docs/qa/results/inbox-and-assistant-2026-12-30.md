@@ -156,3 +156,37 @@ sidebar images differed on this host. The system empty-state content
 sat nine points lower. The reference images were left intact. A separate
 Keychain round-trip test returned `-25308` in the SSH session, where
 interactive access was unavailable.
+
+## Follow-up regression checks
+
+The Mac tests used a scripted ACP helper and the mail broker. Switching
+from an IMAP parent to a linked reply and back replayed both exchanges.
+Selecting a reply kept the existing grant alive until Send. The next
+question revoked that grant and a further question on the same message
+reused the session without duplicating the transcript.
+
+The 70 assistant and helper checks included real local sockets in
+temporary directories for three simulated app identities. The helper
+accepted its own host's socket with the required owner and permissions
+and rejected other identities. This does not exercise a signed app and
+its bundled helper together on a Mac with a long home path.
+
+All 62 focused Mac mail tests passed. They covered the selection visible
+at Send before and after the controller updates, a repeated Send, changed
+thread anchors, and a reused row with two markers for the same message.
+The startup tests exercised the retention rules for a late second account
+and a retry after a partial load. They used simulated source revisions.
+
+Five focused iOS checks passed on the iPad simulator using the production
+viewport and heading policies. A hidden cell could not displace the live
+row. The unfolded phone kept the compact toolbar width. The hosted heading
+checks also passed at five phone and three tablet text-size and width
+combinations. These check the heading in isolation, without resizing a live
+split view.
+
+On iPad Pro 11-inch, the new accessibility image repeated successfully.
+The existing Paper and Graphite references differed in text rendering.
+On iPhone 17 Pro, the model used by CI, both existing images matched
+unchanged. The new reference was recorded there and all four tests in
+the two heading suites passed on the repeat run. Both simulators ran
+iOS 27.2. The lint script passed on the 17 changed Swift files.

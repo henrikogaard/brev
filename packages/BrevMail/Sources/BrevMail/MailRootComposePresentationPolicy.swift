@@ -206,6 +206,18 @@ enum MailRootMessageListTitlePolicy {
         return isVerticalSplit ? 72 : nil
     }
 
+    /// An unfolded phone reports regular width but keeps Back and Search in its toolbar.
+    static func measuresListColumn(regularWidth: Bool, accessibilitySize: Bool, unfolded: Bool) -> Bool {
+        regularWidth && accessibilitySize && !unfolded
+    }
+
+    /// On iPad the title is centered in the list column. Leave the same room
+    /// on both sides for the sidebar controls or for Compose and Filter.
+    static func regularAccessibilityHeadingWidth(columnWidth: CGFloat, showsCompose: Bool) -> CGFloat {
+        let sideInset: CGFloat = showsCompose ? 2 * 44 + 24 : 2 * 44
+        return min(200, max(64, columnWidth - 2 * sideInset))
+    }
+
     /// Minimum scale factor for the compact navigation heading title so
     /// localized mailbox names (such as Norwegian `"Innboks"`) fit cleanly
     /// inside the 64 pt accessibility toolbar slot without truncating to

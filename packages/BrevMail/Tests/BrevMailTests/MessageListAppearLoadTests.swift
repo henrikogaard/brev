@@ -64,6 +64,50 @@ struct MessageListAppearLoadTests {
         }
     }
 
+    @Test("an outgoing marker cannot hide a live row with the same ID", .timeLimit(.minutes(1)))
+    func recycledMarkerKeepsOffset() async throws {
+        let host = NSHostingView(rootView: List(0 ..< 40, id: \.self) { index in
+            Text(verbatim: String(index)).frame(height: index.isMultiple(of: 2) ? 48 : 80)
+        }.listStyle(.plain))
+        host.frame = CGRect(x: 0, y: 0, width: 360, height: 600)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.close() }
+        let row = 2
+        while (findTable(in: host)?.numberOfRows ?? 0) <= row {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let table = try #require(findTable(in: host))
+        while table.rowView(atRow: row, makeIfNecessary: false) == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        host.layoutSubtreeIfNeeded()
+        let scroll = try #require(table.enclosingScrollView)
+        let rowView = try #require(table.rowView(atRow: row, makeIfNecessary: false))
+        let viewport = MessageListViewport()
+        let first = NSView(frame: rowView.bounds)
+        let second = NSView(frame: rowView.bounds)
+        viewport.register(first, id: "message")
+        viewport.register(second, id: "message")
+
+        // Swap the same two views without changing the map. Both enumeration
+        // orders must find the live row, even with the old view still attached.
+        for (live, stale, offset) in [(first, second, CGFloat(-13)), (second, first, CGFloat(-7))] {
+            table.addSubview(stale)
+            rowView.addSubview(live)
+            try #require(stale.window === window && table.row(for: stale) == -1)
+            try #require(table.row(for: live) == row)
+            live.isHidden = true
+            #expect(!viewport.correctOffset(of: "message", to: offset))
+            live.isHidden = false
+            #expect(viewport.correctOffset(of: "message", to: offset))
+            let top = scroll.contentView.bounds.minY + scroll.contentInsets.top
+            #expect(abs(table.rect(ofRow: row).minY - top - offset) <= 1)
+        }
+    }
+
     @Test("a prepend keeps a partially visible message at the same pixel away from the top", .timeLimit(.minutes(1)))
     func prependKeepsOffset() async throws {
         let ids = (0 ..< 70).map { "m\($0)" }

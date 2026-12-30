@@ -338,6 +338,54 @@ struct MailboxChatStoreTests {
         #expect(controller.draft == "Waiting question")
     }
 
+    @Test("A queued thread question stays in the draft if its anchor changes before dispatch")
+    func queuedThreadAnchor() async throws {
+        let ai = RecordingBackend()
+        let scope = MailboxChatScope.thread(id: "one")
+        let members = ["first", "second"].map { ConversationMember(sourceID: source, header: header($0)) }
+        let controller = MailboxChatController(
+            scope: scope, sourceID: source, aiBackend: ai, store: MailboxChatStore(fileURL: nil), search: { _, _ in [] }
+        )
+        func select(_ anchor: ConversationMember) throws {
+            try controller.configure(
+                scope: scope, sourceID: source, aiBackend: ai, focusedFolder: inbox,
+                activeContext: MailboxAgentActiveContext(
+                    accountID: source.accountID, sourceID: source, selectedMessageID: anchor.header.id,
+                    selectedThreadID: anchor.header.threadID, selectedFolderID: inbox.id
+                ),
+                thread: ConversationSnapshot(anchor: anchor.location, members: members, coverage: .cached),
+                search: { _, _ in [] }
+            )
+        }
+        try select(members[0])
+        controller.draft = "Explain this reply"
+        let task = controller.submit(userText: controller.draft, starterIntent: nil, allowAttachmentReading: false)
+        try select(members[1])
+        await task.value
+        #expect(await ai.last.isEmpty)
+        #expect(controller.turns.isEmpty)
+        #expect(controller.draft == "Explain this reply")
+    }
+
+    @Test("Double Send queues one question even when the answer is an immediate local clarification")
+    func duplicateSubmission() async {
+        let controller = MailboxChatController(
+            scope: .folder, sourceID: source, aiBackend: RecordingBackend(), focusedFolder: nil,
+            search: { _, _ in [] }
+        )
+        controller.draft = "What needs my attention?"
+        let first = controller.submit(userText: controller.draft, starterIntent: nil, allowAttachmentReading: false)
+        let second = controller.submit(userText: controller.draft, starterIntent: nil, allowAttachmentReading: false)
+        await first.value
+        await second.value
+        #expect(controller.turns.first == .user("What needs my attention?"))
+        #expect(controller.turns.count == 2)
+        guard case .clarification = controller.turns.last else {
+            Issue.record("An unavailable folder should produce a clarification")
+            return
+        }
+    }
+
     @Test("The retained inspector and full page share completed turns, drafts and resets")
     func sharedSurfaces() async {
         let store = MailboxChatStore(fileURL: nil)

@@ -15,8 +15,8 @@ All notable changes to Brev are documented here.
 
 ### Highlights
 
-- **Keep your place in long inboxes.** Brev keeps a smaller set of rows on screen as older mail loads and restores the visible message when new mail arrives. Background maintenance waits for the inbox to open. Deleting a message or collapsing a date far down the list no longer sends you back to the newest mail. The unified inbox reuses the same sorted list for reading and navigation.
-- **Paper and Graphite** now pair a blue action color with distinct navigation and reading surfaces. Selected rows keep a visible highlight when focus moves, and compact lists have larger text. On iPad, the mailbox heading uses the same contrast as on iPhone and keeps the unread count visible in narrow columns.
+- **Keep your place in long inboxes.** Brev keeps a smaller set of rows on screen as older mail loads and restores the visible message when new mail arrives. Cleanup of older offline mail includes accounts that finish loading later or need a retry. Deleting a message or collapsing a date far down the list no longer sends you back to the newest mail. The unified inbox reuses the same sorted list for reading and navigation.
+- **Paper and Graphite** now pair a blue action color with distinct navigation and reading surfaces. Selected rows keep a visible highlight when focus moves, and compact lists have larger text. On iPad, the mailbox heading uses the same contrast as on iPhone and adapts to the column width at larger text sizes.
 
 - **Calendar, Contacts and Tasks live in the main window.** Switch between them and Mail with four buttons. Edit one date of a repeating event or the whole series, work offline, and choose read-only or editing for each service.
 - **More of your mail is encrypted on this device.** Brev encrypts messages, drafts and attachments in its mail databases with a key in your Keychain. Downloaded message text and drafts for IMAP accounts are still plain files that rely on FileVault or iPhone data protection. See [PRIVACY.md](PRIVACY.md).
@@ -178,7 +178,8 @@ All notable changes to Brev are documented here.
 
 - Keep separate conversations in **Inbox**, **This thread** and **This sender**. Opening other mail leaves your Inbox conversation in place. Brev saves completed questions and answers encrypted on this device. Use **Start Over** to clear one conversation or **Chat History** to turn off saving and remove all saved chats.
 - Ask Brev updates long answers in batches and leaves the sender history alone while you chat. Mail tools check the selected mailbox and conversation before returning results.
-- Switching between linked IMAP replies keeps the answer in progress. Refreshing a provider keeps your choice of Inbox, This thread or This sender. A queued question stays bound to the conversation where you typed it.
+- Switching between linked IMAP replies keeps the answer in progress. When you return to an earlier reply, your assistant remembers what you asked in between. Refreshing a provider keeps your choice of Inbox, This thread or This sender.
+- In Inbox and sender chats, a question about the selected message still refers to the message you had open when you pressed Send. Tapping Send twice while the question is queued sends it once.
 - On Mac, Brev checks the connector, sign-in, session and mail bridge before changing your assistant. If setup stops, Settings explains how to sign in and try again.
 - Brev recognizes sign-in requests from assistants that quit during setup. Mistral Vibe has more time to load its Python packages. Gemini CLI starts in a single process, and Brev explains how to turn off usage statistics if Gemini tries to launch a blocked process.
 

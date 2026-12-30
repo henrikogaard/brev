@@ -233,6 +233,7 @@ public struct BrevMailRootView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @State private var listHeadingColumnWidth: CGFloat?
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -402,8 +403,6 @@ public struct BrevMailRootView: View {
     /// Provider-native search syntax for the currently selected source, when
     /// that source exposes a help contract through `MailBackend`.
     @State private var selectedSearchSyntaxDescription: ServerSearchSyntaxDescription?
-    /// Run retention once after the first usable mailbox, even if the view reappears.
-    @State private var didRunInitialRetentionSweep = false
     /// Startup phase controller: cold → cachedUsable → interactive → background.
     @State private var startupPhase = MailStartupPhaseController()
     @State private var deferredStartupAccountIDs: Set<ObjectIdentifier> = []
@@ -1225,13 +1224,15 @@ public struct BrevMailRootView: View {
                 case .interactive:
                     try? await Task.sleep(for: .milliseconds(750))
                     if !Task.isCancelled { startupPhase.advance(to: .background) }
-                case .background:
-                    guard !didRunInitialRetentionSweep, !Task.isCancelled else { return }
-                    await applyRetentionSweep()
-                    if !Task.isCancelled { didRunInitialRetentionSweep = true }
-                case .cold:
+                case .cold, .background:
                     break
                 }
+            }
+            // A timeout can leave only some accounts available. A successful
+            // retry runs maintenance for the newly available sources.
+            .task(id: initialRetentionRevision) {
+                guard initialRetentionRevision != nil, !Task.isCancelled else { return }
+                await applyRetentionSweep(initial: true)
             }
             // Live change streams start only after first usable content,
             // tear down cleanly on macOS sleep or iOS backgrounding, and
@@ -4382,6 +4383,11 @@ public struct BrevMailRootView: View {
         // controls, and results together without crowding the reader toolbar.
         #if os(iOS)
             .mailListSearch(navigation: navigation, configuration: listSearchConfiguration)
+            .onGeometryChange(for: CGFloat?.self) { [measuresListHeadingColumn] proxy in
+                measuresListHeadingColumn ? proxy.size.width.rounded(.down) : nil
+            } action: { width in
+                listHeadingColumnWidth = width
+            }
             .navigationTitle(Text(verbatim: showsPortraitListHeading ? "" : selectedMessageDestinationTitle))
             .navigationBarTitleDisplayMode(.inline)
             .mailListNavigationSubtitle(nativeListSubtitle)
@@ -4846,7 +4852,7 @@ public struct BrevMailRootView: View {
                         subtitle: horizontalSizeClass == .compact ? selectedMessageDestinationSubtitle : unreadFirstSubtitle,
                         unreadCount: selectedMessageDestinationUnreadCount,
                         isCompactWidth: horizontalSizeClass == .compact,
-                        maxWidth: compactHeadingWidth
+                        maxWidth: listHeadingMaxWidth
                     )
                 }
             }
@@ -4956,8 +4962,21 @@ public struct BrevMailRootView: View {
         !showsPortraitListHeading && !navigation.hasActiveSearch && !navigation.isInSelectionMode
     }
 
-    private var compactHeadingWidth: CGFloat? {
-        MailRootMessageListTitlePolicy.compactHeadingMaxWidth(
+    private var measuresListHeadingColumn: Bool {
+        MailRootMessageListTitlePolicy.measuresListColumn(
+            regularWidth: horizontalSizeClass == .regular, accessibilitySize: dynamicTypeSize.isAccessibilitySize,
+            unfolded: unfoldedDivision != nil
+        )
+    }
+
+    private var listHeadingMaxWidth: CGFloat? {
+        if measuresListHeadingColumn {
+            return MailRootMessageListTitlePolicy.regularAccessibilityHeadingWidth(
+                columnWidth: listHeadingColumnWidth ?? messageListColumnWidth?.minimum ?? 280,
+                showsCompose: !dockHostsCompose
+            )
+        }
+        return MailRootMessageListTitlePolicy.compactHeadingMaxWidth(
             isAccessibilitySize: dynamicTypeSize.isAccessibilitySize,
             isVerticalSplit: unfoldedDivision?.orientation == .vertical,
             roomyContainerWidth: dockHostsCompose ? rootHingeObservation.containerSize.width : nil
@@ -7916,21 +7935,29 @@ public struct BrevMailRootView: View {
         }
     }
 
+    private var initialRetentionRevision: Int? {
+        startupPhase.retentionRevision(loadingSources: isLoadingSources, sourceRevision: sourceSectionsRevision)
+    }
+
     /// Enforce the saved offline-retention policy across every loaded
     /// folder by pruning cached message bodies that now fall outside the
-    /// window. Runs once in the background startup phase and again whenever
+    /// window. Runs after startup has loaded the sources and again whenever
     /// the retention setting changes (`.brevMailboxSyncSettingsDidChange`).
     /// Backends without a local body cache no-op; folders with a cold
     /// header cache no-op (no dates to compare). Idempotent.
     @MainActor
-    private func applyRetentionSweep() async {
-        let settings = settingsStore.accountMailboxSyncSettings()
+    private func applyRetentionSweep(initial: Bool = false) async {
+        let sections = initial ? sourceSections.filter {
+            $0.loadError == nil && !$0.folders.isEmpty && startupPhase.needsInitialRetention(for: $0.id)
+        } : sourceSections
+        guard sourceSections.isEmpty || !sections.isEmpty else { return }
         let fallbackSourceID = sourceSections.isEmpty ? await fallbackRetentionSourceID() : nil
+        if initial, let fallbackSourceID, !startupPhase.needsInitialRetention(for: fallbackSourceID) { return }
         let targets = MailRetentionSweepPlan.targets(
-            sourceSections: sourceSections,
+            sourceSections: sections,
             fallbackSourceID: fallbackSourceID,
             fallbackFolders: folders,
-            settings: settings
+            settings: settingsStore.accountMailboxSyncSettings()
         )
         for (sourceID, folders) in Dictionary(grouping: targets, by: \.sourceID) {
             guard !Task.isCancelled, let backend = connectedBackend(forAccountID: sourceID.accountID) else { continue }
@@ -7952,6 +7979,7 @@ public struct BrevMailRootView: View {
                     )
                 }
             }
+            if initial { startupPhase.finishedInitialRetention(for: sourceID) }
         }
     }
 

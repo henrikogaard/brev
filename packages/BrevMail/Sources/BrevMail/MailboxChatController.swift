@@ -188,7 +188,10 @@ final class MailboxChatController: ObservableObject {
     private let controllerInstanceID = UUID()
     private var sessionPartitionKey: SessionPartition
     private var conversationResetEpoch: UInt64 = 0
+    private var externalSessionEpoch: UInt64 = 0
+    private var externalMailScope: AIAgentMailScope?
     private var activeRequestGeneration: UInt64 = 0
+    private var queuedSubmission: Task<Void, Never>?
     private let attachmentConsentNotificationCenter: NotificationCenter
     private let maxMessages: Int
     private let maxBytes: Int
@@ -395,15 +398,26 @@ final class MailboxChatController: ObservableObject {
     }
 
     private var externalPartitionKey: String {
-        // Each partition change increments the epoch. No mailbox identifiers need to leave the controller.
-        "\(controllerInstanceID.uuidString)#\(conversationResetEpoch)"
+        "\(controllerInstanceID.uuidString)#\(externalSessionEpoch)"
     }
 
-    private func invalidateExternalSession() {
-        if let backend = aiBackend as? ACPAgentBackend, let accountID = sourceID?.accountID {
-            let partition = externalPartitionKey
-            Task { await backend.invalidateConversation(accountID: accountID, partitionKey: partition) }
-        }
+    @discardableResult
+    private func invalidateExternalSession() -> Task<Void, Never>? {
+        let partition = externalPartitionKey
+        externalSessionEpoch &+= 1
+        externalMailScope = nil
+        guard let backend = aiBackend as? ACPAgentBackend, let accountID = sourceID?.accountID else { return nil }
+        return Task { await backend.invalidateConversation(accountID: accountID, partitionKey: partition) }
+    }
+
+    // A linked reply can change the grant without changing the chat. Rotate only when
+    // sending, so selecting a reply never interrupts an answer. Returning to the old
+    // scope then opens a fresh ACP session that replays the intervening turns.
+    private func prepareExternalSession(for scope: AIAgentMailScope) -> Task<Void, Never>? {
+        guard aiBackend?.capabilities.contains(.externalAgentSession) == true else { return nil }
+        defer { externalMailScope = scope }
+        guard let externalMailScope, externalMailScope != scope else { return nil }
+        return invalidateExternalSession()
     }
 
     private func resetSession() {
@@ -476,16 +490,41 @@ final class MailboxChatController: ObservableObject {
     func submit(
         userText: String,
         starterIntent: MailboxChatStarterIntent?,
-        allowAttachmentReading: Bool
+        allowAttachmentReading: Bool,
+        visibleSelection: (context: MailboxAgentActiveContext?, folder: Folder?)? = nil
     ) -> Task<Void, Never> {
+        if let queuedSubmission { return queuedSubmission }
         let generation = activeRequestGeneration
         let previousDraft = draft
-        let selection = activeContext
-        return Task {
-            guard generation == activeRequestGeneration, selection == activeContext, !isSending else { return }
-            if draft == previousDraft { draft = "" }
-            await send(userText: userText, starterIntent: starterIntent, allowAttachmentReading: allowAttachmentReading)
+        // The view can already show the next message before its configuration task runs.
+        // Only the controller has the validated membership for a resolved thread.
+        let selection: MailboxAgentActiveContext
+        let folder: Folder?
+        if let visibleSelection, activeContext.restrictedThreadID == nil {
+            folder = visibleSelection.folder
+            selection = Self.resolvedActiveContext(
+                explicit: visibleSelection.context, scope: scope, sourceID: sourceID, focusedFolder: folder
+            )
+        } else {
+            folder = focusedFolder
+            selection = activeContext
         }
+        let task = Task {
+            guard generation == activeRequestGeneration else { return }
+            queuedSubmission = nil
+            guard !Task.isCancelled, !isSending, selection.accountID == activeContext.accountID,
+                  selection.mailScope == activeContext.mailScope else { return }
+            // Keep the original selection for "this message" in a stable inbox or sender chat.
+            // A thread's selection is also its trusted membership anchor and must still match.
+            if case .thread = scope, selection != activeContext { return }
+            if draft == previousDraft { draft = "" }
+            await send(
+                userText: userText, starterIntent: starterIntent, allowAttachmentReading: allowAttachmentReading,
+                referenceDate: Date(), activeContext: selection, focusedFolder: folder
+            )
+        }
+        queuedSubmission = task
+        return task
     }
 
     func send(
@@ -493,6 +532,16 @@ final class MailboxChatController: ObservableObject {
         starterIntent: MailboxChatStarterIntent? = nil,
         allowAttachmentReading: Bool = false,
         referenceDate: Date = Date()
+    ) async {
+        await send(
+            userText: userText, starterIntent: starterIntent, allowAttachmentReading: allowAttachmentReading,
+            referenceDate: referenceDate, activeContext: activeContext, focusedFolder: focusedFolder
+        )
+    }
+
+    private func send(
+        userText: String, starterIntent: MailboxChatStarterIntent?, allowAttachmentReading: Bool,
+        referenceDate: Date, activeContext: MailboxAgentActiveContext, focusedFolder: Folder?
     ) async {
         let message = userText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty else { return }
@@ -504,8 +553,8 @@ final class MailboxChatController: ObservableObject {
         turns.append(.user(message))
 
         if starterIntent == nil,
-           shouldPreserveDeterministicActionRoute(for: message) {
-            await sendAction(message: message)
+           shouldPreserveDeterministicActionRoute(for: message, activeContext: activeContext, focusedFolder: focusedFolder) {
+            await sendAction(message: message, focusedFolder: focusedFolder)
             return
         }
 
@@ -529,6 +578,7 @@ final class MailboxChatController: ObservableObject {
                 message: message,
                 aiBackend: aiBackend,
                 toolRuntime: toolRuntime,
+                context: activeContext,
                 allowAttachmentReading: allowAttachmentReading
             )
             return
@@ -537,7 +587,7 @@ final class MailboxChatController: ObservableObject {
         if starterIntent == nil {
             switch MailboxChatIntentRouter.classify(message) {
             case .action:
-                await sendAction(message: message)
+                await sendAction(message: message, focusedFolder: focusedFolder)
                 return
             case .answer:
                 break
@@ -573,7 +623,6 @@ final class MailboxChatController: ObservableObject {
         let history = recentMessages(maxBytes: maxBytes)
         let historyBytes = history.reduce(0) { $0 + $1.content.utf8.count }
         let scope = scope
-        let focusedFolder = focusedFolder
         let actionFolders = actionFolders
         let actionSourceScope = actionSourceScope
         let sentFolderIDs = Set(actionFolders.filter { $0.role == .sent }.map(\.id))
@@ -740,6 +789,7 @@ final class MailboxChatController: ObservableObject {
 
     func cancel() {
         activeRequestGeneration &+= 1
+        queuedSubmission = nil
         inFlightTask?.cancel()
         inFlightTask = nil
         if let activeID = confirmingPlanID, !inFlightConfirmationCardIDs.contains(activeID) {
@@ -777,7 +827,9 @@ final class MailboxChatController: ObservableObject {
         }
     }
 
-    private func shouldPreserveDeterministicActionRoute(for message: String) -> Bool {
+    private func shouldPreserveDeterministicActionRoute(
+        for message: String, activeContext: MailboxAgentActiveContext, focusedFolder: Folder?
+    ) -> Bool {
         // Keep sender-cleanup workflows (trash, spam, archive, permanent delete) on the agentic runner.
         if MailboxAgentCleanupIntentParser.parse(userText: message, activeContext: activeContext) != nil {
             return false
@@ -809,7 +861,7 @@ final class MailboxChatController: ObservableObject {
         }
     }
 
-    private func sendAction(message: String) async {
+    private func sendAction(message: String, focusedFolder: Folder?) async {
         guard isScopeReadyForActions else {
             turns.append(.clarification(
                 text: scopeUnavailableMessage,
@@ -832,7 +884,6 @@ final class MailboxChatController: ObservableObject {
         let search = scopedSearch
         let sourceID = sourceID
         let actionFolders = actionFolders
-        let focusedFolder = focusedFolder
         let actionSourceScope = actionSourceScope
         let supportsAllMailArchive = supportsAllMailArchive
         let actionProviderLabel = actionProviderLabel
@@ -988,6 +1039,7 @@ final class MailboxChatController: ObservableObject {
         message: String,
         aiBackend: any AIBackend,
         toolRuntime: MailboxToolRuntime,
+        context: MailboxAgentActiveContext,
         allowAttachmentReading: Bool
     ) async {
         cancel()
@@ -1002,8 +1054,8 @@ final class MailboxChatController: ObservableObject {
             attachmentConsentNotificationCenter: attachmentConsentNotificationCenter
         )
         let currentHistory = agentHistory
-        let context = activeContext
         let untrustedSeen = hasReadUntrustedContentInPartition
+        let revocation = prepareExternalSession(for: context.mailScope)
         let externalPartitionKey = externalPartitionKey
 
         let task = Task<MailboxChatTurnKind?, Never> { [weak self] in
@@ -1015,6 +1067,8 @@ final class MailboxChatController: ObservableObject {
             var pendingPaint: Task<Void, Never>?
             defer { pendingPaint?.cancel() }
             do {
+                await revocation?.value
+                try Task.checkCancellation()
                 let outcome = try await runner.runTurn(
                     userText: message,
                     history: currentHistory,
