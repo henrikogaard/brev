@@ -363,8 +363,29 @@ struct MessageListViewportMarker {
 /// An opt-in marker for the isolated launch harness. Loading headers can
 /// finish well before AppKit attaches the first row in the visible area.
 #if DEBUG
-private final class FirstRowMarker: NSView {
-    static var pending = ProcessInfo.processInfo.environment["BREV_PERF_FIRST_ROW"] == "1"
+@MainActor
+final class FirstRowProbe {
+    static let launch = FirstRowProbe(enabled: ProcessInfo.processInfo.environment["BREV_PERF_FIRST_ROW"] == "1") {
+        MailUIPerformanceDiagnostics.logFirstVisibleRow()
+    }
+
+    private(set) var pending: Bool
+    private let report: () -> Void
+
+    init(enabled: Bool, report: @escaping () -> Void) {
+        pending = enabled
+        self.report = report
+    }
+
+    func record() {
+        guard pending else { return }
+        pending = false
+        report()
+    }
+}
+
+final class FirstRowMarker: NSView {
+    var probe = FirstRowProbe.launch
     private var scheduled = false
 
     override func viewDidMoveToWindow() {
@@ -372,22 +393,40 @@ private final class FirstRowMarker: NSView {
         checkVisibilityAfterLayout()
     }
 
-    override func layout() {
-        super.layout()
-        // A row may attach with an empty frame and receive its size later.
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
         checkVisibilityAfterLayout()
     }
 
-    private func checkVisibilityAfterLayout() {
-        guard Self.pending, !scheduled, window != nil else { return }
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        // AppKit can resize a leaf without calling its layout method.
+        checkVisibilityAfterLayout()
+    }
+
+    override func layout() {
+        super.layout()
+        checkVisibilityAfterLayout()
+    }
+
+    override func viewWillDraw() {
+        super.viewWillDraw()
+        // An ancestor can reveal a clipped row without resizing the marker.
+        checkVisibilityAfterLayout()
+    }
+
+    func checkVisibilityAfterLayout() {
+        guard probe.pending, !scheduled, window != nil else { return }
         scheduled = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             scheduled = false
-            guard Self.pending, window != nil, visibleRect.height > 0,
-                  enclosingScrollView != nil else { return }
-            Self.pending = false
-            MailUIPerformanceDiagnostics.logFirstVisibleRow()
+            guard probe.pending, window != nil, !isHiddenOrHasHiddenAncestor,
+                  !frame.isEmpty, enclosingScrollView != nil else { return }
+            // On a non-clipping view, visibleRect can extend beyond its bounds.
+            let visibleBounds = visibleRect.intersection(bounds)
+            guard !visibleBounds.isEmpty else { return }
+            probe.record()
         }
     }
 }
@@ -396,12 +435,17 @@ private final class FirstRowMarker: NSView {
 extension MessageListViewportMarker: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         #if DEBUG
-        if FirstRowMarker.pending { return FirstRowMarker() }
+        if FirstRowProbe.launch.pending { return FirstRowMarker() }
         #endif
         return NSView()
     }
 
-    func updateNSView(_ view: NSView, context: Context) { viewport.register(view, id: id) }
+    func updateNSView(_ view: NSView, context: Context) {
+        viewport.register(view, id: id)
+        #if DEBUG
+        (view as? FirstRowMarker)?.checkVisibilityAfterLayout()
+        #endif
+    }
 }
 #else
 extension MessageListViewportMarker: UIViewRepresentable {

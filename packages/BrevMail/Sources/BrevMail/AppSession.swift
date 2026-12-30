@@ -2337,24 +2337,31 @@ public final class AppSession {
     /// Flushes deferred mailbox writes and the encrypted assistant history
     /// before process suspension or termination, even without a disconnect.
     public func flushLocalCaches() async {
-        await flushLocalCaches(chatStore: .shared)
+        await flushLocalCaches { try? await MailboxChatStore.shared.flush() }
+        // A reply or clear may have arrived while a slower mailbox was finishing.
+        if !Task.isCancelled { try? await MailboxChatStore.shared.flush() }
     }
 
-    func flushLocalCaches(chatStore: MailboxChatStore) async {
-        for backend in backends.values {
-            await backend.flushLocalCaches()
+    func flushLocalCaches(flushChat: @MainActor () async -> Void) async {
+        // Give each mailbox and chat the full quit deadline.
+        await withTaskGroup(of: Void.self) { group in
+            for backend in backends.values {
+                group.addTask { await backend.flushLocalCaches() }
+            }
+            await flushChat()
         }
-        try? await chatStore.flush()
     }
 
     #if os(iOS)
     /// Ask iOS for time to finish pending mailbox and chat saves before suspension.
     public func flushLocalCachesBeforeSuspension() {
-        BackgroundSaveTime.run(begin: BackgroundSaveTime.begin(named: "Save mail and chat history")) {
-            await self.flushLocalCaches()
-        }
+        flushLocalCachesBeforeSuspension(begin: BackgroundSaveTime.begin(named: "Save mail and chat history"))
     }
     #endif
+
+    func flushLocalCachesBeforeSuspension(begin: BackgroundSaveTime.Begin) {
+        BackgroundSaveTime.run(begin: begin) { await self.flushLocalCaches() }
+    }
 
     public func finishInitialMailboxSelection(for accountID: BrevAccount.ID) {
         guard pendingInitialMailboxSelectionAccountID == accountID else { return }

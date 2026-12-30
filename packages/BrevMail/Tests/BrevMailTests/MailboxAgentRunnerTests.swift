@@ -2950,6 +2950,7 @@ struct MailboxAgentRunnerTests {
         for await _ in started {
             break
         }
+        let questionID = try #require(controller.lastSubmittedQuestionID)
         store.append(other, to: key)
         #expect(controller.isSending)
         if stop { controller.cancel() }
@@ -2974,9 +2975,12 @@ struct MailboxAgentRunnerTests {
         let updated = AssistantExchange.split(controller.turns)
         #expect(updated.compactMap(\.question) == [other.question, later.question, question])
         #expect(updated.last?.turns == latest.turns)
+        #expect(updated.last?.id == questionID)
+        #expect(controller.lastSubmittedQuestionID == questionID)
 
         let retry = controller.submit(userText: question, starterIntent: nil, allowAttachmentReading: false, origin: .retry)
         await retry.value
+        #expect(controller.lastSubmittedQuestionID != questionID)
         let requests = await backend.recordedRequests
         try #require(requests.count == 2)
         #expect(requests[0].sessionPartitionKey != requests[1].sessionPartitionKey)

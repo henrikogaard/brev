@@ -169,6 +169,9 @@ scripts/perf/time_profile.py runs "$OUT/scroll/time-profile.xml"
   list row in the visible area (`ui.list.visible`). This approximates layout
   readiness. Actual frame presentation and successful input need separate
   checks. Older builds and empty lists leave that measurement blank.
+  Summary and comparison output report observed (`n`) and `missing` counts
+  for each metric. Percentiles use observed samples only. Check missing
+  counts before interpreting slow launches or comparing two builds.
   With two apps it runs them in pairs and alternates which goes first.
   Each app first gets one unrecorded warm-up launch, because a new copy's
   first launch also pays for its container and registration. Compare two

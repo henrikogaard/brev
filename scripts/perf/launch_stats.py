@@ -70,15 +70,12 @@ def nearest_rank(values, percent):
 
 
 def describe(values):
+    total = len(values)
     values = [value for value in values if value is not None]
+    result = {"n": len(values), "missing": total - len(values)}
     if not values:
-        return {"n": 0}
-    result = {
-        "n": len(values),
-        "median": statistics.median(values),
-        "min": min(values),
-        "max": max(values),
-    }
+        return result
+    result.update(median=statistics.median(values), min=min(values), max=max(values))
     if len(values) >= 20:
         result["p95"] = nearest_rank(values, 95)
     return result

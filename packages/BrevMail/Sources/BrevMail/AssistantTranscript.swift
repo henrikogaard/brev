@@ -17,17 +17,19 @@ import SwiftUI
 
 /// A question and everything that came of it.
 struct AssistantExchange: Identifiable, Equatable {
-    /// Position of its first turn in the conversation.
-    let id: Int
+    private static let preambleID = UUID()
+    let id: UUID
+    /// The service captions are indexed by turn, independent of scroll identity.
+    let startIndex: Int
     var turns: [MailboxChatTurnKind]
 
     /// Splits a conversation so that every question starts a new exchange.
     static func split(_ turns: [MailboxChatTurnKind]) -> [Self] {
         turns.enumerated().reduce(into: []) { exchanges, item in
-            if case .user = item.element {
-                exchanges.append(Self(id: item.offset, turns: [item.element]))
+            if case .question(let question) = item.element {
+                exchanges.append(Self(id: question.id, startIndex: item.offset, turns: [item.element]))
             } else if exchanges.isEmpty {
-                exchanges.append(Self(id: item.offset, turns: [item.element]))
+                exchanges.append(Self(id: preambleID, startIndex: item.offset, turns: [item.element]))
             } else {
                 exchanges[exchanges.count - 1].turns.append(item.element)
             }
@@ -36,7 +38,7 @@ struct AssistantExchange: Identifiable, Equatable {
 
     /// What was asked, for asking it again.
     var question: String? {
-        if case .user(let text)? = turns.first { return text }
+        if case .question(let question)? = turns.first { return question.text }
         return nil
     }
 }
@@ -60,7 +62,7 @@ struct AssistantTranscript: View {
     let onAskAgain: (String) -> Void
 
     private static let edge = BrevSpacing.lg
-    @State private var topExchange: Int?
+    @State private var topExchange: UUID?
 
     var body: some View {
         let exchanges = AssistantExchange.split(controller.turns)
@@ -104,8 +106,8 @@ struct AssistantTranscript: View {
                     guard let key, let position else { return }
                     controller.setReadingPosition(position, for: key)
                 }
-                .onChange(of: exchanges.last?.id) { old, latest in
-                    guard let old, let latest, latest > old else { return }
+                .onChange(of: controller.lastSubmittedQuestionID) { _, latest in
+                    guard let latest else { return }
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { topExchange = latest }
                 }
         }
@@ -115,7 +117,7 @@ struct AssistantTranscript: View {
     private func exchangeView(_ exchange: AssistantExchange, services: [Int: String], isLatest: Bool) -> some View {
         VStack(alignment: .leading, spacing: BrevSpacing.md) {
             ForEach(Array(exchange.turns.enumerated()), id: \.offset) { offset, turn in
-                if let service = services[exchange.id + offset] {
+                if let service = services[exchange.startIndex + offset] {
                     AssistantCaption(text: service)
                 }
                 AssistantTurnView(
@@ -152,7 +154,7 @@ extension MailboxChatTurnKind {
     /// Where the turn's text was made. A question has none.
     var providerLabel: String? {
         switch self {
-        case .user: nil
+        case .question: nil
         case .streaming(_, _, let label),
              .answer(_, _, let label),
              .clarification(_, let label),
@@ -210,8 +212,8 @@ private struct AssistantTurnView: View {
 
     var body: some View {
         switch turn {
-        case .user(let text):
-            question(text)
+        case .question(let prompt):
+            question(prompt.text)
         case .streaming:
             AssistantStreamingTurn(transcript: controller.transcript)
         case .answer(let text, let citations, _):

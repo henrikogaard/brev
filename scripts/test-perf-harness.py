@@ -47,6 +47,18 @@ class LaunchStatsTests(unittest.TestCase):
         self.assertNotIn("p95", STATS.describe(list(range(1, 20))))
         self.assertEqual(STATS.describe(list(range(1, 21)))["p95"], 19)
 
+    def test_summary_counts_missing_markers_per_metric(self):
+        runs = [
+            {"label": "a", "row_ms": value, "ready_ms": 50, "list_ms": 30, "rss_mb": None}
+            for value in [*range(1, 22), None]
+        ]
+        metrics = STATS.summary(runs)["a"]
+        self.assertEqual(metrics["row_ms"]["n"], 21)
+        self.assertEqual(metrics["row_ms"]["missing"], 1)
+        self.assertEqual(metrics["row_ms"]["p95"], 20)
+        self.assertEqual(metrics["ready_ms"]["missing"], 0)
+        self.assertEqual(metrics["rss_mb"], {"n": 0, "missing": 22})
+
     def test_sign_test_matches_exact_binomial(self):
         self.assertAlmostEqual(STATS.sign_test(13, 2), 0.0074, places=4)
         self.assertEqual(STATS.sign_test(5, 5), 1.0)
@@ -63,6 +75,8 @@ class LaunchStatsTests(unittest.TestCase):
         ]
         result = STATS.compare(runs, "a", "b")
         self.assertEqual(result["pairs"], 2)
+        self.assertEqual(result["base"]["missing"], 0)
+        self.assertEqual(result["candidate"]["missing"], 1)
         self.assertEqual((result["candidate_faster"], result["candidate_slower"]), (1, 1))
         self.assertEqual(result["median_delta_ms"], -25)
 

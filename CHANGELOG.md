@@ -177,7 +177,7 @@ All notable changes to Brev are documented here.
 
 ### Ask Brev and AI Writer
 
-- If you ask questions in two windows, both answers appear in the conversation. **Try Again** leaves your draft and its attachment permission for your next message. Brev waits for pending chat saves when you quit or leave the app.
+- If you ask questions in two windows, both answers appear in the conversation. A reply from the other window keeps your place while you read. **Try Again** leaves your draft and its attachment permission for your next message. Brev saves chat history alongside your mail when you quit or leave the app.
 - On Mac, cancelling setup stops the assistant being tested. If an assistant asks you to sign in on your first question, trying again starts a fresh connection.
 - Keep separate conversations in **Inbox**, **This thread** and **This sender**. Opening other mail leaves your Inbox conversation in place. Brev saves completed questions and answers encrypted on this device. Use **Start Over** to clear one conversation or **Chat History** to turn off saving and remove all saved chats.
 - Ask Brev updates long answers in batches and leaves the sender history alone while you chat. Mail tools check the selected mailbox and conversation before returning results.

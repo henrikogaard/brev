@@ -104,17 +104,22 @@ struct MailboxChatStoreTests {
         #expect(restored.exchanges(for: senderKey) == [senderPair])
         #expect(restored.exchanges(for: thread) == [pair])
         #expect(restored.draft(for: thread).isEmpty)
+        #expect(!plain.contains(pair.prompt.id.uuidString))
+        let legacy = Data(#"{"question":"Prior question","answer":"Prior answer"}"#.utf8)
+        #expect(try JSONDecoder().decode(MailboxChatExchange.self, from: legacy) == pair)
+        let position = try #require(restored.exchanges(for: thread).first?.prompt.id)
+        #expect(position != pair.prompt.id)
         for target in [inboxKey, thread, other] {
-            restored.setReadingPosition(0, for: target)
+            restored.setReadingPosition(position, for: target)
         }
         restored.clear(inboxKey)
         #expect(restored.readingPosition(for: inboxKey) == nil)
-        #expect(restored.readingPosition(for: thread) == 0)
+        #expect(restored.readingPosition(for: thread) == position)
         #expect(restored.exchanges(for: inboxKey).isEmpty)
         #expect(restored.exchanges(for: thread) == [pair])
         await restored.removeAccount("work")
         #expect(restored.readingPosition(for: thread) == nil)
-        #expect(restored.readingPosition(for: other) == 0)
+        #expect(restored.readingPosition(for: other) == position)
         let afterRemoval = MailboxChatStore(fileURL: url, cipher: cipher)
         await afterRemoval.prepare()
         #expect(afterRemoval.exchanges(for: thread).isEmpty)
@@ -460,17 +465,30 @@ struct MailboxChatStoreTests {
         for await _ in started {
             break
         }
+        let local = try #require(inspector.lastSubmittedQuestionID)
+        #expect(AssistantExchange.split(inspector.turns).last?.id == local)
         await page.send(userText: "Who replied?")
+        let remote = try #require(page.lastSubmittedQuestionID)
+        let key = try #require(inspector.conversationKey)
+        page.setReadingPosition(remote, for: key)
         #expect(inspector.isSending)
         #expect(inspector.turns == [.user("What happened?")])
         release.finish()
         await task.value
 
-        let key = try #require(inspector.conversationKey)
         #expect(store.exchanges(for: key).map(\.question) == ["Who replied?", "What happened?"])
-        #expect(inspector.turns == page.turns)
-        #expect(inspector.turns == makeController(RecordingBackend()).turns)
+        let reopened = makeController(RecordingBackend())
+        for controller in [inspector, page, reopened] {
+            #expect(controller.turns == page.turns)
+            #expect(AssistantExchange.split(controller.turns).map(\.id) == [remote, local])
+        }
+        #expect(store.readingPosition(for: key) == remote)
+        #expect(inspector.lastSubmittedQuestionID == local)
+        #expect(page.lastSubmittedQuestionID == remote)
+        #expect(reopened.lastSubmittedQuestionID == nil)
         await inspector.send(userText: "And then?")
+        #expect(inspector.lastSubmittedQuestionID != local)
+        #expect(page.lastSubmittedQuestionID == remote)
         let prompt = await slow.last
         #expect(prompt.contains(AIMessage(role: .user, content: "Who replied?")))
         #expect(prompt.contains(AIMessage(role: .user, content: "What happened?")))

@@ -20,8 +20,31 @@ enum MailboxChatScope: Equatable, Sendable {
     case account
 }
 
+/// A question keeps its scroll anchor across windows, even if another question
+/// has identical text. Archives and content comparisons use only the text.
+struct MailboxChatQuestion: Codable, Equatable, Sendable {
+    let text: String
+    let id: UUID
+
+    init(_ text: String, id: UUID = UUID()) {
+        self.text = text
+        self.id = id
+    }
+
+    init(from decoder: Decoder) throws {
+        try self.init(decoder.singleValueContainer().decode(String.self))
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(text)
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.text == rhs.text }
+}
+
 enum MailboxChatTurnKind: Equatable, Sendable {
-    case user(String)
+    case question(MailboxChatQuestion)
     case streaming(text: String, status: String?, providerLabel: String)
     case answer(text: String, citations: [MailboxChatCitation], providerLabel: String)
     case actionReview(MailboxActionAgentPlan, providerLabel: String)
@@ -35,6 +58,10 @@ enum MailboxChatTurnKind: Equatable, Sendable {
     case receiptFilingReview(ReceiptFilingProposal, accountID: String, providerLabel: String)
     case clarification(text: String, providerLabel: String)
     case error(text: String, providerLabel: String)
+
+    static func user(_ text: String) -> Self {
+        .question(MailboxChatQuestion(text))
+    }
 }
 
 struct MailboxChatCitation: Equatable, Identifiable, Sendable {

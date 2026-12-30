@@ -70,7 +70,8 @@ struct MailboxChatKey: Hashable, Codable, Sendable {
 /// Only completed text pairs cross the persistence boundary. Tool output, source cards,
 /// in-progress actions, attachment answers and the unsent draft stay out of the archive.
 struct MailboxChatExchange: Codable, Equatable, Sendable {
-    let question: String
+    let prompt: MailboxChatQuestion
+    var question: String { prompt.text }
     let answer: String
 
     // Available for navigation in this process, never encoded.
@@ -78,13 +79,13 @@ struct MailboxChatExchange: Codable, Equatable, Sendable {
     var memoryOnly = false
 
     private enum CodingKeys: String, CodingKey {
-        case question
+        case prompt = "question"
         case answer
     }
 
-    init(question: String, answer: String, citations: [MailboxChatCitation] = []) {
+    init(question: String, answer: String, citations: [MailboxChatCitation] = [], id: UUID = UUID()) {
         self.citations = Array(citations.prefix(12))
-        self.question = MailboxToolRuntime.redactSignInCodes(question)
+        prompt = MailboxChatQuestion(MailboxToolRuntime.redactSignInCodes(question), id: id)
         self.answer = MailboxToolRuntime.redactSignInCodes(answer)
     }
 
@@ -95,7 +96,7 @@ struct MailboxChatExchange: Codable, Equatable, Sendable {
     }
 
     func turns(providerLabel: String) -> [MailboxChatTurnKind] {
-        [.user(question), .answer(text: answer, citations: citations, providerLabel: providerLabel)]
+        [.question(prompt), .answer(text: answer, citations: citations, providerLabel: providerLabel)]
     }
 }
 
@@ -137,7 +138,7 @@ final class MailboxChatStore {
     private let fileURL: URL?
     private let cipher: LocalStoreCipher
     private var records: [Record] = []
-    @ObservationIgnored private var readingPositions: [MailboxChatKey: Int] = [:]
+    @ObservationIgnored private var readingPositions: [MailboxChatKey: UUID] = [:]
     private var drafts: [MailboxChatKey: String] = [:]
     private var draftOrder: [MailboxChatKey] = []
     private(set) var isUnavailable = false
@@ -210,9 +211,9 @@ final class MailboxChatStore {
     }
 
     /// Scroll events stay in memory and never invalidate other chat views.
-    func readingPosition(for key: MailboxChatKey) -> Int? { readingPositions[key] }
+    func readingPosition(for key: MailboxChatKey) -> UUID? { readingPositions[key] }
 
-    func setReadingPosition(_ position: Int, for key: MailboxChatKey) {
+    func setReadingPosition(_ position: UUID, for key: MailboxChatKey) {
         guard records.contains(where: { $0.key == key }) else { return }
         readingPositions[key] = position
     }
@@ -297,6 +298,7 @@ final class MailboxChatStore {
     /// A suspended keychain or disk write must not hold the Mac quit deadline
     /// open. Cancelling the caller stops waiting, leaving the atomic save alone.
     static func waitForWrite(_ write: Task<Void, Error>) async throws {
+        try Task.checkCancellation()
         let (completion, signal) = AsyncThrowingStream<Void, Error>.makeStream()
         Task {
             do {

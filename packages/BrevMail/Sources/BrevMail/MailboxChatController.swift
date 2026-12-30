@@ -148,9 +148,12 @@ final class MailboxChatController: ObservableObject {
         set { store?.setSavesHistory(newValue) }
     }
 
-    func readingPosition(for key: MailboxChatKey) -> Int? { store?.readingPosition(for: key) }
+    /// Only a local submission asks the transcript to move to a new question.
+    private(set) var lastSubmittedQuestionID: UUID?
 
-    func setReadingPosition(_ position: Int, for key: MailboxChatKey) {
+    func readingPosition(for key: MailboxChatKey) -> UUID? { store?.readingPosition(for: key) }
+
+    func setReadingPosition(_ position: UUID, for key: MailboxChatKey) {
         store?.setReadingPosition(position, for: key)
     }
 
@@ -439,6 +442,7 @@ final class MailboxChatController: ObservableObject {
         invalidateExternalSession()
         if !transientDraft.isEmpty { transientDraft = "" }
         completed = []
+        lastSubmittedQuestionID = nil
         turns = []
         actionConfirmations = [:]
         agentHistory = []
@@ -452,7 +456,9 @@ final class MailboxChatController: ObservableObject {
     private func remember(
         question: String, answer: String, citations: [MailboxChatCitation], updateAgentHistory: Bool
     ) {
-        let pair = MailboxChatExchange(question: question, answer: answer, citations: citations)
+        let pair = MailboxChatExchange(
+            question: question, answer: answer, citations: citations, id: lastSubmittedQuestionID ?? UUID()
+        )
         if let conversationKey { store?.append(pair, to: conversationKey, origin: controllerInstanceID) }
         completed = Array((completed + [pair]).suffix(MailboxChatStore.maxExchanges))
         if updateAgentHistory {
@@ -484,7 +490,7 @@ final class MailboxChatController: ObservableObject {
 
         let additions = pairs.flatMap { $0.turns(providerLabel: aiBackend.transparencyLabel) }
         if beforeQuestion, let question = turns.lastIndex(where: {
-            if case .user = $0 { return true }
+            if case .question = $0 { return true }
             return false
         }) {
             turns.insert(contentsOf: additions, at: question)
@@ -498,7 +504,7 @@ final class MailboxChatController: ObservableObject {
     /// successful answer was committed belongs after that answer.
     private func mergeRemainingExchanges() {
         switch turns.last {
-        case .user, .error:
+        case .question, .error:
             mergeIncomingExchanges(beforeQuestion: true)
         default:
             mergeIncomingExchanges()
@@ -613,7 +619,9 @@ final class MailboxChatController: ObservableObject {
             resultText: "User moved on without approving the pending action.",
             isError: false
         )
-        turns.append(.user(message))
+        let question = MailboxChatQuestion(message)
+        lastSubmittedQuestionID = question.id
+        turns.append(.question(question))
 
         if starterIntent == nil,
            shouldPreserveDeterministicActionRoute(for: message, activeContext: activeContext, focusedFolder: focusedFolder) {
