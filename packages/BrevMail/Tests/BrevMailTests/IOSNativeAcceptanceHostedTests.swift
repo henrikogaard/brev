@@ -92,6 +92,59 @@ struct IOSNativeAcceptanceHostedTests {
         )
     }
 
+    @Test("iPad accessibility headings fit the list toolbar with Compose in either location", arguments: [
+        (CGFloat(320), false, DynamicTypeSize.accessibility3),
+        (CGFloat(340), true, DynamicTypeSize.accessibility5),
+        (CGFloat(460), true, DynamicTypeSize.accessibility5)
+    ])
+    func regularAccessibilityHeading(column: CGFloat, showsCompose: Bool, size: DynamicTypeSize) {
+        let budget = MailRootMessageListTitlePolicy.regularAccessibilityHeadingWidth(
+            columnWidth: column, showsCompose: showsCompose
+        )
+        let view = MailCompactListHeading(
+            title: "Innboks", subtitle: "11 uleste · Studio", unreadCount: 11,
+            isCompactWidth: false, maxWidth: budget
+        )
+        .brevTheme(.graphite)
+        .environment(\.horizontalSizeClass, .regular)
+        .environment(\.dynamicTypeSize, size)
+        let host = UIHostingController(rootView: view)
+        host.view.traitOverrides.horizontalSizeClass = .regular
+        let fitted = host.sizeThatFits(in: CGSize(width: column, height: 44))
+        let traits = UITraitCollection(preferredContentSizeCategory: .extraLarge)
+        let font = UIFont.preferredFont(forTextStyle: .headline, compatibleWith: traits)
+        let titleWidth = ("Innboks" as NSString).size(withAttributes: [.font: font]).width
+        #expect(fitted.width >= titleWidth - 1)
+        #expect(fitted.width <= budget + 0.5)
+        #expect(fitted.height > 0 && fitted.height <= 44.5)
+    }
+
+    @Test("An attached marker inside a hidden reusable cell cannot steal a scroll correction")
+    func hiddenCellMarker() {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+        let scroll = UIScrollView(frame: window.bounds)
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.contentSize = CGSize(width: 390, height: 1500)
+        window.addSubview(scroll)
+        let viewport = MessageListViewport()
+        let cells = [160, 420].map { y in
+            let cell = UIView(frame: CGRect(x: 0, y: y, width: 390, height: 64))
+            let marker = UIView(frame: cell.bounds)
+            cell.addSubview(marker)
+            scroll.addSubview(cell)
+            viewport.register(marker, id: "message")
+            return cell
+        }
+        for cell in cells {
+            for candidate in cells {
+                candidate.isHidden = candidate !== cell
+            }
+            #expect(viewport.correctOffset(of: "message", to: -13))
+            #expect(abs(scroll.contentOffset.y - cell.frame.minY - 13) <= 0.5)
+        }
+        withExtendedLifetime(window) {}
+    }
+
     @Test("BrevMailRootView preserves selection across portrait/landscape rotation and search on iPhone")
     func mailWorkspacePortraitLandscapeNavigationAndSearch() throws {
         let backend = MockBackend()

@@ -34,10 +34,10 @@ struct MessageListPresentationSnapshotTests {
         let groups = grouped ? stride(from: 0, to: rows.count, by: 1000).map {
             Section(id: $0, rows: Array(rows[$0 ..< $0 + 1000]))
         } : []
-        func makeWindow(startID: String?) -> MessageListWindow<Section, Row> {
-            MessageListWindow(rows: rows, sections: groups, members: \.rows, startID: startID)
+        func makeWindow(start: MessageListWindowStart?) -> MessageListWindow<Section, Row> {
+            MessageListWindow(rows: rows, sections: groups, members: \.rows, start: start)
         }
-        var window = makeWindow(startID: nil)
+        var window = makeWindow(start: nil)
         for forward in [true, false] {
             var traversed = Set<String>()
             for _ in 0 ..< 100 {
@@ -46,14 +46,14 @@ struct MessageListPresentationSnapshotTests {
                 #expect(rendered.map(\.id) == rows[window.bounds].map(\.id))
                 traversed.formUnion(rendered.map(\.id))
                 if !(forward ? window.hasOlder : window.hasNewer) { break }
-                let next = makeWindow(startID: window.startID(movingForward: forward))
+                let next = makeWindow(start: window.start(movingForward: forward))
                 #expect(next.bounds.overlaps(window.bounds))
                 window = next
             }
             #expect(traversed.count == rows.count)
         }
         let last = try #require(window.index(of: "9999"))
-        let jumped = makeWindow(startID: window.startID(at: last - MessageListViewport.capacity / 2))
+        let jumped = makeWindow(start: window.start(at: last - MessageListViewport.capacity / 2))
         #expect(jumped.bounds.contains(last))
     }
 
@@ -66,10 +66,55 @@ struct MessageListPresentationSnapshotTests {
             Section(id: 2, rows: []),
             Section(id: 3, rows: Array(inserted.dropFirst(400)))
         ]
-        let window = MessageListWindow(rows: inserted, sections: groups, members: \.rows, startID: "100")
+        let original = MessageListWindow<Section, Row>(rows: rows, sections: [], members: \.rows, start: nil)
+        let window = MessageListWindow(rows: inserted, sections: groups, members: \.rows, start: original.start(at: 100))
         #expect(window.groups.map(\.id) == [1, 2, 3])
         #expect(window.groups.first?.rows.first?.id == "100")
         #expect(window.bounds.lowerBound == 101)
+    }
+
+    @Test("removing a deep window's first row keeps its neighbors until a scope reset", arguments: [false, true])
+    @MainActor
+    func removedWindowStart(grouped: Bool) throws {
+        let rows = (0 ..< 10000).map { Row(id: String($0)) }
+        let viewport = MessageListViewport()
+        func makeWindow(_ rows: [Row]) -> MessageListWindow<Section, Row> {
+            let groups = grouped ? [
+                Section(id: 1, rows: Array(rows.prefix(4200))),
+                Section(id: 2, rows: Array(rows.dropFirst(4200)))
+            ] : []
+            return MessageListWindow(rows: rows, sections: groups, members: \.rows, start: viewport.start)
+        }
+        let start = try #require(makeWindow(rows).start(at: 8000))
+        viewport.move(to: start)
+        var changed = rows
+        changed.remove(at: 8000)
+        changed.insert(contentsOf: [Row(id: "newer"), Row(id: "new")], at: 0)
+        let following = makeWindow(changed)
+        #expect(following.bounds.lowerBound == 8002)
+        #expect(changed[following.bounds.lowerBound].id == "8001")
+
+        changed.removeSubrange(8002 ..< 8010)
+        #expect(makeWindow(changed).bounds.lowerBound == 8000)
+        let shorter = Array(changed.prefix(8100))
+        #expect(makeWindow(shorter).bounds.upperBound == shorter.count)
+        viewport.reset()
+        #expect(makeWindow(shorter).bounds.lowerBound == 0)
+    }
+
+    @Test("collapsing the section containing a deep window preserves its disclosure")
+    func collapsedWindowStart() throws {
+        let rows = (0 ..< 10000).map { Row(id: String($0)) }
+        var groups = stride(from: 0, to: rows.count, by: 1000).map {
+            Section(id: $0, rows: Array(rows[$0 ..< $0 + 1000]))
+        }
+        let window = MessageListWindow(rows: rows, sections: groups, members: \.rows, start: nil)
+        let start = try #require(window.start(at: 8300))
+        groups[8] = Section(id: 8000, rows: [])
+        let collapsed = MessageListWindow(rows: rows, sections: groups, members: \.rows, start: start)
+        #expect(collapsed.groups.first?.id == 8000)
+        #expect(collapsed.groups.last?.rows.first?.id == "9000")
+        #expect(collapsed.bounds.lowerBound == 8000)
     }
 
     @Test("10k-row cached inbox consumes an older page through the production projection and navigation path")

@@ -233,6 +233,7 @@ public struct BrevMailRootView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @State private var listHeadingColumnWidth: CGFloat?
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -402,9 +403,6 @@ public struct BrevMailRootView: View {
     /// Provider-native search syntax for the currently selected source, when
     /// that source exposes a help contract through `MailBackend`.
     @State private var selectedSearchSyntaxDescription: ServerSearchSyntaxDescription?
-    /// Guards the once-per-session retention enforcement pass so it runs
-    /// after the first workspace load rather than on every folder reload.
-    @State private var didRunInitialRetentionSweep = false
     /// Startup phase controller: cold → cachedUsable → interactive → background.
     @State private var startupPhase = MailStartupPhaseController()
     @State private var deferredStartupAccountIDs: Set<ObjectIdentifier> = []
@@ -1229,6 +1227,12 @@ public struct BrevMailRootView: View {
                 case .cold, .background:
                     break
                 }
+            }
+            // A timeout can leave only some accounts available. A successful
+            // retry runs maintenance for the newly available sources.
+            .task(id: initialRetentionRevision) {
+                guard initialRetentionRevision != nil, !Task.isCancelled else { return }
+                await applyRetentionSweep(initial: true)
             }
             // Live change streams start only after first usable content,
             // tear down cleanly on macOS sleep or iOS backgrounding, and
@@ -4379,6 +4383,11 @@ public struct BrevMailRootView: View {
         // controls, and results together without crowding the reader toolbar.
         #if os(iOS)
             .mailListSearch(navigation: navigation, configuration: listSearchConfiguration)
+            .onGeometryChange(for: CGFloat?.self) { [measuresListHeadingColumn] proxy in
+                measuresListHeadingColumn ? proxy.size.width.rounded(.down) : nil
+            } action: { width in
+                listHeadingColumnWidth = width
+            }
             .navigationTitle(Text(verbatim: showsPortraitListHeading ? "" : selectedMessageDestinationTitle))
             .navigationBarTitleDisplayMode(.inline)
             .mailListNavigationSubtitle(nativeListSubtitle)
@@ -4836,14 +4845,14 @@ public struct BrevMailRootView: View {
         }
         #else
         if !navigation.isInSelectionMode {
-            if usesCompactListHeading {
+            if usesThemedListHeading {
                 ToolbarItem(placement: .principal) {
                     MailCompactListHeading(
                         title: selectedMessageDestinationTitle,
-                        subtitle: selectedMessageDestinationSubtitle,
+                        subtitle: horizontalSizeClass == .compact ? selectedMessageDestinationSubtitle : unreadFirstSubtitle,
                         unreadCount: selectedMessageDestinationUnreadCount,
                         isCompactWidth: horizontalSizeClass == .compact,
-                        maxWidth: compactHeadingWidth
+                        maxWidth: listHeadingMaxWidth
                     )
                 }
             }
@@ -4947,15 +4956,27 @@ public struct BrevMailRootView: View {
         workspaceLayout.usesDrawer && !navigation.isInSelectionMode && unfoldedEditor != .search
     }
 
-    // A phone or narrow Duo list needs the adaptive subtitle so the unread
-    // count survives a long account name. Preserve the full label for VoiceOver.
-    private var usesCompactListHeading: Bool {
-        (horizontalSizeClass == .compact || unfoldedDivision?.orientation == .vertical)
-            && !navigation.hasActiveSearch && !navigation.isInSelectionMode
+    // Use the same themed secondary text and adaptive unread count on iPad and iPhone.
+    // A portrait drawer already draws its own heading below the toolbar.
+    private var usesThemedListHeading: Bool {
+        !showsPortraitListHeading && !navigation.hasActiveSearch && !navigation.isInSelectionMode
     }
 
-    private var compactHeadingWidth: CGFloat? {
-        MailRootMessageListTitlePolicy.compactHeadingMaxWidth(
+    private var measuresListHeadingColumn: Bool {
+        MailRootMessageListTitlePolicy.measuresListColumn(
+            regularWidth: horizontalSizeClass == .regular, accessibilitySize: dynamicTypeSize.isAccessibilitySize,
+            unfolded: unfoldedDivision != nil
+        )
+    }
+
+    private var listHeadingMaxWidth: CGFloat? {
+        if measuresListHeadingColumn {
+            return MailRootMessageListTitlePolicy.regularAccessibilityHeadingWidth(
+                columnWidth: listHeadingColumnWidth ?? messageListColumnWidth?.minimum ?? 280,
+                showsCompose: !dockHostsCompose
+            )
+        }
+        return MailRootMessageListTitlePolicy.compactHeadingMaxWidth(
             isAccessibilitySize: dynamicTypeSize.isAccessibilitySize,
             isVerticalSplit: unfoldedDivision?.orientation == .vertical,
             roomyContainerWidth: dockHostsCompose ? rootHingeObservation.containerSize.width : nil
@@ -4963,9 +4984,12 @@ public struct BrevMailRootView: View {
     }
 
     private var nativeListSubtitle: String? {
-        guard !showsPortraitListHeading, !usesCompactListHeading, !navigation.isInSelectionMode else { return nil }
-        // The native iPad subtitle truncates its trailing edge in a narrow column.
-        return MailRootMessageListTitlePolicy.subtitle(
+        guard !showsPortraitListHeading, !usesThemedListHeading, !navigation.isInSelectionMode else { return nil }
+        return unreadFirstSubtitle
+    }
+
+    private var unreadFirstSubtitle: String? {
+        MailRootMessageListTitlePolicy.subtitle(
             context: selectedMessageDestinationContext, unreadCount: selectedMessageDestinationUnreadCount, unreadFirst: true
         )
     }
@@ -7722,13 +7746,7 @@ public struct BrevMailRootView: View {
             loadSourceSections: { await loadSourceSections(supersedingActiveLoads: supersedingActiveLoads) },
             loadMailboxes: { await loadMailboxes() },
             loadFolders: { await loadFolders() },
-            sourceSectionsEmpty: { sourceSections.isEmpty },
-            runInitialRetentionIfNeeded: {
-                if !didRunInitialRetentionSweep {
-                    didRunInitialRetentionSweep = true
-                    await applyRetentionSweep()
-                }
-            }
+            sourceSectionsEmpty: { sourceSections.isEmpty }
         )
         advanceStartupPhaseAfterWorkspaceLoad()
         consumePendingNotificationRoute(pendingNotificationRoute?.wrappedValue)
@@ -7917,21 +7935,29 @@ public struct BrevMailRootView: View {
         }
     }
 
+    private var initialRetentionRevision: Int? {
+        startupPhase.retentionRevision(loadingSources: isLoadingSources, sourceRevision: sourceSectionsRevision)
+    }
+
     /// Enforce the saved offline-retention policy across every loaded
     /// folder by pruning cached message bodies that now fall outside the
-    /// window. Runs once after the first workspace load and again whenever
+    /// window. Runs after startup has loaded the sources and again whenever
     /// the retention setting changes (`.brevMailboxSyncSettingsDidChange`).
     /// Backends without a local body cache no-op; folders with a cold
     /// header cache no-op (no dates to compare). Idempotent.
     @MainActor
-    private func applyRetentionSweep() async {
-        let settings = settingsStore.accountMailboxSyncSettings()
-        let fallbackSourceID = await fallbackRetentionSourceID()
+    private func applyRetentionSweep(initial: Bool = false) async {
+        let sections = initial ? sourceSections.filter {
+            $0.loadError == nil && !$0.folders.isEmpty && startupPhase.needsInitialRetention(for: $0.id)
+        } : sourceSections
+        guard sourceSections.isEmpty || !sections.isEmpty else { return }
+        let fallbackSourceID = sourceSections.isEmpty ? await fallbackRetentionSourceID() : nil
+        if initial, let fallbackSourceID, !startupPhase.needsInitialRetention(for: fallbackSourceID) { return }
         let targets = MailRetentionSweepPlan.targets(
-            sourceSections: sourceSections,
+            sourceSections: sections,
             fallbackSourceID: fallbackSourceID,
             fallbackFolders: folders,
-            settings: settings
+            settings: settingsStore.accountMailboxSyncSettings()
         )
         for (sourceID, folders) in Dictionary(grouping: targets, by: \.sourceID) {
             guard !Task.isCancelled, let backend = connectedBackend(forAccountID: sourceID.accountID) else { continue }
@@ -7953,6 +7979,7 @@ public struct BrevMailRootView: View {
                     )
                 }
             }
+            if initial { startupPhase.finishedInitialRetention(for: sourceID) }
         }
     }
 
@@ -8093,7 +8120,12 @@ public struct BrevMailRootView: View {
             rootStatus = MailboxLoadPresentation.loadErrorStatus(for: firstError)
             updateUnreadBadge()
         } else {
-            applyLoadedSourceSections(loadedSections)
+            // The final progress callback already reconciled selection, the
+            // badge and the widget snapshot. Only reconcile again if the
+            // sections changed while awaiting the worker, or it had no results.
+            if loadResults.isEmpty || sourceSections != loadedSections {
+                applyLoadedSourceSections(loadedSections)
+            }
             shouldRetryMailboxLoad = !loadSummary.failures.isEmpty
             shouldRetrySourceSections = !loadSummary.failures.isEmpty
             shouldRetryFolderLoad = false
@@ -8425,7 +8457,6 @@ public struct BrevMailRootView: View {
         navigation.currentFolderHeaders = []
         navigation.endSelection()
         applySelectedSourceSection(fallback)
-        updateUnreadBadge()
     }
 
     private func syncSelectedSourceState() {

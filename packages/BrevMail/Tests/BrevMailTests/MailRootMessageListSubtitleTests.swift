@@ -69,4 +69,32 @@ struct MailRootMessageListSubtitleTests {
             isAccessibilitySize: true, isVerticalSplit: true, roomyContainerWidth: container
         ) == 64)
     }
+
+    @Test("An unfolded phone still uses the compact toolbar budget at regular width")
+    func unfoldedToolbar() {
+        #expect(!MailRootMessageListTitlePolicy.measuresListColumn(
+            regularWidth: true, accessibilitySize: true, unfolded: true
+        ))
+        #expect(MailRootMessageListTitlePolicy.measuresListColumn(
+            regularWidth: true, accessibilitySize: true, unfolded: false
+        ))
+        #expect(!MailRootMessageListTitlePolicy.measuresListColumn(
+            regularWidth: false, accessibilitySize: true, unfolded: false
+        ))
+        #expect(!MailRootMessageListTitlePolicy.measuresListColumn(
+            regularWidth: true, accessibilitySize: false, unfolded: false
+        ))
+    }
+
+    @Test("Regular accessibility headings use the list column and reserve room for Compose", arguments: [
+        (280, 64, 104), (320, 96, 144), (340, 116, 164), (460, 200, 200)
+    ] as [(CGFloat, CGFloat, CGFloat)])
+    func regularHeading(column: CGFloat, withCompose: CGFloat, withoutCompose: CGFloat) {
+        #expect(MailRootMessageListTitlePolicy.regularAccessibilityHeadingWidth(
+            columnWidth: column, showsCompose: true
+        ) == withCompose)
+        #expect(MailRootMessageListTitlePolicy.regularAccessibilityHeadingWidth(
+            columnWidth: column, showsCompose: false
+        ) == withoutCompose)
+    }
 }

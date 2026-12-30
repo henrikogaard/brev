@@ -13,13 +13,18 @@
 import SwiftUI
 #if os(macOS)
 import AppKit
-
-private typealias MessageListMarker = NSView
 #else
 import UIKit
-
-private typealias MessageListMarker = UIView
 #endif
+
+/// The row starting a deep window can disappear on delete or rethreading.
+/// Follow its successor, then fall back to the prior offset for bulk edits.
+struct MessageListWindowStart: Equatable {
+    let id: String
+    let successorID: String?
+    let sectionID: AnyHashable?
+    let offset: Int
+}
 
 /// Retain mail metadata for filtering, shortcuts and selection, but give
 /// List only a bounded slice of parents. A move always overlaps the prior
@@ -41,7 +46,7 @@ struct MessageListWindow<Section: Identifiable, Item: Identifiable> where Item.I
 
     init(
         rows: [Item], sections: [Section], members: (Section) -> [Item],
-        startID: String?, enabled: Bool = true, position: ((String) -> Int?)? = nil
+        start: MessageListWindowStart?, enabled: Bool = true, position: ((String) -> Int?)? = nil
     ) {
         self.position = position
         allRows = rows
@@ -57,11 +62,25 @@ struct MessageListWindow<Section: Identifiable, Item: Identifiable> where Item.I
             return
         }
 
-        let start = startID.flatMap { id in
+        func index(_ id: String) -> Int? {
             if let position { return position(id) }
             return Self.index(of: id, rows: rows, groups: original)
-        } ?? 0
-        let lower = min(start, total - limit)
+        }
+        func resolve(_ start: MessageListWindowStart) -> Int {
+            if let row = index(start.id) ?? start.successorID.flatMap(index) { return row }
+            // A disclosure can hide the entire slice within a large date
+            // group. Keep its header reachable so the user can reopen it.
+            if let sectionID = start.sectionID {
+                var offset = 0
+                for group in original {
+                    if group.rows.isEmpty, AnyHashable(group.id) == sectionID { return offset }
+                    offset += group.rows.count
+                }
+            }
+            return start.offset
+        }
+        let first = start.map(resolve) ?? 0
+        let lower = min(first, total - limit)
         let range = lower ..< lower + limit
         bounds = range
         self.rows = original.isEmpty ? Array(rows[range]) : []
@@ -84,18 +103,25 @@ struct MessageListWindow<Section: Identifiable, Item: Identifiable> where Item.I
     var hasNewer: Bool { bounds.lowerBound > 0 }
     var hasOlder: Bool { bounds.upperBound < count }
 
-    func startID(movingForward forward: Bool) -> String? {
+    func start(movingForward forward: Bool) -> MessageListWindowStart? {
         let step = MessageListViewport.capacity / 3
-        return startID(at: bounds.lowerBound + (forward ? step : -step))
+        return start(at: bounds.lowerBound + (forward ? step : -step))
     }
 
-    func startID(at offset: Int) -> String? {
+    func start(at offset: Int) -> MessageListWindowStart? {
         let first = min(offset, count - MessageListViewport.capacity)
-        guard first > 0 else { return nil }
-        if allGroups.isEmpty { return allRows[first].id }
-        var position = first
+        guard first > 0, let firstRow = row(at: first) else { return nil }
+        return MessageListWindowStart(
+            id: firstRow.id, successorID: row(at: first + 1)?.id,
+            sectionID: firstRow.sectionID, offset: first
+        )
+    }
+
+    private func row(at offset: Int) -> (id: String, sectionID: AnyHashable?)? {
+        if allGroups.isEmpty { return (allRows[offset].id, nil) }
+        var position = offset
         for group in allGroups {
-            if position < group.rows.count { return group.rows[position].id }
+            if position < group.rows.count { return (group.rows[position].id, AnyHashable(group.id)) }
             position -= group.rows.count
         }
         return nil
@@ -122,34 +148,59 @@ struct MessageListWindow<Section: Identifiable, Item: Identifiable> where Item.I
 @Observable
 @MainActor
 final class MessageListViewport {
+    #if os(macOS)
+    typealias Marker = NSView
+    private typealias NativeScrollView = NSScrollView
+    #else
+    typealias Marker = UIView
+    private typealias NativeScrollView = UIScrollView
+    #endif
+    private typealias MarkerGeometry = (offset: CGFloat, height: CGFloat, isAtTop: Bool, scroll: NativeScrollView)
+
     nonisolated static let capacity = 480
-    private(set) var startID: String?
+    private(set) var start: MessageListWindowStart?
     private(set) var revision = 0
     @ObservationIgnored private var anchors: [(id: String, offset: CGFloat)] = []
-    @ObservationIgnored private var markers = NSMapTable<MessageListMarker, NSString>.weakToStrongObjects()
+    @ObservationIgnored private var markers = NSMapTable<Marker, NSString>.weakToStrongObjects()
+    @ObservationIgnored private var waitingForRow: String?
+    #if os(macOS)
+    @ObservationIgnored private weak var listScrollView: NSScrollView?
+    #endif
 
-    fileprivate func register(_ marker: MessageListMarker, id: String) {
+    /// A second window shift must wait for the final offset correction or cancellation.
+    var hasPendingRestore: Bool { !anchors.isEmpty }
+
+    func register(_ marker: Marker, id: String) {
         markers.setObject(id as NSString, forKey: marker)
+        guard waitingForRow == id else { return }
+        // Representables can register before they have a superview. Let the
+        // current layout finish before looking up the newly attached cell.
+        waitingForRow = nil
+        finishRestore(of: id, generation: revision)
     }
 
     func cancelRestore() {
+        waitingForRow = nil
         anchors.removeAll()
     }
 
     func reset() {
         cancelRestore()
-        startID = nil
+        start = nil
     }
 
     /// Capture immediately before changing the data, never before an
     /// asynchronous fetch. Someone at the very top should see new arrivals.
     func preservePosition(includingTop: Bool = false) {
-        guard anchors.isEmpty else { return }
+        guard !hasPendingRestore else { return }
         var candidates: [(id: String, offset: CGFloat)] = []
-        for case let marker as MessageListMarker in markers.keyEnumerator() {
+        for case let marker as Marker in markers.keyEnumerator() {
             guard let key = markers.object(forKey: marker), let frame = geometry(of: marker),
                   frame.offset < frame.height, frame.offset + marker.bounds.height > 0 else { continue }
             if frame.isAtTop, !includingTop { return }
+            #if os(macOS)
+            listScrollView = frame.scroll
+            #endif
             candidates.append((key as String, frame.offset))
         }
         guard !candidates.isEmpty else { return }
@@ -157,10 +208,12 @@ final class MessageListViewport {
         revision &+= 1
     }
 
-    func move(to id: String?) {
-        guard startID != id, anchors.isEmpty else { return }
-        preservePosition(includingTop: true)
-        withTransaction(MessageListPageProgress.publication(tailOnly: false)) { startID = id }
+    func move(to newStart: MessageListWindowStart?) {
+        guard start != newStart, !hasPendingRestore else { return }
+        withTransaction(MessageListPageProgress.publication(tailOnly: false)) {
+            preservePosition(includingTop: true)
+            start = newStart
+        }
     }
 
     /// Only an explicit keyboard jump can replace a pending viewport restore.
@@ -170,10 +223,10 @@ final class MessageListViewport {
         in window: MessageListWindow<Section, Item>,
         proxy: ScrollViewProxy
     ) {
-        anchors.removeAll()
+        cancelRestore()
         if window.hasNewer || window.hasOlder,
            let position = window.index(of: parent ?? id), !window.bounds.contains(position) {
-            startID = window.startID(at: position - Self.capacity / 2)
+            start = window.start(at: position - Self.capacity / 2)
             DispatchQueue.main.async { proxy.scrollTo(id) }
         } else {
             proxy.scrollTo(id)
@@ -182,46 +235,76 @@ final class MessageListViewport {
 
     func restore<Section, Item>(proxy: ScrollViewProxy, in window: MessageListWindow<Section, Item>) {
         guard let anchor = anchors.first(where: { window.index(of: $0.id) != nil }) else {
-            anchors.removeAll()
+            cancelRestore()
             return
         }
         if let index = window.index(of: anchor.id), !window.bounds.contains(index) {
-            startID = window.startID(at: index - Self.capacity / 2)
+            start = window.start(at: index - Self.capacity / 2)
         }
         let generation = revision
         DispatchQueue.main.async { [weak self] in
-            guard let self, revision == generation, !anchors.isEmpty else { return }
+            guard let self, revision == generation, hasPendingRestore else { return }
             if !correctOffset(of: anchor.id, to: anchor.offset) {
                 // Large bursts and window shifts may have recycled the cell.
-                proxy.scrollTo(anchor.id, anchor: .top)
+                withTransaction(MessageListPageProgress.publication(tailOnly: false)) {
+                    proxy.scrollTo(anchor.id, anchor: .top)
+                }
             }
-            DispatchQueue.main.async { [weak self] in
-                guard let self, revision == generation, !anchors.isEmpty else { return }
-                _ = correctOffset(of: anchor.id, to: anchor.offset)
-                anchors.removeAll()
+            finishRestore(of: anchor.id, generation: generation)
+        }
+    }
+
+    private func finishRestore(of id: String, generation: Int) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, revision == generation, let anchor = anchors.first(where: { $0.id == id }) else { return }
+            if correctOffset(of: id, to: anchor.offset) {
+                cancelRestore()
+                return
+            }
+            // scrollTo can finish before List creates the destination view.
+            // Resume on registration, with a cutoff if that row disappears.
+            waitingForRow = id
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(500)) { [weak self] in
+                guard let self, revision == generation, waitingForRow == id else { return }
+                _ = correctOffset(of: id, to: anchor.offset)
+                cancelRestore()
             }
         }
     }
 
-    private func marker(for id: String) -> MessageListMarker? {
-        for case let marker as MessageListMarker in markers.keyEnumerator() where marker.window != nil {
-            if markers.object(forKey: marker) as String? == id { return marker }
+    private func geometry(for id: String) -> MarkerGeometry? {
+        // During cell reuse the outgoing marker can still be in the window.
+        // Keep looking until a matching row has usable geometry.
+        for case let marker as Marker in markers.keyEnumerator() {
+            guard markers.object(forKey: marker) as String? == id, let frame = geometry(of: marker) else { continue }
+            return frame
         }
         return nil
     }
 
     #if os(macOS)
-    private func geometry(of marker: NSView) -> (offset: CGFloat, height: CGFloat, isAtTop: Bool)? {
-        guard marker.window != nil, let scroll = marker.enclosingScrollView, let document = scroll.documentView,
-              document.isFlipped else { return nil }
+    private func geometry(of marker: NSView) -> MarkerGeometry? {
+        guard marker.window != nil, !marker.isHiddenOrHasHiddenAncestor, let scroll = marker.enclosingScrollView,
+              let document = scroll.documentView, document.isFlipped else { return nil }
         let visible = scroll.contentView.bounds
         let top = visible.minY + scroll.contentInsets.top
-        return (marker.convert(marker.bounds, to: document).minY - top, visible.height, top <= 1)
+        // A recycled SwiftUI background can still have its old frame while
+        // the table already knows the destination row's actual position.
+        let y: CGFloat
+        if let table = document as? NSTableView {
+            let row = table.row(for: marker)
+            guard row >= 0, row < table.numberOfRows else { return nil }
+            y = table.rect(ofRow: row).minY
+        } else {
+            y = marker.convert(marker.bounds, to: document).minY
+        }
+        return (y - top, visible.height, top <= 1, scroll)
     }
 
-    private func correctOffset(of id: String, to offset: CGFloat) -> Bool {
-        guard let marker = marker(for: id),
-              let frame = geometry(of: marker), let scroll = marker.enclosingScrollView else { return false }
+    func correctOffset(of id: String, to offset: CGFloat) -> Bool {
+        listScrollView?.layoutSubtreeIfNeeded()
+        guard let frame = geometry(for: id) else { return false }
+        let scroll = frame.scroll
         let delta = frame.offset - offset
         if abs(delta) > 0.5 {
             let clip = scroll.contentView
@@ -234,24 +317,25 @@ final class MessageListViewport {
     }
     #else
     private func scrollView(of marker: UIView) -> UIScrollView? {
-        var ancestor = marker.superview
+        var ancestor: UIView? = marker
         while let view = ancestor {
+            guard !view.isHidden else { return nil }
             if let scroll = view as? UIScrollView { return scroll }
             ancestor = view.superview
         }
         return nil
     }
 
-    private func geometry(of marker: UIView) -> (offset: CGFloat, height: CGFloat, isAtTop: Bool)? {
+    private func geometry(of marker: UIView) -> MarkerGeometry? {
         guard marker.window != nil, let scroll = scrollView(of: marker) else { return nil }
         let visible = scroll.bounds
         let top = visible.minY + scroll.adjustedContentInset.top
-        return (marker.convert(marker.bounds, to: scroll).minY - top, visible.height, top <= 1)
+        return (marker.convert(marker.bounds, to: scroll).minY - top, visible.height, top <= 1, scroll)
     }
 
-    private func correctOffset(of id: String, to offset: CGFloat) -> Bool {
-        guard let marker = marker(for: id),
-              let frame = geometry(of: marker), let scroll = scrollView(of: marker) else { return false }
+    func correctOffset(of id: String, to offset: CGFloat) -> Bool {
+        guard let frame = geometry(for: id) else { return false }
+        let scroll = frame.scroll
         let delta = frame.offset - offset
         if abs(delta) > 0.5 {
             let minimum = -scroll.adjustedContentInset.top

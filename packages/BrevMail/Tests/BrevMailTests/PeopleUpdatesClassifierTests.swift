@@ -1016,9 +1016,9 @@ struct PeopleUpdatesClassifierTests {
         #expect(counts == PeopleUpdatesCounts(peopleCount: 2, updatesCount: 1, allCount: 3))
     }
 
-    @Test("UnifiedInboxListView.NavigationItemsCache reuses cached headers for identical key and buffer")
+    @Test("Unified reader reconciliation and rendering share a projection per key and source buffer")
     func unifiedNavigationItemsCacheReusesCachedProjection() {
-        let cache = UnifiedInboxListView.NavigationItemsCache()
+        let cache = UnifiedInboxPresentationSnapshotCache()
         let sourceA = MailSourceID(accountID: "acct-a", mailboxID: "box-a")
         let sourceB = MailSourceID(accountID: "acct-b", mailboxID: "box-b")
         let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
@@ -1064,54 +1064,34 @@ struct PeopleUpdatesClassifierTests {
             localeIdentifier: "en_US_POSIX"
         )
 
-        cache.store(items, for: key, sourceItems: items)
+        var builds = 0
+        func snapshot(_ key: UnifiedInboxPresentationSnapshotCache.Key, _ source: [UnifiedInboxItem])
+            -> UnifiedInboxPresentationSnapshot {
+            cache.snapshot(for: key, items: source) {
+                builds += 1
+                return UnifiedInboxPresentationSnapshot(
+                    visibleItems: source, pinnedMessageIDs: [], groupByDate: key.groupByDate,
+                    collapsedDateSectionIDs: [], referenceDate: Self.now, sourceItems: source
+                )
+            }
+        }
 
-        var fallbackCalls = 0
-        let headersA = cache.headers(for: sourceA, key: key, sourceItems: items) {
-            fallbackCalls += 1
-            return items
-        }
-        let headersARepeated = cache.headers(for: sourceA, key: key, sourceItems: items) {
-            fallbackCalls += 1
-            return items
-        }
-        let headersB = cache.headers(for: sourceB, key: key, sourceItems: items) {
-            fallbackCalls += 1
-            return items
-        }
-        #expect(fallbackCalls == 0)
+        let headersA = snapshot(key, items).navigationHeaders(for: sourceA)
+        let rendered = snapshot(key, items)
+        #expect(rendered.visibleItems.count == 2)
         #expect(headersA.map(\.id) == ["a-1"])
-        #expect(headersARepeated.map(\.id) == ["a-1"])
-        #expect(headersB.map(\.id) == ["b-1"])
+        #expect(headersA.sharesRetainedBuffer(with: rendered.navigationHeaders(for: sourceA)))
+        #expect(rendered.navigationHeaders(for: sourceB).map(\.id) == ["b-1"])
+        #expect(builds == 1)
 
-        // A changed key forces fallback recomputation.
-        let differentKey = UnifiedInboxPresentationSnapshotCache.Key(
-            pinnedMessageIDsRaw: "a-1",
-            groupByDate: true,
-            collapsedDateSectionIDs: [],
-            groupByThread: true,
-            activeInboxCategory: .all,
-            inboxClassificationModeRaw: "",
-            workflowVisibilityMode: .active,
-            workflowState: .defaults,
-            mailboxFilter: .none,
-            savedSearchText: "",
-            savedSearchQuery: nil,
-            mailboxSortOrder: .newestFirst,
-            snoozeWakePromotionEligible: false,
-            temporalInvalidationKey: MailboxListTemporalInvalidationKey(
-                expiredSnoozeCount: 0,
-                lastWeekIncludedCount: 0
-            ),
-            calendarDay: Self.now,
-            calendarIdentifier: .gregorian,
-            calendarTimeZoneIdentifier: "UTC",
-            localeIdentifier: "en_US_POSIX"
-        )
-        _ = cache.headers(for: sourceA, key: differentKey, sourceItems: items) {
-            fallbackCalls += 1
-            return items
-        }
-        #expect(fallbackCalls == 1)
+        let nextPage = Array(items.dropFirst())
+        #expect(snapshot(key, nextPage).navigationHeaders(for: sourceA).isEmpty)
+        #expect(snapshot(key, nextPage).visibleItems.count == 1)
+        #expect(builds == 2)
+
+        var differentKey = key
+        differentKey.inboxCategoryOverrideRevision += 1
+        _ = snapshot(differentKey, nextPage).navigationHeaders(for: sourceB)
+        #expect(builds == 3)
     }
 }

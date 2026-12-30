@@ -207,9 +207,6 @@ struct UnifiedInboxListView: View {
     @State private var unifiedTriageThreadIndex = ProactiveTriageThreadIndex.empty
     /// Unobserved visible-item tracker so scroll appear/disappear never invalidates `List.body`.
     @State private var triageViewportTracker = ProactiveTriageViewportTracker()
-    /// Caches ungrouped workflow navigation headers aligned with `presentationSnapshotCache`
-    /// so row clicks and arrow-key navigation avoid recomputing `makeVisibleItems`.
-    @State private var navigationItemsCache = NavigationItemsCache()
 
     init(
         navigation: MailNavigationState,
@@ -442,6 +439,9 @@ struct UnifiedInboxListView: View {
     var body: some View {
         // Same stage boundaries as the folder list: short generic types at launch (#269).
         MailRenderStage { contentWithQuestions }
+            .onNavigationChange(of: \.mailboxFilter, in: navigation) { _ in viewport.reset() }
+            .onChange(of: mailboxSortOrder) { viewport.reset() }
+            .onChange(of: activeInboxCategory) { viewport.reset() }
             .onChange(of: localMessageWorkflowState) {
                 snoozeWakeScheduleRevision += 1
                 reconcileNavigationAfterItemsChanged(selectFirstIfNeeded: navigation.selectedMessageID != nil)
@@ -942,7 +942,6 @@ struct UnifiedInboxListView: View {
                 now: now,
                 calendar: calendar
             )
-            navigationItemsCache.store(listed.ungroupedItems, for: key, sourceItems: items)
             return UnifiedInboxPresentationSnapshot(
                 visibleItems: listed.items,
                 pinnedMessageIDs: pinnedMessageIDs,
@@ -968,8 +967,7 @@ struct UnifiedInboxListView: View {
     private func makeVisibleItems(
         pinnedMessageIDs: Set<MessageHeader.ID>,
         now: Date,
-        calendar: Calendar,
-        groupThreads: Bool = true
+        calendar: Calendar
     ) -> (
         items: [UnifiedInboxItem],
         ungroupedItems: [UnifiedInboxItem],
@@ -1039,7 +1037,7 @@ struct UnifiedInboxListView: View {
                     MessageListSnoozeWakeEntry(
                         sourceMessageID: SourceMessageID(sourceID: item.sourceID, messageID: item.header.id),
                         headerDate: item.header.date,
-                        threadID: groupThreads && groupByThread && threadedSourceIDs.contains(item.sourceID)
+                        threadID: groupByThread && threadedSourceIDs.contains(item.sourceID)
                             ? item.header.threadID
                             : nil,
                         header: item.header
@@ -1056,7 +1054,7 @@ struct UnifiedInboxListView: View {
             pinnedIDs: pinnedMessageIDs,
             dateOverrides: dateOverrides
         )
-        guard groupThreads, groupByThread else { return (sorted, sorted, [:], dateOverrides, dateOverrides) }
+        guard groupByThread else { return (sorted, sorted, [:], dateOverrides, dateOverrides) }
         let threadCounts = UnifiedInboxThreadGrouping.counts(
             for: sorted,
             isThreadedSource: isThreadedSource
@@ -1069,8 +1067,7 @@ struct UnifiedInboxListView: View {
             effectiveDateOverrides: dateOverrides
         )
         // Reader navigation keeps each message ungrouped with per-message snooze
-        // wake dates (matching the uncached `groupThreads: false` path). Only
-        // re-sort when snooze wake promotion is active in a grouped inbox.
+        // wake dates. Only re-sort when promotion is active in a grouped inbox.
         let ungroupedItems: [UnifiedInboxItem]
         if promotesSnoozes {
             let ungroupedDateOverrides = MessageListSnoozeWakePolicy.effectiveDateOverrides(
@@ -1105,15 +1102,17 @@ struct UnifiedInboxListView: View {
         let accountDotColorsBySourceID = makeAccountDotColorsBySourceID()
         let window: MessageListWindow<UnifiedInboxDateSection, UnifiedInboxItem> = MessageListWindow(
             rows: presentation.visibleItems, sections: presentation.dateSections,
-            members: \.visibleItems, startID: viewport.startID,
+            members: \.visibleItems, start: viewport.start,
             position: collapsedDateSectionIDs.isEmpty && presentation.pinnedItemCount == 0 ? presentation.visibleIndex(for:) : nil
         )
+        // Capture the revision and the slice together, before the reader updates.
+        let viewportRevision = viewport.revision
         // The stage sits outside the List, so rows keep their structural identity.
         return MailRenderStage {
             ScrollViewReader { proxy in
                 List {
                     if window.hasNewer {
-                        MessageListWindowEdge(newer: true) { viewport.move(to: window.startID(movingForward: false)) }
+                        MessageListWindowEdge(newer: true) { viewport.move(to: window.start(movingForward: false)) }
                     }
                     if groupByDate {
                         ForEach(window.groups) { group in
@@ -1132,14 +1131,14 @@ struct UnifiedInboxListView: View {
                         )
                     }
                     if window.hasOlder {
-                        MessageListWindowEdge(newer: false) { viewport.move(to: window.startID(movingForward: true)) }
+                        MessageListWindowEdge(newer: false) { viewport.move(to: window.start(movingForward: true)) }
                     } else {
                         olderMessagesFooter
                             .listRowSeparator(.hidden)
                             .messageListThemedRowBackground()
                     }
                 }
-                .onChange(of: viewport.revision) { viewport.restore(proxy: proxy, in: window) }
+                .onChange(of: viewportRevision, initial: true) { viewport.restore(proxy: proxy, in: window) }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
                 // Keep a realistic row-height floor for date headers (~26 pt)
@@ -3662,60 +3661,6 @@ struct UnifiedInboxListView: View {
         )
     }
 
-    /// Reuses the cached ungrouped projection computed alongside `presentationSnapshotCache`
-    /// so row selection and arrow-key navigation avoid re-running `makeVisibleItems`.
-    @MainActor
-    final class NavigationItemsCache {
-        private var key: UnifiedInboxPresentationSnapshotCache.Key?
-        private var storedItems: [UnifiedInboxItem]?
-        private var ungroupedItems: [UnifiedInboxItem]?
-        private var headersBySourceID: [MailSourceID: [MessageHeader]] = [:]
-
-        func store(
-            _ ungroupedItems: [UnifiedInboxItem],
-            for key: UnifiedInboxPresentationSnapshotCache.Key,
-            sourceItems: [UnifiedInboxItem]
-        ) {
-            self.key = key
-            storedItems = sourceItems
-            self.ungroupedItems = ungroupedItems
-            headersBySourceID.removeAll(keepingCapacity: true)
-        }
-
-        func headers(
-            for sourceID: MailSourceID,
-            key: UnifiedInboxPresentationSnapshotCache.Key,
-            sourceItems: [UnifiedInboxItem],
-            fallback: () -> [UnifiedInboxItem]
-        ) -> [MessageHeader] {
-            if self.key != key || storedItems.map({ sourceItems.sharesRetainedBuffer(with: $0) }) != true {
-                store(fallback(), for: key, sourceItems: sourceItems)
-            }
-            if let ungroupedItems {
-                for item in ungroupedItems {
-                    headersBySourceID[item.sourceID, default: []].append(item.header)
-                }
-                self.ungroupedItems = nil
-            }
-            return headersBySourceID[sourceID] ?? []
-        }
-    }
-
-    private func workflowNavigationHeaders(for sourceID: MailSourceID) -> [MessageHeader] {
-        let now = Date()
-        let key = presentationSnapshotKey(now: now)
-        return navigationItemsCache.headers(for: sourceID, key: key, sourceItems: items) {
-            // Use the list's full visibility predicate and ordering, while retaining
-            // thread members for expanded-row and reader navigation.
-            makeVisibleItems(
-                pinnedMessageIDs: UnifiedInboxPresentationSnapshot.pinnedMessageIDs(from: pinnedMessageIDsRaw),
-                now: now,
-                calendar: calendar,
-                groupThreads: false
-            ).items
-        }
-    }
-
     private func applyWindowChange(_ change: UnifiedInboxWindowChange) {
         guard let amended = change.applying(to: items, cursors: pageCursors) else { return }
         // An in-flight merge captured the old rows before this event.
@@ -3779,7 +3724,7 @@ struct UnifiedInboxListView: View {
         navigation.selectMessage(
             item.header,
             in: item.sourceID,
-            headers: workflowNavigationHeaders(for: item.sourceID),
+            headers: presentationSnapshot.navigationHeaders(for: item.sourceID),
             expandsSelectedMessage: expandsSelectedMessage
         )
         if clearsBulkSelection {
@@ -3794,7 +3739,7 @@ struct UnifiedInboxListView: View {
     private func reconcileNavigationAfterItemsChanged(selectFirstIfNeeded: Bool = false, startsAtTop: Bool = false) {
         navigation.listGroupsConversations = groupByThread
         if let selectedSourceID = navigation.selectedSourceID {
-            let sourceHeaders = workflowNavigationHeaders(for: selectedSourceID)
+            let sourceHeaders = presentationSnapshot.navigationHeaders(for: selectedSourceID)
             if startsAtTop, let selected = navigation.selectedMessageID,
                !sourceHeaders.contains(where: { $0.id == selected }),
                let first = presentationSnapshot.visibleItems.first {
@@ -3833,7 +3778,7 @@ struct UnifiedInboxListView: View {
     /// in after their parent. Keyboard navigation and Select All share this order.
     nonisolated static func keyboardNavigableSequence(
         parents: [UnifiedInboxItem],
-        itemsByThreadKey: [String: [UnifiedInboxItem]],
+        members: (String) -> [UnifiedInboxItem],
         expandedThreadKeys: Set<String>
     ) -> [UnifiedInboxItem] {
         guard !expandedThreadKeys.isEmpty else { return parents }
@@ -3842,7 +3787,7 @@ struct UnifiedInboxListView: View {
             flattened.append(item)
             let threadKey = UnifiedInboxThreadGrouping.key(for: item)
             if expandedThreadKeys.contains(threadKey) {
-                flattened.append(contentsOf: (itemsByThreadKey[threadKey] ?? [])
+                flattened.append(contentsOf: members(threadKey)
                     .filter { $0.id != item.id })
             }
         }

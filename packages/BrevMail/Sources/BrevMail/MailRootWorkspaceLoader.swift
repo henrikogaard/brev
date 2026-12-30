@@ -15,21 +15,19 @@ import Foundation
 /// Startup workspace load orchestration extracted from `BrevMailRootView`.
 ///
 /// Keeps the root view thinner and makes the critical-path order explicit:
-/// source sections first, then mailbox/folder fallback, then one-time retention.
+/// source sections first, then mailbox/folder fallback. Retention waits for the background phase.
 enum MailRootWorkspaceLoader {
     @MainActor
     static func load(
         loadSourceSections: () async -> Void,
         loadMailboxes: () async -> Void,
         loadFolders: () async -> Void,
-        sourceSectionsEmpty: () -> Bool,
-        runInitialRetentionIfNeeded: () async -> Void
+        sourceSectionsEmpty: () -> Bool
     ) async {
         await loadSourceSections()
         if sourceSectionsEmpty() {
             await loadMailboxes()
             await loadFolders()
         }
-        await runInitialRetentionIfNeeded()
     }
 }

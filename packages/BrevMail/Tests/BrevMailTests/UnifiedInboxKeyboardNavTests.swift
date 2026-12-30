@@ -33,7 +33,7 @@ struct UnifiedInboxKeyboardNavTests {
 
         let sequence = UnifiedInboxListView.keyboardNavigableSequence(
             parents: [solo, parent, tail],
-            itemsByThreadKey: [UnifiedInboxThreadGrouping.key(for: parent): [parent, child]],
+            members: { $0 == UnifiedInboxThreadGrouping.key(for: parent) ? [parent, child] : [] },
             expandedThreadKeys: [UnifiedInboxThreadGrouping.key(for: parent)]
         )
 
@@ -48,7 +48,7 @@ struct UnifiedInboxKeyboardNavTests {
 
         let sequence = UnifiedInboxListView.keyboardNavigableSequence(
             parents: [parent],
-            itemsByThreadKey: [UnifiedInboxThreadGrouping.key(for: parent): [parent, child]],
+            members: { $0 == UnifiedInboxThreadGrouping.key(for: parent) ? [parent, child] : [] },
             expandedThreadKeys: []
         )
 
@@ -62,7 +62,7 @@ struct UnifiedInboxKeyboardNavTests {
 
         let sequence = UnifiedInboxListView.keyboardNavigableSequence(
             parents: [parent],
-            itemsByThreadKey: [UnifiedInboxThreadGrouping.key(for: parent): [parent]],
+            members: { $0 == UnifiedInboxThreadGrouping.key(for: parent) ? [parent] : [] },
             expandedThreadKeys: [UnifiedInboxThreadGrouping.key(for: parent)]
         )
 

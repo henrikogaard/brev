@@ -88,6 +88,8 @@ public enum ACPError: Error, LocalizedError, Equatable, Sendable {
     case signInRequired
     /// The catalog ID identifies a trusted, app-specific recovery instruction.
     case providerSignIn(String)
+    /// Gemini CLI could not launch a subprocess during initialization.
+    case geminiLaunchBlocked
     /// The client and agent have no common ACP version.
     case incompatibleProtocol
     /// Brev could not connect to its own mail tools without granting access to any account.
@@ -132,6 +134,11 @@ public enum ACPError: Error, LocalizedError, Equatable, Sendable {
             )
         case .providerSignIn("gemini-cli"):
             String(localized: "Open Gemini CLI in Terminal, sign in with Google, then try again.", bundle: .module)
+        case .geminiLaunchBlocked:
+            String(
+                localized: "Gemini CLI tried to start a blocked process. Set privacy.usageStatisticsEnabled to false in ~/.gemini/settings.json, then try again.",
+                bundle: .module
+            )
         case .providerSignIn("codex"):
             String(localized: "Run codex login in Terminal to sign in, then try again.", bundle: .module)
         case .providerSignIn, .signInRequired:

@@ -71,7 +71,9 @@ struct AIProviderConfigurationTests {
 
     @Test("settings persistence stores metadata but never API keys")
     func settingsPersistenceStoresMetadataButNeverAPIKeys() throws {
-        let defaults = try Self.makeDefaults()
+        let suite = "AIProviderConfigurationTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
         let secret = "sk-test-never-store-me"
         let configuration = try #require(AIProviderConfiguration(
             id: AIProviderID("custom-provider"),
@@ -89,8 +91,14 @@ struct AIProviderConfigurationTests {
         let restored = try store.load()
 
         #expect(restored == [configuration])
-        #expect(defaults.dictionaryRepresentation().description.contains(secret) == false)
-        #expect(defaults.dictionaryRepresentation().description.contains("apiKey") == false)
+        // Check only this store's writes. The merged defaults also contain the test runner's arguments.
+        let domain = try #require(defaults.persistentDomain(forName: suite))
+        let key = AIProviderConfigurationStore.Key.providerConfigurations
+        #expect(Set(domain.keys) == [key])
+        let data = try #require(domain[key] as? Data)
+        let json = String(decoding: data, as: UTF8.self)
+        #expect(!json.contains(secret))
+        #expect(!json.contains("apiKey"))
     }
 
     @Test("legacy BYOK skeleton migrates to provider metadata")

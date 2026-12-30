@@ -11,7 +11,7 @@
  */
 
 #if os(macOS)
-import BrevAgentKit
+@testable import BrevAgentKit
 #endif
 @testable import BrevAI
 import Foundation
@@ -31,6 +31,7 @@ private final class ScriptedAgent: ACPTransport, @unchecked Sendable {
         var authState: String?
         var supportsClose = false
         var silentMethod: String?
+        var startupDelay: Duration?
         /// The agent ends instead of opening a session.
         var endsEarly = false
         /// The program reads what it is sent and never answers.
@@ -86,6 +87,7 @@ private final class ScriptedAgent: ACPTransport, @unchecked Sendable {
               method != script.silentMethod else { return }
         switch method {
         case "initialize":
+            if let delay = script.startupDelay { try await Task.sleep(for: delay) }
             var capabilities: [String: Any] = [:]
             if script.authState != nil { capabilities["auth"] = ["status": [:]] }
             if script.supportsClose { capabilities["sessionCapabilities"] = ["close": [:]] }
@@ -494,6 +496,19 @@ struct ACPAgentLifecycleTests {
         #expect(agent.frames("session/new").count == 2)
     }
 
+    @Test("A cold start can outlast the ordinary request deadline while a silent session still times out")
+    func startupDeadline() async throws {
+        let agent = ScriptedAgent(.init(silentMethod: "session/new", startupDelay: .milliseconds(100)))
+        let client = ACPClient(
+            transport: agent, requestTimeout: .milliseconds(25), initializationTimeout: .seconds(5)
+        )
+        try await client.initialize()
+        await #expect(throws: ACPError.timedOut("session/new")) {
+            try await client.newSession(cwd: "/work", toolServer: nil)
+        }
+        try await eventually { agent.isClosed }
+    }
+
     @Test("A silent agent cannot block real questions forever", arguments: ["initialize", "session/new", "session/prompt"])
     func silentRPC(method: String) async throws {
         let agent = ScriptedAgent(.init(silentMethod: method))
@@ -565,6 +580,37 @@ struct ACPAgentLifecycleTests {
         await #expect(throws: expected) { try await backend(starter).prepare() }
     }
 
+    @Test("A sign-in failure on stderr offers Brev's instructions even without an ACP response", arguments: [
+        ("mistral-vibe", "Please run vibe-acp --setup before using Vibe"),
+        ("antigravity", "Auth required. Run agy acp --login"),
+        ("gemini-cli", "No authentication method selected"),
+        ("codex", "Not logged in. Run an untrusted command"),
+        ("grok", "Unauthorized"),
+    ])
+    func signInOnExit(clientID: String, message: String) async throws {
+        let agent = ScriptedAgent(.init(endsEarly: true, lastWords: message))
+        let client = ACPClient(transport: agent, clientID: clientID)
+        try await client.initialize()
+        await #expect(throws: ACPError.providerSignIn(clientID)) {
+            try await client.newSession(cwd: "/work", toolServer: nil)
+        }
+        #expect(agent.frames("authenticate").isEmpty)
+        #expect(agent.frames("session/prompt").isEmpty)
+    }
+
+    @Test("A provider can exit after initialization but before the next request")
+    func exitsBetweenRequests() async throws {
+        let agent = ScriptedAgent(.init(lastWords: "Please run codex login"))
+        let client = ACPClient(transport: agent, clientID: "codex")
+        try await client.initialize()
+        agent.crash()
+        try await eventually { await !client.isConnected }
+        await #expect(throws: ACPError.providerSignIn("codex")) {
+            try await client.newSession(cwd: "/work", toolServer: nil)
+        }
+        #expect(agent.frames("session/new").isEmpty)
+    }
+
     @Test("A program that never answers is stopped, and Brev says so")
     func givesUpOnSilentProgram() async throws {
         let starter = Starter(.init(isSilent: true))
@@ -585,6 +631,86 @@ struct ACPAgentLifecycleTests {
 #if os(macOS)
 @Suite("An AI app that Brev's helper runs")
 struct LocalAssistantConnectionTests {
+    @Test("Catalog setup opens a no-mail ACP session through XPC and the process sandbox", arguments: [
+        ("mistral-vibe", "vibe-acp"), ("antigravity", "agy"), ("gemini-cli", "gemini"),
+        ("codex", "codex-acp"), ("grok", "grok"),
+    ])
+    func catalogSetup(clientID: String, command: String) async throws {
+        try await checkSetup(clientID: clientID, command: command, blocked: false)
+    }
+
+    @Test("A blocked Gemini startup reports Brev's privacy guidance instead of the Node version")
+    func geminiLaunchBlocked() async throws {
+        await #expect(throws: ACPError.geminiLaunchBlocked) {
+            try await checkSetup(clientID: "gemini-cli", command: "gemini", blocked: true)
+        }
+        #expect(ACPError.geminiLaunchBlocked.signInCommand == nil)
+    }
+
+    private func checkSetup(clientID: String, command: String, blocked: Bool) async throws {
+        let files = FileManager.default
+        let home = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let bin = home.appendingPathComponent("bin")
+        try files.createDirectory(at: bin, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: home) }
+        // Shell built-ins only. Stand-ins verify the actual launch and respond to setup, never a prompt.
+        let script = blocked ? #"""
+        #!/bin/bash -eu
+        IFS= read -r line
+        echo "Error: spawn EPERM" >&2
+        echo "Node.js v24.0.0" >&2
+        exit 1
+        """# : #"""
+        #!/bin/bash -eu
+        case "$0" in
+          */vibe-acp) test "$VIBE_ENABLE_CONNECTORS" = false ;;
+          */agy) test "$*" = "acp --gemini-dir $PWD/state" ;;
+          */gemini) test "$*" = "--acp"; test "$GEMINI_CLI_NO_RELAUNCH" = 1 ;;
+          */codex-acp) test -x "$CODEX_PATH"; test "$INITIAL_AGENT_MODE" = read-only ;;
+          */grok) test "$*" = "agent --no-leader stdio" ;;
+          *) exit 1 ;;
+        esac
+        IFS= read -r line
+        [[ "$line" = *'"initialize"'* ]]
+        echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+        IFS= read -r line
+        [[ "$line" = *'"mcpServers"'* && "$line" = *'setup-only'* ]]
+        echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"probe"}}'
+        IFS= read -r line
+        """#
+        for name in clientID == "codex" ? [command, "codex"] : [command] {
+            let file = bin.appendingPathComponent(name)
+            try Data(script.utf8).write(to: file)
+            try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+        }
+        let places = AgentPlaces(home: home.path, programFolders: [bin.path])
+        let service = AgentHelperService(places: places, mailTool: nil)
+        let listener = NSXPCListener.anonymous()
+        listener.delegate = service
+        listener.resume()
+        defer {
+            listener.invalidate()
+            withExtendedLifetime(service) {}
+        }
+        let helper = AgentHelperLink(endpoint: listener.endpoint)
+        let found = try await helper.findClients()
+        #expect(found.first { $0.id == clientID }?.state == .ready)
+        let tools = RecordingTools()
+        let backend = ACPAgentBackend(
+            choice: .known(clientID), displayName: clientID, helper: helper, toolSocket: "/unused"
+        ) { tools }
+        #expect(backend.setupTimeout == (clientID == "mistral-vibe" ? .seconds(150) : .seconds(60)))
+        let probe = ACPMCPServerSpec.brevMCP(helperPath: "/unused", socketPath: "/unused", sessionToken: "setup-only")
+        do {
+            try await backend.prepare(limit: .seconds(15), probe: probe)
+        } catch {
+            await backend.shutDown()
+            throw error
+        }
+        await backend.shutDown()
+        #expect(await tools.opened.isEmpty)
+    }
+
     /// Stands in for Brev's helper.
     private actor Helper: AgentHelping {
         private(set) var started: [(choice: AgentClientChoice, toolSocket: String?)] = []

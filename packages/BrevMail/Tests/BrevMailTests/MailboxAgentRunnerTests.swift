@@ -15,6 +15,7 @@ import BrevBackend
 import BrevCalendar
 @testable import BrevMail
 import BrevSettings
+import Combine
 import Foundation
 import Testing
 
@@ -545,6 +546,43 @@ struct MailboxAgentRunnerTests {
         }.joined(separator: "\n")
         #expect(promptPayload.contains("Updated contract draft"))
         #expect(!promptPayload.contains("774411"))
+    }
+
+    @Test("typing while an answer streams keeps the new draft and coalesces transcript updates", .timeLimit(.minutes(1)))
+    func typingDuringStream() async {
+        let (_, runtime, memoryStore) = makeFixture()
+        let chunks = Array(repeating: "word ", count: 1024) + ["done"]
+        let controller = MailboxChatController(
+            scope: .account, sourceID: MailSourceID(accountID: "acct-main", mailboxID: "default"),
+            aiBackend: StreamingOnlyAIBackend(chunks: chunks),
+            toolRuntime: runtime, memoryStore: memoryStore,
+            activeContext: MailboxAgentActiveContext(accountID: "acct-main", sourceID: nil),
+            search: { _, _ in [] }
+        )
+        var paints = 0
+        let observer = controller.$turns.sink { turns in
+            guard case .streaming(let text, _, _) = turns.last, !text.isEmpty else { return }
+            paints += 1
+            // The first publication runs synchronously before the runner consumes the next delta.
+            // Type here so the test never has to race the stream or poll the main actor.
+            guard paints == 1 else { return }
+            #expect(controller.isSending)
+            #expect(text == chunks.first)
+            for letter in "Follow up" {
+                controller.draft.append(letter)
+            }
+        }
+        defer { observer.cancel() }
+
+        await controller.send(userText: "What is the latest on the contract?")
+        #expect(controller.draft == "Follow up")
+        #expect(paints > 0)
+        #expect(paints < chunks.count / 4)
+        guard case .answer(let text, _, _) = controller.turns.last else {
+            Issue.record("The completed answer was lost")
+            return
+        }
+        #expect(text == chunks.joined())
     }
 
     @Test("agent path enforces mailbox account/folder/sender scope and rejects unready scope before dispatch")
@@ -2821,6 +2859,49 @@ struct MailboxAgentRunnerTests {
         let firstKey = try #require(recorded[0].sessionPartitionKey)
         let secondKey = try #require(recorded[1].sessionPartitionKey)
         #expect(firstKey != secondKey)
+    }
+
+    @Test("A queued question keeps the selection at Send while browsing the same inbox or sender",
+          arguments: [MailboxChatScope.folder, .sender(email: "ada@example.org")])
+    func queuedSelection(scope: MailboxChatScope) async throws {
+        let (_, runtime, memoryStore) = makeFixture()
+        let backend = RecordingExternalSessionAIBackend()
+        let source = MailSourceID(accountID: "acct-main", mailboxID: "default")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let controller = MailboxChatController(
+            scope: scope, sourceID: source, aiBackend: backend, store: MailboxChatStore(fileURL: nil),
+            search: { _, _ in [] }
+        )
+        func context(_ id: String) -> MailboxAgentActiveContext {
+            MailboxAgentActiveContext(
+                accountID: source.accountID, sourceID: source, selectedMessageID: id,
+                selectedSenderEmail: "ada@example.org", selectedFolderID: inbox.id
+            )
+        }
+        func select(_ id: String) {
+            controller.configure(
+                scope: scope, sourceID: source, aiBackend: backend, focusedFolder: inbox,
+                toolRuntime: runtime, memoryStore: memoryStore,
+                activeContext: context(id),
+                search: { _, _ in [] }
+            )
+        }
+        select("previous-selection")
+        controller.draft = "Summarize this message"
+        let task = controller.submit(
+            userText: controller.draft, starterIntent: nil, allowAttachmentReading: false,
+            visibleSelection: (context("original-selection"), inbox)
+        )
+        select("later-selection")
+        controller.draft = "Follow up"
+        await task.value
+        let requests = await backend.recordedRequests
+        try #require(requests.count == 1)
+        let prompt = requests[0].messages.compactMap { if case .system(let text) = $0 { text } else { nil } }.joined()
+        #expect(prompt.contains("original-selection"))
+        #expect(!prompt.contains("previous-selection"))
+        #expect(!prompt.contains("later-selection"))
+        #expect(controller.draft == "Follow up")
     }
 
     @Test("An assistant session opens one account, and nothing once it has ended")

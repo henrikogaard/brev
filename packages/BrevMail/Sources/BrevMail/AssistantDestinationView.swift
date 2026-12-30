@@ -396,7 +396,7 @@ struct AssistantDestinationView: View {
     private var showsCurrentSession: Bool {
         controller.matchesSession(
             scope: effectiveScope, sourceID: sourceID, aiBackend: aiBackend, aiRouteRevision: aiRouteRevision,
-            focusedFolder: chatFolder, profileID: profileID
+            focusedFolder: chatFolder, profileID: profileID, activeContext: activeContext
         )
     }
 
@@ -481,16 +481,12 @@ struct AssistantDestinationView: View {
             onOpenSettings?()
         case .send(let trimmed):
             includeAttachmentsForNextMessage = false
-            controller.draft = ""
             chosenStarter = nil
             promptFocused = false
-            Task {
-                await controller.send(
-                    userText: trimmed,
-                    starterIntent: starterIntent,
-                    allowAttachmentReading: allowAttachmentReading
-                )
-            }
+            controller.submit(
+                userText: trimmed, starterIntent: starterIntent, allowAttachmentReading: allowAttachmentReading,
+                visibleSelection: (activeContext, chatFolder)
+            )
         }
     }
 

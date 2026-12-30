@@ -182,9 +182,42 @@ struct AgentLaunchPlanTests {
         let plan = try AgentLaunchPlan.make(for: client, places: home.places, scratch: "/tmp/x", mailTool: "/bin/mail")
         #expect(plan.program == home.path + "/.node/bin/node")
         #expect(plan.arguments == [script, "--acp"])
+        #expect(plan.environment["GEMINI_CLI_NO_RELAUNCH"] == "1")
         #expect(plan.containment.programFolders == [home.path + "/.node/lib/node_modules/@google/gemini-cli"])
         #expect(plan.containment.readable.contains(home.path + "/.node"))
         #expect(plan.containment.programs == [plan.program, "/usr/bin/security", "/bin/mail"])
+    }
+
+    @Test("Gemini's interpreter flags precede the script, and the ACP option follows it")
+    func interpreterArguments() throws {
+        let home = try TestHome()
+        let node = try home.program("node", "binary")
+        let script = try home.program("gemini", "#!/usr/bin/env\t-S node --no-warnings\r\n")
+        let client = try #require(AgentClientCatalog.client(id: "gemini-cli"))
+        let plan = try AgentLaunchPlan.make(for: client, places: home.places, scratch: "/tmp/x", mailTool: nil)
+        #expect(plan.program == node)
+        #expect(plan.arguments == ["--no-warnings", script, "--acp"])
+        #expect(plan.containment.programs == [node, "/usr/bin/security"])
+    }
+
+    @Test("A relative interpreter path is never resolved against the helper's working directory")
+    func relativeInterpreter() throws {
+        let home = try TestHome()
+        let script = try home.program("gemini", "#!/usr/bin/env -S ./node --no-warnings\n")
+        #expect(throws: AgentLaunchError.failed(script)) {
+            try AgentLaunchPlan.Start.find(script, arguments: [], places: home.places)
+        }
+    }
+
+    @Test("A virtual environment cannot grant access through a library link to a different folder")
+    func linkedEnvironmentLibrary() throws {
+        let home = try TestHome()
+        try home.write("", to: "tool/pyvenv.cfg")
+        try home.link("tool/bin/python", to: "/bin/bash")
+        try home.link("tool/lib", to: home.path)
+        let start = AgentLaunchPlan.Start.script("/tmp/x", in: home.path + "/tool/bin/python", places: home.places)
+        #expect(start.readable.contains(home.path + "/tool/pyvenv.cfg"))
+        #expect(!start.readable.contains(home.path + "/tool/lib"))
     }
 
     @Test("A Python environment keeps the interpreter path that identifies it")
@@ -254,13 +287,14 @@ struct AgentLaunchPlanTests {
     func codexFromPackage() throws {
         let home = try TestHome()
         let package = ".node/lib/node_modules/@openai/codex"
-        let script = try home.write("#!/usr/bin/env node\n", to: package + "/bin/codex.js", isProgram: true)
+        let script = try home.write("#!/usr/bin/env -S node --no-warnings\n", to: package + "/bin/codex.js", isProgram: true)
         try FileManager.default.createSymbolicLink(
             atPath: home.path + "/.local/bin/codex", withDestinationPath: script
         )
         let plan = try codexPlan(in: home)
         #expect(plan.environment["CODEX_PATH"] == script)
         #expect(Set([script, "/usr/bin/env", home.path + "/.local/bin/node"]).isSubset(of: plan.containment.programs))
+        #expect(!plan.containment.programs.contains("--no-warnings"))
         #expect(plan.containment.programFolders == [home.path + "/" + package])
         #expect(plan.containment.readable.contains(home.path + "/" + package))
     }

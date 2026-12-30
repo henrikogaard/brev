@@ -38,7 +38,8 @@ enum MailboxChatSearchBridge {
             if backend.extendedCapabilities.contains(.cachedConversations),
                let lookup = backend.extensionService(CachedConversationProviding.self),
                let snapshot = try? await lookup.cachedConversation(around: member, includeSpamAndTrash: false),
-               snapshot.anchor.sourceID == sourceID, snapshot.anchor.messageID == anchor.id {
+               snapshot.anchor.sourceID == sourceID, snapshot.anchor.folderID == anchor.folderID,
+               snapshot.anchor.messageID == anchor.id {
                 return snapshot
             }
             return try ConversationSnapshot(anchor: member.location, members: [member], coverage: .cached)
@@ -71,36 +72,47 @@ final class MailboxChatController: ObservableObject {
     @Published private(set) var isSending = false
     @Published private(set) var confirmingPlanID: UUID?
     @Published var actionConfirmations: [UUID: String] = [:]
-    @Published private var chipChoice: (kind: MailboxChatScopeChipKind, context: MailboxChatScopeContext)?
+    @Published private var chipChoice: (kind: MailboxChatScopeChipKind, sourceID: MailSourceID?)?
 
     func selectChip(_ kind: MailboxChatScopeChipKind, in context: MailboxChatScopeContext) {
         guard context.isChipEnabled(kind) else { return }
-        chipChoice = (kind, context)
+        chipChoice = (kind, context.sourceID)
     }
 
     func selectedChip(in context: MailboxChatScopeContext) -> MailboxChatScopeChipKind {
         // Selection changes the target of Thread and Sender, never the user's choice of mode.
-        guard let chipChoice, chipChoice.context.sourceID == context.sourceID,
+        guard let chipChoice, chipChoice.sourceID == context.sourceID,
               context.isChipEnabled(chipChoice.kind) else { return context.defaultChipKind }
         return chipChoice.kind
     }
 
     func discardIfRouteChanged(sourceID: MailSourceID?, provider: String?, revision: Int) {
         guard sourceID != self.sourceID || provider != aiBackend?.identifier || revision != aiRouteRevision else { return }
-        chipChoice = nil
+        // A provider refresh must close the old session but keep the same mailbox's mode.
+        if chipChoice?.sourceID != sourceID { chipChoice = nil }
         configure(scope: .account, sourceID: nil, aiBackend: nil, search: { _, _ in [] })
     }
 
     func matchesSession(
         scope: MailboxChatScope, sourceID: MailSourceID?, aiBackend: (any AIBackend)?,
-        aiRouteRevision: Int, focusedFolder: Folder?, profileID: String = MailProfile.allMailboxesID
+        aiRouteRevision: Int, focusedFolder: Folder?, profileID: String = MailProfile.allMailboxesID,
+        activeContext: MailboxAgentActiveContext? = nil
     ) -> Bool {
-        (removedAccountID == nil || removedAccountID != sourceID?.accountID)
+        // Until the cache resolves this selection, even an identical RFC Message-ID
+        // may belong to a different message. Never show or submit the previous draft.
+        if case .thread = scope, !matchesAnchor(scope, activeContext, focusedFolder) { return false }
+        return (removedAccountID == nil || removedAccountID != sourceID?.accountID)
             && (store == nil || sourceID == nil || aiBackend == nil || conversationKey != nil)
             && profileID == self.profileID && sessionPartitionKey == Self.partitionKey(
                 scope: scope, sourceID: sourceID, aiBackend: aiBackend, aiRouteRevision: aiRouteRevision,
-                focusedFolder: focusedFolder
+                focusedFolder: focusedFolder, resolvedKey: conversationKey
             )
+    }
+
+    private func matchesAnchor(_ scope: MailboxChatScope, _ context: MailboxAgentActiveContext?, _ folder: Folder?) -> Bool {
+        guard let context else { return false }
+        return self.scope == scope && activeContext.selectedMessageID == context.selectedMessageID
+            && activeContext.selectedFolderID == (context.selectedFolderID ?? folder?.id)
     }
 
     private var scope: MailboxChatScope
@@ -174,9 +186,12 @@ final class MailboxChatController: ObservableObject {
     private var activeReceiptConfirmationTasks: [String: Task<Void, Never>] = [:]
     private var memoryUndoReceiptsByMutationID: [UUID: AgentMemoryMutationReceipt] = [:]
     private let controllerInstanceID = UUID()
-    private var sessionPartitionKey: String
+    private var sessionPartitionKey: SessionPartition
     private var conversationResetEpoch: UInt64 = 0
+    private var externalSessionEpoch: UInt64 = 0
+    private var externalMailScope: AIAgentMailScope?
     private var activeRequestGeneration: UInt64 = 0
+    private var queuedSubmission: Task<Void, Never>?
     private let attachmentConsentNotificationCenter: NotificationCenter
     private let maxMessages: Int
     private let maxBytes: Int
@@ -283,13 +298,6 @@ final class MailboxChatController: ObservableObject {
         search: @escaping Search
     ) {
         guard removedAccountID == nil || removedAccountID != sourceID?.accountID else { return }
-        let nextKey = Self.partitionKey(
-            scope: scope,
-            sourceID: sourceID,
-            aiBackend: aiBackend,
-            aiRouteRevision: aiRouteRevision,
-            focusedFolder: focusedFolder
-        )
         var context = Self.resolvedActiveContext(
             explicit: activeContext, scope: scope, sourceID: sourceID, focusedFolder: focusedFolder
         )
@@ -307,6 +315,7 @@ final class MailboxChatController: ObservableObject {
             context.threadMembers = [:]
             key = nil
             if let thread, thread.anchor.sourceID == sourceID, thread.anchor.messageID == context.selectedMessageID,
+               activeContext?.selectedFolderID == nil || activeContext?.selectedFolderID == thread.anchor.folderID,
                let anchor = thread.members.first(where: { $0.location == thread.anchor })?.header,
                (anchor.threadID.isEmpty ? anchor.id : anchor.threadID) == id {
                 threadHeaders = thread.members.reversed().map(\.header)
@@ -319,12 +328,22 @@ final class MailboxChatController: ObservableObject {
                     let header = member.header
                     return chatKey(.thread(id: header.threadID.isEmpty ? header.id : header.threadID), member: header)
                 }
-                key = keys.first { self.store?.hasConversation(for: $0) == true } ?? keys.first
+                // The first turn has no stored exchange yet. Keep its key when a newly
+                // cached parent appears while the answer is being generated.
+                if !turns.isEmpty, let conversationKey, keys.contains(conversationKey) {
+                    key = conversationKey
+                } else {
+                    key = keys.first { self.store?.hasConversation(for: $0) == true } ?? keys.first
+                }
             }
         }
+        let nextKey = Self.partitionKey(
+            scope: scope, sourceID: sourceID, aiBackend: aiBackend, aiRouteRevision: aiRouteRevision,
+            focusedFolder: focusedFolder, resolvedKey: key
+        )
         if nextKey != sessionPartitionKey || self.profileID != profileID || (store != nil && key != conversationKey) {
             resetSession()
-            if chipChoice?.context.sourceID != sourceID { chipChoice = nil }
+            if let sourceID, chipChoice?.sourceID != sourceID { chipChoice = nil }
             sessionPartitionKey = nextKey
             self.profileID = profileID
             conversationKey = key
@@ -340,6 +359,9 @@ final class MailboxChatController: ObservableObject {
                 // Restored answers may contain untrusted quoted text, even without tool results.
                 hasReadUntrustedContentInPartition = !completed.isEmpty
             }
+        } else if case .thread = scope, !matchesAnchor(scope, context, focusedFolder) {
+            // Re-enable the composer after a new anchor resolves to the same live session.
+            objectWillChange.send()
         }
         self.scope = scope
         self.sourceID = sourceID
@@ -361,7 +383,7 @@ final class MailboxChatController: ObservableObject {
 
     /// Whether the conversation an answer belongs to is still the one on screen:
     /// neither another mailbox nor started over.
-    private func isSameConversation(_ partition: String, _ epoch: UInt64) -> Bool {
+    private func isSameConversation(_ partition: SessionPartition, _ epoch: UInt64) -> Bool {
         sessionPartitionKey == partition && conversationResetEpoch == epoch
     }
 
@@ -376,14 +398,26 @@ final class MailboxChatController: ObservableObject {
     }
 
     private var externalPartitionKey: String {
-        "\(controllerInstanceID.uuidString)::\(sessionPartitionKey)#\(conversationResetEpoch)"
+        "\(controllerInstanceID.uuidString)#\(externalSessionEpoch)"
     }
 
-    private func invalidateExternalSession() {
-        if let backend = aiBackend as? ACPAgentBackend, let accountID = sourceID?.accountID {
-            let partition = externalPartitionKey
-            Task { await backend.invalidateConversation(accountID: accountID, partitionKey: partition) }
-        }
+    @discardableResult
+    private func invalidateExternalSession() -> Task<Void, Never>? {
+        let partition = externalPartitionKey
+        externalSessionEpoch &+= 1
+        externalMailScope = nil
+        guard let backend = aiBackend as? ACPAgentBackend, let accountID = sourceID?.accountID else { return nil }
+        return Task { await backend.invalidateConversation(accountID: accountID, partitionKey: partition) }
+    }
+
+    // A linked reply can change the grant without changing the chat. Rotate only when
+    // sending, so selecting a reply never interrupts an answer. Returning to the old
+    // scope then opens a fresh ACP session that replays the intervening turns.
+    private func prepareExternalSession(for scope: AIAgentMailScope) -> Task<Void, Never>? {
+        guard aiBackend?.capabilities.contains(.externalAgentSession) == true else { return nil }
+        defer { externalMailScope = scope }
+        guard let externalMailScope, externalMailScope != scope else { return nil }
+        return invalidateExternalSession()
     }
 
     private func resetSession() {
@@ -451,11 +485,63 @@ final class MailboxChatController: ObservableObject {
         }
     }
 
+    /// Bind a composer submission to the session that accepted it before the task can yield.
+    @discardableResult
+    func submit(
+        userText: String,
+        starterIntent: MailboxChatStarterIntent?,
+        allowAttachmentReading: Bool,
+        visibleSelection: (context: MailboxAgentActiveContext?, folder: Folder?)? = nil
+    ) -> Task<Void, Never> {
+        if let queuedSubmission { return queuedSubmission }
+        let generation = activeRequestGeneration
+        let previousDraft = draft
+        // The view can already show the next message before its configuration task runs.
+        // Only the controller has the validated membership for a resolved thread.
+        let selection: MailboxAgentActiveContext
+        let folder: Folder?
+        if let visibleSelection, activeContext.restrictedThreadID == nil {
+            folder = visibleSelection.folder
+            selection = Self.resolvedActiveContext(
+                explicit: visibleSelection.context, scope: scope, sourceID: sourceID, focusedFolder: folder
+            )
+        } else {
+            folder = focusedFolder
+            selection = activeContext
+        }
+        let task = Task {
+            guard generation == activeRequestGeneration else { return }
+            queuedSubmission = nil
+            guard !Task.isCancelled, !isSending, selection.accountID == activeContext.accountID,
+                  selection.mailScope == activeContext.mailScope else { return }
+            // Keep the original selection for "this message" in a stable inbox or sender chat.
+            // A thread's selection is also its trusted membership anchor and must still match.
+            if case .thread = scope, selection != activeContext { return }
+            if draft == previousDraft { draft = "" }
+            await send(
+                userText: userText, starterIntent: starterIntent, allowAttachmentReading: allowAttachmentReading,
+                referenceDate: Date(), activeContext: selection, focusedFolder: folder
+            )
+        }
+        queuedSubmission = task
+        return task
+    }
+
     func send(
         userText: String,
         starterIntent: MailboxChatStarterIntent? = nil,
         allowAttachmentReading: Bool = false,
         referenceDate: Date = Date()
+    ) async {
+        await send(
+            userText: userText, starterIntent: starterIntent, allowAttachmentReading: allowAttachmentReading,
+            referenceDate: referenceDate, activeContext: activeContext, focusedFolder: focusedFolder
+        )
+    }
+
+    private func send(
+        userText: String, starterIntent: MailboxChatStarterIntent?, allowAttachmentReading: Bool,
+        referenceDate: Date, activeContext: MailboxAgentActiveContext, focusedFolder: Folder?
     ) async {
         let message = userText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty else { return }
@@ -467,8 +553,8 @@ final class MailboxChatController: ObservableObject {
         turns.append(.user(message))
 
         if starterIntent == nil,
-           shouldPreserveDeterministicActionRoute(for: message) {
-            await sendAction(message: message)
+           shouldPreserveDeterministicActionRoute(for: message, activeContext: activeContext, focusedFolder: focusedFolder) {
+            await sendAction(message: message, focusedFolder: focusedFolder)
             return
         }
 
@@ -492,6 +578,7 @@ final class MailboxChatController: ObservableObject {
                 message: message,
                 aiBackend: aiBackend,
                 toolRuntime: toolRuntime,
+                context: activeContext,
                 allowAttachmentReading: allowAttachmentReading
             )
             return
@@ -500,7 +587,7 @@ final class MailboxChatController: ObservableObject {
         if starterIntent == nil {
             switch MailboxChatIntentRouter.classify(message) {
             case .action:
-                await sendAction(message: message)
+                await sendAction(message: message, focusedFolder: focusedFolder)
                 return
             case .answer:
                 break
@@ -536,7 +623,6 @@ final class MailboxChatController: ObservableObject {
         let history = recentMessages(maxBytes: maxBytes)
         let historyBytes = history.reduce(0) { $0 + $1.content.utf8.count }
         let scope = scope
-        let focusedFolder = focusedFolder
         let actionFolders = actionFolders
         let actionSourceScope = actionSourceScope
         let sentFolderIDs = Set(actionFolders.filter { $0.role == .sent }.map(\.id))
@@ -703,6 +789,7 @@ final class MailboxChatController: ObservableObject {
 
     func cancel() {
         activeRequestGeneration &+= 1
+        queuedSubmission = nil
         inFlightTask?.cancel()
         inFlightTask = nil
         if let activeID = confirmingPlanID, !inFlightConfirmationCardIDs.contains(activeID) {
@@ -740,7 +827,9 @@ final class MailboxChatController: ObservableObject {
         }
     }
 
-    private func shouldPreserveDeterministicActionRoute(for message: String) -> Bool {
+    private func shouldPreserveDeterministicActionRoute(
+        for message: String, activeContext: MailboxAgentActiveContext, focusedFolder: Folder?
+    ) -> Bool {
         // Keep sender-cleanup workflows (trash, spam, archive, permanent delete) on the agentic runner.
         if MailboxAgentCleanupIntentParser.parse(userText: message, activeContext: activeContext) != nil {
             return false
@@ -772,7 +861,7 @@ final class MailboxChatController: ObservableObject {
         }
     }
 
-    private func sendAction(message: String) async {
+    private func sendAction(message: String, focusedFolder: Folder?) async {
         guard isScopeReadyForActions else {
             turns.append(.clarification(
                 text: scopeUnavailableMessage,
@@ -795,7 +884,6 @@ final class MailboxChatController: ObservableObject {
         let search = scopedSearch
         let sourceID = sourceID
         let actionFolders = actionFolders
-        let focusedFolder = focusedFolder
         let actionSourceScope = actionSourceScope
         let supportsAllMailArchive = supportsAllMailArchive
         let actionProviderLabel = actionProviderLabel
@@ -869,26 +957,33 @@ final class MailboxChatController: ObservableObject {
 
     // MARK: - Built-In Streaming Agent Runner & Approval Actions
 
+    private struct SessionPartition: Equatable {
+        let source: MailSourceID?
+        let provider: String?
+        let revision: Int
+        let topic: MailboxChatKey.Topic
+    }
+
     private static func partitionKey(
         scope: MailboxChatScope,
         sourceID: MailSourceID?,
         aiBackend: (any AIBackend)?,
         aiRouteRevision: Int,
-        focusedFolder: Folder?
-    ) -> String {
-        let scopePart = switch scope {
+        focusedFolder: Folder?,
+        resolvedKey: MailboxChatKey? = nil
+    ) -> SessionPartition {
+        let topic: MailboxChatKey.Topic = switch scope {
         case .thread(let id):
-            "thread:\(id)"
+            // Reference-linked replies can have distinct raw IDs in the same conversation.
+            resolvedKey?.topic ?? .thread(id)
         case .account:
-            "account"
+            .account
         case .folder:
-            "folder:\(focusedFolder?.id ?? "")"
+            .folder(focusedFolder?.id ?? "")
         case .sender(let email):
-            "sender:\(email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
+            .sender(email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
         }
-        let sourcePart = sourceID.map { "\($0.accountID)/\($0.mailboxID)" } ?? ""
-        let providerPart = aiBackend?.identifier ?? ""
-        return "\(scopePart)|\(sourcePart)|\(providerPart)|\(aiRouteRevision)"
+        return SessionPartition(source: sourceID, provider: aiBackend?.identifier, revision: aiRouteRevision, topic: topic)
     }
 
     private var builtInToolScope: MailboxToolCallerScope {
@@ -944,6 +1039,7 @@ final class MailboxChatController: ObservableObject {
         message: String,
         aiBackend: any AIBackend,
         toolRuntime: MailboxToolRuntime,
+        context: MailboxAgentActiveContext,
         allowAttachmentReading: Bool
     ) async {
         cancel()
@@ -958,8 +1054,8 @@ final class MailboxChatController: ObservableObject {
             attachmentConsentNotificationCenter: attachmentConsentNotificationCenter
         )
         let currentHistory = agentHistory
-        let context = activeContext
         let untrustedSeen = hasReadUntrustedContentInPartition
+        let revocation = prepareExternalSession(for: context.mailScope)
         let externalPartitionKey = externalPartitionKey
 
         let task = Task<MailboxChatTurnKind?, Never> { [weak self] in
@@ -971,6 +1067,8 @@ final class MailboxChatController: ObservableObject {
             var pendingPaint: Task<Void, Never>?
             defer { pendingPaint?.cancel() }
             do {
+                await revocation?.value
+                try Task.checkCancellation()
                 let outcome = try await runner.runTurn(
                     userText: message,
                     history: currentHistory,

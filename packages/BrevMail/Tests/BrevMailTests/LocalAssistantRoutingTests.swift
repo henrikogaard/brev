@@ -35,6 +35,7 @@ struct LocalAssistantRoutingTests {
         private(set) var started: [AgentClientChoice] = []
         /// The arguments of Brev's tool program in each conversation. Empty when a conversation has no tools.
         private(set) var toolArguments: [[String]] = []
+        private(set) var prompts: [String] = []
         private var runs: [String: Run] = [:]
 
         var runningCount: Int { runs.count }
@@ -76,6 +77,8 @@ struct LocalAssistantRoutingTests {
                 result = ["sessionId": "session-\(toolArguments.count)"]
             case "session/prompt":
                 let session = parameters?["sessionId"] as? String ?? ""
+                let blocks = parameters?["prompt"] as? [[String: Any]]
+                prompts.append(blocks?.first?["text"] as? String ?? "")
                 answer(run, ["method": "session/update", "params": [
                     "sessionId": session,
                     "update": [
@@ -270,6 +273,63 @@ struct LocalAssistantRoutingTests {
         #expect(try await call("list_accounts", key: work).contains("has ended"))
         #expect(try await call("list_accounts", key: home).contains("home"))
         #expect(await helper.runningCount == 1)
+    }
+
+    @Test("Returning to a linked IMAP parent replays the reply and revokes superseded grants")
+    func linkedReplyHistory() async throws {
+        try await use("opencode")
+        let backend = try #require(session.aiBackends["work"] as? ACPAgentBackend)
+        let runtime = try #require(session.mailboxToolRuntime)
+        let source = MailSourceID(accountID: "work", mailboxID: "work")
+        let controller = MailboxChatController(
+            scope: .account, sourceID: source, aiBackend: backend, store: MailboxChatStore(fileURL: nil),
+            search: { _, _ in [] }
+        )
+        func member(_ id: String, parent: String? = nil) -> ConversationMember {
+            let identifier = "\(id)@example.org"
+            return ConversationMember(sourceID: source, header: MessageHeader(
+                id: id, threadID: identifier, folderID: "inbox", from: Correspondent(email: "ada@example.org"),
+                subject: "Project", snippet: id, date: Date(timeIntervalSince1970: parent == nil ? 1 : 2),
+                messageID: identifier, inReplyTo: parent
+            ))
+        }
+        let first = member("root")
+        let reply = member("reply", parent: first.header.messageID)
+        func select(_ anchor: ConversationMember) throws {
+            let snapshot = try ConversationMembershipResolver.cached(around: anchor, candidates: [first, reply])
+            try #require(snapshot.members.count == 2)
+            controller.configure(
+                scope: .thread(id: anchor.header.threadID), sourceID: source, aiBackend: backend,
+                toolRuntime: runtime, memoryStore: session.agentMemoryStore,
+                activeContext: MailboxAgentActiveContext(
+                    accountID: source.accountID, sourceID: source, selectedMessageID: anchor.header.id,
+                    selectedThreadID: anchor.header.threadID, selectedFolderID: anchor.header.folderID
+                ),
+                thread: snapshot, search: { _, _ in [] }
+            )
+        }
+        try select(first)
+        await controller.send(userText: "What is the project about?")
+        let initial = try #require(await helper.toolArguments.last?.last)
+        try select(reply)
+        #expect(try await call("list_accounts", key: initial).contains("work"))
+        await controller.send(userText: "What changed in the reply?")
+        #expect(try await call("list_accounts", key: initial).contains("has ended"))
+        let second = try #require(await helper.toolArguments.last?.last)
+        try select(first)
+        await controller.send(userText: "Explain that change.")
+        #expect(try await call("list_accounts", key: second).contains("has ended"))
+        let prompts = await helper.prompts
+        try #require(prompts.count == 3)
+        #expect(prompts[2].contains("User: What is the project about?"))
+        #expect(prompts[2].contains("User: What changed in the reply?"))
+        #expect(prompts[2].contains("Assistant: Answer in session-3"))
+        #expect(controller.turns.count == 6)
+
+        // Staying on the same grant keeps the session warm without duplicate replay.
+        await controller.send(userText: "What comes next?")
+        #expect(await helper.toolArguments.count == 4) // Setup and three distinct conversational sessions.
+        #expect(await helper.prompts.last?.contains("What changed in the reply?") == false)
     }
 
     @Test("Access ends as well when a restore is the first to read the changed settings")

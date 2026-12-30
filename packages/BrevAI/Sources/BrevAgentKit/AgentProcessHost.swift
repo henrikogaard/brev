@@ -227,6 +227,9 @@ private final class Ending: @unchecked Sendable {
     private var lastLine: String {
         let all = lock.withLock { String(decoding: data, as: UTF8.self) }
         let lines = all.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        // A Node stack trace ends with the runtime version. Keep the fixed error code
+        // without passing the stack, command line or machine paths back to the app.
+        if lines.contains("Error: spawn EPERM") { return "spawn EPERM" }
         return String((lines.last { !$0.isEmpty } ?? "").suffix(300))
     }
 }

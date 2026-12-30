@@ -89,8 +89,21 @@ struct UnifiedInboxPresentationSnapshot {
     /// Eligible items grouped by `UnifiedInboxThreadGrouping.key(for:)`,
     /// each bucket sorted oldest → newest. An expanded row reads its children
     /// from the bucket in O(thread size) instead of filtering every item.
-    let itemsByThreadKey: [String: [UnifiedInboxItem]]
+    let itemsByThreadKey: MailThreadIndex<UnifiedInboxItem>
 
+    /// Reconciliation can be the first reader after a page arrives. Share
+    /// its filter and sort with the next render and split by source only
+    /// when a reader actually needs the ungrouped navigation order.
+    private final class NavigationCache {
+        var pending: [UnifiedInboxItem]?
+        var headersBySource: [MailSourceID: [MessageHeader]] = [:]
+
+        init(_ items: [UnifiedInboxItem]) {
+            pending = items
+        }
+    }
+
+    private let navigation: NavigationCache
     private let visibleIndexesByItemID: [UnifiedInboxItem.ID: Int]
     private let selectionProjection: MessageListSelectionProjection<SourceMessageID>
 
@@ -144,10 +157,10 @@ struct UnifiedInboxPresentationSnapshot {
             count += pinnedMessageIDs.contains(item.pinID) ? 1 : 0
         }
         let eligibleItems = eligibleItems ?? sourceItems
-        itemsByThreadKey = Dictionary(
-            grouping: eligibleItems,
-            by: UnifiedInboxThreadGrouping.key(for:)
-        ).mapValues { $0.sorted { $0.header.date < $1.header.date } }
+        navigation = NavigationCache(eligibleItems)
+        itemsByThreadKey = MailThreadIndex(
+            eligibleItems, key: UnifiedInboxThreadGrouping.key(for:), date: \.header.date
+        )
         visibleIndexesByItemID = Dictionary(
             uniqueKeysWithValues: visibleItems.enumerated().map { ($0.element.id, $0.offset) }
         )
@@ -173,6 +186,17 @@ struct UnifiedInboxPresentationSnapshot {
         )
     }
 
+    @MainActor
+    func navigationHeaders(for sourceID: MailSourceID) -> [MessageHeader] {
+        if let items = navigation.pending {
+            for item in items {
+                navigation.headersBySource[item.sourceID, default: []].append(item.header)
+            }
+            navigation.pending = nil
+        }
+        return navigation.headersBySource[sourceID] ?? []
+    }
+
     func visibleBulkRowIDs(expandedThreadKeys: Set<String>) -> Set<UnifiedInboxItem.ID> {
         Set(displayedRows(expandedThreadKeys: expandedThreadKeys).lazy.map(\.id))
     }
@@ -181,7 +205,7 @@ struct UnifiedInboxPresentationSnapshot {
         let parents = dateSections.isEmpty ? visibleItems : dateSections.flatMap(\.visibleItems)
         let expanded = expandedThreadKeys.filter { (threadCounts[$0] ?? 1) > 1 }
         return UnifiedInboxListView.keyboardNavigableSequence(
-            parents: parents, itemsByThreadKey: itemsByThreadKey, expandedThreadKeys: expanded
+            parents: parents, members: { itemsByThreadKey[$0] ?? [] }, expandedThreadKeys: expanded
         )
     }
 

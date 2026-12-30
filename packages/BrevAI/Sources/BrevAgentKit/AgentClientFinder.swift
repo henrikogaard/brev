@@ -53,11 +53,41 @@ public struct AgentPlaces: Equatable, Sendable {
         return programFolders.contains(folder) && !Self.systemFolders.contains(folder)
     }
 
-    /// The real path of the socket Brev's mail tools answer on, or `nil` if it isn't in Brev's shared folder.
-    func toolSocket(_ path: String) -> String? {
+    /// The single mail socket the client may reach. Long home paths can put even the compact
+    /// group socket over the Unix path limit. Mirror AgentAccessSocketConfiguration's fallback.
+    func toolSocket(
+        _ path: String, temporaryDirectory: String = NSTemporaryDirectory(),
+        helperBundleID: String? = Bundle.main.bundleIdentifier
+    ) -> String? {
         let folder = AgentContainment.realPath((path as NSString).deletingLastPathComponent)
-        guard folder == AgentContainment.realPath(sharedFolder) else { return nil }
-        return folder + "/" + (path as NSString).lastPathComponent
+        let name = (path as NSString).lastPathComponent
+        let socket = folder + "/" + name
+        if folder == AgentContainment.realPath(sharedFolder) { return socket }
+
+        let prefix = "b-\(getuid())"
+        let tag: String
+        guard name.hasSuffix(".sock") else { return nil }
+        let temporary = AgentContainment.realPath(temporaryDirectory)
+        // The sandboxed host can have its own subdirectory under the XPC helper's temporary directory.
+        // Match the canonical folder to the helper's own bundle identity before granting this one socket.
+        let isHostTemporary = (folder as NSString).deletingLastPathComponent == temporary
+            && helperBundleID == (folder as NSString).lastPathComponent + AgentHelperService.nameSuffix
+        if folder == temporary || isHostTemporary, name.hasPrefix(prefix + "-") {
+            tag = String(name.dropFirst(prefix.count + 1).dropLast(5))
+        } else if folder == AgentContainment.realPath("/tmp") + "/" + prefix {
+            tag = String(name.dropLast(5))
+        } else {
+            return nil
+        }
+        let isInstanceTag = tag.utf8.count == 6 && tag.allSatisfy { $0.isASCII && $0.isHexDigit }
+        guard tag == "s" || tag == "n" || isInstanceTag else { return nil }
+        let compact = tag == "s" ? "m.sock" : "m-\(tag).sock"
+        guard (sharedFolder + "/" + compact).utf8.count > 100 else { return nil }
+        // Never grant a temporary folder, a symlink, or a socket owned by another user.
+        var info = stat()
+        guard lstat(socket, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK,
+              info.st_uid == geteuid(), info.st_mode & 0o777 == 0o600 else { return nil }
+        return socket
     }
 
     /// Whether `path` is a file someone may run. Works in the sandbox too, which only refuses to open the file.

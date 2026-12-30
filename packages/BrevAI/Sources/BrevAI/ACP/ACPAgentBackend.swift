@@ -71,12 +71,14 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
     public let capabilities: AICapabilities = [.streaming, .toolCalling, .externalAgentSession]
 
     private let sessions: ACPSessionCoordinator
+    let setupTimeout: Duration
 
     /// Creates a backend for one app. Nothing starts yet.
     ///
     /// - Parameters:
     ///   - sessionOptions: Extra options for this app's sessions, as a JSON object.
     ///   - idleTime: How long the app keeps running after its last answer.
+    ///   - setupTimeout: How long the initial connection check can take.
     ///   - connect: Starts the app. Called for the first question, and for the next one after the app has stopped.
     ///     Conversations use the connection's tools. Drafts and other single answers get none.
     public init(
@@ -84,20 +86,25 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
         displayName: String,
         sessionOptions: String? = nil,
         idleTime: Duration = .seconds(300),
+        setupTimeout: Duration = .seconds(60),
         connect: @escaping @Sendable () async throws -> ACPConnection
     ) {
         self.identifier = identifier
         self.displayName = displayName
+        self.setupTimeout = setupTimeout
         transparencyLabel = String(localized: "Sent to: \(displayName)", bundle: .module)
         sessions = ACPSessionCoordinator(sessionOptions: sessionOptions, idleTime: idleTime, connect: connect)
     }
 
     /// Starts the app and opens a session without asking anything, to find out whether the app can be used.
     ///
-    /// - Parameters:
-    ///   - limit: The longest it may take. After that the app is stopped for good.
-    ///   - probe: Optional MCP bridge with no accounts or read permissions. The caller revokes it after setup.
-    public func prepare(limit: Duration = .seconds(60), probe: ACPMCPServerSpec? = nil) async throws {
+    /// - Parameter probe: Optional MCP bridge with no accounts or read permissions. The caller revokes it after setup.
+    public func prepare(probe: ACPMCPServerSpec? = nil) async throws {
+        try await prepare(limit: setupTimeout, probe: probe)
+    }
+
+    /// Checks the connection with an explicit deadline, stopping the assistant if time runs out.
+    public func prepare(limit: Duration, probe: ACPMCPServerSpec? = nil) async throws {
         let timer = Task { [sessions] in
             guard await (try? Task.sleep(for: limit)) != nil else { return false }
             // What waits for the app fails now.

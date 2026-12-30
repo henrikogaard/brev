@@ -21,6 +21,93 @@ import AppKit
 @Suite("Message list appear load", .serialized)
 @MainActor
 struct MessageListAppearLoadTests {
+    @Test(
+        "moving a 10k list window in either direction keeps a clipped row within one point",
+        .timeLimit(.minutes(1)), arguments: [false, true]
+    )
+    func windowShiftKeepsOffset(delayMarkers: Bool) async throws {
+        let fixture = WindowedList(delayMarkers: delayMarkers)
+        let host = NSHostingView(rootView: fixture)
+        host.frame = CGRect(x: 0, y: 0, width: 360, height: 600)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.close() }
+        for _ in 0 ..< 200 where findTable(in: host)?.numberOfRows != MessageListViewport.capacity {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let table = try #require(findTable(in: host))
+        try #require(table.numberOfRows == MessageListViewport.capacity)
+        let clip = try #require(table.enclosingScrollView?.contentView)
+        let row = MessageListViewport.capacity * 2 / 3
+        clip.scroll(to: CGPoint(x: 0, y: table.rect(ofRow: row).minY + 13))
+        while table.rowView(atRow: row, makeIfNecessary: false) == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        host.layoutSubtreeIfNeeded()
+        let offset = table.rect(ofRow: row).minY - clip.bounds.minY
+        try #require(offset < 0 && offset > -table.rect(ofRow: row).height)
+        for forward in [true, false] {
+            let start = fixture.slice.start(movingForward: forward)
+            let revision = fixture.viewport.revision
+            fixture.viewport.move(to: start)
+            try #require(fixture.viewport.revision != revision)
+            // Wait for the saved offset to be applied, including after cell reuse.
+            while fixture.viewport.hasPendingRestore {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            host.layoutSubtreeIfNeeded()
+            try #require(fixture.viewport.start == start)
+            let index = row - fixture.slice.bounds.lowerBound
+            #expect(abs(table.rect(ofRow: index).minY - clip.bounds.minY - offset) <= 1)
+        }
+    }
+
+    @Test("an outgoing marker cannot hide a live row with the same ID", .timeLimit(.minutes(1)))
+    func recycledMarkerKeepsOffset() async throws {
+        let host = NSHostingView(rootView: List(0 ..< 40, id: \.self) { index in
+            Text(verbatim: String(index)).frame(height: index.isMultiple(of: 2) ? 48 : 80)
+        }.listStyle(.plain))
+        host.frame = CGRect(x: 0, y: 0, width: 360, height: 600)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.close() }
+        let row = 2
+        while (findTable(in: host)?.numberOfRows ?? 0) <= row {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let table = try #require(findTable(in: host))
+        while table.rowView(atRow: row, makeIfNecessary: false) == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        host.layoutSubtreeIfNeeded()
+        let scroll = try #require(table.enclosingScrollView)
+        let rowView = try #require(table.rowView(atRow: row, makeIfNecessary: false))
+        let viewport = MessageListViewport()
+        let first = NSView(frame: rowView.bounds)
+        let second = NSView(frame: rowView.bounds)
+        viewport.register(first, id: "message")
+        viewport.register(second, id: "message")
+
+        // Swap the same two views without changing the map. Both enumeration
+        // orders must find the live row, even with the old view still attached.
+        for (live, stale, offset) in [(first, second, CGFloat(-13)), (second, first, CGFloat(-7))] {
+            table.addSubview(stale)
+            rowView.addSubview(live)
+            try #require(stale.window === window && table.row(for: stale) == -1)
+            try #require(table.row(for: live) == row)
+            live.isHidden = true
+            #expect(!viewport.correctOffset(of: "message", to: offset))
+            live.isHidden = false
+            #expect(viewport.correctOffset(of: "message", to: offset))
+            let top = scroll.contentView.bounds.minY + scroll.contentInsets.top
+            #expect(abs(table.rect(ofRow: row).minY - top - offset) <= 1)
+        }
+    }
+
     @Test("a prepend keeps a partially visible message at the same pixel away from the top", .timeLimit(.minutes(1)))
     func prependKeepsOffset() async throws {
         let ids = (0 ..< 70).map { "m\($0)" }
@@ -266,6 +353,50 @@ struct MessageListAppearLoadTests {
     }
 }
 
+/// Drive a window shift at a known scroll offset, independently of List's prefetch distance.
+@MainActor
+private struct WindowedList: View {
+    struct Row: Identifiable { let id: String }
+    let delayMarkers: Bool
+    @State private var recreated = false
+    let viewport = MessageListViewport()
+    let rows = (0 ..< 10000).map { Row(id: String($0)) }
+
+    var slice: MessageListWindow<Row, Row> {
+        MessageListWindow(rows: rows, sections: [], members: { _ in [] }, start: viewport.start)
+    }
+
+    var body: some View {
+        let window = slice
+        let revision = viewport.revision
+        let showMarkers = !delayMarkers || !window.hasNewer || recreated
+        ScrollViewReader { proxy in
+            List(window.rows) { row in
+                Text(verbatim: row.id)
+                    .frame(height: 48)
+                    .background {
+                        if showMarkers { MessageListViewportMarker(id: row.id, viewport: viewport) }
+                    }
+            }
+            .listStyle(.plain)
+            .onChange(of: revision) {
+                #expect(window.bounds.lowerBound == (viewport.start?.offset ?? 0))
+                viewport.restore(proxy: proxy, in: window)
+                // Simulate List recycling the cell until after scrollTo has aligned the row at the top.
+                if delayMarkers, window.hasNewer {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(80)) { recreated = true }
+                }
+            }
+        }
+    }
+}
+
+@MainActor
+private func findTable(in view: NSView) -> NSTableView? {
+    if let table = view as? NSTableView { return table }
+    return view.subviews.lazy.compactMap { findTable(in: $0) }.first
+}
+
 /// A `MessageListView` in a window, so its `.task` and `.onChange` modifiers run.
 @MainActor
 private struct HostedList {
@@ -273,13 +404,7 @@ private struct HostedList {
     let navigation = MailNavigationState()
     private let window: NSWindow
 
-    var table: NSTableView? {
-        func find(in view: NSView) -> NSTableView? {
-            if let table = view as? NSTableView { return table }
-            return view.subviews.lazy.compactMap { find(in: $0) }.first
-        }
-        return window.contentView.flatMap { find(in: $0) }
-    }
+    var table: NSTableView? { window.contentView.flatMap { findTable(in: $0) } }
 
     init(searchText: String = "", pageSize: Int? = nil, ids: [String] = ["a", "b", "c"],
          folder: Folder = Folder(id: "inbox", name: "Inbox", role: .inbox)) {

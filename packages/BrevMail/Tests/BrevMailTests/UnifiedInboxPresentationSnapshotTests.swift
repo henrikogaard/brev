@@ -422,6 +422,7 @@ struct UnifiedInboxPresentationSnapshotTests {
     }
 
     @Test("items group by thread key oldest to newest for expanded rows")
+    @MainActor
     func groupsItemsByThreadKey() {
         let referenceDate = Date(timeIntervalSince1970: 1_700_000_000)
         let folder = Folder(id: "inbox", name: "Inbox", role: .inbox)
@@ -457,6 +458,9 @@ struct UnifiedInboxPresentationSnapshotTests {
         #expect(threadKey != foreignKey)
         #expect(snapshot.itemsByThreadKey[threadKey]?.map(\.id) == [oldest.id, parent.id])
         #expect(snapshot.itemsByThreadKey[foreignKey]?.map(\.id) == [foreign.id])
+        // Reader navigation includes collapsed members in mailbox order, independently for each source.
+        #expect(snapshot.navigationHeaders(for: parent.sourceID).map(\.id) == ["parent", "oldest"])
+        #expect(snapshot.navigationHeaders(for: foreign.sourceID).map(\.id) == ["foreign"])
     }
 
     private static func item(

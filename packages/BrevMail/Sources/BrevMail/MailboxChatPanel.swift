@@ -300,7 +300,7 @@ struct MailboxChatPanel: View {
     private var showsCurrentSession: Bool {
         controller.matchesSession(
             scope: effectiveScope, sourceID: sourceID, aiBackend: aiBackend,
-            aiRouteRevision: aiRouteRevision, focusedFolder: chatFolder, profileID: profileID
+            aiRouteRevision: aiRouteRevision, focusedFolder: chatFolder, profileID: profileID, activeContext: activeContext
         )
     }
 
@@ -344,12 +344,10 @@ struct MailboxChatPanel: View {
             let starter = !allowAttachments && chosenStarter?.title == question ? chosenStarter?.intent : nil
             includeAttachmentsForNextMessage = false
             chosenStarter = nil
-            draft.wrappedValue = ""
-            Task {
-                await controller.send(
-                    userText: question, starterIntent: starter, allowAttachmentReading: allowAttachments
-                )
-            }
+            controller.submit(
+                userText: question, starterIntent: starter, allowAttachmentReading: allowAttachments,
+                visibleSelection: (activeContext, chatFolder)
+            )
         }
     }
 }
