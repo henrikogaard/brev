@@ -175,6 +175,28 @@ extension MailboxChatTurnKind {
     }
 }
 
+/// Observing only here keeps token paints from rebuilding every completed exchange.
+private struct AssistantStreamingTurn: View {
+    @Environment(\.brevTheme) private var theme
+    @ObservedObject var transcript: MailboxChatTranscript
+
+    var body: some View {
+        if case .streaming(let text, let status, _)? = transcript.turns.last(where: \.isStreaming) {
+            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                if !text.isEmpty {
+                    // Render partial Markdown as inert text once per coalesced paint.
+                    Text(verbatim: text)
+                        .brevFont(.body, desktopSize: 14)
+                        .lineSpacing(4)
+                        .foregroundStyle(theme.textPrimary.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                AssistantProgressRow(status: status)
+            }
+        }
+    }
+}
+
 /// One turn: a question, an answer with its messages, or something to approve.
 private struct AssistantTurnView: View {
     @Environment(\.brevTheme) private var theme
@@ -190,18 +212,8 @@ private struct AssistantTurnView: View {
         switch turn {
         case .user(let text):
             question(text)
-        case .streaming(let text, let status, _):
-            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                if !text.isEmpty {
-                    // Render partial Markdown as inert text once per coalesced paint.
-                    Text(verbatim: text)
-                        .brevFont(.body, desktopSize: 14)
-                        .lineSpacing(4)
-                        .foregroundStyle(theme.textPrimary.color)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                AssistantProgressRow(status: status)
-            }
+        case .streaming:
+            AssistantStreamingTurn(transcript: controller.transcript)
         case .answer(let text, let citations, _):
             answer(text, presentation: AssistantAnswerCardsBuilder.build(citations: citations))
         case .clarification(let text, _):

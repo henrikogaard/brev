@@ -2334,14 +2334,27 @@ public final class AppSession {
         restoreContactsAccessIfNoDemoMailboxRemains()
     }
 
-    /// Flushes every connected backend's deferred local-cache writes. Called
-    /// before process suspension or termination so debounced disk writes are
-    /// not lost when the app goes away without a `disconnect()`.
+    /// Flushes deferred mailbox writes and the encrypted assistant history
+    /// before process suspension or termination, even without a disconnect.
     public func flushLocalCaches() async {
+        await flushLocalCaches(chatStore: .shared)
+    }
+
+    func flushLocalCaches(chatStore: MailboxChatStore) async {
         for backend in backends.values {
             await backend.flushLocalCaches()
         }
+        try? await chatStore.flush()
     }
+
+    #if os(iOS)
+    /// Ask iOS for time to finish pending mailbox and chat saves before suspension.
+    public func flushLocalCachesBeforeSuspension() {
+        BackgroundSaveTime.run(begin: BackgroundSaveTime.begin(named: "Save mail and chat history")) {
+            await self.flushLocalCaches()
+        }
+    }
+    #endif
 
     public func finishInitialMailboxSelection(for accountID: BrevAccount.ID) {
         guard pendingInitialMailboxSelectionAccountID == accountID else { return }

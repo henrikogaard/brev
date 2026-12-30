@@ -93,6 +93,10 @@ struct MailboxChatExchange: Codable, Equatable, Sendable {
     var messages: [AIAgentMessage] {
         [.user(question), .assistant(text: answer)]
     }
+
+    func turns(providerLabel: String) -> [MailboxChatTurnKind] {
+        [.user(question), .answer(text: answer, citations: citations, providerLabel: providerLabel)]
+    }
 }
 
 /// A single cache for all Ask Brev presentations. Only the first read suspends,
@@ -142,7 +146,7 @@ final class MailboxChatStore {
     private var loaded: Bool
     private var canWrite = true
     private static let maxChats = 128
-    private static let maxExchanges = 16
+    static let maxExchanges = 16
     private static let maxBytes = 64 * 1024
 
     init(fileURL: URL?, cipher: LocalStoreCipher = .defaultForDiskStore(), defaults: UserDefaults? = nil) {
@@ -269,7 +273,41 @@ final class MailboxChatStore {
     }
 
     func flush() async throws {
-        try await write?.value
+        try await Self.waitForWrites { self.write }
+    }
+
+    /// A reply or a clear can enqueue a newer archive while the previous one
+    /// is saving. Only the last replacement determines the final disk state.
+    static func waitForWrites(_ latest: () -> Task<Void, Error>?) async throws {
+        var pending = latest()
+        while let current = pending {
+            do {
+                try await waitForWrite(current)
+            } catch {
+                try Task.checkCancellation()
+                pending = latest()
+                if pending == current { throw error }
+                continue
+            }
+            pending = latest()
+            if pending == current { return }
+        }
+    }
+
+    /// A suspended keychain or disk write must not hold the Mac quit deadline
+    /// open. Cancelling the caller stops waiting, leaving the atomic save alone.
+    static func waitForWrite(_ write: Task<Void, Error>) async throws {
+        let (completion, signal) = AsyncThrowingStream<Void, Error>.makeStream()
+        Task {
+            do {
+                try await write.value
+                signal.finish()
+            } catch {
+                signal.finish(throwing: error)
+            }
+        }
+        for try await _ in completion {}
+        try Task.checkCancellation()
     }
 
     private func persist(erase: Bool = false) {

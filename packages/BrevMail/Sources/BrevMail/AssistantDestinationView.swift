@@ -214,7 +214,7 @@ struct AssistantDestinationView: View {
                     folderName: { id in actionFolders.first { $0.id == id }?.name },
                     onOpen: onOpenCard,
                     onReply: onReplyCard,
-                    onAskAgain: { submit($0) }
+                    onAskAgain: { submit($0, origin: .retry) }
                 )
                 bottomBar
             } else if let disabledReason {
@@ -374,7 +374,7 @@ struct AssistantDestinationView: View {
                 )
             },
             isWorking: controller.isSending,
-            onSend: submitComposerPrompt,
+            onSend: { submit(controller.draft, origin: .composer) },
             onStop: { controller.cancel() },
             onStartOver: controller.turns.isEmpty ? nil : { controller.startOver() },
             savesHistory: controller.supportsPersistence ? $controller.savesHistory : nil
@@ -455,18 +455,7 @@ struct AssistantDestinationView: View {
         }
     }
 
-    private func submitComposerPrompt() {
-        let allowAttachments = canIncludeAttachmentsForNextMessage && includeAttachmentsForNextMessage
-        // Indexed attachment text is only available via the consent-aware tool runner.
-        let intent = !allowAttachments && chosenStarter?.title == controller.draft ? chosenStarter?.intent : nil
-        submit(controller.draft, starterIntent: intent, allowAttachmentReading: allowAttachments)
-    }
-
-    private func submit(
-        _ prompt: String,
-        starterIntent: MailboxChatStarterIntent? = nil,
-        allowAttachmentReading: Bool = false
-    ) {
+    private func submit(_ prompt: String, origin: MailboxChatController.SubmissionOrigin) {
         guard showsCurrentSession else { return }
         switch AssistantPromptSubmissionGate.evaluate(
             prompt: prompt,
@@ -480,11 +469,15 @@ struct AssistantDestinationView: View {
         case .openSettings:
             onOpenSettings?()
         case .send(let trimmed):
-            includeAttachmentsForNextMessage = false
-            chosenStarter = nil
-            promptFocused = false
+            let allowAttachments = canIncludeAttachmentsForNextMessage && includeAttachmentsForNextMessage
+            let intent = !allowAttachments && chosenStarter?.title == trimmed ? chosenStarter?.intent : nil
+            if origin == .composer {
+                includeAttachmentsForNextMessage = false
+                chosenStarter = nil
+                promptFocused = false
+            }
             controller.submit(
-                userText: trimmed, starterIntent: starterIntent, allowAttachmentReading: allowAttachmentReading,
+                userText: trimmed, starterIntent: intent, allowAttachmentReading: allowAttachments, origin: origin,
                 visibleSelection: (activeContext, chatFolder)
             )
         }

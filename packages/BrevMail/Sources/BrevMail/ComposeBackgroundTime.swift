@@ -15,10 +15,9 @@ import Foundation
 import UIKit
 #endif
 
-/// Asks iOS to keep Brev running after it leaves the foreground until the draft
-/// saves and sends under way have finished.
+/// Holds background time for work that is already in progress when iOS suspends Brev.
 @MainActor
-enum ComposeBackgroundTime {
+enum BackgroundSaveTime {
     /// Starts a background task that runs the given closure if iOS calls time,
     /// and returns the closure that ends the task.
     typealias Begin = @MainActor (_ onExpiration: @escaping @MainActor () -> Void) -> @MainActor () -> Void
@@ -36,31 +35,44 @@ enum ComposeBackgroundTime {
         }
     }
 
-    /// Holds background time for what `tracker` tracks now. When iOS calls time
-    /// the task ends but the work is not cancelled: it goes on if Brev is
-    /// resumed, and a cancelled write could leave a draft Brev does not know.
-    static func finishPendingSaves(in tracker: ComposeDismissalSaveTracker, begin: Begin) {
-        guard tracker.hasPendingSaves else { return }
+    /// Acquire the assertion synchronously, before returning from the scene
+    /// change. Expiration releases it without interrupting an atomic save.
+    static func run(begin: Begin, work: @escaping @MainActor () async -> Void) {
         let assertion = Assertion()
         assertion.end = begin { assertion.finish() }
         Task { @MainActor in
-            // iOS grants about half a minute.
-            _ = await tracker.waitForPendingSaves(timeout: .seconds(60))
+            await work()
             assertion.finish()
         }
     }
 
     #if os(iOS)
-    /// Tests replace this: they run without an application object.
-    static var beginTask: Begin = { onExpiration in
-        let identifier = UIApplication.shared.beginBackgroundTask(withName: "Save drafts") {
-            MainActor.assumeIsolated { onExpiration() }
-        }
-        return {
-            guard identifier != .invalid else { return }
-            UIApplication.shared.endBackgroundTask(identifier)
+    static func begin(named name: String) -> Begin {
+        { onExpiration in
+            let identifier = UIApplication.shared.beginBackgroundTask(withName: name) {
+                MainActor.assumeIsolated { onExpiration() }
+            }
+            return {
+                guard identifier != .invalid else { return }
+                UIApplication.shared.endBackgroundTask(identifier)
+            }
         }
     }
+    #endif
+}
+
+@MainActor
+enum ComposeBackgroundTime {
+    static func finishPendingSaves(in tracker: ComposeDismissalSaveTracker, begin: BackgroundSaveTime.Begin) {
+        guard tracker.hasPendingSaves else { return }
+        BackgroundSaveTime.run(begin: begin) {
+            _ = await tracker.waitForPendingSaves(timeout: .seconds(60))
+        }
+    }
+
+    #if os(iOS)
+    /// Tests replace this because they run without an application object.
+    static var beginTask = BackgroundSaveTime.begin(named: "Save drafts")
 
     /// Holds background time for the draft saves and sends running now.
     static func finishPendingSaves() {

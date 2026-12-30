@@ -61,6 +61,17 @@ enum MailboxChatSearchBridge {
     }
 }
 
+/// Only the live answer observes token paints. The rest of the panel needs
+/// updates when turns are inserted, removed or completed.
+@MainActor
+final class MailboxChatTranscript: ObservableObject {
+    @Published fileprivate(set) var turns: [MailboxChatTurnKind]
+
+    init(turns: [MailboxChatTurnKind]) {
+        self.turns = turns
+    }
+}
+
 @MainActor
 final class MailboxChatController: ObservableObject {
     typealias Search = MailboxChatSearch
@@ -68,7 +79,15 @@ final class MailboxChatController: ObservableObject {
 
     nonisolated static let localActionProviderLabel = OnDeviceAIPlatformLabel.transparencyLabel
 
-    @Published private(set) var turns: [MailboxChatTurnKind]
+    let transcript: MailboxChatTranscript
+    private(set) var turns: [MailboxChatTurnKind] {
+        get { transcript.turns }
+        set {
+            objectWillChange.send()
+            transcript.turns = newValue
+        }
+    }
+
     @Published private(set) var isSending = false
     @Published private(set) var confirmingPlanID: UUID?
     @Published var actionConfirmations: [UUID: String] = [:]
@@ -140,6 +159,7 @@ final class MailboxChatController: ObservableObject {
     var historyUnavailable: Bool { store?.isUnavailable == true }
     private var profileID = MailProfile.allMailboxesID
     private var completed: [MailboxChatExchange] = []
+    private var incomingExchanges: [MailboxChatExchange] = []
 
     // Real chat fields observe the shared draft without invalidating the whole transcript.
     @Published private var transientDraft = ""
@@ -250,20 +270,18 @@ final class MailboxChatController: ObservableObject {
         )
         self.maxMessages = maxMessages
         self.maxBytes = maxBytes
-        self.turns = turns
+        transcript = MailboxChatTranscript(turns: turns)
         self.store = store
         self.search = search
         storeObservation = store?.changes.sink { [weak self] change in
             guard let self else { return }
             switch change {
             case .appended(let key, let pair, let origin):
-                // Keep the retained inspector in sync with the full page. Never interrupt a live turn.
-                guard origin != controllerInstanceID, key == conversationKey, !isSending,
-                      let backend = self.aiBackend else { return }
-                invalidateExternalSession()
-                appendToHistory(pair, updateAgentHistory: true)
-                self.turns.append(.user(pair.question))
-                self.turns.append(.answer(text: pair.answer, citations: pair.citations, providerLabel: backend.transparencyLabel))
+                guard origin != controllerInstanceID, key == conversationKey else { return }
+                // Let a live turn finish with its original context before rotating its ACP session.
+                if incomingExchanges.count == MailboxChatStore.maxExchanges { incomingExchanges.removeFirst() }
+                incomingExchanges.append(pair)
+                if !isSending { mergeRemainingExchanges() }
             case .conversation(let key):
                 if key == conversationKey { resetSession() }
             case .account(let account):
@@ -349,12 +367,7 @@ final class MailboxChatController: ObservableObject {
             conversationKey = key
             if let store, let key, let aiBackend {
                 completed = store.exchanges(for: key)
-                turns = completed.flatMap { pair -> [MailboxChatTurnKind] in
-                    [
-                        .user(pair.question),
-                        .answer(text: pair.answer, citations: pair.citations, providerLabel: aiBackend.transparencyLabel)
-                    ]
-                }
+                turns = completed.flatMap { $0.turns(providerLabel: aiBackend.transparencyLabel) }
                 agentHistory = MailboxAgentRunner.compactHistory(completed.flatMap(\.messages))
                 // Restored answers may contain untrusted quoted text, even without tool results.
                 hasReadUntrustedContentInPartition = !completed.isEmpty
@@ -421,6 +434,7 @@ final class MailboxChatController: ObservableObject {
     }
 
     private func resetSession() {
+        incomingExchanges.removeAll()
         cancel()
         invalidateExternalSession()
         if !transientDraft.isEmpty { transientDraft = "" }
@@ -440,14 +454,54 @@ final class MailboxChatController: ObservableObject {
     ) {
         let pair = MailboxChatExchange(question: question, answer: answer, citations: citations)
         if let conversationKey { store?.append(pair, to: conversationKey, origin: controllerInstanceID) }
-        appendToHistory(pair, updateAgentHistory: updateAgentHistory)
-    }
-
-    private func appendToHistory(_ pair: MailboxChatExchange, updateAgentHistory: Bool) {
-        completed = Array((completed + [pair]).suffix(16))
+        completed = Array((completed + [pair]).suffix(MailboxChatStore.maxExchanges))
         if updateAgentHistory {
             agentHistory = MailboxAgentRunner.compactHistory(agentHistory + pair.messages)
             hasReadUntrustedContentInPartition = true
+        }
+    }
+
+    /// Other windows can complete turns while this one is sending. Show those pairs in
+    /// the store's completion order and include them when the next question replays history.
+    private func mergeIncomingExchanges(beforeQuestion: Bool = false, outcome: MailboxAgentTurnOutcome? = nil) {
+        guard !incomingExchanges.isEmpty, let aiBackend else { return }
+        let pairs = incomingExchanges
+        incomingExchanges.removeAll()
+        invalidateExternalSession()
+        completed = Array((completed + pairs).suffix(MailboxChatStore.maxExchanges))
+        hasReadUntrustedContentInPartition = true
+
+        // The runner already added the local question. The fallback adds it in remember().
+        let messages = pairs.flatMap(\.messages)
+        let index = outcome?.updatedHistory.lastIndex {
+            if case .user = $0 { return true }
+            return false
+        }
+        agentHistory.insert(contentsOf: messages, at: index ?? agentHistory.endIndex)
+        let pendingID = outcome?.pendingApprovalToolCall?.id
+            ?? pendingToolCallOrder.last.flatMap { pendingToolCallsByCardID[$0]?.id }
+        agentHistory = MailboxAgentRunner.compactHistory(agentHistory, allowPendingToolCallID: pendingID)
+
+        let additions = pairs.flatMap { $0.turns(providerLabel: aiBackend.transparencyLabel) }
+        if beforeQuestion, let question = turns.lastIndex(where: {
+            if case .user = $0 { return true }
+            return false
+        }) {
+            turns.insert(contentsOf: additions, at: question)
+        } else {
+            turns.append(contentsOf: additions)
+        }
+    }
+
+    /// A failed or stopped question has no committed answer. Keep it at the
+    /// bottom so Try Again still targets it. A reply that arrived after a
+    /// successful answer was committed belongs after that answer.
+    private func mergeRemainingExchanges() {
+        switch turns.last {
+        case .user, .error:
+            mergeIncomingExchanges(beforeQuestion: true)
+        default:
+            mergeIncomingExchanges()
         }
     }
 
@@ -485,17 +539,25 @@ final class MailboxChatController: ObservableObject {
         }
     }
 
-    /// Bind a composer submission to the session that accepted it before the task can yield.
+    enum SubmissionOrigin {
+        case composer
+        case retry
+    }
+
+    /// Bind a submission to the session that accepted it before the task can yield.
     @discardableResult
     func submit(
         userText: String,
         starterIntent: MailboxChatStarterIntent?,
         allowAttachmentReading: Bool,
+        origin: SubmissionOrigin = .composer,
         visibleSelection: (context: MailboxAgentActiveContext?, folder: Folder?)? = nil
     ) -> Task<Void, Never> {
         if let queuedSubmission { return queuedSubmission }
         let generation = activeRequestGeneration
-        let previousDraft = draft
+        // Try Again belongs to an earlier question. The current draft and its
+        // one-shot attachment permission belong to the next composer send.
+        let previousDraft = origin == .composer ? draft : nil
         // The view can already show the next message before its configuration task runs.
         // Only the controller has the validated membership for a resolved thread.
         let selection: MailboxAgentActiveContext
@@ -517,9 +579,10 @@ final class MailboxChatController: ObservableObject {
             // Keep the original selection for "this message" in a stable inbox or sender chat.
             // A thread's selection is also its trusted membership anchor and must still match.
             if case .thread = scope, selection != activeContext { return }
-            if draft == previousDraft { draft = "" }
+            if let previousDraft, draft == previousDraft { draft = "" }
             await send(
-                userText: userText, starterIntent: starterIntent, allowAttachmentReading: allowAttachmentReading,
+                userText: userText, starterIntent: origin == .composer ? starterIntent : nil,
+                allowAttachmentReading: origin == .composer && allowAttachmentReading,
                 referenceDate: Date(), activeContext: selection, focusedFolder: folder
             )
         }
@@ -726,6 +789,7 @@ final class MailboxChatController: ObservableObject {
         let nextTurn = await task.value
         guard activeRequestGeneration == generation else { return }
         inFlightTask = nil
+        mergeIncomingExchanges(beforeQuestion: true)
         isSending = false
 
         if let nextTurn {
@@ -797,6 +861,7 @@ final class MailboxChatController: ObservableObject {
         }
         isSending = false
         removeStreamingPlaceholders()
+        mergeRemainingExchanges()
     }
 
     /// Stages a deterministic reviewed archive plan targeting strictly the exact
@@ -923,6 +988,7 @@ final class MailboxChatController: ObservableObject {
         let nextTurn = await task.value
         guard activeRequestGeneration == generation else { return }
         inFlightTask = nil
+        mergeIncomingExchanges(beforeQuestion: true)
         isSending = false
 
         if let nextTurn {
@@ -1062,7 +1128,7 @@ final class MailboxChatController: ObservableObject {
             guard let self else { return nil }
             var streamedText = ""
             var latestStatus: String?
-            // Coalesce provider deltas before publishing to the entire inspector.
+            // Coalesce provider deltas before painting the live answer.
             // The final outcome is authoritative, including on cancellation/reset.
             var pendingPaint: Task<Void, Never>?
             defer { pendingPaint?.cancel() }
@@ -1115,6 +1181,7 @@ final class MailboxChatController: ObservableObject {
                 guard activeRequestGeneration == generation else { return nil }
                 removeStreamingPlaceholders()
                 agentHistory = outcome.updatedHistory
+                mergeIncomingExchanges(beforeQuestion: true, outcome: outcome)
                 if outcome.didReadUntrustedContent {
                     hasReadUntrustedContentInPartition = true
                 }
@@ -1246,14 +1313,12 @@ final class MailboxChatController: ObservableObject {
         if let nextTurn {
             turns.append(nextTurn)
         }
+        mergeRemainingExchanges()
     }
 
     private func replaceStreamingPlaceholder(text: String, status: String?, providerLabel: String) {
-        if let idx = turns.lastIndex(where: {
-            if case .streaming = $0 { return true }
-            return false
-        }) {
-            turns[idx] = .streaming(text: text, status: status, providerLabel: providerLabel)
+        if let idx = transcript.turns.lastIndex(where: \.isStreaming) {
+            transcript.turns[idx] = .streaming(text: text, status: status, providerLabel: providerLabel)
         }
     }
 

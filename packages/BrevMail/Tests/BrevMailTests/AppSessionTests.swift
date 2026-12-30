@@ -2270,8 +2270,8 @@ struct AppSessionTests {
         #expect(session.aiBackend?.transparencyLabel == "Sent to: Private Gateway (ai.example.test)")
     }
 
-    @Test("flushLocalCaches reaches every connected backend")
-    func flushLocalCachesReachesEveryBackend() async {
+    @Test("flushLocalCaches reaches the encrypted chat archive and every connected backend")
+    func flushLocalCachesReachesEveryBackend() async throws {
         let firstAccount = BrevAccount(
             id: "imap-smtp:first@example.org",
             displayName: "First",
@@ -2303,8 +2303,23 @@ struct AppSessionTests {
         )
 
         await session.restoreAllAccounts()
-        await session.flushLocalCaches()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("history.brv1")
+        let cipher = LocalStoreCipher.ephemeral()
+        let chat = MailboxChatStore(fileURL: url, cipher: cipher)
+        await chat.prepare()
+        let key = try #require(MailboxChatKey(
+            source: MailSourceID(accountID: firstAccount.id, mailboxID: "primary"),
+            profile: "work", provider: "test", scope: .account, folder: nil
+        ))
+        let pair = MailboxChatExchange(question: "What arrived?", answer: "A letter.")
+        chat.append(pair, to: key)
+        await session.flushLocalCaches(chatStore: chat)
 
+        let restored = MailboxChatStore(fileURL: url, cipher: cipher)
+        await restored.prepare()
+        #expect(restored.exchanges(for: key) == [pair])
         #expect(await firstBackend.flushCount == 1)
         #expect(await secondBackend.flushCount == 1)
     }
