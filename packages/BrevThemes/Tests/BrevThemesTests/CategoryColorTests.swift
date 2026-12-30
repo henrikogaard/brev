@@ -33,6 +33,23 @@ struct CategoryColorTests {
         #expect(dark.relativeLuminance > light.relativeLuminance)
     }
 
+    @Test("calendar dots keep the provider colour unless it blends into the day cell")
+    func calendarMarkerContrast() {
+        let blue = BrevColor("#4A7FB5")
+        for theme in BrevTheme.brevBuiltIns {
+            for selected in [false, true] {
+                let surface = selected ? theme.selection : theme.bgPrimary
+                let marker = theme.calendarMarkerColor(blue.hex, selected: selected)
+                #expect(marker.contrastRatio(against: surface) >= 3)
+                if blue.contrastRatio(against: surface) >= 3 { #expect(marker == blue) }
+                #expect(theme.calendarMarkerColor(nil, selected: selected).contrastRatio(against: surface) >= 3)
+                #expect(theme.calendarMarkerColor(surface.hex, selected: selected).contrastRatio(against: surface) >= 3)
+            }
+        }
+        let marker = BrevTheme.graphite.calendarMarkerColor("#4A7FB500", selected: true)
+        #expect(marker == BrevTheme.graphite.calendarMarkerColor(blue.hex, selected: true))
+    }
+
     @Test("category icons reach 3:1 on the sidebar, list and selected-row surfaces of every built-in theme")
     func iconContrast() {
         for theme in BrevTheme.brevBuiltIns {

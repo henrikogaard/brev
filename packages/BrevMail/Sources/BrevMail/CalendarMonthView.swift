@@ -262,8 +262,9 @@ public struct CalendarMonthView: View {
 
     private func compactDayCell(_ cell: CalendarGridLayout.MonthDay) -> some View {
         let dayEvents = eventsFor(cell.day)
+        let selected = isSelected(cell.day)
         return Button {
-            if isSelected(cell.day) {
+            if selected {
                 openDay(cell.day)
             } else {
                 onSelectDay(cell.day)
@@ -279,7 +280,7 @@ public struct CalendarMonthView: View {
                         id: \.offset
                     ) { _, event in
                         Circle()
-                            .fill(dotColor(for: event))
+                            .fill(theme.calendarMarkerColor(collectionFor(event.event)?.colorHex, selected: selected).color)
                             .frame(width: 6, height: 6)
                     }
                     if CalendarMonthCellPresentation.hasOverflow(eventCount: dayEvents.count) {
@@ -289,7 +290,7 @@ public struct CalendarMonthView: View {
                     }
                 }
                 .frame(height: 8)
-                .opacity(cell.inMonth ? 1 : 0.5)
+                .opacity(cell.inMonth || selected ? 1 : 0.5)
                 Spacer(minLength: 0)
             }
             .padding(.vertical, BrevSpacing.xs)
@@ -299,11 +300,11 @@ public struct CalendarMonthView: View {
         .buttonStyle(.plain)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .background {
-            if isSelected(cell.day) {
+            if selected {
                 RoundedRectangle(cornerRadius: BrevRadius.md).fill(theme.selection.color)
             }
         }
-        .accessibilityAddTraits(isSelected(cell.day) ? .isSelected : [])
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .overlay(alignment: .top) {
             Rectangle()
                 .fill(BrevSeparator.color(for: theme))
@@ -396,14 +397,6 @@ public struct CalendarMonthView: View {
                 .frame(width: 1)
         }
         .accessibilityElement(children: .contain)
-    }
-
-    /// The event's collection color, or the accent when the provider sent none.
-    private func dotColor(for occurrence: PIMEventOccurrence) -> Color {
-        guard let hex = collectionFor(occurrence.event)?.colorHex else {
-            return theme.info.color
-        }
-        return BrevColor(hex).color
     }
 
     private func isToday(_ day: Date) -> Bool {

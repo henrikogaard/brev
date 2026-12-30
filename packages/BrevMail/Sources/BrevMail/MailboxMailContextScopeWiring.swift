@@ -43,10 +43,7 @@ enum MailboxMailContextScopeWiring {
             senderEmail: senderEmail(from: mailboxChatScope) ?? activeContext?.selectedSenderEmail,
             folder: focusedFolder,
             folderDisplayName: folderDisplayName,
-            accountLabel: accountChipLabel(
-                sourceID: sourceID,
-                actionSourceScope: actionSourceScope
-            ),
+            accountLabel: sourceID == nil ? nil : actionSourceScope.displayText,
             sourceID: sourceID,
             senderName: senderName ?? activeContext?.selectedSenderName,
             threadID: threadID?.isEmpty == false ? threadID : activeContext?.selectedMessageID,
@@ -59,22 +56,5 @@ enum MailboxMailContextScopeWiring {
             return email
         }
         return nil
-    }
-
-    private static func accountChipLabel(
-        sourceID: MailSourceID?,
-        actionSourceScope: MailboxActionAgentSourceScope
-    ) -> String? {
-        guard sourceID != nil else { return nil }
-        if let mailboxName = actionSourceScope.mailboxName {
-            return mailboxName
-        }
-        if let accountName = actionSourceScope.accountName {
-            return accountName
-        }
-        if let mailboxAddress = actionSourceScope.mailboxAddress {
-            return mailboxAddress
-        }
-        return String(localized: "Account", bundle: .module)
     }
 }

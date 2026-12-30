@@ -149,6 +149,7 @@ All notable changes to Brev are documented here.
 
 ### Calendar, Contacts and Tasks
 
+- On iPhone, event dots in Month view stay visible when you select a day, even if the calendar color is close to the highlight.
 - Changes made offline wait in a queue and show **Pending sync**. If the item changed on the server, Brev asks what to keep. Changes to the same event are sent in the order you made them, and later ones wait while you decide about an earlier one. You can still delete the event meanwhile.
 - Moving or editing an event, contact or task removes the original only after the server confirms the new copy.
 - Editing all dates of a repeating event keeps dates you changed or removed earlier, alarms, time zones and details that Brev doesn't show. The exception is a new time in Google Calendar, which resets those dates. **This and Future Events** keeps the total number of repeats, but later changes to single dates can be lost, and details that Brev doesn't show stay with the earlier dates. Brev asks first when a save can undo earlier changes to single dates.
