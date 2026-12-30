@@ -29,6 +29,26 @@ mention accessibility 3 or 5 describe references that no longer exist.
 
 ## Compared on iOS 27.2
 
+The December 30 [Paper and Graphite review](https://github.com/henrikogaard/brev/pull/546)
+used [the iPhone 17 Pro comparison](https://github.com/henrikogaard/brev/actions/runs/52656725753/job/162976564837)
+with Xcode 27.2, iOS 27.2 and English (US). The 74 refreshed images keep the
+same dimensions. Paper now uses a white canvas, Graphite uses charcoal, and
+both use blue for actions and unread markers.
+
+- In 26 mail and utility images, Home, search results, selection controls,
+  import notices, folded messages and sheets retain their text, order and
+  state. The light Move To capture omits the native search prompt in both versions.
+- In 24 Calendar, Contacts, Tasks and workspace images, the selected contact
+  gains an outline. Calendar positions, task dates, split panes and dock
+  placement stay fixed.
+- In 24 Settings images, the theme previews and sidebar show the new surfaces.
+  Custom accents, switch states, warnings and the selected theme stay the same.
+  The disabled Apply label in the dark theme picker is dark in both captures.
+
+Two captures need another comparison after fixes. Ask Brev must still name
+the mailbox when there is no scope menu. In the dark month grid the calendar
+dots must reach 3:1 contrast against the selected day.
+
 The December 26 mail shortcuts pass uses Xcode 27.2 and the iPhone 17 simulator on iOS 27.2 in English (US). These fixed-width fixtures cover the From address and account color in Quick Reply, a translated subject and body, the Join action on Home and the typed time field in Schedule Send and Create Meeting. The translation fixture uses sample text and requires no language download.
 
 The Home pass uses Xcode 27.2 and the iPhone 17 Pro simulator on iOS 27.2 in English (US). Check the new Home row above Favorites, including large text and the iPad sidebar. On this runtime the compact setup block sits four points higher in the native list. Two captures matched, and correcting for that offset left the block pixel-identical. The dock and toolbar stay fixed.
