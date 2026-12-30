@@ -39,15 +39,17 @@ struct MacListSearchBarTests {
         let field = try #require(Self.firstView(of: NSSearchField.self, in: host.view))
         #expect(field.bounds.height == 40)
         defaults.set("compact", forKey: MailboxViewPreferenceKey.listDensity)
-        await Self.waitUntil(in: window) { field.bounds.height == 32 }
-        #expect(field.bounds.height == 32)
-        #expect(field.font?.pointSize == 12)
-        defaults.set("large", forKey: MailboxViewPreferenceKey.textSize)
-        await Self.waitUntil(in: window) { field.font?.pointSize == 14 }
-        #expect(field.font?.pointSize == 14)
-        let prompt = try #require(field.placeholderAttributedString)
-        #expect(prompt.attribute(.font, at: 0, effectiveRange: nil) as? NSFont == field.font)
-        #expect(field.stringValue == "Oslo")
+        let compact = MailListTypography(density: .compact)
+        for size in [MailboxTextSize.medium, .small, .large] {
+            defaults.set(size.rawValue, forKey: MailboxViewPreferenceKey.textSize)
+            let expected = compact.sender(size)
+            await Self.waitUntil(in: window) { field.bounds.height == 32 && field.font?.pointSize == expected }
+            #expect(field.bounds.height == 32)
+            #expect(field.font?.pointSize == expected)
+            let prompt = try #require(field.placeholderAttributedString)
+            #expect(prompt.attribute(.font, at: 0, effectiveRange: nil) as? NSFont == field.font)
+            #expect(field.stringValue == "Oslo")
+        }
         defaults.set("comfortable", forKey: MailboxViewPreferenceKey.listDensity)
         await Self.waitUntil(in: window) { field.bounds.height == 40 }
         #expect(field.bounds.height == 40)

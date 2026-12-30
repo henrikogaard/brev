@@ -22,6 +22,14 @@ struct MessageListSenderPresentationTests {
         #expect(MessageListSenderPresentation.fontWeight(isRead: true) == .regular)
     }
 
+    @Test("Compact Mac mail uses a readable sender and search type scale")
+    func compactSenderSizes() {
+        let type = MailListTypography(density: .compact)
+        #expect(type.sender(.small) == 12)
+        #expect(type.sender(.medium) == 13)
+        #expect(type.sender(.large) == 15)
+    }
+
     @Test("compact rows keep the sender and subject while removing secondary metadata")
     func compactRowsKeepPrimaryMailIdentity() {
         let compact = MessageListRowContentPolicy.presentation(
