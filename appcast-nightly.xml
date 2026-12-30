@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Brev Nightly changelog</title><link>https://henrikogaard.github.io/brev/</link><description>Brev update feed</description><language>en</language><item><title>0.3.0-nightly.20261228</title><pubDate>Mon, 28 Dec 2026 22:13:37 GMT</pubDate><sparkle:version>2026122821</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261228</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description><![CDATA[<pre>Nightly build of main at 7ec0bd662cc4a19ae5998f7fd7354b69c9708252.
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Brev Nightly changelog</title><link>https://henrikogaard.github.io/brev/</link><description>Brev update feed</description><language>en</language><item><title>0.3.0-nightly.20261229</title><pubDate>Wed, 30 Dec 2026 00:22:01 GMT</pubDate><sparkle:version>2026122923</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261229</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description><![CDATA[<pre>Nightly build of main at 735f1c6d56baa029c75fbcd9f8428b70ab613adb.
 
-- fix(mac): start the AI helper and the mail tools in signed builds (#543) (7ec0bd66)</pre>]]></description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261228.dmg" length="49918628" type="application/octet-stream" sparkle:edSignature="U1yydwXHTeqVgcmP5JWJsKsSyp1UScWdXK2GROBuWvtrNXv1eCMYBCHiKM7NbI1tNmDBe5oRQhFGEnuibwQSAA==" /></item><item><title>0.3.0-nightly.20261228</title><pubDate>Mon, 28 Dec 2026 18:52:01 GMT</pubDate><sparkle:version>2026122818</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261228</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at ba9f5b8e5524b65718aeff6c6cefbe751d5560ac.
+- fix(mail): leave archived senders out of Subscriptions and return them on Undo (#545) (735f1c6d)
+- fix(mac): keep your place in the list, size new windows and move Undo to the reader (#544) (f73ed879)
+- feat(ui): give every surface one look, with buttons and callouts like Apple's own (#542) (5df7803b)</pre>]]></description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261229.dmg" length="50096087" type="application/octet-stream" sparkle:edSignature="tx+rkxT0iQXMe+fPDmaeaeJRd4HS8UlACK+8LMB4RtLnXE2VgFz06cpurIrW+NbT7BVT8naZ6Ae7U9uppYGDCg==" /></item><item><title>0.3.0-nightly.20261228</title><pubDate>Mon, 28 Dec 2026 22:13:37 GMT</pubDate><sparkle:version>2026122821</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261228</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 7ec0bd662cc4a19ae5998f7fd7354b69c9708252.
+
+- fix(mac): start the AI helper and the mail tools in signed builds (#543) (7ec0bd66)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261228.dmg" length="49918628" type="application/octet-stream" sparkle:edSignature="U1yydwXHTeqVgcmP5JWJsKsSyp1UScWdXK2GROBuWvtrNXv1eCMYBCHiKM7NbI1tNmDBe5oRQhFGEnuibwQSAA==" /></item><item><title>0.3.0-nightly.20261228</title><pubDate>Mon, 28 Dec 2026 18:52:01 GMT</pubDate><sparkle:version>2026122818</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261228</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at ba9f5b8e5524b65718aeff6c6cefbe751d5560ac.
 
 - feat: open Settings in the mail window, use the AI apps on your Mac and start faster (#541) (ba9f5b8e)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261228.dmg" length="50623709" type="application/octet-stream" sparkle:edSignature="N8Ec9WgdcMGJ8wEAW233JSxcmsyN3GiZVocOYTL9I7QMaO2N3QbNCwwC4oerobFsTKZQyRvXxl+Sdidl/qHUAA==" /></item><item><title>0.3.0-nightly.20261227</title><pubDate>Mon, 28 Dec 2026 00:20:48 GMT</pubDate><sparkle:version>2026122723</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261227</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at feaa5cff05b9e02af912973411cac8ba602513b3.
 
@@ -113,26 +117,4 @@
 
 - Merge pull request #485 from henrikogaard/feature/mobile-today (a6f384dc)
 - docs: streamline development and verification guidance (#484) (8bc1c776)
-- feat(mail): bring Home and Ask Brev to iPhone and iPad (6732cbfd)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261218.dmg" length="47111752" type="application/octet-stream" sparkle:edSignature="PQctPBiRf7O+fld9MOisg0nC9aaQQXfXXaO2wnGeFbWYCQzfMdJ2yhqeBfDbfECK5m8aGEypiNjq2qZFr8v1Bw==" /></item><item><title>0.3.0-nightly.20261217</title><pubDate>Fri, 18 Dec 2026 00:21:25 GMT</pubDate><sparkle:version>2026121723</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261217</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 6b64656f8257b8e5759abd5c885acc87594c4287.
-
-- Merge pull request #480 from henrikogaard/fix/mailbox-responsiveness (6b64656f)
-- chore(mail): reconcile reader tests and release notes with main (39b11b64)
-- Merge pull request #483 from henrikogaard/fix/ios-inbox-and-profiles (c3fca09b)
-- fix(ios): refine mailbox density and profile setup and verify live search and attachments (dcf8a3bd)
-- Merge pull request #482 from henrikogaard/fix/compose-draft-paint-and-list-return (90f06cd7)
-- fix(ios): keep matching messages selectable while typing in Mail (960b8584)
-- fix(ios): tighten Settings navigation and clarify sidebar selection (360895c6)
-- fix(gmail): decode attachment bodies and recover empty cached previews (96ceb953)
-- docs: changelog and worklog for the reopened-draft paint and list Return fix (d37a0281)
-- fix(compose): lay out visible text before drawing, not by overriding draw (4372111d)
-- fix(compose): draw list markers after the text so a reopened draft shows them (b5cc3317)
-- test(compose): list markers appear in the draw that first lays out their text (85a95a5a)
-- fix(compose): paint reopened drafts at once and end a list on Return in an empty item (4e054b82)
-- test(compose): cover Return on an empty list item and the TextKit switch before the first draw (d33103ec)
-- Merge pull request #481 from henrikogaard/fix/ios-calendar-polish (e4fc864b)
-- fix(ios): align calendar navigation and give organizer lists room before selection (9720491d)
-- feat(ios): adapt calendar grids to available space and preserve event dates (247ded7e)
-- fix(ios): prioritize mailbox and contact titles and clarify task actions (6b417cd2)
-- fix(calendar): keep all-day dates and selection aligned with visible days (aaaf4211)
-- chore(mail): merge origin/main into the mailbox performance branch (e2118b27)
-- perf(mail): speed up large inboxes and show thread text sooner (7e4ffb3c)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261217.dmg" length="47010621" type="application/octet-stream" sparkle:edSignature="aog8iL4gH8Xh4UbtH5guL8YAwOAwVE/AInN6n1jC3YyW8F+4lTGubVA/iYRWCNXnGx1xZuOqiFUVYl3ud1pYBQ==" /></item></channel></rss>
+- feat(mail): bring Home and Ask Brev to iPhone and iPad (6732cbfd)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261218.dmg" length="47111752" type="application/octet-stream" sparkle:edSignature="PQctPBiRf7O+fld9MOisg0nC9aaQQXfXXaO2wnGeFbWYCQzfMdJ2yhqeBfDbfECK5m8aGEypiNjq2qZFr8v1Bw==" /></item></channel></rss>
