@@ -21,9 +21,12 @@ import AppKit
 @Suite("Message list appear load", .serialized)
 @MainActor
 struct MessageListAppearLoadTests {
-    @Test("moving a 10k list window in either direction keeps a clipped row within one point", .timeLimit(.minutes(1)))
-    func windowShiftKeepsOffset() async throws {
-        let fixture = WindowedList()
+    @Test(
+        "moving a 10k list window in either direction keeps a clipped row within one point",
+        .timeLimit(.minutes(1)), arguments: [false, true]
+    )
+    func windowShiftKeepsOffset(delayMarkers: Bool) async throws {
+        let fixture = WindowedList(delayMarkers: delayMarkers)
         let host = NSHostingView(rootView: fixture)
         host.frame = CGRect(x: 0, y: 0, width: 360, height: 600)
         let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
@@ -50,8 +53,7 @@ struct MessageListAppearLoadTests {
             let revision = fixture.viewport.revision
             fixture.viewport.move(to: start)
             try #require(fixture.viewport.revision != revision)
-            // Under load a wall-clock delay can expire before SwiftUI delivers onChange
-            // or before the second main-queue correction has released the anchors.
+            // Wait for the saved offset to be applied, including after cell reuse.
             while fixture.viewport.hasPendingRestore {
                 try await Task.sleep(for: .milliseconds(10))
             }
@@ -311,6 +313,8 @@ struct MessageListAppearLoadTests {
 @MainActor
 private struct WindowedList: View {
     struct Row: Identifiable { let id: String }
+    let delayMarkers: Bool
+    @State private var recreated = false
     let viewport = MessageListViewport()
     let rows = (0 ..< 10000).map { Row(id: String($0)) }
 
@@ -320,14 +324,25 @@ private struct WindowedList: View {
 
     var body: some View {
         let window = slice
+        let revision = viewport.revision
+        let showMarkers = !delayMarkers || !window.hasNewer || recreated
         ScrollViewReader { proxy in
             List(window.rows) { row in
                 Text(verbatim: row.id)
                     .frame(height: 48)
-                    .background(MessageListViewportMarker(id: row.id, viewport: viewport))
+                    .background {
+                        if showMarkers { MessageListViewportMarker(id: row.id, viewport: viewport) }
+                    }
             }
             .listStyle(.plain)
-            .onChange(of: viewport.revision) { viewport.restore(proxy: proxy, in: window) }
+            .onChange(of: revision) {
+                #expect(window.bounds.lowerBound == (viewport.start?.offset ?? 0))
+                viewport.restore(proxy: proxy, in: window)
+                // Simulate List recycling the cell until after scrollTo has aligned the row at the top.
+                if delayMarkers, window.hasNewer {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(80)) { recreated = true }
+                }
+            }
         }
     }
 }

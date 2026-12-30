@@ -1273,6 +1273,9 @@ public struct MessageListView: View {
                 position: collapsedDateSectionIDs.isEmpty && presentation.pinnedHeaderCount == 0 ? presentation
                     .visibleIndex(for:) : nil
             )
+            // Read the revision alongside the slice. Observing it inside the
+            // reader can deliver the new revision with the previous window.
+            let viewportRevision = viewport.revision
             // The stage sits outside the List, so rows keep their structural identity.
             MailRenderStage {
                 ScrollViewReader { proxy in
@@ -1307,7 +1310,7 @@ public struct MessageListView: View {
                                 .messageListThemedRowBackground()
                         }
                     }
-                    .onChange(of: viewport.revision, initial: true) { viewport.restore(proxy: proxy, in: window) }
+                    .onChange(of: viewportRevision, initial: true) { viewport.restore(proxy: proxy, in: window) }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
                     #if os(macOS)

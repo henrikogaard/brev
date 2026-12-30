@@ -549,35 +549,34 @@ struct MailboxAgentRunnerTests {
     }
 
     @Test("typing while an answer streams keeps the new draft and coalesces transcript updates", .timeLimit(.minutes(1)))
-    func typingDuringStream() async throws {
+    func typingDuringStream() async {
         let (_, runtime, memoryStore) = makeFixture()
-        let (gate, resume) = AsyncStream<Void>.makeStream()
-        defer { resume.finish() }
         let chunks = Array(repeating: "word ", count: 1024) + ["done"]
         let controller = MailboxChatController(
             scope: .account, sourceID: MailSourceID(accountID: "acct-main", mailboxID: "default"),
-            aiBackend: StreamingOnlyAIBackend(chunks: chunks, finishGate: gate),
+            aiBackend: StreamingOnlyAIBackend(chunks: chunks),
             toolRuntime: runtime, memoryStore: memoryStore,
             activeContext: MailboxAgentActiveContext(accountID: "acct-main", sourceID: nil),
             search: { _, _ in [] }
         )
         var paints = 0
         let observer = controller.$turns.sink { turns in
-            if case .streaming(let text, _, _) = turns.last, !text.isEmpty { paints += 1 }
+            guard case .streaming(let text, _, _) = turns.last, !text.isEmpty else { return }
+            paints += 1
+            // The first publication runs synchronously before the runner consumes the next delta.
+            // Type here so the test never has to race the stream or poll the main actor.
+            guard paints == 1 else { return }
+            #expect(controller.isSending)
+            #expect(text == chunks.first)
+            for letter in "Follow up" {
+                controller.draft.append(letter)
+            }
         }
         defer { observer.cancel() }
-        let send = Task { await controller.send(userText: "What is the latest on the contract?") }
-        for _ in 0 ..< 1000 where paints == 0 {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        try #require(paints > 0 && controller.isSending)
-        for letter in "Follow up" {
-            controller.draft.append(letter)
-            await Task.yield()
-        }
-        resume.finish()
-        await send.value
+
+        await controller.send(userText: "What is the latest on the contract?")
         #expect(controller.draft == "Follow up")
+        #expect(paints > 0)
         #expect(paints < chunks.count / 4)
         guard case .answer(let text, _, _) = controller.turns.last else {
             Issue.record("The completed answer was lost")
@@ -3271,12 +3270,10 @@ private actor StreamingOnlyAIBackend: AIBackend {
     nonisolated let capabilities: AICapabilities = [.streaming]
 
     private let chunks: [String]
-    private let finishGate: AsyncStream<Void>?
     private(set) var recordedRequests: [AIAgentTurnRequest] = []
 
-    init(chunks: [String], finishGate: AsyncStream<Void>? = nil) {
+    init(chunks: [String]) {
         self.chunks = chunks
-        self.finishGate = finishGate
     }
 
     func generateReply(to _: [AIMessage], instruction _: String?) async throws -> AIResponse {
@@ -3294,7 +3291,6 @@ private actor StreamingOnlyAIBackend: AIBackend {
                 for chunk in self.chunks {
                     continuation.yield(.textDelta(chunk))
                 }
-                if let gate = self.finishGate { for await _ in gate {} }
                 continuation.yield(.completed(usage: nil))
                 continuation.finish()
             }

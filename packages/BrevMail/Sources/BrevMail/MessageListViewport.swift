@@ -157,15 +157,25 @@ final class MessageListViewport {
     private(set) var revision = 0
     @ObservationIgnored private var anchors: [(id: String, offset: CGFloat)] = []
     @ObservationIgnored private var markers = NSMapTable<MessageListMarker, NSString>.weakToStrongObjects()
+    @ObservationIgnored private var waitingForRow: String?
+    #if os(macOS)
+    @ObservationIgnored private weak var listScrollView: NSScrollView?
+    #endif
 
     /// A second window shift must wait for the final offset correction or cancellation.
     var hasPendingRestore: Bool { !anchors.isEmpty }
 
     fileprivate func register(_ marker: MessageListMarker, id: String) {
         markers.setObject(id as NSString, forKey: marker)
+        guard waitingForRow == id else { return }
+        // Representables can register before they have a superview. Let the
+        // current layout finish before looking up the newly attached cell.
+        waitingForRow = nil
+        finishRestore(of: id, generation: revision)
     }
 
     func cancelRestore() {
+        waitingForRow = nil
         anchors.removeAll()
     }
 
@@ -183,6 +193,9 @@ final class MessageListViewport {
             guard let key = markers.object(forKey: marker), let frame = geometry(of: marker),
                   frame.offset < frame.height, frame.offset + marker.bounds.height > 0 else { continue }
             if frame.isAtTop, !includingTop { return }
+            #if os(macOS)
+            listScrollView = marker.enclosingScrollView
+            #endif
             candidates.append((key as String, frame.offset))
         }
         guard !candidates.isEmpty else { return }
@@ -192,8 +205,10 @@ final class MessageListViewport {
 
     func move(to newStart: MessageListWindowStart?) {
         guard start != newStart, !hasPendingRestore else { return }
-        preservePosition(includingTop: true)
-        withTransaction(MessageListPageProgress.publication(tailOnly: false)) { start = newStart }
+        withTransaction(MessageListPageProgress.publication(tailOnly: false)) {
+            preservePosition(includingTop: true)
+            start = newStart
+        }
     }
 
     /// Only an explicit keyboard jump can replace a pending viewport restore.
@@ -203,7 +218,7 @@ final class MessageListViewport {
         in window: MessageListWindow<Section, Item>,
         proxy: ScrollViewProxy
     ) {
-        anchors.removeAll()
+        cancelRestore()
         if window.hasNewer || window.hasOlder,
            let position = window.index(of: parent ?? id), !window.bounds.contains(position) {
             start = window.start(at: position - Self.capacity / 2)
@@ -215,7 +230,7 @@ final class MessageListViewport {
 
     func restore<Section, Item>(proxy: ScrollViewProxy, in window: MessageListWindow<Section, Item>) {
         guard let anchor = anchors.first(where: { window.index(of: $0.id) != nil }) else {
-            anchors.removeAll()
+            cancelRestore()
             return
         }
         if let index = window.index(of: anchor.id), !window.bounds.contains(index) {
@@ -226,12 +241,28 @@ final class MessageListViewport {
             guard let self, revision == generation, hasPendingRestore else { return }
             if !correctOffset(of: anchor.id, to: anchor.offset) {
                 // Large bursts and window shifts may have recycled the cell.
-                proxy.scrollTo(anchor.id, anchor: .top)
+                withTransaction(MessageListPageProgress.publication(tailOnly: false)) {
+                    proxy.scrollTo(anchor.id, anchor: .top)
+                }
             }
-            DispatchQueue.main.async { [weak self] in
-                guard let self, revision == generation, hasPendingRestore else { return }
-                _ = correctOffset(of: anchor.id, to: anchor.offset)
-                anchors.removeAll()
+            finishRestore(of: anchor.id, generation: generation)
+        }
+    }
+
+    private func finishRestore(of id: String, generation: Int) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, revision == generation, let anchor = anchors.first(where: { $0.id == id }) else { return }
+            if correctOffset(of: id, to: anchor.offset) {
+                cancelRestore()
+                return
+            }
+            // scrollTo can finish before List creates the destination view.
+            // Resume on registration, with a cutoff if that row disappears.
+            waitingForRow = id
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(500)) { [weak self] in
+                guard let self, revision == generation, waitingForRow == id else { return }
+                _ = correctOffset(of: id, to: anchor.offset)
+                cancelRestore()
             }
         }
     }
@@ -249,10 +280,21 @@ final class MessageListViewport {
               document.isFlipped else { return nil }
         let visible = scroll.contentView.bounds
         let top = visible.minY + scroll.contentInsets.top
-        return (marker.convert(marker.bounds, to: document).minY - top, visible.height, top <= 1)
+        // A recycled SwiftUI background can still have its old frame while
+        // the table already knows the destination row's actual position.
+        let y: CGFloat
+        if let table = document as? NSTableView {
+            let row = table.row(for: marker)
+            guard row >= 0 else { return nil }
+            y = table.rect(ofRow: row).minY
+        } else {
+            y = marker.convert(marker.bounds, to: document).minY
+        }
+        return (y - top, visible.height, top <= 1)
     }
 
     private func correctOffset(of id: String, to offset: CGFloat) -> Bool {
+        listScrollView?.layoutSubtreeIfNeeded()
         guard let marker = marker(for: id),
               let frame = geometry(of: marker), let scroll = marker.enclosingScrollView else { return false }
         let delta = frame.offset - offset

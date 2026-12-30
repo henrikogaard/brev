@@ -1105,6 +1105,8 @@ struct UnifiedInboxListView: View {
             members: \.visibleItems, start: viewport.start,
             position: collapsedDateSectionIDs.isEmpty && presentation.pinnedItemCount == 0 ? presentation.visibleIndex(for:) : nil
         )
+        // Capture the revision and the slice together, before the reader updates.
+        let viewportRevision = viewport.revision
         // The stage sits outside the List, so rows keep their structural identity.
         return MailRenderStage {
             ScrollViewReader { proxy in
@@ -1136,7 +1138,7 @@ struct UnifiedInboxListView: View {
                             .messageListThemedRowBackground()
                     }
                 }
-                .onChange(of: viewport.revision, initial: true) { viewport.restore(proxy: proxy, in: window) }
+                .onChange(of: viewportRevision, initial: true) { viewport.restore(proxy: proxy, in: window) }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
                 // Keep a realistic row-height floor for date headers (~26 pt)
