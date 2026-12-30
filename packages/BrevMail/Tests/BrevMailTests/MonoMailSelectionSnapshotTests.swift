@@ -38,25 +38,37 @@ struct MonoMailSelectionSnapshotTests {
     @Test("Paper and Graphite paint the same selection in parent and child rows",
           arguments: [BrevTheme.paper, BrevTheme.graphite], [true, false])
     func defaultSelection(theme: BrevTheme, active: Bool) throws {
-        let renderer = ImageRenderer(content: rows(theme: theme, active: active))
-        renderer.scale = 1
-        let image = try #require(renderer.cgImage)
-        let bitmap = NSBitmapImageRep(cgImage: image)
-        let expected = try #require(NSColor(MailSelectionPalette(theme: theme, isActive: active).background.color)
-            .usingColorSpace(.sRGB))
-        for range in [0 ..< image.height / 2, image.height / 2 ..< image.height] {
+        // Draw the reference strip in the same AppKit bitmap as the rows so
+        // the display profile transforms the token and the row fills alike.
+        let token = active ? theme.selection : theme.inactiveSelection
+        let view = rows(theme: theme, active: active)
+            .overlay(alignment: .leading) { token.color.frame(width: 8) }
+        let host = NSHostingController(rootView: view)
+        host.view.frame = CGRect(x: 0, y: 0, width: 420, height: 160)
+        host.view.layoutSubtreeIfNeeded()
+        let bitmap = try #require(host.view.bitmapImageRepForCachingDisplay(in: host.view.bounds))
+        host.view.cacheDisplay(in: host.view.bounds, to: bitmap)
+        let width = bitmap.pixelsWide
+        let height = bitmap.pixelsHigh
+        let expected = try #require(bitmap.colorAt(x: 3, y: height / 2)?.usingColorSpace(.sRGB))
+        try #require(expected.alphaComponent > 0.99)
+
+        // The parent extends below the midpoint. Keep each sample band
+        // inside one row, excluding the reference strip and thread rail.
+        for range in [height / 10 ..< height * 3 / 10, height * 7 / 10 ..< height * 9 / 10] {
             var hits = 0
             for y in stride(from: range.lowerBound, to: range.upperBound, by: 4) {
-                for x in stride(from: 60, to: image.width - 8, by: 4) {
+                for x in stride(from: width / 7, to: width - 8, by: 4) {
                     guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
-                    if abs(pixel.redComponent - expected.redComponent) < 0.012,
+                    if pixel.alphaComponent > 0.99,
+                       abs(pixel.redComponent - expected.redComponent) < 0.012,
                        abs(pixel.greenComponent - expected.greenComponent) < 0.012,
                        abs(pixel.blueComponent - expected.blueComponent) < 0.012 {
                         hits += 1
                     }
                 }
             }
-            #expect(hits > 100)
+            #expect(hits > 100, "\(theme.id) active=\(active) y=\(range) matched \(hits) pixels")
         }
     }
 
