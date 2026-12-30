@@ -212,16 +212,16 @@ final class MessageListPresentationSnapshotCache {
 
 /// One source buffer backs every conversation, including singletons. Only
 /// expanded conversations need to materialize an array of full headers.
-struct MessageListThreadIndex {
-    fileprivate var source: [MessageHeader]
+struct MailThreadIndex<Row> {
+    fileprivate var source: [Row]
     private var first: [String: Int] = [:]
     private var conversations: [String: [Int]] = [:]
 
-    init(_ headers: [MessageHeader]) {
-        source = headers
-        first.reserveCapacity(headers.count)
-        for index in headers.indices {
-            let key = headers[index].threadID
+    init(_ rows: [Row], key threadKey: (Row) -> String, date: (Row) -> Date) {
+        source = rows
+        first.reserveCapacity(rows.count)
+        for index in rows.indices {
+            let key = threadKey(rows[index])
             if let previous = first[key] {
                 conversations[key, default: [previous]].append(index)
             } else {
@@ -229,17 +229,25 @@ struct MessageListThreadIndex {
             }
         }
         for key in conversations.keys {
-            conversations[key]?.sort { headers[$0].date < headers[$1].date }
+            conversations[key]?.sort { date(rows[$0]) < date(rows[$1]) }
         }
     }
 
-    subscript(key: String) -> [MessageHeader]? {
+    subscript(key: String) -> [Row]? {
         if let members = conversations[key] { return members.map { source[$0] } }
         return first[key].map { [source[$0]] }
     }
 
     func count(for key: String) -> Int {
         conversations[key]?.count ?? (first[key] == nil ? 0 : 1)
+    }
+}
+
+typealias MessageListThreadIndex = MailThreadIndex<MessageHeader>
+
+extension MailThreadIndex where Row == MessageHeader {
+    init(_ headers: [MessageHeader]) {
+        self.init(headers, key: \.threadID, date: \.date)
     }
 
     /// Only the new page can contribute a position. Keep equal dates stable.

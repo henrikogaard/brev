@@ -44,6 +44,7 @@ public actor ACPClient {
     private let transport: any ACPTransport
     private let clientID: String?
     private let requestTimeout: Duration
+    private let initializationTimeout: Duration
     private let promptIdleTimeout: Duration
     private var lastPromptProgress = ContinuousClock.now
     private var negotiated: ACPInitializeResult?
@@ -60,7 +61,8 @@ public actor ACPClient {
     private var activeStreamContinuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation?
     private var activeSessionID: String?
     private var taintedSessionIDs: Set<String> = []
-    private var isTransportClosed = false
+    private var transportFailure: ACPError?
+    private var isTransportClosed: Bool { transportFailure != nil }
     private var readerTask: Task<Void, Never>?
     private var initialization: Task<ACPInitializeResult, Error>?
     /// What the agent has said about the tool calls of the current prompt, by identifier.
@@ -70,16 +72,20 @@ public actor ACPClient {
     public private(set) var deniedInboundRequestsCount = 0
 
     /// Creates an ACP client bound to `transport`.
+    /// A separate initialization timeout lets a local runtime load its dependencies
+    /// without extending the deadlines for subsequent requests.
     public init(
         transport: any ACPTransport,
         clientID: String? = nil,
         requestTimeout: Duration = .seconds(30),
+        initializationTimeout: Duration? = nil,
         promptIdleTimeout: Duration = .seconds(90),
         cancelDrainTimeoutNanoseconds: UInt64 = 2_000_000_000
     ) {
         self.transport = transport
         self.clientID = clientID
         self.requestTimeout = requestTimeout
+        self.initializationTimeout = initializationTimeout ?? requestTimeout
         self.promptIdleTimeout = promptIdleTimeout
         self.cancelDrainTimeoutNanoseconds = cancelDrainTimeoutNanoseconds
     }
@@ -522,9 +528,7 @@ public actor ACPClient {
     }
 
     private func sendRequest(method: String, params: [String: Any]) async throws -> [String: Any] {
-        guard !isTransportClosed else {
-            throw ACPError.transportClosed
-        }
+        if let transportFailure { throw transportFailure }
         let id = nextRequestID
         nextRequestID += 1
         let frame: [String: Any] = [
@@ -538,8 +542,8 @@ public actor ACPClient {
         defer { timer.cancel() }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[String: Any], Error>) in
-                guard !isTransportClosed else {
-                    continuation.resume(throwing: ACPError.transportClosed)
+                if let transportFailure {
+                    continuation.resume(throwing: transportFailure)
                     return
                 }
                 pendingResponses[id] = continuation
@@ -563,7 +567,8 @@ public actor ACPClient {
     private func watchdog(id: Int, method: String) -> Task<Void, Never> {
         Task {
             let isPrompt = method == "session/prompt"
-            var deadline = ContinuousClock.now + (isPrompt ? promptIdleTimeout : requestTimeout)
+            let timeout = method == "initialize" ? initializationTimeout : requestTimeout
+            var deadline = ContinuousClock.now + (isPrompt ? promptIdleTimeout : timeout)
             while !Task.isCancelled {
                 do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
                 guard pendingResponses[id] != nil else { return }
@@ -581,7 +586,15 @@ public actor ACPClient {
 
     private func transportDidEnd() async {
         let lastWords = await transport.lastWords
-        failAllPending(lastWords.map(ACPError.stopped) ?? ACPError.transportClosed)
+        guard !isTransportClosed else { return }
+        // Some clients exit before returning an ACP error. Offer only Brev's built-in instructions.
+        if clientID == "gemini-cli", lastWords == "spawn EPERM", negotiated == nil {
+            failAllPending(.geminiLaunchBlocked)
+        } else if let lastWords, isAboutSigningIn(lastWords) {
+            failAllPending(signInError)
+        } else {
+            failAllPending(lastWords.map(ACPError.stopped) ?? ACPError.transportClosed)
+        }
     }
 
     private func failPending(id: Int, error: Error) {
@@ -589,8 +602,10 @@ public actor ACPClient {
         continuation.resume(throwing: error)
     }
 
-    private func failAllPending(_ error: Error) {
-        isTransportClosed = true
+    private func failAllPending(_ error: ACPError) {
+        // The process can exit between initialize and session/new. Preserve the recovery action
+        // across that gap without retaining arbitrary text from the process.
+        transportFailure = error == signInError || error == .geminiLaunchBlocked ? error : .transportClosed
         let pending = pendingResponses
         pendingResponses.removeAll()
         for (_, continuation) in pending {
@@ -628,7 +643,7 @@ public actor ACPClient {
             if let errorObj = object["error"] as? [String: Any] {
                 let code = (errorObj["code"] as? Int) ?? -32603
                 let message = (errorObj["message"] as? String) ?? ""
-                if code == -32000 || Self.isAboutSigningIn(message) {
+                if code == -32000 || isAboutSigningIn(message) {
                     continuation.resume(throwing: signInError)
                 } else {
                     continuation.resume(throwing: ACPError.remoteError(code: code, message: message))
@@ -654,9 +669,10 @@ public actor ACPClient {
         }
     }
 
-    private static func isAboutSigningIn(_ message: String) -> Bool {
+    private func isAboutSigningIn(_ message: String) -> Bool {
         let text = message.lowercased()
-        return ["authenticat", "unauthorized", "sign in", "signed in", "log in", "logged in", "login"]
+        if clientID == "mistral-vibe", text.contains("vibe-acp --setup") { return true }
+        return ["authenticat", "unauthorized", "sign in", "signed in", "log in", "logged in", "login", "auth required"]
             .contains(where: text.contains)
     }
 

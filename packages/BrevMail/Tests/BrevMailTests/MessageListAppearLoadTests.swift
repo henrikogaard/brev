@@ -21,6 +21,37 @@ import AppKit
 @Suite("Message list appear load", .serialized)
 @MainActor
 struct MessageListAppearLoadTests {
+    @Test("moving a 10k list window in either direction keeps a clipped row within one point", .timeLimit(.minutes(1)))
+    func windowShiftKeepsOffset() async throws {
+        let fixture = WindowedList()
+        let host = NSHostingView(rootView: fixture)
+        host.frame = CGRect(x: 0, y: 0, width: 360, height: 600)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.close() }
+        for _ in 0 ..< 200 where findTable(in: host)?.numberOfRows != MessageListViewport.capacity {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let table = try #require(findTable(in: host))
+        let clip = try #require(table.enclosingScrollView?.contentView)
+        let row = MessageListViewport.capacity * 2 / 3
+        clip.scroll(to: CGPoint(x: 0, y: table.rect(ofRow: row).minY + 13))
+        try await Task.sleep(for: .milliseconds(300))
+        let offset = table.rect(ofRow: row).minY - clip.bounds.minY
+        try #require(offset < 0 && offset > -table.rect(ofRow: row).height)
+        for forward in [true, false] {
+            let start = fixture.slice.start(movingForward: forward)
+            let revision = fixture.viewport.revision
+            fixture.viewport.move(to: start)
+            try #require(fixture.viewport.revision != revision)
+            try await Task.sleep(for: .milliseconds(300))
+            let index = row - fixture.slice.bounds.lowerBound
+            #expect(abs(table.rect(ofRow: index).minY - clip.bounds.minY - offset) <= 1)
+        }
+    }
+
     @Test("a prepend keeps a partially visible message at the same pixel away from the top", .timeLimit(.minutes(1)))
     func prependKeepsOffset() async throws {
         let ids = (0 ..< 70).map { "m\($0)" }
@@ -266,6 +297,37 @@ struct MessageListAppearLoadTests {
     }
 }
 
+/// Drive a window shift at a known scroll offset, independently of List's prefetch distance.
+@MainActor
+private struct WindowedList: View {
+    struct Row: Identifiable { let id: String }
+    let viewport = MessageListViewport()
+    let rows = (0 ..< 10000).map { Row(id: String($0)) }
+
+    var slice: MessageListWindow<Row, Row> {
+        MessageListWindow(rows: rows, sections: [], members: { _ in [] }, start: viewport.start)
+    }
+
+    var body: some View {
+        let window = slice
+        ScrollViewReader { proxy in
+            List(window.rows) { row in
+                Text(verbatim: row.id)
+                    .frame(height: 48)
+                    .background(MessageListViewportMarker(id: row.id, viewport: viewport))
+            }
+            .listStyle(.plain)
+            .onChange(of: viewport.revision) { viewport.restore(proxy: proxy, in: window) }
+        }
+    }
+}
+
+@MainActor
+private func findTable(in view: NSView) -> NSTableView? {
+    if let table = view as? NSTableView { return table }
+    return view.subviews.lazy.compactMap { findTable(in: $0) }.first
+}
+
 /// A `MessageListView` in a window, so its `.task` and `.onChange` modifiers run.
 @MainActor
 private struct HostedList {
@@ -273,13 +335,7 @@ private struct HostedList {
     let navigation = MailNavigationState()
     private let window: NSWindow
 
-    var table: NSTableView? {
-        func find(in view: NSView) -> NSTableView? {
-            if let table = view as? NSTableView { return table }
-            return view.subviews.lazy.compactMap { find(in: $0) }.first
-        }
-        return window.contentView.flatMap { find(in: $0) }
-    }
+    var table: NSTableView? { window.contentView.flatMap { findTable(in: $0) } }
 
     init(searchText: String = "", pageSize: Int? = nil, ids: [String] = ["a", "b", "c"],
          folder: Folder = Folder(id: "inbox", name: "Inbox", role: .inbox)) {

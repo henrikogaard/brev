@@ -64,6 +64,33 @@ struct AgentHelperTests {
         #expect(kill(process, 0) != 0)
     }
 
+    @Test("A pipx Vibe launcher can read its own virtual environment and no neighboring tools")
+    func pipxEnvironment() async throws {
+        let home = try TestHome()
+        let root = ".local/share/pipx/venvs"
+        let tool = root + "/mistral-vibe"
+        // A stand-in interpreter checks actual file access inside the helper's sandbox.
+        try home.link(tool + "/bin/python", to: "/bin/bash")
+        try home.write("configuration\n", to: tool + "/pyvenv.cfg")
+        try home.write("package\n", to: tool + "/lib/python3/site-packages/vibe/__init__.py")
+        try home.write("neighbor\n", to: root + "/other/pyvenv.cfg")
+        let script = try home.write("""
+        #!\(home.path)/\(tool)/bin/python
+        for file in mistral-vibe/pyvenv.cfg mistral-vibe/lib/python3/site-packages/vibe/__init__.py other/pyvenv.cfg; do
+          if read -r word 2>/dev/null < "$HOME/\(root)/$file"; then echo "$word"; fi
+        done
+        """, to: tool + "/bin/vibe-acp", isProgram: true)
+        try home.link(".local/bin/vibe-acp", to: script)
+        let helper = Helper(home)
+        let run = try await helper.link.start(.known("mistral-vibe"))
+        var lines: [String] = []
+        for await line in run.lines {
+            lines.append(String(decoding: line, as: UTF8.self))
+        }
+        #expect(lines == ["configuration", "package"])
+        withExtendedLifetime(helper) {}
+    }
+
     @Test("The helper listens to a program with the right signature and to no other")
     func signature() async throws {
         let home = try TestHome()

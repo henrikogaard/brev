@@ -15,6 +15,7 @@ import BrevBackend
 import BrevCalendar
 @testable import BrevMail
 import BrevSettings
+import Combine
 import Foundation
 import Testing
 
@@ -545,6 +546,44 @@ struct MailboxAgentRunnerTests {
         }.joined(separator: "\n")
         #expect(promptPayload.contains("Updated contract draft"))
         #expect(!promptPayload.contains("774411"))
+    }
+
+    @Test("typing while an answer streams keeps the new draft and coalesces transcript updates", .timeLimit(.minutes(1)))
+    func typingDuringStream() async throws {
+        let (_, runtime, memoryStore) = makeFixture()
+        let (gate, resume) = AsyncStream<Void>.makeStream()
+        defer { resume.finish() }
+        let chunks = Array(repeating: "word ", count: 1024) + ["done"]
+        let controller = MailboxChatController(
+            scope: .account, sourceID: MailSourceID(accountID: "acct-main", mailboxID: "default"),
+            aiBackend: StreamingOnlyAIBackend(chunks: chunks, finishGate: gate),
+            toolRuntime: runtime, memoryStore: memoryStore,
+            activeContext: MailboxAgentActiveContext(accountID: "acct-main", sourceID: nil),
+            search: { _, _ in [] }
+        )
+        var paints = 0
+        let observer = controller.$turns.sink { turns in
+            if case .streaming(let text, _, _) = turns.last, !text.isEmpty { paints += 1 }
+        }
+        defer { observer.cancel() }
+        let send = Task { await controller.send(userText: "What is the latest on the contract?") }
+        for _ in 0 ..< 1000 where paints == 0 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(paints > 0 && controller.isSending)
+        for letter in "Follow up" {
+            controller.draft.append(letter)
+            await Task.yield()
+        }
+        resume.finish()
+        await send.value
+        #expect(controller.draft == "Follow up")
+        #expect(paints < chunks.count / 4)
+        guard case .answer(let text, _, _) = controller.turns.last else {
+            Issue.record("The completed answer was lost")
+            return
+        }
+        #expect(text == chunks.joined())
     }
 
     @Test("agent path enforces mailbox account/folder/sender scope and rejects unready scope before dispatch")
@@ -3232,10 +3271,12 @@ private actor StreamingOnlyAIBackend: AIBackend {
     nonisolated let capabilities: AICapabilities = [.streaming]
 
     private let chunks: [String]
+    private let finishGate: AsyncStream<Void>?
     private(set) var recordedRequests: [AIAgentTurnRequest] = []
 
-    init(chunks: [String]) {
+    init(chunks: [String], finishGate: AsyncStream<Void>? = nil) {
         self.chunks = chunks
+        self.finishGate = finishGate
     }
 
     func generateReply(to _: [AIMessage], instruction _: String?) async throws -> AIResponse {
@@ -3253,6 +3294,7 @@ private actor StreamingOnlyAIBackend: AIBackend {
                 for chunk in self.chunks {
                     continuation.yield(.textDelta(chunk))
                 }
+                if let gate = self.finishGate { for await _ in gate {} }
                 continuation.yield(.completed(usage: nil))
                 continuation.finish()
             }

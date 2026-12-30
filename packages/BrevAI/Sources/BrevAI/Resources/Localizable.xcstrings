@@ -1399,6 +1399,16 @@
         }
       }
     },
+    "Gemini CLI tried to start a blocked process. Set privacy.usageStatisticsEnabled to false in ~/.gemini/settings.json, then try again." : {
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gemini CLI prøvde å starte en blokkert prosess. Sett privacy.usageStatisticsEnabled til false i ~/.gemini/settings.json og prøv igjen."
+          }
+        }
+      }
+    },
     "Open Gemini CLI in Terminal, sign in with Google, then try again." : {
       "localizations" : {
         "nb" : {

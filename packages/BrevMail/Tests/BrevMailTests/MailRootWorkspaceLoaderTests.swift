@@ -15,9 +15,9 @@ import Testing
 
 @Suite("MailRootWorkspaceLoader")
 struct MailRootWorkspaceLoaderTests {
-    @Test("loads source sections before mailbox fallback and retention")
+    @Test("loads source sections before mailbox fallback")
     @MainActor
-    func loadsSourceSectionsBeforeMailboxFallbackAndRetention() async {
+    func loadsSourceSectionsBeforeMailboxFallback() async {
         var steps: [String] = []
         var sourceEmpty = true
 
@@ -32,13 +32,10 @@ struct MailRootWorkspaceLoaderTests {
             loadFolders: {
                 steps.append("folders")
             },
-            sourceSectionsEmpty: { sourceEmpty },
-            runInitialRetentionIfNeeded: {
-                steps.append("retention")
-            }
+            sourceSectionsEmpty: { sourceEmpty }
         )
 
-        #expect(steps == ["sources", "mailboxes", "folders", "retention"])
+        #expect(steps == ["sources", "mailboxes", "folders"])
     }
 
     @Test("skips mailbox fallback when source sections already exist")
@@ -56,12 +53,9 @@ struct MailRootWorkspaceLoaderTests {
             loadFolders: {
                 steps.append("folders")
             },
-            sourceSectionsEmpty: { false },
-            runInitialRetentionIfNeeded: {
-                steps.append("retention")
-            }
+            sourceSectionsEmpty: { false }
         )
 
-        #expect(steps == ["sources", "retention"])
+        #expect(steps == ["sources"])
     }
 }

@@ -64,8 +64,11 @@ struct AgentLaunchPlan: Equatable, Sendable {
         var environment = client.environment
         let start: Start
         var owner = Owner()
-        if let command = client.commands.first(where: { places.program($0.program) != nil }) {
-            start = try .find(places.program(command.program)!, arguments: command.arguments, places: places)
+        let commands = client.commands.compactMap { command in
+            places.program(command.program).map { (path: $0, arguments: command.arguments) }
+        }
+        if let command = commands.first {
+            start = try .find(command.path, arguments: command.arguments, places: places)
         } else if let connector = client.connector, let program = places.program(connector.clientProgram) {
             start = try connectorStart(connector, for: client, places: places)
             owner = try Owner(program, companions: connector.clientCompanions, places: places)
@@ -129,7 +132,7 @@ struct AgentLaunchPlan: Equatable, Sendable {
             writable: [scratch] + inHome(folders.own),
             readable: inHome(folders.readable) + start.readable + owner.readable,
             locked: inHome(folders.settings),
-            sockets: [scratch] + [toolSocket.flatMap(places.toolSocket)].compactMap { $0 }
+            sockets: [scratch] + [toolSocket.flatMap { places.toolSocket($0) }].compactMap { $0 }
         )
     }
 
@@ -181,9 +184,11 @@ struct AgentLaunchPlan: Equatable, Sendable {
 
         init(_ path: String, companions: [String], places: AgentPlaces) throws {
             let start = try Start.find(path, arguments: [], places: places)
-            let folder = (AgentContainment.realPath(path) as NSString).deletingLastPathComponent
+            let file = AgentContainment.realPath(path)
+            let folder = (file as NSString).deletingLastPathComponent
             // The connector doesn't know what a script needs, so macOS starts the interpreter, mostly through `env`.
-            programs = [start.program] + (start.arguments.isEmpty ? [] : start.arguments + ["/usr/bin/env"])
+            // Interpreter options are arguments, never names of additional programs.
+            programs = [start.program] + (start.arguments.isEmpty ? [] : [file, "/usr/bin/env"])
                 + companions.map { folder + "/" + $0 }.filter(AgentPlaces.isProgram)
             programFolders = start.programFolders
             readable = start.readable
@@ -207,15 +212,19 @@ struct AgentLaunchPlan: Equatable, Sendable {
             guard let line = interpreterLine(of: file) else {
                 return Start(program: file, arguments: arguments, programFolders: installation, readable: installation)
             }
-            var words = line.split(separator: " ").map(String.init)
+            var words = line.split(whereSeparator: \.isWhitespace).map(String.init)
             if words.first?.hasSuffix("/env") == true {
                 words.removeFirst()
                 if words.first == "-S" { words.removeFirst() }
             }
-            guard let name = words.first else { throw AgentLaunchError.failed(path) }
+            guard let name = words.first, !name.contains("/") || name.hasPrefix("/") else {
+                throw AgentLaunchError.failed(path)
+            }
             guard let interpreter = name.contains("/") ? name : places.program(name), AgentPlaces.isProgram(interpreter)
             else { throw AgentLaunchError.missingInterpreter(name) }
-            var start = script(file, in: interpreter, arguments: arguments, places: places)
+            var start = script(
+                file, in: interpreter, interpreterArguments: Array(words.dropFirst()), arguments: arguments, places: places
+            )
             start.programFolders = installation
             start.readable += installation
             return start
@@ -223,17 +232,27 @@ struct AgentLaunchPlan: Equatable, Sendable {
 
         /// Starts `file` in an interpreter, which may read its own installation.
         static func script(
-            _ file: String, in interpreter: String, arguments: [String] = [], places: AgentPlaces
+            _ file: String, in interpreter: String, interpreterArguments: [String] = [], arguments: [String] = [],
+            places: AgentPlaces
         ) -> Start {
             let real = AgentContainment.realPath(interpreter)
             // In a folder of many programs, such as `~/.local/bin`, it has none of its own to read.
             let above = folder(above: real)
-            // A Python environment is recognized by the path its interpreter is started with.
-            let isEnvironment = FileManager.default.fileExists(atPath: folder(above: interpreter) + "/pyvenv.cfg")
+            var readable = [file] + [places.isShared(above) ? above + "/lib" : above].filter { $0.count > 4 }
+            // pipx links to a shared Python. Keep the path Python uses to find this environment, and
+            // let it read that environment's configuration and packages without opening other tools.
+            let environment = folder(above: interpreter)
+            let config = environment + "/pyvenv.cfg"
+            let isEnvironment = FileManager.default.fileExists(atPath: config)
+            if isEnvironment, environment != above {
+                // Never follow a link from this environment to an unrelated folder.
+                let root = AgentContainment.realPath(environment) + "/"
+                readable += [config, environment + "/lib"].filter { AgentContainment.realPath($0).hasPrefix(root) }
+            }
             return Start(
                 program: isEnvironment ? interpreter : real,
-                arguments: [file] + arguments,
-                readable: [file] + [places.isShared(above) ? above + "/lib" : above].filter { $0.count > 4 }
+                arguments: interpreterArguments + [file] + arguments,
+                readable: readable
             )
         }
 

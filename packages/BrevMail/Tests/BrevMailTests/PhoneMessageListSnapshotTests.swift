@@ -118,6 +118,33 @@ struct PhoneMessageListSnapshotTests {
         )
     }
 
+    @Test("Regular width inbox uses the themed account line and keeps the unread count in narrow columns")
+    func regularInboxHeading() {
+        for dark in [false, true] {
+            let theme = (dark ? BrevTheme.graphite : .paper).withActionAccent
+            let view = VStack(spacing: 0) {
+                ForEach([220, 96], id: \.self) { width in
+                    MailCompactListHeading(
+                        title: "Inbox", subtitle: "11 unread · Studio", unreadCount: 11,
+                        isCompactWidth: false, maxWidth: CGFloat(width)
+                    )
+                    .frame(height: 44)
+                }
+            }
+            .frame(width: 240, height: 88)
+            .background(theme.bgPrimary.color)
+            .brevTheme(theme)
+            .environment(\.colorScheme, theme.mode.colorScheme)
+            .environment(\.locale, Locale(identifier: "en_US"))
+            assertSnapshot(
+                of: host(view, width: 240, height: 88, dark: dark),
+                as: .image(size: CGSize(width: 240, height: 88), traits: .init(displayScale: 2)),
+                named: dark ? "graphite" : "paper",
+                record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+            )
+        }
+    }
+
     @Test("Portrait Duo keeps the full inbox and account heading below its controls")
     func portraitDrawerHeading() {
         let theme = BrevTheme.graphite.withActionAccent

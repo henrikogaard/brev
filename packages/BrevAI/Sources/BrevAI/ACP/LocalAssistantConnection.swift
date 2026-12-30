@@ -108,6 +108,11 @@ public extension LocalAssistantSettings {
     }
 }
 
+private extension AgentClientChoice {
+    // A cold import of Vibe's Python dependencies can take over a minute on slow storage.
+    var setupTimeout: Duration { self == .known("mistral-vibe") ? .seconds(150) : .seconds(60) }
+}
+
 public extension ACPAgentBackend {
     /// Creates a backend for an AI app that Brev's helper runs.
     ///
@@ -132,7 +137,8 @@ public extension ACPAgentBackend {
         self.init(
             identifier: "acp-\(name)",
             displayName: displayName,
-            sessionOptions: client?.sessionOptions
+            sessionOptions: client?.sessionOptions,
+            setupTimeout: choice.setupTimeout
         ) {
             try await AgentHelperTransport.connect(
                 to: choice, helper: helper, toolSocket: toolSocket, tools: tools()
@@ -183,7 +189,10 @@ private final class AgentHelperTransport: ACPTransport {
         }
         let transport = AgentHelperTransport(helper: helper, run: run, ending: ending)
         let id: String? = if case .known(let name) = choice { name } else { nil }
-        return ACPConnection(client: ACPClient(transport: transport, clientID: id), folder: run.folder, tools: tools)
+        // Cold Python and Node launches can exceed a normal request deadline.
+        // Give catalog apps the existing setup budget for their first response.
+        let client = ACPClient(transport: transport, clientID: id, initializationTimeout: id == nil ? nil : choice.setupTimeout)
+        return ACPConnection(client: client, folder: run.folder, tools: tools)
     }
 
     var lastWords: String? { get async { ending.lastWords } }

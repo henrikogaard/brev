@@ -21,6 +21,15 @@ import UIKit
 private typealias MessageListMarker = UIView
 #endif
 
+/// The row starting a deep window can disappear on delete or rethreading.
+/// Follow its successor, then fall back to the prior offset for bulk edits.
+struct MessageListWindowStart: Equatable {
+    let id: String
+    let successorID: String?
+    let sectionID: AnyHashable?
+    let offset: Int
+}
+
 /// Retain mail metadata for filtering, shortcuts and selection, but give
 /// List only a bounded slice of parents. A move always overlaps the prior
 /// window so the reader can keep their current row at the same pixel.
@@ -41,7 +50,7 @@ struct MessageListWindow<Section: Identifiable, Item: Identifiable> where Item.I
 
     init(
         rows: [Item], sections: [Section], members: (Section) -> [Item],
-        startID: String?, enabled: Bool = true, position: ((String) -> Int?)? = nil
+        start: MessageListWindowStart?, enabled: Bool = true, position: ((String) -> Int?)? = nil
     ) {
         self.position = position
         allRows = rows
@@ -57,11 +66,25 @@ struct MessageListWindow<Section: Identifiable, Item: Identifiable> where Item.I
             return
         }
 
-        let start = startID.flatMap { id in
+        func index(_ id: String) -> Int? {
             if let position { return position(id) }
             return Self.index(of: id, rows: rows, groups: original)
-        } ?? 0
-        let lower = min(start, total - limit)
+        }
+        func resolve(_ start: MessageListWindowStart) -> Int {
+            if let row = index(start.id) ?? start.successorID.flatMap(index) { return row }
+            // A disclosure can hide the entire slice within a large date
+            // group. Keep its header reachable so the user can reopen it.
+            if let sectionID = start.sectionID {
+                var offset = 0
+                for group in original {
+                    if group.rows.isEmpty, AnyHashable(group.id) == sectionID { return offset }
+                    offset += group.rows.count
+                }
+            }
+            return start.offset
+        }
+        let first = start.map(resolve) ?? 0
+        let lower = min(first, total - limit)
         let range = lower ..< lower + limit
         bounds = range
         self.rows = original.isEmpty ? Array(rows[range]) : []
@@ -84,18 +107,25 @@ struct MessageListWindow<Section: Identifiable, Item: Identifiable> where Item.I
     var hasNewer: Bool { bounds.lowerBound > 0 }
     var hasOlder: Bool { bounds.upperBound < count }
 
-    func startID(movingForward forward: Bool) -> String? {
+    func start(movingForward forward: Bool) -> MessageListWindowStart? {
         let step = MessageListViewport.capacity / 3
-        return startID(at: bounds.lowerBound + (forward ? step : -step))
+        return start(at: bounds.lowerBound + (forward ? step : -step))
     }
 
-    func startID(at offset: Int) -> String? {
+    func start(at offset: Int) -> MessageListWindowStart? {
         let first = min(offset, count - MessageListViewport.capacity)
-        guard first > 0 else { return nil }
-        if allGroups.isEmpty { return allRows[first].id }
-        var position = first
+        guard first > 0, let firstRow = row(at: first) else { return nil }
+        return MessageListWindowStart(
+            id: firstRow.id, successorID: row(at: first + 1)?.id,
+            sectionID: firstRow.sectionID, offset: first
+        )
+    }
+
+    private func row(at offset: Int) -> (id: String, sectionID: AnyHashable?)? {
+        if allGroups.isEmpty { return (allRows[offset].id, nil) }
+        var position = offset
         for group in allGroups {
-            if position < group.rows.count { return group.rows[position].id }
+            if position < group.rows.count { return (group.rows[position].id, AnyHashable(group.id)) }
             position -= group.rows.count
         }
         return nil
@@ -123,7 +153,7 @@ struct MessageListWindow<Section: Identifiable, Item: Identifiable> where Item.I
 @MainActor
 final class MessageListViewport {
     nonisolated static let capacity = 480
-    private(set) var startID: String?
+    private(set) var start: MessageListWindowStart?
     private(set) var revision = 0
     @ObservationIgnored private var anchors: [(id: String, offset: CGFloat)] = []
     @ObservationIgnored private var markers = NSMapTable<MessageListMarker, NSString>.weakToStrongObjects()
@@ -138,7 +168,7 @@ final class MessageListViewport {
 
     func reset() {
         cancelRestore()
-        startID = nil
+        start = nil
     }
 
     /// Capture immediately before changing the data, never before an
@@ -157,10 +187,10 @@ final class MessageListViewport {
         revision &+= 1
     }
 
-    func move(to id: String?) {
-        guard startID != id, anchors.isEmpty else { return }
+    func move(to newStart: MessageListWindowStart?) {
+        guard start != newStart, anchors.isEmpty else { return }
         preservePosition(includingTop: true)
-        withTransaction(MessageListPageProgress.publication(tailOnly: false)) { startID = id }
+        withTransaction(MessageListPageProgress.publication(tailOnly: false)) { start = newStart }
     }
 
     /// Only an explicit keyboard jump can replace a pending viewport restore.
@@ -173,7 +203,7 @@ final class MessageListViewport {
         anchors.removeAll()
         if window.hasNewer || window.hasOlder,
            let position = window.index(of: parent ?? id), !window.bounds.contains(position) {
-            startID = window.startID(at: position - Self.capacity / 2)
+            start = window.start(at: position - Self.capacity / 2)
             DispatchQueue.main.async { proxy.scrollTo(id) }
         } else {
             proxy.scrollTo(id)
@@ -186,7 +216,7 @@ final class MessageListViewport {
             return
         }
         if let index = window.index(of: anchor.id), !window.bounds.contains(index) {
-            startID = window.startID(at: index - Self.capacity / 2)
+            start = window.start(at: index - Self.capacity / 2)
         }
         let generation = revision
         DispatchQueue.main.async { [weak self] in

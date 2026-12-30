@@ -132,6 +132,30 @@ struct AgentContainmentTests {
         withExtendedLifetime(docker) {}
     }
 
+    @Test("A long group path permits only Brev's private fallback socket", arguments: ["s", "n", "a10bcd"])
+    func longMailSocketPath(tag: String) throws {
+        let home = try TestHome()
+        let folder = "/tmp/brev-\(UUID().uuidString.prefix(8))"
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        let socket = try LocalSocket(folder + "/b-\(getuid())-\(tag).sock")
+        defer { withExtendedLifetime(socket) {} }
+        func resolve(_ path: String) -> String? {
+            home.places.toolSocket(path, temporaryDirectory: folder)
+        }
+        let short = AgentPlaces(home: home.path, sharedFolder: "/tmp/short")
+        #expect(chmod(socket.path, 0o600) == 0)
+        #expect(short.toolSocket(socket.path, temporaryDirectory: folder) == nil)
+        home.sharedFolder = home.path + "/" + String(repeating: "x", count: 101)
+        #expect(resolve(socket.path) == AgentContainment.realPath(socket.path))
+        #expect(home.places.toolSocket(socket.path) == nil)
+        let link = folder + "/b-\(getuid())-abcdef.sock"
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: socket.path)
+        #expect(resolve(link) == nil)
+        #expect(chmod(socket.path, 0o640) == 0)
+        #expect(resolve(socket.path) == nil)
+    }
+
     @Test("A downloaded model has no network")
     func network() async throws {
         let home = try TestHome()

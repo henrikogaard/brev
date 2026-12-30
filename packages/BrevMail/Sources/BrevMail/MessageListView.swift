@@ -405,6 +405,8 @@ public struct MessageListView: View {
             .onNavigationChange(of: \.lastLocalReadStateMutation, in: navigation) { mutation in
                 applyLocalReadStateMutation(mutation)
             }
+            .onNavigationChange(of: \.mailboxFilter, in: navigation) { _ in viewport.reset() }
+            .onChange(of: mailboxSortOrder) { viewport.reset() }
             // Not a `.task(id:)`: that also runs on appear, where the `reloadKey` task has
             // already loaded the folder or run the search, and fetched the first page twice.
             // `searchWork` cancels the previous run, as the task's id change did.
@@ -458,6 +460,7 @@ public struct MessageListView: View {
                     navigation: navigation,
                     onOverridesChanged: { inboxCategoryOverrideRevision += 1 },
                     onTabChanged: {
+                        viewport.reset()
                         let selectable = renderedSelectableHeaders(in: presentationSnapshot)
                         navigation.bulkSelection.formIntersection(Set(selectable.map(\.id)))
                         reconcileNavigationHeaders(selectFirstIfNeeded: selectsFirstMessageWhenNeeded)
@@ -508,6 +511,7 @@ public struct MessageListView: View {
             // Without these, selecting a row that the previous category filtered
             // out leaves the reader on "No message selected" despite the highlight.
             .onChange(of: activeInboxCategory) {
+                viewport.reset()
                 reconcileNavigationHeaders(selectFirstIfNeeded: selectsFirstMessageWhenNeeded)
             }
             .onChange(of: inboxClassificationModeRaw) {
@@ -1264,7 +1268,7 @@ public struct MessageListView: View {
             let signInCodeSettings = signInCodeSettings
             let window: MessageListWindow<MessageListVisibleDateSection, MessageHeader> = MessageListWindow(
                 rows: presentation.headers, sections: presentation.dateSections,
-                members: \.visibleHeaders, startID: viewport.startID,
+                members: \.visibleHeaders, start: viewport.start,
                 enabled: !(showsPeopleUpdatesBar && activePeopleUpdatesTab == .updates),
                 position: collapsedDateSectionIDs.isEmpty && presentation.pinnedHeaderCount == 0 ? presentation
                     .visibleIndex(for:) : nil
@@ -1274,7 +1278,7 @@ public struct MessageListView: View {
                 ScrollViewReader { proxy in
                     List {
                         if window.hasNewer {
-                            MessageListWindowEdge(newer: true) { viewport.move(to: window.startID(movingForward: false)) }
+                            MessageListWindowEdge(newer: true) { viewport.move(to: window.start(movingForward: false)) }
                         }
                         if showsPeopleUpdatesBar && activePeopleUpdatesTab == .updates {
                             updatesListRows(
@@ -1296,14 +1300,14 @@ public struct MessageListView: View {
                             )
                         }
                         if window.hasOlder {
-                            MessageListWindowEdge(newer: false) { viewport.move(to: window.startID(movingForward: true)) }
+                            MessageListWindowEdge(newer: false) { viewport.move(to: window.start(movingForward: true)) }
                         } else {
                             olderMessagesFooter
                                 .listRowSeparator(.hidden)
                                 .messageListThemedRowBackground()
                         }
                     }
-                    .onChange(of: viewport.revision) { viewport.restore(proxy: proxy, in: window) }
+                    .onChange(of: viewport.revision, initial: true) { viewport.restore(proxy: proxy, in: window) }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
                     #if os(macOS)

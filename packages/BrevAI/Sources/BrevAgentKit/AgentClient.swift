@@ -301,7 +301,9 @@ public enum AgentClientCatalog {
             folders: .init(
                 own: [".gemini", "Library/Keychains"],
                 settings: [".gemini/settings.json", ".gemini/GEMINI.md", ".gemini/extensions", ".gemini/skills"]
-            )
+            ),
+            // Gemini's launcher otherwise tries to start a second Node process before reading ACP.
+            environment: ["GEMINI_CLI_NO_RELAUNCH": "1"]
         ),
         AgentClient(
             id: "copilot",
