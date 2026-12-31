@@ -75,6 +75,7 @@ All notable changes to Brev are documented here.
 - On Mac, Escape dismisses an error in the compose window. Quotes, code blocks and tables have room around them, and replies have a labeled Send button.
 - Opening a new message or reply on iPhone and iPad waits for the compose sheet to finish appearing before showing the keyboard, preventing a rare freeze on iOS 27.
 - Print opens the macOS print dialog, without an extra blank page for short messages. Printed messages and PDFs keep their paragraphs, have white pages also in dark mode, use A4 where that is the usual paper, and have a line between the messages of a conversation.
+- Writing stays smooth in long, formatted drafts. Send and Save always use the last thing you wrote.
 
 ### Mail
 
@@ -110,6 +111,13 @@ All notable changes to Brev are documented here.
 - Mail that is already on your device shows at launch before Brev has signed in or reached the network. A slow Keychain or mail server no longer holds the window back. If a sign-in is missing, your mail is still there, and Brev asks you to sign in again.
 - Newsletters with many pictures, long lists and Settings take less work to show. Preparing cached mail for Spotlight waits until Brev has started.
 - Brev asks Gmail about new mail with about half as many requests. A label that you rename or delete in another app can take up to five minutes to change in Brev.
+- Changing a setting, or Brev saving something in the background, no longer makes every part of the window do its work again.
+- Marking or flagging mail in a large folder or in All Inboxes takes less work, also when you have snoozed conversations.
+- With several accounts, one slow mail server no longer holds up the others when Brev starts.
+- Marking, flagging, moving and deleting many messages at once takes far fewer requests on Gmail and Microsoft 365.
+- When a mail server accepts only part of a change to many messages, Brev keeps that part and retries or reports only the rest. Before, messages that had changed could look as if they hadn't.
+- Older mail in large IMAP folders loads with far less data, and opening a message takes fewer trips to the server.
+- Searching saved Microsoft 365 mail is much faster, and opening saved mail no longer waits for sync. Opening Gmail messages no longer makes Brev count every label again.
 - On Mac, the lines between rows, the cards and the color swatches show again in windows with transparency.
 - On iPhone, an open message has one bar with Archive, Delete, Move and Reply, and the text gets the rest of the screen. Tap Reply to write under the message, or hold it for Reply All and Forward. The field folds away when it is empty and stays when you have written something.
 - On iPhone and iPad, the button for a new message has a fixed place beside Mail, Calendar, Contacts and Tasks. It is there in every mailbox, in Mailboxes and on Home.
@@ -182,6 +190,8 @@ All notable changes to Brev are documented here.
 - On Mac, a sidebar lists your calendars, contact groups and task lists. Tick the calendars you want to see. The chosen day, open tasks and upcoming birthdays show until you select something.
 - Contact edits stay in the original account and address book and keep custom fields.
 - Repeating CalDAV events with moved dates sync without a crash. An incomplete server answer no longer hides events you already have.
+- Sync All handles several accounts at once and skips reloading when nothing changed. Searching a large address book is faster.
+- An event or task that you edit while its calendar or list syncs no longer goes back to the older copy.
 
 ### Ask Brev and AI Writer
 
