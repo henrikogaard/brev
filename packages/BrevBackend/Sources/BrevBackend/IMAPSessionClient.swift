@@ -1612,6 +1612,17 @@ enum IMAPSessionOperationScheduling {
     }
 }
 
+/// One element of a SEARCH command. `.atom` is a verbatim keyword or
+/// token (`ALL`, `SEEN`, `TEXT`, `OR`, `SINCE 01-Jan-2024`, …);
+/// `.astring` is a user-supplied value that is quoted when ASCII and
+/// sent as an RFC 3501 synchronizing literal when it carries non-ASCII
+/// octets (so accented/non-Latin terms search correctly — see
+/// `IMAPSessionClient.executeSearch`).
+enum IMAPSearchToken: Hashable, Sendable {
+    case atom(String)
+    case astring(String)
+}
+
 public actor IMAPSessionClient {
     private static let messageListingPreviewByteLimit = 1024
     /// Search pages stay bounded so attachment filtering never turns one IMAP
@@ -1641,6 +1652,13 @@ public actor IMAPSessionClient {
         let mailbox: IMAPSelectedMailbox
     }
 
+    /// The mailbox account that the saved UID lists belong to. The password or
+    /// token is left out, because a refreshed token opens the same mailbox.
+    private struct UIDSnapshotOwner: Equatable, Sendable {
+        let configuration: IMAPAccountConfiguration
+        let incomingUsername: String
+    }
+
     private let transport: any IMAPSessionTransport
     private let responseTimeoutNanoseconds: UInt64?
     /// Maximum lifetime of one IDLE command. Servers commonly require the
@@ -1650,6 +1668,12 @@ public actor IMAPSessionClient {
     private let reusesAuthenticatedSession: Bool
     private var authenticatedSessionIdentity: AuthenticatedSessionIdentity?
     private var selectedMailboxState: SelectedMailboxState?
+    /// UID lists of the folder and search traversals in progress. They outlive
+    /// a reconnect, since UIDs stay valid for as long as UIDVALIDITY does.
+    private var uidSnapshots = IMAPUIDSnapshotCache()
+    private var uidSnapshotOwner: UIDSnapshotOwner?
+    /// Set when the server answered `BAD` to a FETCH of several body sections.
+    private var rejectsCombinedFetch = false
     /// Lease for the active IDLE stream; stale cancellation must not tear down
     /// a newer stream using the same transport.
     private var idleSessionGeneration = 0
@@ -1680,6 +1704,7 @@ public actor IMAPSessionClient {
     public func disconnect() async {
         await acquireSessionOperation(.foreground)
         defer { releaseSessionOperation() }
+        uidSnapshots.removeAll()
         await resetAuthenticatedSession()
     }
 
@@ -1767,6 +1792,14 @@ public actor IMAPSessionClient {
         } else if reusesAuthenticatedSession {
             selectedMailboxState = nil
             sessionTagCounter = 1
+        }
+        let snapshotOwner = UIDSnapshotOwner(
+            configuration: configuration,
+            incomingUsername: credential.incomingUsername
+        )
+        if uidSnapshotOwner != snapshotOwner {
+            uidSnapshots.removeAll()
+            uidSnapshotOwner = snapshotOwner
         }
         var tagCounter = 1
         try await connectAndLogin(
@@ -2095,6 +2128,7 @@ public actor IMAPSessionClient {
         ) { tagCounter in
             let selectedMailbox = try await select(folderPath: folderPath, tagCounter: &tagCounter)
             return try await searchMessagePage(
+                folderPath: folderPath,
                 criteria: [.atom("ALL")],
                 pageToken: pageToken,
                 limit: limit,
@@ -2123,6 +2157,7 @@ public actor IMAPSessionClient {
         ) { tagCounter in
             _ = try await select(folderPath: folderPath, tagCounter: &tagCounter)
             let page = try await searchMessagePage(
+                folderPath: folderPath,
                 criteria: Self.searchTokens(for: query),
                 pageToken: nil,
                 limit: limit,
@@ -2134,9 +2169,9 @@ public actor IMAPSessionClient {
     }
 
     /// Searches one bounded UID page, preserving a cursor for older matches.
-    /// The cursor is intentionally server-independent (`before:<uid>`) so the
-    /// backend can inspect each page for attachment metadata without retaining
-    /// the entire server result set in memory.
+    /// The cursor is intentionally server-independent (`before:<uid>`), so any
+    /// client can go on from it. The matching UIDs are kept between pages when
+    /// possible (`IMAPUIDSnapshotCache`), but a page never depends on them.
     public func loginAndSearchMessagePage(
         configuration: IMAPAccountConfiguration,
         credential: MailAccountCredential,
@@ -2157,6 +2192,7 @@ public actor IMAPSessionClient {
         ) { tagCounter in
             let selectedMailbox = try await select(folderPath: folderPath, tagCounter: &tagCounter)
             return try await searchMessagePage(
+                folderPath: folderPath,
                 criteria: Self.searchTokens(for: query),
                 pageToken: pageToken,
                 limit: boundedLimit,
@@ -2168,6 +2204,7 @@ public actor IMAPSessionClient {
     }
 
     private func searchMessagePage(
+        folderPath: String,
         criteria: [IMAPSearchToken],
         pageToken: String?,
         limit: Int,
@@ -2177,40 +2214,86 @@ public actor IMAPSessionClient {
         tagCounter: inout Int
     ) async throws -> IMAPMessageListingPage {
         try Task.checkCancellation()
-        let searchResponses = try await executeSearch(
-            tokens: criteria,
-            tag: nextTag(&tagCounter)
-        )
-        let searchableUIDs = try Self.pageUIDs(
-            from: Self.messageUIDs(from: searchResponses),
-            before: pageToken
-        )
-        let uids = Array(searchableUIDs.suffix(limit))
+        let boundary = try pageToken.map(Self.pageBoundary(from:))
+        let snapshotKey = uidValidity.map {
+            IMAPUIDSnapshotCache.Key(folderPath: folderPath, uidValidity: $0, criteria: criteria)
+        }
         let supportsGmailLabels = serverCapabilities.supportsGmailExtensions
-        guard !uids.isEmpty else {
+        if let snapshotKey {
+            uidSnapshots.removeOtherGenerations(than: snapshotKey)
+            if boundary == nil { uidSnapshots.remove(snapshotKey) }
+        }
+
+        while true {
+            let saved = snapshotKey.flatMap { key in
+                boundary.flatMap { uidSnapshots.page(for: key, before: $0, limit: limit) }
+            }
+            let page: IMAPUIDSnapshotCache.Page
+            if let saved {
+                page = saved
+            } else {
+                page = try await searchUIDPage(
+                    criteria: criteria,
+                    before: boundary,
+                    limit: limit,
+                    snapshotKey: snapshotKey,
+                    tagCounter: &tagCounter
+                )
+            }
+            guard let oldestUID = page.uids.first else {
+                return IMAPMessageListingPage(
+                    messages: [],
+                    highestModSeq: highestModSeq,
+                    supportsGmailLabels: supportsGmailLabels
+                )
+            }
+
+            try Task.checkCancellation()
+            let messages = try await fetchMessageListings(
+                uids: page.uids,
+                includeSnippet: includeSnippet,
+                tagCounter: &tagCounter
+            )
+            if messages.isEmpty, saved != nil, let snapshotKey {
+                // Everything on this page is gone from the server since the
+                // UIDs were listed. Ask again rather than show an empty page.
+                uidSnapshots.remove(snapshotKey)
+                continue
+            }
+            // Counted from the UIDs that were asked for, so messages deleted in
+            // the meantime neither end the traversal early nor repeat a page.
             return IMAPMessageListingPage(
-                messages: [],
+                messages: messages,
+                uidValidity: uidValidity,
                 highestModSeq: highestModSeq,
+                nextPageToken: page.hasOlder ? Self.pageToken(before: oldestUID) : nil,
                 supportsGmailLabels: supportsGmailLabels
             )
         }
+    }
 
-        try Task.checkCancellation()
-        let messages = try await fetchMessageListings(
-            uids: uids,
-            includeSnippet: includeSnippet,
-            tagCounter: &tagCounter
-        )
-        let nextPageToken = searchableUIDs.count > uids.count
-            ? Self.pageToken(before: uids.min() ?? 0)
-            : nil
-        return IMAPMessageListingPage(
-            messages: messages,
-            uidValidity: uidValidity,
-            highestModSeq: highestModSeq,
-            nextPageToken: nextPageToken,
-            supportsGmailLabels: supportsGmailLabels
-        )
+    /// Asks the server for the matching UIDs below `boundary` (all of them
+    /// without one) and saves the list for the pages that follow.
+    private func searchUIDPage(
+        criteria: [IMAPSearchToken],
+        before boundary: Int?,
+        limit: Int,
+        snapshotKey: IMAPUIDSnapshotCache.Key?,
+        tagCounter: inout Int
+    ) async throws -> IMAPUIDSnapshotCache.Page {
+        var tokens = criteria
+        if let boundary {
+            guard boundary > 1 else { return IMAPUIDSnapshotCache.Page(uids: [], hasOlder: false) }
+            tokens = [.atom("UID 1:\(boundary - 1)")] + criteria.filter { $0 != .atom("ALL") }
+        }
+        let responses = try await executeSearch(tokens: tokens, tag: nextTag(&tagCounter))
+        var uids = Self.messageUIDs(from: responses).sorted()
+        if let boundary { uids.removeAll { $0 >= boundary } }
+        let page = IMAPUIDSnapshotCache.Page(uids: Array(uids.suffix(limit)), hasOlder: uids.count > limit)
+        if page.hasOlder, let snapshotKey {
+            uidSnapshots.store(uids, below: boundary, for: snapshotKey)
+        }
+        return page
     }
 
     /// Searches one folder for messages that cite any of the given reply
@@ -2242,6 +2325,7 @@ public actor IMAPSessionClient {
         ) { tagCounter in
             let selectedMailbox = try await select(folderPath: folderPath, tagCounter: &tagCounter)
             return try await searchMessagePage(
+                folderPath: folderPath,
                 criteria: criteria,
                 pageToken: pageToken,
                 limit: boundedLimit,
@@ -3729,37 +3813,18 @@ public actor IMAPSessionClient {
         return (openBrace ..< line.endIndex, byteCount)
     }
 
-    private static func pageUIDs(
-        from uids: [Int],
-        before pageToken: String?
-    ) throws -> [Int] {
-        let sortedUIDs = uids.sorted()
-        guard let pageToken else { return sortedUIDs }
-        guard let boundary = pageBoundary(from: pageToken) else {
-            throw IMAPClientError.malformedResponse("Invalid IMAP page token: \(pageToken)")
-        }
-        return sortedUIDs.filter { $0 < boundary }
-    }
-
     /// The page token for messages with a UID below `uid`.
     static func pageToken(before uid: Int) -> String {
         "before:\(uid)"
     }
 
-    private static func pageBoundary(from pageToken: String) -> Int? {
-        guard pageToken.hasPrefix("before:") else { return nil }
-        return Int(pageToken.dropFirst("before:".count))
-    }
-
-    /// One element of a SEARCH command. `.atom` is a verbatim keyword or
-    /// token (`ALL`, `SEEN`, `TEXT`, `OR`, `SINCE 01-Jan-2024`, …);
-    /// `.astring` is a user-supplied value that is quoted when ASCII and
-    /// sent as an RFC 3501 synchronizing literal when it carries non-ASCII
-    /// octets (so accented/non-Latin terms search correctly — see
-    /// `executeSearch`).
-    private enum IMAPSearchToken: Equatable {
-        case atom(String)
-        case astring(String)
+    private static func pageBoundary(from pageToken: String) throws -> Int {
+        guard pageToken.hasPrefix("before:"),
+              let boundary = Int(pageToken.dropFirst("before:".count))
+        else {
+            throw IMAPClientError.malformedResponse("Invalid IMAP page token: \(pageToken)")
+        }
+        return boundary
     }
 
     private static func searchTokens(for query: SearchQuery) throws -> [IMAPSearchToken] {
