@@ -714,42 +714,36 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         }
     }
 
-    public func moveMessageLocally(
+    public func moveMessagesLocally(
+        _ newHeaders: [String: MessageHeader],
         accountID: String,
-        mailboxKey: String,
-        oldMessageID: String,
-        newHeader: MessageHeader
+        mailboxKey: String
     ) async throws {
         try validate(accountID)
         try validate(mailboxKey)
-        try validate(oldMessageID)
+        for oldMessageID in newHeaders.keys {
+            try validate(oldMessageID)
+        }
+        guard !newHeaders.isEmpty else { return }
         let encoder = JSONEncoder()
-        try lock.withLock {
-            try begin()
-            do {
-                try ensureAccountRow(accountID: accountID)
+        try inTransaction {
+            try ensureAccountRow(accountID: accountID)
+            for (oldMessageID, newHeader) in newHeaders {
                 if oldMessageID != newHeader.id {
                     // Preserve cached body/raw bytes under the new Exchange message ID when moving folders.
-                    try execute("""
-                    UPDATE OR REPLACE graph_bodies
-                    SET message_id = ?
-                    WHERE account_id = ? AND mailbox_key = ? AND message_id = ?;
-                    """, bindings: [.text(newHeader.id), .text(accountID), .text(mailboxKey), .text(oldMessageID)])
-                    try execute("""
-                    UPDATE OR REPLACE graph_raw_sources
-                    SET message_id = ?
-                    WHERE account_id = ? AND mailbox_key = ? AND message_id = ?;
-                    """, bindings: [.text(newHeader.id), .text(accountID), .text(mailboxKey), .text(oldMessageID)])
+                    for table in ["graph_bodies", "graph_raw_sources"] {
+                        try execute("""
+                        UPDATE OR REPLACE \(table)
+                        SET message_id = ?
+                        WHERE account_id = ? AND mailbox_key = ? AND message_id = ?;
+                        """, bindings: [.text(newHeader.id), .text(accountID), .text(mailboxKey), .text(oldMessageID)])
+                    }
                     try execute(
                         "DELETE FROM graph_messages WHERE account_id = ? AND mailbox_key = ? AND message_id = ?;",
                         bindings: [.text(accountID), .text(mailboxKey), .text(oldMessageID)]
                     )
                 }
                 try upsertMessageRow(newHeader, accountID: accountID, mailboxKey: mailboxKey, encoder: encoder)
-                try commit()
-            } catch {
-                try? rollback()
-                throw normalized(error)
             }
         }
     }
@@ -1307,6 +1301,28 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         try validate(idOrRemoteID)
         return try lock.withLock {
             try readStagedDraft(idOrRemoteID: idOrRemoteID, accountID: accountID, mailboxKey: mailboxKey)
+        }
+    }
+
+    public func stagedDraftIDs(accountID: String, mailboxKey: String) async throws -> Set<String> {
+        try validate(accountID)
+        try validate(mailboxKey)
+        return try withReadConnection { connection in
+            let statement = try prepare(
+                "SELECT remote_id, local_id FROM graph_staged_drafts WHERE account_id = ? AND mailbox_key = ?;",
+                on: connection
+            )
+            defer { sqlite3_finalize(statement) }
+            bind(accountID, to: statement, at: 1)
+            bind(mailboxKey, to: statement, at: 2)
+            var ids: Set<String> = []
+            var step = sqlite3_step(statement)
+            while step == SQLITE_ROW {
+                ids.formUnion([string(statement, column: 0), string(statement, column: 1)].compactMap(\.self))
+                step = sqlite3_step(statement)
+            }
+            guard step == SQLITE_DONE else { throw MicrosoftGraphAccountStoreError.databaseFailure }
+            return ids
         }
     }
 

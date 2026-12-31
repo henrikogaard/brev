@@ -10,6 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevBackend
 @testable import BrevMicrosoftGraph
 import Foundation
 import Testing
@@ -257,5 +258,256 @@ struct MicrosoftGraphBatchTests {
         await server.goOffline(after: 1)
         let outcomes = try await Self.makeClient(server).changeMessages(["a", "b"], .delete, scope: .me)
         #expect(outcomes.map(Self.error) == [nil, .networkFailure])
+    }
+
+    // MARK: Backend
+
+    private struct Fixture {
+        let server: BatchingServer
+        let store: SQLiteMicrosoftGraphAccountStore
+        let backend: MicrosoftGraphBackend
+        let source: MailSourceID
+
+        func cached(in folder: String) async throws -> [MessageHeader] {
+            try await store.boundedMessages(
+                accountID: source.accountID, mailboxKey: "me", folderID: folder, since: nil, limit: .max
+            )
+        }
+
+        func folder(_ id: String) async throws -> Folder {
+            try #require(try await backend.folders().first { $0.id == id })
+        }
+
+        /// Disconnects and returns what the backend told its subscriber, with the IDs in each event sorted.
+        func events(_ stream: AsyncStream<MailEvent>) async -> [MailEvent] {
+            await backend.disconnect()
+            var events: [MailEvent] = []
+            for await event in stream {
+                switch event {
+                case .messagesUpdated(let folder, let ids): events.append(.messagesUpdated(
+                        folderID: folder,
+                        messageIDs: ids.sorted()
+                    ))
+                case .messagesAdded(let folder, let ids): events.append(.messagesAdded(
+                        folderID: folder,
+                        messageIDs: ids.sorted()
+                    ))
+                case .messagesRemoved(let folder, let ids): events.append(.messagesRemoved(
+                        folderID: folder,
+                        messageIDs: ids.sorted()
+                    ))
+                default: break
+                }
+            }
+            return events
+        }
+    }
+
+    private static func header(_ id: String, in folder: String) -> MessageHeader {
+        MessageHeader(
+            id: id, threadID: id, folderID: folder, from: Correspondent(email: "a@contoso.com"), subject: "Subject",
+            snippet: "", date: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+    }
+
+    private static func makeFixture(_ ids: [String], in folder: String = "inbox") async throws -> Fixture {
+        let server = BatchingServer(Dictionary(uniqueKeysWithValues: ids.map { ($0, folder) }))
+        let store = try SQLiteMicrosoftGraphAccountStore(inMemory: true)
+        let account = BrevAccount(
+            id: "microsoft-graph:me@contoso.com", displayName: "Me", emailAddress: "me@contoso.com",
+            backendIdentifier: BrevAccount.microsoftGraphBackendIdentifier, backendDisplayName: "Microsoft 365"
+        )
+        let backend = try MicrosoftGraphBackend(account: account, client: makeClient(server, retries: 0), store: store)
+        try await backend.connect()
+        try await store.upsertMessages(ids.map { header($0, in: folder) }, accountID: account.id, mailboxKey: "me")
+        await server.forgetCalls()
+        return Fixture(
+            server: server, store: store, backend: backend,
+            source: MailSourceID(accountID: account.id, mailboxID: account.id)
+        )
+    }
+
+    private static func thrown(_ operation: () async throws -> Void) async -> (any Error)? {
+        do {
+            try await operation()
+            return nil
+        } catch {
+            return error
+        }
+    }
+
+    private static func isNotFound(_ error: (any Error)?) -> Bool {
+        if case MailBackendError.notFound? = error { true } else { false }
+    }
+
+    @Test("marking 45 messages takes three requests and reaches every row")
+    func bulkUpdateRequestCount() async throws {
+        let ids = Self.ids(45)
+        let fixture = try await Self.makeFixture(ids)
+        try await fixture.backend.setRead(true, for: ids + ids, sourceID: fixture.source)
+        #expect(await fixture.server.calls.count == 3)
+        #expect(try await fixture.cached(in: "inbox").count(where: \.isRead) == 45)
+    }
+
+    @Test("messages the server changed are shown as changed when others fail", arguments: [true, false])
+    func partialUpdateIsRecorded(setsRead: Bool) async throws {
+        let ids = Self.ids(45)
+        let fixture = try await Self.makeFixture(ids)
+        let stream = fixture.backend.subscribeToChanges()
+        await fixture.server.answer(ids[25], with: 404)
+        let error = await Self.thrown {
+            if setsRead {
+                try await fixture.backend.setRead(true, for: ids, sourceID: fixture.source)
+            } else {
+                try await fixture.backend.setFlagged(true, for: ids, sourceID: fixture.source)
+            }
+        }
+        // The rest of the second batch has reached the server. The third is not sent.
+        let expected = Array(ids[..<25] + ids[26 ..< 40])
+        let partial = try #require(error as? PartialMutationError)
+        #expect(partial.completedMessageIDs == expected)
+        #expect(Self.isNotFound(partial.underlying))
+        #expect(await fixture.server.calls.count == 2)
+        let changed = try await fixture.cached(in: "inbox").filter { setsRead ? $0.isRead : $0.isFlagged }
+        #expect(Set(changed.map(\.id)) == Set(expected))
+        #expect(await fixture.events(stream) == [.messagesUpdated(folderID: "inbox", messageIDs: expected.sorted())])
+    }
+
+    @Test("a change that reaches no message throws the plain error and changes nothing here")
+    func failureWithoutChangesIsPlain() async throws {
+        let ids = Self.ids(3)
+        let fixture = try await Self.makeFixture(ids)
+        let stream = fixture.backend.subscribeToChanges()
+        let archive = try await fixture.folder("archive")
+        await fixture.server.goOffline(after: 0)
+        let operations: [() async throws -> Void] = [
+            { try await fixture.backend.setRead(true, for: ids, sourceID: fixture.source) },
+            { try await fixture.backend.copy(messageIDs: ids, to: archive, sourceID: fixture.source) },
+            { try await fixture.backend.move(messageIDs: ids, to: archive, sourceID: fixture.source) },
+            { try await fixture.backend.delete(messageIDs: ids, sourceID: fixture.source) }
+        ]
+        for operation in operations {
+            let error = await Self.thrown(operation)
+            #expect((error as? MailBackendError)?.isNetwork == true)
+        }
+        #expect(try await fixture.cached(in: "inbox").allSatisfy { !$0.isRead })
+        #expect(await fixture.events(stream).isEmpty)
+    }
+
+    @Test("a draft staged on this device keeps its own requests, so its version stays known")
+    func stagedDraftIsUpdatedAlone() async throws {
+        let ids = Self.ids(3) + ["draft"]
+        let fixture = try await Self.makeFixture(ids)
+        var draft = Draft(id: "local", to: [], subject: "Subject", htmlBody: "")
+        draft.remoteID = "draft"
+        try await fixture.store.upsertStagedDraft(
+            MicrosoftGraphStagedDraft(draft: draft, changeKey: "after-draft"),
+            accountID: fixture.source.accountID, mailboxKey: "me"
+        )
+        try await fixture.backend.setFlagged(true, for: ids, sourceID: fixture.source)
+        let calls = await fixture.server.calls
+        #expect(calls.map(\.isBatch) == [true, false, false])
+        #expect(calls.dropFirst().map { $0.items[0].method } == ["GET", "PATCH"])
+        #expect(try await fixture.cached(in: "inbox").count(where: \.isFlagged) == 4)
+    }
+
+    @Test("copies made before a failure are stored and reported")
+    func partialCopyIsRecorded() async throws {
+        let fixture = try await Self.makeFixture(["a", "b", "c"])
+        let archive = try await fixture.folder("archive")
+        let stream = fixture.backend.subscribeToChanges()
+        await fixture.server.answer("b", with: 503)
+        let error = await Self.thrown {
+            try await fixture.backend.copy(messageIDs: ["a", "b", "c"], to: archive, sourceID: fixture.source)
+        }
+        #expect((error as? PartialMutationError)?.completedMessageIDs == ["a", "c"])
+        #expect(await fixture.server.calls.count == 1)
+        let copies = try await fixture.cached(in: "archive").map(\.id).sorted()
+        #expect(copies.count == 2)
+        #expect(await fixture.events(stream) == [.messagesAdded(folderID: "archive", messageIDs: copies)])
+    }
+
+    @Test("a move of 45 messages takes three requests, and a retry after a failure finishes it")
+    func partialMoveAndRetry() async throws {
+        let ids = Self.ids(45)
+        let fixture = try await Self.makeFixture(ids)
+        let archive = try await fixture.folder("archive")
+        await fixture.server.goOffline(after: 2)
+        let error = await Self.thrown {
+            try await fixture.backend.move(messageIDs: ids, to: archive, sourceID: fixture.source)
+        }
+        #expect((error as? PartialMutationError)?.completedMessageIDs == Array(ids[..<40]))
+        #expect(try await fixture.cached(in: "inbox").count == 5)
+        #expect(try await fixture.cached(in: "archive").count == 40)
+
+        await fixture.server.goOnline()
+        await fixture.server.forgetCalls()
+        let inbox = try await fixture.folder("inbox")
+        let undo = try #require(try await fixture.backend.moveWithUndo(
+            messageIDs: ids, from: inbox, to: archive, sourceID: fixture.source
+        ))
+        #expect(await fixture.server.calls.count == 3)
+        #expect(try await fixture.cached(in: "archive").count == 45)
+        #expect(await fixture.server.messages(in: "archive") == 45)
+
+        #expect(try await Set(undo.restore().keys) == Set(ids))
+        #expect(try await fixture.cached(in: "inbox").count == 45)
+        #expect(await fixture.server.messages(in: "inbox") == 45)
+    }
+
+    @Test("a selection from Inbox and Trash moves the first and deletes the second, one request each")
+    func mixedDelete() async throws {
+        let fixture = try await Self.makeFixture(["a", "b"])
+        for id in ["old1", "old2"] {
+            try await fixture.store.upsertMessages(
+                [Self.header(id, in: "trash")], accountID: fixture.source.accountID, mailboxKey: "me"
+            )
+        }
+        let stream = fixture.backend.subscribeToChanges()
+        // The server no longer has the two in Trash, which is what a delete wants.
+        try await fixture.backend.delete(messageIDs: ["old1", "a", "old2", "b"], sourceID: fixture.source)
+        #expect(await fixture.server.calls.map { $0.items.map(\.method) } == [["POST", "POST"], ["DELETE", "DELETE"]])
+        #expect(try await fixture.cached(in: "inbox").isEmpty)
+        let inTrash = try await fixture.cached(in: "trash").map(\.id).sorted()
+        #expect(inTrash.count == 2 && inTrash.allSatisfy { $0.hasPrefix("move-") })
+        let events = await fixture.events(stream)
+        #expect(events.count == 3)
+        #expect(events.contains(.messagesRemoved(folderID: "inbox", messageIDs: ["a", "b"])))
+        #expect(events.contains(.messagesRemoved(folderID: "trash", messageIDs: ["old1", "old2"])))
+        #expect(events.contains(.messagesAdded(folderID: "trash", messageIDs: inTrash)))
+    }
+
+    @Test("labels set before a failure are reported")
+    func partialLabelChangeIsReported() async throws {
+        let fixture = try await Self.makeFixture(["a", "b", "c"])
+        let stream = fixture.backend.subscribeToChanges()
+        await fixture.server.answer("b", with: 503)
+        let error = await Self.thrown {
+            try await fixture.backend.setLabels(["Projects"], isEnabled: true, for: ["a", "b", "c"], sourceID: fixture.source)
+        }
+        #expect((error as? PartialMutationError)?.completedMessageIDs == ["a"])
+        #expect(try await fixture.cached(in: "inbox").filter { $0.labels == ["Projects"] }.map(\.id) == ["a"])
+        #expect(await fixture.events(stream) == [.messagesUpdated(folderID: "inbox", messageIDs: ["a"])])
+    }
+
+    @Test("cached headers are looked up together, only in their folder, with drafts on this device")
+    func batchedCachedHeaders() async throws {
+        let fixture = try await Self.makeFixture(["a", "b"])
+        try await fixture.store.upsertStagedDraft(
+            MicrosoftGraphStagedDraft(draft: Draft(id: "local", to: [], subject: "Mine", htmlBody: "")),
+            accountID: fixture.source.accountID, mailboxKey: "me"
+        )
+        let service = try #require(fixture.backend.extensionService(CachedMessageHeaderProviding.self))
+        for folder in ["inbox", "archive", "drafts"] {
+            let ids = ["a", "b", "local", "missing"]
+            var oneByOne: [String: MessageHeader] = [:]
+            for id in ids {
+                oneByOne[id] = await service.cachedMessageHeader(messageID: id, folderID: folder)
+            }
+            let together = await service.cachedMessageHeaders(messageIDs: ids, folderID: folder)
+            #expect(together.mapValues(\.subject) == oneByOne.mapValues(\.subject))
+            #expect(together.count == ["inbox": 2, "archive": 0, "drafts": 1][folder])
+        }
+        #expect(await fixture.server.calls.isEmpty)
     }
 }
