@@ -222,6 +222,9 @@ private final class ReaderPaneWidthSettleTaskBox {
 
 public struct BrevMailRootView: View {
     @Environment(\.brevWorkspace) private var workspace
+    #if os(iOS)
+    @Environment(BackgroundRecentIndexingCoordinator.self) private var backgroundIndexing: BackgroundRecentIndexingCoordinator?
+    #endif
     @Environment(\.brevTheme) private var theme
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
@@ -1409,6 +1412,10 @@ public struct BrevMailRootView: View {
                     consumePendingPanelReplyRouteIfReady()
                 }
             }
+        #if os(iOS)
+            // The pushed reader covers the list, and its chevrons follow the loaded order.
+            .onNavigationChange(of: \.selectedMessageID, in: navigation) { _ in prepareNextMessage() }
+        #endif
             // Read in its own body: read here, every message marked read
             // re-ran this body and the whole window below it (#269).
             .onNavigationChange(of: \.lastLocalUnreadCountDelta, in: navigation) { delta in
@@ -5808,6 +5815,15 @@ public struct BrevMailRootView: View {
         } else {
             presentReaderReply(to: fallback)
         }
+    }
+
+    /// Fetches the message that the reader's down chevron opens, for people who made recent mail searchable.
+    private func prepareNextMessage() {
+        guard let backgroundIndexing, backgroundIndexing.mayPrepareNext else { return }
+        backgroundIndexing.prepareNext(
+            navigation.loadedHeader(navigation.nextHeaderID), sourceID: navigation.selectedSourceID,
+            folders: sourceSections.first { $0.id == navigation.selectedSourceID }?.folders ?? []
+        )
     }
 
     /// Moves the pushed reader to a neighbouring loaded message (the chevrons).

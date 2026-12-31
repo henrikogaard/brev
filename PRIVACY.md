@@ -248,7 +248,9 @@ your chosen 30-, 90-, or 365-day window, newest first, excluding Trash and
 Spam — including Gmail messages that carry Trash or Spam alongside another
 label) and, when **Attachments too** is on, eligible text-extractable
 attachments (PDF, plain text, RTF, and HTML up to 10 MB) into your device's
-local search index so offline and attachment search respond immediately.
+local search index so offline and attachment search respond immediately. While
+you read, the message after the open one is fetched first, under the same
+rules, so that it opens at once.
 
 On IMAP accounts, background body indexing uses structured `BODYSTRUCTURE`
 text-part fetches (`BODY.PEEK[...]`) at background priority so binary

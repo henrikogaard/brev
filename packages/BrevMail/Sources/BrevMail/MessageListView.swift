@@ -47,6 +47,9 @@ func performDirectMessageActionFeedback(
 public struct MessageListView: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.mailListHasUnfoldedReader) private var hasUnfoldedReader
+    #if os(macOS)
+    @Environment(BackgroundRecentIndexingCoordinator.self) private var backgroundIndexing: BackgroundRecentIndexingCoordinator?
+    #endif
     @Environment(\.undoQueue) private var undoQueue
     @Environment(\.networkMonitor) private var networkMonitor
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -421,6 +424,9 @@ public struct MessageListView: View {
                 applyLocalReadStateMutation(mutation)
             }
             .onNavigationChange(of: \.mailboxFilter, in: navigation) { _ in viewport.reset() }
+        #if os(macOS)
+            .onNavigationChange(of: \.selectedMessageID, in: navigation) { _ in prepareNextMessage() }
+        #endif
             .onChange(of: mailboxSortOrder) { viewport.reset() }
             // Not a `.task(id:)`: that also runs on appear, where the `reloadKey` task has
             // already loaded the folder or run the search, and fetched the first page twice.
@@ -3176,6 +3182,16 @@ public struct MessageListView: View {
             selectedMessageID: navigation.selectedMessageID,
             selectedSourceID: navigation.selectedSourceID,
             expandedThreadIDs: expandedThreadIDs
+        )
+    }
+
+    /// Fetches the row that ↓ opens, for people who made recent mail searchable.
+    private func prepareNextMessage() {
+        guard let backgroundIndexing, backgroundIndexing.mayPrepareNext else { return }
+        let selected = keyboardSelectedRowID
+        let next = selected == nil ? nil : threadKeyboardModel().adjacent(to: selected, forward: true)
+        backgroundIndexing.prepareNext(
+            navigation.loadedHeader(next), sourceID: navigation.selectedSourceID, folders: allFolders
         )
     }
 

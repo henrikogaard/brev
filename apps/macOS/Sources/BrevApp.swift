@@ -223,6 +223,7 @@ struct BrevApp: App {
                         tasks: tasksBrowsingModel,
                         onOpenSettings: { openSettings($0) }
                     )
+                    .environment(session.backgroundIndexing)
                     .environment(\.openURL, browserOpenURLAction)
                     .networkMonitor(networkMonitor)
                 } else if AppSessionRestorePresentationPolicy.shouldShowRestoreProgress(

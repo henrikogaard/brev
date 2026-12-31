@@ -61,6 +61,9 @@ private enum UnifiedInboxMoreLoadResult: Sendable {
 struct UnifiedInboxListView: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.mailListHasUnfoldedReader) private var hasUnfoldedReader
+    #if os(macOS)
+    @Environment(BackgroundRecentIndexingCoordinator.self) private var backgroundIndexing: BackgroundRecentIndexingCoordinator?
+    #endif
     @Environment(\.undoQueue) private var undoQueue
     @Environment(\.calendar) private var calendar
     @Environment(\.locale) private var locale
@@ -455,6 +458,9 @@ struct UnifiedInboxListView: View {
             .onAppear { newest.appear(self) }
             .onDisappear { newest.disappear() }
             .onNavigationChange(of: \.mailboxFilter, in: navigation) { _ in viewport.reset() }
+        #if os(macOS)
+            .onNavigationChange(of: \.selectedMessageID, in: navigation) { _ in prepareNextMessage() }
+        #endif
             .onChange(of: mailboxSortOrder) { viewport.reset() }
             .onChange(of: activeInboxCategory) { viewport.reset() }
             .onChange(of: localMessageWorkflowState) {
@@ -3824,6 +3830,17 @@ struct UnifiedInboxListView: View {
     }
 
     #if os(macOS)
+    /// Fetches the row that ↓ opens, for people who made recent mail searchable.
+    private func prepareNextMessage() {
+        guard let backgroundIndexing, backgroundIndexing.mayPrepareNext else { return }
+        let selection = keyboardSelection
+        let next = selection.row == nil ? nil : selection.order.adjacent(to: selection.row, forward: true)
+        backgroundIndexing.prepareNext(
+            next?.header, sourceID: next?.sourceID,
+            folders: sourceSections.first { $0.id == next?.sourceID }?.folders ?? []
+        )
+    }
+
     /// Moves selection to the next/previous row in displayed order —
     /// across sources, matching the merged timeline. The bulk set is
     /// preserved (MessageListView's contract) so Return can keep toggling
