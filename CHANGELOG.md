@@ -118,6 +118,7 @@ All notable changes to Brev are documented here.
 - When a mail server accepts only part of a change to many messages, Brev keeps that part and retries or reports only the rest. Before, messages that had changed could look as if they hadn't.
 - Older mail in large IMAP folders loads with far less data, and opening a message takes fewer trips to the server.
 - Searching saved Microsoft 365 mail is much faster, and opening saved mail no longer waits for sync. Opening Gmail messages no longer makes Brev count every label again.
+- On JMAP accounts, large syncs, searching saved mail and scrolling far back in it are much faster, and messages open while a sync runs. Changes are no longer missed when Brev can't save them on the first try.
 - On Mac, the lines between rows, the cards and the color swatches show again in windows with transparency.
 - On iPhone, an open message has one bar with Archive, Delete, Move and Reply, and the text gets the rest of the screen. Tap Reply to write under the message, or hold it for Reply All and Forward. The field folds away when it is empty and stays when you have written something.
 - On iPhone and iPad, the button for a new message has a fixed place beside Mail, Calendar, Contacts and Tasks. It is there in every mailbox, in Mailboxes and on Home.
