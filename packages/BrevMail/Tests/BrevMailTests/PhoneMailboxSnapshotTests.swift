@@ -13,6 +13,7 @@
 #if os(iOS)
 import BrevAI
 import BrevBackend
+import BrevDesign
 @testable import BrevMail
 import BrevSettings
 import BrevThemes
@@ -51,6 +52,45 @@ struct PhoneMailboxSnapshotTests {
         host.overrideUserInterfaceStyle = .dark
         assertSnapshot(of: host, as: .image(size: CGSize(width: 340, height: 540), traits: .init(displayScale: 2)),
                        named: "graphite",
+                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+    }
+
+    @Test("Undo stays in view below the message field after the assistant archives",
+          arguments: [("half-sheet", 420.0), ("above-keyboard", 300.0)])
+    func assistantSheetUndo(name: String, height: Double) throws {
+        let theme = (name == "half-sheet" ? BrevTheme.paper : .graphite).withActionAccent
+        let suite = "assistantSheetUndo-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: AIWriterSettings.Key.isEnabled)
+        defaults.set(true, forKey: AIWriterSettings.Key.consentGiven)
+        let queue = UndoQueue(timeout: 600)
+        queue.push(UndoableMutation(description: "Archived") {})
+        let view = MailboxChatPanel(
+            scope: .sender(email: "ada@example.org"),
+            sourceID: MailSourceID(accountID: "studio", mailboxID: "office"),
+            aiBackend: AppleIntelligenceAIBackend(transparencyLabel: "On this iPhone"),
+            undoQueue: queue,
+            initialTurns: [
+                .user("Archive all mail from ada@example.org"),
+                .answer(text: "Archived 12 messages from ada@example.org.", citations: [], providerLabel: "On this iPhone")
+            ]
+        )
+        .mailSheetToast {
+            MailRootToastOverlay(
+                undoQueue: queue, toastState: MailRootToastState(), isCommandBlocked: false,
+                bottomPadding: BrevSpacing.sm, onUndo: {}, onRetry: {}
+            )
+        }
+        .background(theme.bgPrimary.color)
+        .brevTheme(theme)
+        .defaultAppStorage(defaults)
+        .environment(\.colorScheme, theme.mode.colorScheme)
+        .environment(\.locale, Locale(identifier: "en_US"))
+        let host = UIHostingController(rootView: view)
+        host.overrideUserInterfaceStyle = theme.mode.colorScheme == .dark ? .dark : .light
+        assertSnapshot(of: host, as: .image(size: CGSize(width: 390, height: height), traits: .init(displayScale: 2)),
+                       named: name,
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 

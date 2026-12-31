@@ -1854,10 +1854,9 @@ public struct BrevMailRootView: View {
     }
 
     #if os(iOS)
-    /// A sheet covers the toast of the workspace behind it. The assistant offers one Undo
-    /// for a bulk archive, so its sheets show the toast below the message field.
+    /// The assistant offers one Undo for a bulk archive, so its sheets show the toast too.
     private func hostingUndoToast(_ content: some View) -> some View {
-        content.safeAreaInset(edge: .bottom, spacing: 0) {
+        content.mailSheetToast {
             undoToastContent(bottomPadding: BrevSpacing.sm)
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: undoToastIdentity)
         }
