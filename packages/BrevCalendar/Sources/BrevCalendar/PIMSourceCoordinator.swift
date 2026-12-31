@@ -48,10 +48,11 @@ public actor PIMSourceCoordinator {
 
     // MARK: - Change observation
 
-    /// Emits once per persisted source mutation — connect, reconnect,
+    /// Emits after a persisted source mutation — connect, reconnect,
     /// sync/write toggles, status transitions, removal. Browsing
     /// surfaces subscribe so a source added while a window is open
-    /// appears without reopening it.
+    /// appears without reopening it. Mutations that arrive while an
+    /// observer is busy reach it as one tick.
     public nonisolated func changes() -> AsyncStream<Void> {
         changeBroadcaster.stream()
     }
@@ -357,19 +358,26 @@ public actor PIMSourceCoordinator {
         return source
     }
 
+    /// Statuses that leave the cached content in use.
+    private static let connectedStatuses: Set<PIMSourceStatus> = [
+        .ready, .syncing, .permissionLimited, .failed
+    ]
+
     private func transition(
         _ id: PIMSource.ID,
         to status: PIMSourceStatus,
         detail: String?
     ) async throws -> PIMSource {
         var source = try await requireSource(id)
+        // A sync only passes through these. The store reports what the sync changed.
+        let staysConnected = Self.connectedStatuses.isSuperset(of: [source.status, status])
         source.status = status
         source.statusDetail = detail
         source.updatedAt = now()
         try await store.save(source)
         sources?[id] = source
         changeBroadcaster.emit()
-        Self.postCacheChangeNotification(for: source.kind)
+        if !staysConnected { Self.postCacheChangeNotification(for: source.kind) }
         return source
     }
 
@@ -399,7 +407,7 @@ private final class PIMSourceChangeBroadcaster: @unchecked Sendable {
     private var continuations: [UUID: AsyncStream<Void>.Continuation] = [:]
 
     func stream() -> AsyncStream<Void> {
-        AsyncStream { continuation in
+        AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             let token = UUID()
             lock.withLock {
                 continuations[token] = continuation
