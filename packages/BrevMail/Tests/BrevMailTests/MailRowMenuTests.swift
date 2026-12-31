@@ -27,7 +27,7 @@ struct MailRowMenuTests {
 
         for row in 0 ..< 3 {
             rows.send(.leftMouseDown, to: row)
-            #expect(rows.menuTitles(of: row) == [], "row \(row)")
+            #expect(rows.menuTitles(of: row) == [MailRowMenuHold.itemTitle], "row \(row)")
             await rows.finishEvent()
         }
         #expect(rows.built == [])
@@ -40,8 +40,34 @@ struct MailRowMenuTests {
         rows.send(.rightMouseDown, to: 1)
         #expect(rows.menuTitles(of: 1) == ["Archive 1", "Delete 1"])
         #expect(rows.built.allSatisfy { $0 == 1 })
-        // Without any event, as from the keyboard or VoiceOver.
         #expect(rows.menuTitles(of: 4) == ["Archive 4", "Delete 4"])
+    }
+
+    /// Control-Return and the accessibility tools' "show menu" open the menu without an event the app sees first.
+    @Test("a clicked row's menu is filled when it opens without a mouse event")
+    func opensWithoutMouse() async throws {
+        let rows = HostedRows()
+        defer { rows.close() }
+        try await rows.settle()
+        for row in 1 ... 2 {
+            rows.send(.leftMouseDown, to: row)
+            _ = rows.menuTitles(of: row)
+            await rows.finishEvent()
+        }
+
+        let menu = try #require(rows.menu(of: 1))
+        #expect(menu.items.map(\.title) == [MailRowMenuHold.itemTitle])
+        // What AppKit posts when a menu opens. Opening it for real would put it on the screen.
+        NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: menu)
+        #expect(menu.items.map(\.title) == ["Archive 1", "Delete 1"])
+        #expect(rows.built.allSatisfy { $0 == 1 })
+
+        let archive = try #require(menu.items.first)
+        let action = try #require(archive.action)
+        NSApplication.shared.sendAction(action, to: archive.target, from: archive)
+        #expect(rows.archived == [1])
+        // The next time it is an ordinary menu.
+        #expect(rows.menuTitles(of: 1) == ["Archive 1", "Delete 1"])
     }
 
     @Test("a Control-click gets the menu")
@@ -64,6 +90,7 @@ private final class RowsState {
 private final class HostedRows {
     let state = RowsState()
     var built: [Int] = []
+    var archived: [Int] = []
     private let window: NSWindow
 
     init() {
@@ -108,13 +135,13 @@ private final class HostedRows {
         window.contentView?.layoutSubtreeIfNeeded()
     }
 
-    /// The titles in the menu the row hands AppKit.
+    /// The menu the row hands AppKit.
+    func menu(of row: Int) -> NSMenu? {
+        table?.view(atColumn: 0, row: row, makeIfNecessary: false).flatMap { MailRowMenuClicks.menu(in: $0) }
+    }
+
     func menuTitles(of row: Int) -> [String] {
-        func menu(in view: NSView) -> NSMenu? {
-            view.menu ?? view.subviews.lazy.compactMap { menu(in: $0) }.first
-        }
-        guard let cell = table?.view(atColumn: 0, row: row, makeIfNecessary: false) else { return ["no row"] }
-        return menu(in: cell)?.items.map(\.title) ?? []
+        menu(of: row)?.items.map(\.title) ?? []
     }
 
     private var table: NSTableView? {
@@ -136,7 +163,7 @@ private struct RowsView: View {
                 .contentShape(Rectangle())
                 .mailRowMenu {
                     let _ = rows.built.append(row)
-                    Button("Archive \(row)") {}
+                    Button("Archive \(row)") { rows.archived.append(row) }
                     Button("Delete \(row)") {}
                 }
         }

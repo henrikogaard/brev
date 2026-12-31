@@ -360,7 +360,7 @@ struct SubscriptionsView: View {
                         .overlay(alignment: .bottom) {
                             BrevHairline(BrevSeparator.color(for: theme))
                         }
-                        .mailRowMenu { menu(for: group) }
+                        .contextMenu { menu(for: group) }
                 }
             }
             // Under the page's title, with the buttons near the sender they
@@ -388,7 +388,7 @@ struct SubscriptionsView: View {
                         .tint(theme.accent.color)
                     }
                 }
-                .mailRowMenu { menu(for: group) }
+                .contextMenu { menu(for: group) }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)

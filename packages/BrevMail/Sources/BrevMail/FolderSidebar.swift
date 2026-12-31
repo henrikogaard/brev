@@ -919,7 +919,7 @@ public struct FolderSidebar: View {
                             }
                         }
                     }
-                    .mailRowMenu {
+                    .contextMenu {
                         if let destination = favoriteFolder(favorite.id) {
                             folderContextMenu(folder: destination.folder, sourceID: destination.sourceID)
                         }
@@ -966,7 +966,7 @@ public struct FolderSidebar: View {
                 bottom: 0,
                 trailing: FolderSidebarIOSPresentation.sectionHeaderLeadingInset
             ))
-            .mailRowMenu {
+            .contextMenu {
                 Button(SidebarMenuTitle.newSmartView) {
                     savedSearchEditorTarget = .create
                 }
@@ -1029,7 +1029,7 @@ public struct FolderSidebar: View {
             ) {
                 activateDestination { navigation.selectSavedSearch(id: row.id) }
             }
-            .mailRowMenu { savedSearchContextMenu(row: row, settings: settings) }
+            .contextMenu { savedSearchContextMenu(row: row, settings: settings) }
         }
     }
 
@@ -1140,7 +1140,7 @@ public struct FolderSidebar: View {
             bottom: 0,
             trailing: FolderSidebarIOSPresentation.sectionHeaderLeadingInset
         ))
-        .mailRowMenu {
+        .contextMenu {
             // The local account's account-level menu (ADR-0077).
             if section.account.id == LocalMailBackend.accountID,
                let onNewLocalFolder {
@@ -1252,7 +1252,7 @@ public struct FolderSidebar: View {
         .dropDestination(for: String.self) { representations, _ in
             handleDrop(representations, on: folder, sourceID: sourceID)
         }
-        .mailRowMenu {
+        .contextMenu {
             folderContextMenu(folder: folder, sourceID: sourceID, metrics: contextMetrics)
         }
     }
@@ -1498,7 +1498,7 @@ public struct FolderSidebar: View {
                 .frame(maxWidth: .infinity, minHeight: sidebarMetrics.sourceHeaderMinimumHeight, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .mailRowMenu {
+            .contextMenu {
                 Button(SidebarMenuTitle.editFavorites) { showsFavoritesEditor = true }
                 if let onManageProfiles {
                     Divider()
@@ -1544,7 +1544,7 @@ public struct FolderSidebar: View {
                     guard let destination = favoriteFolder(favorite.id) else { return false }
                     return handleDrop(representations, on: destination.folder, sourceID: destination.sourceID)
                 }
-                .mailRowMenu {
+                .contextMenu {
                     Button(SidebarMenuTitle.editFavorites) { showsFavoritesEditor = true }
                     if let onManageProfiles {
                         Button(action: onManageProfiles) {
@@ -1735,7 +1735,7 @@ public struct FolderSidebar: View {
             .frame(maxWidth: .infinity, minHeight: sidebarMetrics.sourceHeaderMinimumHeight, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .mailRowMenu {
+        .contextMenu {
             // The local account's account-level menu (ADR-0077).
             if section.account.id == LocalMailBackend.accountID,
                let onNewLocalFolder {
@@ -1902,7 +1902,7 @@ public struct FolderSidebar: View {
             .frame(maxWidth: .infinity, minHeight: sidebarMetrics.sourceHeaderMinimumHeight, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .mailRowMenu {
+        .contextMenu {
             Button(SidebarMenuTitle.newSmartView) {
                 savedSearchEditorTarget = .create
             }
@@ -2012,7 +2012,7 @@ public struct FolderSidebar: View {
             .folderSidebarTouchTarget(minHeight: sidebarMetrics.folderRowMinimumHeight)
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             .id(SidebarKeyboardItem.savedSearch(row.id))
-            .mailRowMenu { savedSearchContextMenu(row: row, settings: settings) }
+            .contextMenu { savedSearchContextMenu(row: row, settings: settings) }
         }
     }
     #endif
@@ -2610,7 +2610,7 @@ public struct FolderSidebar: View {
         .dropDestination(for: String.self) { representations, _ in
             handleDrop(representations, on: folder, sourceID: sourceID)
         }
-        .mailRowMenu {
+        .contextMenu {
             folderContextMenu(folder: folder, sourceID: sourceID, metrics: contextMetrics)
         }
     }

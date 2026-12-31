@@ -34,7 +34,7 @@ A SwiftUI `List` renders all its prepared rows again for every change to it, abo
 - `MessageListView` and `UnifiedInboxListView` are used with `.equatable()`, and so is `MessageListRow`. A list lists its values in `inputs`. A new value goes there too, or the list keeps showing the old one. `MessageListUpdatesTests` fails when one is missing.
 - A skipped view keeps the closures from its last update. Actions therefore ask `MessageListNewest` for the newest list or window instead of using the values they were made with.
 - The unread count changes with every message opened. It travels in `MailListUnreadCount`, which only the heading reads.
-- Use `mailRowMenu` instead of `contextMenu` on rows. On macOS 27 AppKit asks the clicked row for its menu on every click, and SwiftUI then builds all of it.
+- Use `mailRowMenu` instead of `contextMenu` on the rows of a `List`. On macOS 27 AppKit asks the clicked row for its menu on every click, and SwiftUI then builds all of it. After a plain click the menu holds one untitled item. A right-click builds the menu first. The keyboard and accessibility tools send no mouse event, so there it is filled as it opens.
 - A row has one AppKit view behind it (`MessageListRowTracking`) for its place and the pointer, and lays out its first line with `MessageListSenderLine` instead of `ViewThatFits`.
 - On macOS, older mail that arrives while the list moves waits for a pause, or until half a screen is left (`waitForScrollToPause`).
 
