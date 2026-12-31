@@ -4798,10 +4798,14 @@ struct IMAPSExpressionParser {
 public enum SnippetBase64RunDecoder {
     private static let minimumCombinedLength = 64
 
+    private static let minimumFirstTokenLength = 16
+    private static let runRegex = try? NSRegularExpression(
+        pattern: #"[A-Za-z0-9+/]{16,}={0,2}(?:\s+[A-Za-z0-9+/]{8,}={0,2})*"#
+    )
+
     /// Replaces every qualifying base64 run in `text` with its decoded text.
     public static func decodingBase64Runs(in text: String) -> String {
-        let pattern = #"[A-Za-z0-9+/]{16,}={0,2}(?:\s+[A-Za-z0-9+/]{8,}={0,2})*"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
+        guard mayHoldRun(text), let regex = runRegex else { return text }
         let nsText = text as NSString
         var result = ""
         var cursor = 0
@@ -4813,6 +4817,24 @@ public enum SnippetBase64RunDecoder {
         }
         result += nsText.substring(from: cursor)
         return result
+    }
+
+    /// Whether `text` is long enough and has a token that can start a run.
+    /// Ordinary prose has none, and is spared the regular expression.
+    private static func mayHoldRun(_ text: String) -> Bool {
+        guard text.utf8.count >= minimumCombinedLength else { return false }
+        var tokenLength = 0
+        for byte in text.utf8 {
+            switch byte {
+            case UInt8(ascii: "A") ... UInt8(ascii: "Z"), UInt8(ascii: "a") ... UInt8(ascii: "z"),
+                 UInt8(ascii: "0") ... UInt8(ascii: "9"), UInt8(ascii: "+"), UInt8(ascii: "/"):
+                tokenLength += 1
+                if tokenLength == minimumFirstTokenLength { return true }
+            default:
+                tokenLength = 0
+            }
+        }
+        return false
     }
 
     private static func decodedRun(_ run: String) -> String? {
