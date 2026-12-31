@@ -175,12 +175,32 @@ public protocol CachedMessageHeaderProviding: BackendExtensionService {
         folderID: Folder.ID
     ) async -> MessageHeader?
 
+    /// Returns the cached headers for `messageIDs` in one folder, keyed by message ID. IDs without a
+    /// cached row are left out. Providers with a local store answer this with one batched read. The
+    /// default asks for one header at a time.
+    func cachedMessageHeaders(
+        messageIDs: [MessageHeader.ID],
+        folderID: Folder.ID
+    ) async -> [MessageHeader.ID: MessageHeader]
+
     /// Returns message IDs observed as fresh incremental deliveries by the provider
     /// at or after `since`, excluding initial backfill. Default returns empty.
     func freshDeliveryMessageIDs(since: Date) async -> Set<MessageHeader.ID>
 }
 
 public extension CachedMessageHeaderProviding {
+    func cachedMessageHeaders(
+        messageIDs: [MessageHeader.ID],
+        folderID: Folder.ID
+    ) async -> [MessageHeader.ID: MessageHeader] {
+        var found: [MessageHeader.ID: MessageHeader] = [:]
+        for messageID in messageIDs where found[messageID] == nil {
+            guard !Task.isCancelled else { break }
+            found[messageID] = await cachedMessageHeader(messageID: messageID, folderID: folderID)
+        }
+        return found
+    }
+
     func freshDeliveryMessageIDs(since: Date) async -> Set<MessageHeader.ID> {
         _ = since
         return []
