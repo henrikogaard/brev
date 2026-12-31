@@ -4146,7 +4146,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         let snapshot = await state.syncHealthSnapshot()
         let pendingStatus = await pendingMutationCount()
         let conflictStatus = await mutationConflictStatus()
-        let indexMetrics = await localSearchIndex?.metrics(for: account)
+        let indexMetrics = await indexMetrics(during: snapshot.indexStatus)
         let cacheSizeBytes = cachedMessageCacheSizeBytesForSyncHealth()
             + Int(indexMetrics?.databaseBytes ?? 0)
         let sourceError: String?
@@ -4201,6 +4201,17 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             backgroundRefreshSnapshot: snapshot.lastBackgroundRefreshSnapshot,
             searchIndexProgress: snapshot.searchIndexProgress
         )
+    }
+
+    /// The mail window asks for sync health twice a second during an import, and each count goes through the
+    /// index of the whole mailbox. Counts up to two seconds old are good enough until the import ends, and
+    /// from then on every answer is a new one.
+    private func indexMetrics(during status: SearchIndexStatus) async -> LocalSearchIndexMetrics? {
+        guard case .rebuilding = status else { return await localSearchIndex?.metrics(for: account) }
+        if let recent = await state.importMetrics(readWithin: .seconds(2)) { return recent }
+        let metrics = await localSearchIndex?.metrics(for: account)
+        await state.recordImportMetrics(metrics)
+        return metrics
     }
 
     public func syncConflicts(for sourceID: MailSourceID) async throws -> [MutationConflict] {
