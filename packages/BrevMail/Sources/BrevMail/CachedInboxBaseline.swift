@@ -13,8 +13,7 @@
 import BrevBackend
 import Foundation
 
-@MainActor
-struct CachedInboxBaseline {
+struct CachedInboxBaseline: Codable, Sendable {
     let inboxFolderID: String
     let inboxFolderName: String
     let sourceID: MailSourceID

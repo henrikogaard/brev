@@ -94,6 +94,12 @@ public final class NewMailNotificationCoordinator {
     private let canUseSystemNotificationCenter: () -> Bool
     private let now: @Sendable () -> Date
 
+    /// Starting points of refreshes the system may end early.
+    var pendingRefreshes = PendingNewMailRefreshStore.standard
+    /// How long a refresh may take before mail it has already saved is announced.
+    /// iOS gives a background refresh about 30 seconds, including restoring the accounts.
+    var interimAnnouncementDelay: Duration = .seconds(15)
+
     #if os(macOS)
     /// Reuse the background badge reads for the menu when the mail window is closed.
     var onBadgeSections: (([MailSourceSection], NotificationSettings) -> Void)?
@@ -242,29 +248,68 @@ public final class NewMailNotificationCoordinator {
     ) async -> String? {
         guard !backends.isEmpty else { return nil }
 
-        let refreshStartedAt = now()
         let alerts = await deliveredRoutes()
-        var baselinesByAccountID: [String: CachedInboxBaseline] = [:]
-        for backend in backends {
-            if let baseline = await CachedInboxBaseline.snapshot(for: backend) {
-                baselinesByAccountID[backend.account.id] = baseline
+        // Each account is announced as soon as it is done, so one that waits for its
+        // provider does not hold back the others.
+        let failure = await withTaskGroup(of: String?.self) { group in
+            for backend in backends {
+                group.addTask { @MainActor in
+                    let failure = await self.refreshAndAnnounce(backend, alerts: alerts)
+                    self.scheduleBadgeRefresh(changed: backend, backends: backends)
+                    return failure
+                }
             }
-        }
-
-        let failure = await refreshBackends(backends)
-
-        for backend in backends {
-            if let baseline = baselinesByAccountID[backend.account.id] {
-                await reconcilePostRefreshNotifications(
-                    for: backend,
-                    baseline: baseline,
-                    alerts: alerts,
-                    refreshStartedAt: refreshStartedAt
-                )
+            var firstFailure: String?
+            for await failure in group where firstFailure == nil {
+                firstFailure = failure
             }
+            return firstFailure
         }
-
+        // Out of time: leave the badge to the update scheduled above.
+        guard !Task.isCancelled else { return failure }
         await refreshUnreadBadge(backends: backends)
+        return failure
+    }
+
+    /// Forgets refreshes the system ended early. Call it when the app opens: mail they
+    /// saved is then in view and no longer needs an alert.
+    public func discardInterruptedRefreshes() {
+        pendingRefreshes?.removeAll()
+    }
+
+    private func refreshAndAnnounce(_ backend: any MailBackend, alerts: [NotificationMailRoute]) async -> String? {
+        let accountID = backend.account.id
+        let baseline: CachedInboxBaseline
+        let startedAt: Date
+        if let interrupted = pendingRefreshes?.pendingRefresh(accountID: accountID) {
+            // Counts mail the interrupted refresh saved as new mail in this one.
+            baseline = interrupted.baseline
+            startedAt = interrupted.startedAt
+        } else {
+            startedAt = now()
+            guard let snapshot = await CachedInboxBaseline.snapshot(for: backend) else {
+                return await refreshBackends([backend])
+            }
+            baseline = snapshot
+            pendingRefreshes?.begin(baseline: snapshot, startedAt: startedAt)
+        }
+
+        // A provider that makes Brev wait can use up all the time iOS gives. Mail saved
+        // before that is announced on the way.
+        let interimAnnouncement = Task { [interimAnnouncementDelay] in
+            guard await (try? Task.sleep(for: interimAnnouncementDelay)) != nil else { return }
+            await reconcilePostRefreshNotifications(
+                for: backend, baseline: baseline, alerts: alerts, refreshStartedAt: startedAt
+            )
+        }
+        let failure = await refreshBackends([backend])
+        interimAnnouncement.cancel()
+        await interimAnnouncement.value
+
+        await reconcilePostRefreshNotifications(
+            for: backend, baseline: baseline, alerts: alerts, refreshStartedAt: startedAt
+        )
+        if !Task.isCancelled { pendingRefreshes?.finish(accountID: accountID) }
         return failure
     }
 
@@ -481,7 +526,9 @@ public final class NewMailNotificationCoordinator {
             ) else {
                 continue
             }
-            guard markNotifiedIfNew(accountID: backend.account.id, messageID: header.id) else {
+            let isAnnounced = pendingRefreshes?.pendingRefresh(accountID: backend.account.id)?
+                .announcedMessageIDs.contains(header.id) ?? false
+            guard !isAnnounced, markNotifiedIfNew(accountID: backend.account.id, messageID: header.id) else {
                 continue
             }
             await postNotification(
@@ -500,6 +547,7 @@ public final class NewMailNotificationCoordinator {
                     allowsInlineReply: canInlineReply
                 )
             )
+            pendingRefreshes?.recordAnnounced(accountID: backend.account.id, messageID: header.id)
         }
     }
 

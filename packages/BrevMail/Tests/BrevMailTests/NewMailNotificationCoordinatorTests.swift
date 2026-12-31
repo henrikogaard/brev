@@ -286,6 +286,171 @@ struct NewMailNotificationCoordinatorTests {
         #expect(dismissed == [["m-1"], ["m-2"]])
     }
 
+    private nonisolated static func inboxMail(_ uid: Int, minutesAfterStart: Double) -> MessageHeader {
+        MessageHeader(
+            id: "INBOX:\(uid)", threadID: "t\(uid)", folderID: "INBOX", from: Correspondent(email: "s@example.org"),
+            subject: "Mail \(uid)", snippet: "",
+            date: Date(timeIntervalSince1970: 1_760_000_000 + minutesAfterStart * 60), isRead: false
+        )
+    }
+
+    @Test("an account that is still refreshing does not hold back alerts from another account", .timeLimit(.minutes(1)))
+    func slowAccountDoesNotHoldBackOthers() async {
+        let fast = BoundedHeaderTrackingBackend(
+            account: .preview, headersByFolderID: ["INBOX": [Self.inboxMail(1, minutesAfterStart: 0)]]
+        )
+        let slow = BoundedHeaderTrackingBackend(
+            account: BrevAccount(id: "slow", displayName: "Slow", emailAddress: "slow@example.org"),
+            headersByFolderID: ["INBOX": [Self.inboxMail(1, minutesAfterStart: 0)]]
+        )
+        let (release, releaseSlow) = AsyncStream<Void>.makeStream()
+        let (alerts, alerted) = AsyncStream<String>.makeStream()
+        let coordinator = NewMailNotificationCoordinator(
+            notificationSettingsProvider: { .defaults },
+            refreshBackends: { backends in
+                for backend in backends where backend.account.id == fast.account.id {
+                    fast.insert(Self.inboxMail(2, minutesAfterStart: 1))
+                }
+                if backends.contains(where: { $0.account.id == slow.account.id }) {
+                    for await _ in release {}
+                }
+                return nil
+            },
+            postNotification: { alerted.yield($0.accountID) },
+            deliveredRoutes: { [] }, applyBadgeCount: { _ in }
+        )
+        let run = Task { await coordinator.performBackgroundRefreshWithNotifications(backends: [slow, fast]) }
+        var iterator = alerts.makeAsyncIterator()
+        #expect(await iterator.next() == fast.account.id)
+        releaseSlow.finish()
+        _ = await run.value
+    }
+
+    @Test("mail saved while an account is still refreshing is announced before the refresh ends", .timeLimit(.minutes(1)))
+    func announcesSavedMailDuringLongRefresh() async {
+        let backend = BoundedHeaderTrackingBackend(
+            account: .preview, headersByFolderID: ["INBOX": [Self.inboxMail(1, minutesAfterStart: 0)]]
+        )
+        let (release, releaseRefresh) = AsyncStream<Void>.makeStream()
+        let (alerts, alerted) = AsyncStream<String>.makeStream()
+        var posted: [String] = []
+        let coordinator = NewMailNotificationCoordinator(
+            notificationSettingsProvider: { .defaults },
+            refreshBackends: { _ in
+                backend.insert(Self.inboxMail(2, minutesAfterStart: 1))
+                for await _ in release {}
+                return nil
+            },
+            postNotification: { posted.append($0.messageID); alerted.yield($0.messageID) },
+            deliveredRoutes: { [] }, applyBadgeCount: { _ in }
+        )
+        coordinator.interimAnnouncementDelay = .milliseconds(20)
+        let run = Task { await coordinator.performBackgroundRefreshWithNotifications(backends: [backend]) }
+        var iterator = alerts.makeAsyncIterator()
+        #expect(await iterator.next() == "INBOX:2")
+        releaseRefresh.finish()
+        _ = await run.value
+        #expect(posted == ["INBOX:2"])
+    }
+
+    /// Leaves the store as iOS does when it ends the process halfway through a refresh:
+    /// the mail is saved, and nothing was announced.
+    private func interruptRefresh(
+        of backend: BoundedHeaderTrackingBackend,
+        saving header: MessageHeader,
+        store: PendingNewMailRefreshStore
+    ) async throws {
+        let baseline = try #require(await CachedInboxBaseline.snapshot(for: backend))
+        store.begin(baseline: baseline, startedAt: Date(timeIntervalSince1970: 1_760_000_000))
+        backend.insert(header)
+    }
+
+    private func makeCoordinator(
+        store: PendingNewMailRefreshStore,
+        refresh: @escaping @Sendable () async -> Void = {},
+        onPost: @escaping @MainActor (String) -> Void
+    ) -> NewMailNotificationCoordinator {
+        let coordinator = NewMailNotificationCoordinator(
+            notificationSettingsProvider: { .defaults }, refreshBackends: { _ in await refresh(); return nil },
+            postNotification: { onPost($0.messageID) }, deliveredRoutes: { [] }, applyBadgeCount: { _ in }
+        )
+        coordinator.pendingRefreshes = store
+        return coordinator
+    }
+
+    private func makeStore() throws -> PendingNewMailRefreshStore {
+        try PendingNewMailRefreshStore(defaults: #require(UserDefaults(suiteName: "PendingNewMail-\(UUID().uuidString)")))
+    }
+
+    @Test("mail saved by an interrupted refresh is announced once by the next one")
+    func announcesMailFromInterruptedRefreshOnce() async throws {
+        let backend = BoundedHeaderTrackingBackend(
+            account: .preview, headersByFolderID: ["INBOX": [Self.inboxMail(1, minutesAfterStart: 0)]]
+        )
+        let store = try makeStore()
+        try await interruptRefresh(of: backend, saving: Self.inboxMail(2, minutesAfterStart: 1), store: store)
+        var posted: [String] = []
+        // A new coordinator each time stands for a new process.
+        for _ in 0 ..< 2 {
+            let coordinator = makeCoordinator(store: store) { posted.append($0) }
+            _ = await coordinator.performBackgroundRefreshWithNotifications(backends: [backend])
+        }
+        #expect(posted == ["INBOX:2"])
+        #expect(store.pendingRefresh(accountID: backend.account.id) == nil)
+    }
+
+    @Test("a cancelled refresh keeps its starting point and does not announce the same mail twice")
+    func cancelledRefreshKeepsStartingPoint() async throws {
+        let backend = BoundedHeaderTrackingBackend(
+            account: .preview, headersByFolderID: ["INBOX": [Self.inboxMail(1, minutesAfterStart: 0)]]
+        )
+        let store = try makeStore()
+        var posted: [String] = []
+        let (started, didStart) = AsyncStream<Void>.makeStream()
+        let first = makeCoordinator(store: store, refresh: {
+            backend.insert(Self.inboxMail(2, minutesAfterStart: 1))
+            didStart.yield()
+            try? await Task.sleep(for: .seconds(60))
+        }, onPost: { posted.append($0) })
+        let run = Task { await first.performBackgroundRefreshWithNotifications(backends: [backend]) }
+        var iterator = started.makeAsyncIterator()
+        _ = await iterator.next()
+        run.cancel()
+        _ = await run.value
+        #expect(store.pendingRefresh(accountID: backend.account.id) != nil)
+
+        let second = makeCoordinator(store: store, refresh: {
+            backend.insert(Self.inboxMail(3, minutesAfterStart: 2))
+        }, onPost: { posted.append($0) })
+        _ = await second.performBackgroundRefreshWithNotifications(backends: [backend])
+        #expect(posted.sorted() == ["INBOX:2", "INBOX:3"])
+        #expect(store.pendingRefresh(accountID: backend.account.id) == nil)
+    }
+
+    @Test("opening the app drops what an interrupted refresh left, so mail already in view is not announced")
+    func openingAppDiscardsInterruptedRefresh() async throws {
+        let backend = BoundedHeaderTrackingBackend(
+            account: .preview, headersByFolderID: ["INBOX": [Self.inboxMail(1, minutesAfterStart: 0)]]
+        )
+        let store = try makeStore()
+        try await interruptRefresh(of: backend, saving: Self.inboxMail(2, minutesAfterStart: 1), store: store)
+        let coordinator = makeCoordinator(store: store) { Issue.record("Announced \($0) after the app was opened") }
+        coordinator.discardInterruptedRefreshes()
+        _ = await coordinator.performBackgroundRefreshWithNotifications(backends: [backend])
+    }
+
+    @Test("mail another part of the app announced is not announced again after an interruption")
+    func skipsMailAnnouncedElsewhere() async throws {
+        let backend = BoundedHeaderTrackingBackend(
+            account: .preview, headersByFolderID: ["INBOX": [Self.inboxMail(1, minutesAfterStart: 0)]]
+        )
+        let store = try makeStore()
+        try await interruptRefresh(of: backend, saving: Self.inboxMail(2, minutesAfterStart: 1), store: store)
+        store.recordAnnounced(accountID: backend.account.id, messageID: "INBOX:2")
+        let coordinator = makeCoordinator(store: store) { Issue.record("Announced \($0) twice") }
+        _ = await coordinator.performBackgroundRefreshWithNotifications(backends: [backend])
+    }
+
     @Test("post-first-account permission prompt runs once for real accounts and stays silent in mock mode")
     func firstAccountPermissionPromptPolicy() async {
         var requestCount = 0
