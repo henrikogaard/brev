@@ -60,8 +60,9 @@ public final class JMAPBackend: MailBackend,
     private var identities: [JMAPIdentity] = []
     private var headersByFolderID: [String: [MessageHeader]] = [:]
     private var emailsByID: [String: JMAPEmail] = [:]
-    private var bodiesByID: [String: MessageBody] = [:]
-    private var rawSourceDataByID: [String: Data] = [:]
+    // Opened mail is read again from the store, or from the server without one, once it no longer fits here.
+    private var bodiesByID: JMAPByteLimitedCache<MessageBody>
+    private var rawSourceDataByID: JMAPByteLimitedCache<Data>
     private var freshDeliveryTimestamps: [String: Date] = [:]
     private var currentStaging = JMAPDraftStaging()
     private var subscribers: [UUID: AsyncStream<MailEvent>.Continuation] = [:]
@@ -80,6 +81,8 @@ public final class JMAPBackend: MailBackend,
     ///   - store: Optional persistent cache store (`SQLiteJMAPAccountStore` in production; `nil` keeps pure in-memory cache).
     ///   - now: Clock used for sync timestamps and fresh-delivery watermarks.
     ///   - eventSourceRetryDelay: Backoff delay function (nanoseconds for 1-based failure attempt).
+    ///   - maxBodyBytes: Most text of opened messages to keep in memory.
+    ///   - maxRawSourceBytes: Most raw message source to keep in memory.
     public init(
         account: BrevAccount,
         sessionURL: URL,
@@ -87,13 +90,17 @@ public final class JMAPBackend: MailBackend,
         transport: any JMAPHTTPTransport = URLSessionJMAPHTTPTransport.shared,
         store: (any JMAPAccountStore)? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
-        eventSourceRetryDelay: (@Sendable (Int) -> UInt64)? = nil
+        eventSourceRetryDelay: (@Sendable (Int) -> UInt64)? = nil,
+        maxBodyBytes: Int = 16 * 1024 * 1024,
+        maxRawSourceBytes: Int = 16 * 1024 * 1024
     ) {
         self.account = account
         self.sessionURL = sessionURL
         self.tokenProvider = tokenProvider
         self.transport = transport
         self.store = store
+        bodiesByID = .bodies(maxBytes: maxBodyBytes)
+        rawSourceDataByID = JMAPByteLimitedCache(maxBytes: maxRawSourceBytes, size: \.count)
         sessionClient = JMAPSessionClient(transport: transport)
         client = JMAPClient(transport: transport, tokenProvider: tokenProvider)
         self.now = now
@@ -688,12 +695,12 @@ public final class JMAPBackend: MailBackend,
     /// Serves locally cached bodies from memory or `SQLiteJMAPAccountStore` without hitting the network.
     public func body(for messageID: String) async throws -> MessageBody {
         if let body = deviceOnlyBody(for: messageID) { return body }
-        if let cached = lock.withLock({ bodiesByID[messageID] }) {
+        if let cached = lock.withLock({ bodiesByID.value(for: messageID) }) {
             return cached
         }
         if let persisted = try? await store?.body(accountID: account.id, messageID: messageID) {
             lock.withLock {
-                bodiesByID[messageID] = persisted
+                bodiesByID.insert(persisted, for: messageID)
             }
             return persisted
         }
@@ -713,8 +720,8 @@ public final class JMAPBackend: MailBackend,
             let mapped = email.toMessageBody()
             lock.withLock {
                 // Do not advance the reconciled emailState cursor on single-message body fetches.
-                emailsByID[messageID] = email
-                bodiesByID[messageID] = mapped
+                emailsByID[messageID] = email.withoutBody()
+                bodiesByID.insert(mapped, for: messageID)
             }
             try await store?.saveBody(mapped, accountID: account.id)
             return mapped
@@ -732,12 +739,12 @@ public final class JMAPBackend: MailBackend,
 
     /// Returns original RFC 5322 message bytes via cache or RFC 8620 §6.2 `downloadUrl` blob download.
     public func rawMessageData(for messageID: String) async throws -> Data {
-        if let cached = lock.withLock({ rawSourceDataByID[messageID] }) {
+        if let cached = lock.withLock({ rawSourceDataByID.value(for: messageID) }) {
             return cached
         }
         if let persisted = try? await store?.rawSource(accountID: account.id, messageID: messageID) {
             lock.withLock {
-                rawSourceDataByID[messageID] = persisted
+                rawSourceDataByID.insert(persisted, for: messageID)
             }
             return persisted
         }
@@ -769,7 +776,7 @@ public final class JMAPBackend: MailBackend,
                 mimeType: "message/rfc822"
             )
             lock.withLock {
-                rawSourceDataByID[messageID] = bytes
+                rawSourceDataByID.insert(bytes, for: messageID)
             }
             try await store?.saveRawSource(bytes, accountID: account.id, messageID: messageID)
             return bytes
@@ -1107,8 +1114,8 @@ public final class JMAPBackend: MailBackend,
             var rows = fileCachedEmailsUnlocked(remaining)
             for id in gone {
                 emailsByID.removeValue(forKey: id)
-                bodiesByID.removeValue(forKey: id)
-                rawSourceDataByID.removeValue(forKey: id)
+                bodiesByID.remove(id)
+                rawSourceDataByID.remove(id)
             }
             for (folderID, list) in headersByFolderID {
                 let removed = list.map(\.id).filter(gone.contains)
@@ -2081,14 +2088,14 @@ public final class JMAPBackend: MailBackend,
             return nil
         }
         if let body = deviceOnlyBody(for: messageID) { return body }
-        if let cached = lock.withLock({ bodiesByID[messageID] }) {
+        if let cached = lock.withLock({ bodiesByID.value(for: messageID) }) {
             return cached
         }
         guard let persisted = try? await store?.body(accountID: account.id, messageID: messageID) else {
             return nil
         }
         lock.withLock {
-            bodiesByID[messageID] = persisted
+            bodiesByID.insert(persisted, for: messageID)
         }
         return persisted
     }
@@ -2589,8 +2596,8 @@ public final class JMAPBackend: MailBackend,
 
             for destroyedID in destroyedSet {
                 emailsByID.removeValue(forKey: destroyedID)
-                bodiesByID.removeValue(forKey: destroyedID)
-                rawSourceDataByID.removeValue(forKey: destroyedID)
+                bodiesByID.remove(destroyedID)
+                rawSourceDataByID.remove(destroyedID)
                 for (folderID, list) in headersByFolderID {
                     if list.contains(where: { $0.id == destroyedID }) {
                         headersByFolderID[folderID] = list.filter { $0.id != destroyedID }

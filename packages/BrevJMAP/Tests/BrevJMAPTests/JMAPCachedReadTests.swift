@@ -118,6 +118,59 @@ struct JMAPCachedReadTests {
             #expect(batch.count == (folder == "mb-drafts" ? 3 : 0))
         }
     }
+
+    @Test("the least recently read values go first, and one over the limit is never kept")
+    func byteLimitedCache() {
+        var cache = JMAPByteLimitedCache<Data>(maxBytes: 10, size: \.count)
+        cache.insert(Data(count: 4), for: "a")
+        cache.insert(Data(count: 4), for: "b")
+        #expect(cache.value(for: "a") != nil)
+        cache.insert(Data(count: 4), for: "c")
+        #expect(cache.value(for: "b") == nil)
+        #expect(cache.value(for: "a") != nil)
+        cache.insert(Data(count: 6), for: "a")
+        #expect(cache.bytes == 10)
+        cache.insert(Data(count: 11), for: "c")
+        #expect(cache.value(for: "c") == nil)
+        #expect(cache.bytes == 6)
+        cache.remove("a")
+        #expect(cache.bytes == 0)
+    }
+
+    @Test("mail that no longer fits in memory still opens, offline from the store and online without one",
+          arguments: [true, false])
+    func evictedMailStillOpens(hasStore: Bool) async throws {
+        let server = FakeJMAPServer()
+        let ids = (0 ..< 5).map { "m\($0)" }
+        for id in ids {
+            await server.seed(id: id, in: ["mb-inbox"])
+            await server.setContent(of: id, html: "<p>\(id) \(String(repeating: "x", count: 2000))</p>", file: Data(id.utf8))
+        }
+        let store = hasStore ? try SQLiteJMAPAccountStore.inMemory() : nil
+        // Holds one message of each kind.
+        let backend = server.makeBackend(store: store, maxCachedBytes: 4000)
+        try await backend.connect()
+        var opened: [String: MessageBody] = [:]
+        for id in ids {
+            opened[id] = try await backend.body(for: id)
+            _ = try await backend.rawMessageData(for: id)
+        }
+        let draft = Draft(id: UUID().uuidString, to: [], subject: "Unsaved", htmlBody: "<p>Mine</p>")
+        await server.failRequests { _ in throw JMAPError.networkFailure }
+        _ = try? await backend.save(draft: draft)
+        if !hasStore { await server.failRequests(nil) }
+
+        for id in ids {
+            #expect(try await backend.body(for: id) == opened[id])
+            #expect(try await backend.rawSource(for: id).hasPrefix("<p>\(id) "))
+            #expect(await (backend.cachedBody(for: id, sourceID: Self.source) != nil))
+            let attachment = try #require(opened[id]?.attachments.first)
+            #expect(try await backend.downloadAttachment(attachment) == Data(id.utf8))
+        }
+        #expect(try await backend.draft(for: draft.id)?.htmlBody == "<p>Mine</p>")
+        #expect(await backend.unsyncedChangeCount() == 1)
+        #expect(await backend.cachedBody(for: ids[0], sourceID: Self.source) == (hasStore ? opened[ids[0]] : nil))
+    }
 }
 
 /// Forwards what the protocol requires, so its default implementations are used for the rest. Can fail the next

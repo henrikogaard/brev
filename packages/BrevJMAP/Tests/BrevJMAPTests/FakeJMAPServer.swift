@@ -141,16 +141,34 @@ actor FakeJMAPServer {
         emails[id].map { Set($0["mailboxIds"]?.objectValue?.keys.map { $0 } ?? []) }
     }
 
-    func seed(id: String, in mailboxes: [String], subject: String = "Faktura") {
+    func seed(
+        id: String,
+        in mailboxes: [String],
+        subject: String = "Faktura",
+        receivedAt: String = "2026-12-20T09:00:00Z"
+    ) {
         emails[id] = [
             "id": .string(id),
             "threadId": .string("t-\(id)"),
             "mailboxIds": .object(Dictionary(uniqueKeysWithValues: mailboxes.map { ($0, .bool(true)) })),
-            "receivedAt": .string("2026-12-20T09:00:00Z"),
+            "receivedAt": .string(receivedAt),
             "from": .array([.object(["email": .string("post@example.net")])]),
             "subject": .string(subject)
         ]
         recordChange(of: id)
+    }
+
+    /// Gives an email a text, a file and a raw source.
+    func setContent(of id: String, html: String, file: Data) {
+        blobs["raw-\(id)"] = Data(html.utf8)
+        blobs["file-\(id)"] = file
+        emails[id]?["blobId"] = .string("raw-\(id)")
+        emails[id]?["bodyValues"] = .object(["html": .object(["value": .string(html)])])
+        emails[id]?["htmlBody"] = .array([.object(["partId": .string("html"), "type": .string("text/html")])])
+        emails[id]?["attachments"] = .array([.object([
+            "partId": .string("2"), "blobId": .string("file-\(id)"), "type": .string("text/plain"),
+            "name": .string("\(id).txt"), "size": .int(file.count)
+        ])])
     }
 
     /// Files an email somewhere else, as webmail or another device would.
@@ -223,14 +241,17 @@ actor FakeJMAPServer {
 
     nonisolated func makeBackend(
         store: (any JMAPAccountStore)? = nil,
-        sessionURL: URL = FakeJMAPServer.sessionURL
+        sessionURL: URL = FakeJMAPServer.sessionURL,
+        maxCachedBytes: Int = 16 * 1024 * 1024
     ) -> JMAPBackend {
         JMAPBackend(
             account: Self.account,
             sessionURL: sessionURL,
             tokenProvider: StaticJMAPAccessTokenProvider(token: "test-token"),
             transport: MockJMAPHTTPTransport { try await self.serve($0) },
-            store: store
+            store: store,
+            maxBodyBytes: maxCachedBytes,
+            maxRawSourceBytes: maxCachedBytes
         )
     }
 
