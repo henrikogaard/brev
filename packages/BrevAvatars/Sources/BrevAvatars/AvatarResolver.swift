@@ -250,8 +250,6 @@ public actor AvatarResolver {
             return (avatar, expiresAt)
         }
 
-        defer { releaseResolutionSlot() }
-
         let prefs = preferences
         let version = preferenceVersion
         let taskURLSession = urlSession
@@ -298,6 +296,8 @@ public actor AvatarResolver {
         }
         inFlight[key] = task
         let outcome = await task.value
+        // Others can start while this result is saved.
+        releaseResolutionSlot()
         let avatar = outcome.avatar
         let ttl = Self.cacheTTL(for: avatar.source)
         let expiresAt = Date().addingTimeInterval(ttl)
