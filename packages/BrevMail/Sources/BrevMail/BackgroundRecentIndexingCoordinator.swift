@@ -113,6 +113,10 @@ public final class BackgroundRecentIndexingCoordinator {
     private var activeGeneration = 0
     private var isUserPaused = false
     private var needsFollowUpSweep = false
+    /// Progress that is not written yet. Each write encodes every indexed ID of the account.
+    private var unsavedProgress: [String: BackgroundIndexingAccountProgress] = [:]
+    private var lastProgressSave: ContinuousClock.Instant?
+    private static let progressSaveInterval: Duration = .seconds(2)
 
     private static let excludedCanonicalLabels: Set<String> = [
         "trash",
@@ -348,6 +352,7 @@ public final class BackgroundRecentIndexingCoordinator {
     }
 
     private func cancelActiveWork() {
+        saveUnsavedProgress()
         activeGeneration &+= 1
         activeTask?.cancel()
         activeTask = nil
@@ -451,6 +456,7 @@ public final class BackgroundRecentIndexingCoordinator {
             return .stopped
         }
 
+        defer { saveUnsavedProgress() }
         let backends = backendsProvider().filter { $0.account.id != LocalMailBackend.accountID }
         let cutoffDate = now().addingTimeInterval(-TimeInterval(initialSettings.windowDays.days) * 86400)
 
@@ -720,7 +726,19 @@ public final class BackgroundRecentIndexingCoordinator {
         generation: Int
     ) {
         guard generation == activeGeneration, !Task.isCancelled else { return }
-        progressStore.save(progress, accountID: accountID)
+        unsavedProgress[accountID] = progress
+        if let lastProgressSave, lastProgressSave.duration(to: .now) < Self.progressSaveInterval { return }
+        saveUnsavedProgress()
+    }
+
+    /// A pass that ends without this repeats at most the last two seconds of work.
+    private func saveUnsavedProgress() {
+        guard !unsavedProgress.isEmpty else { return }
+        for (accountID, progress) in unsavedProgress {
+            progressStore.save(progress, accountID: accountID)
+        }
+        unsavedProgress = [:]
+        lastProgressSave = .now
     }
 
     private func resolveBody(for candidate: Candidate) async throws -> MessageBody? {
