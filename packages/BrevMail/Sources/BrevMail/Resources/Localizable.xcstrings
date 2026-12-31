@@ -4446,6 +4446,17 @@
         }
       }
     },
+    "Brev tries again at %@." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev prøver igjen kl. %@."
+          }
+        }
+      }
+    },
     "Brev uses this server only when you sync rules from Settings. It then receives your sign-in details and the rules." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9689,6 +9700,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Gjør e-post klar for søk. %@"
+          }
+        }
+      }
+    },
+    "Getting mail…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Henter e-post …"
           }
         }
       }

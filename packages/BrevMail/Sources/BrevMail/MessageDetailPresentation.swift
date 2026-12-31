@@ -202,9 +202,10 @@ enum MessageDetailPresentation {
     /// failures indistinguishable from short messages.
     static func bodyLoadFailureOutcome(
         error: any Error,
-        hasDisplayedFallbackBody: Bool
+        hasDisplayedFallbackBody: Bool,
+        retryAt: Date? = nil
     ) -> MessageDetailBodyLoadFailureOutcome {
-        let reason = bodyLoadErrorMessage(for: error)
+        let reason = MessageBodyRetry.explanation(bodyLoadErrorMessage(for: error), retryAt: retryAt)
         return hasDisplayedFallbackBody
             ? .surfaceFallbackNotice(reason)
             : .surfaceError(reason)

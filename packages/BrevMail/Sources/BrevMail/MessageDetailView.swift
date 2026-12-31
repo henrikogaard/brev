@@ -182,6 +182,8 @@ public struct MessageDetailView: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var bodyLoadFallbackNotice: String?
+    /// When the provider lets Brev ask for the message again.
+    @State private var bodyRetryAt: Date?
     @State private var needsReloadAfterWorkUnblocks = false
     @State private var activeLoadRequest: MessageDetailLoadRequest?
     @State private var latestBodyLoadRequest: MessageDetailLoadRequest?
@@ -436,6 +438,7 @@ public struct MessageDetailView: View {
                 guard !Task.isCancelled, reloadKey == self.reloadKey else { return }
                 await reload()
             }
+            .retriesMessageBody(at: bodyRetryAt) { reloadAttempt &+= 1 }
             .onAppear {
                 syncRemoteContentPolicyFromDefaults()
                 followUpSettingsRevision &+= 1
@@ -2133,13 +2136,14 @@ public struct MessageDetailView: View {
     }
 
     /// Warns that only the cached snippet is on screen after the full body
-    /// load failed. Without this the reader is indistinguishable from a
-    /// genuinely short message; the underlying error goes to `bodyLoadLogger`.
+    /// load failed, and says why. Without this the reader is indistinguishable
+    /// from a genuinely short message.
     @ViewBuilder
     private var bodyLoadFallbackNoticeBanner: some View {
-        if bodyLoadFallbackNotice != nil {
+        if let reason = bodyLoadFallbackNotice {
             BrevInlineStatus(
-                message: String(localized: "This is only the start of the message.", bundle: .module),
+                message: String(localized: "This is only the start of the message.", bundle: .module)
+                    .explained(by: reason),
                 actionTitle: String(localized: "Try Again", bundle: .module),
                 onAction: { reloadAttempt &+= 1 },
                 lineLimit: nil
@@ -2612,9 +2616,12 @@ public struct MessageDetailView: View {
         } catch {
             guard canApplyOrFinishLoad(request) else { return }
             failMessageOpenTiming(messageID: header.id, error: error)
+            let retryAt = MessageBodyRetry.date(for: backend)
+            defer { bodyRetryAt = retryAt }
             switch MessageDetailPresentation.bodyLoadFailureOutcome(
                 error: error,
-                hasDisplayedFallbackBody: messageBody != nil
+                hasDisplayedFallbackBody: messageBody != nil,
+                retryAt: retryAt
             ) {
             case .surfaceError(let message):
                 resetState(for: .bodyLoadFailed)
@@ -2777,6 +2784,7 @@ public struct MessageDetailView: View {
                 if errorMessage != nil { errorMessage = nil }
             case .bodyLoadFallbackNotice:
                 if bodyLoadFallbackNotice != nil { bodyLoadFallbackNotice = nil }
+                if bodyRetryAt != nil { bodyRetryAt = nil }
             case .loading:
                 if isLoading { isLoading = false }
             case .readStatus:

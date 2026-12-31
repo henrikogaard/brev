@@ -386,6 +386,8 @@ enum FolderSidebarSyncStatus: Equatable, Sendable {
     case offline
     case needsAttention
     case syncing(completed: Int, total: Int)
+    /// More mail has come than fits in one go, and it is on its way.
+    case gettingMail
     case checking
     case upToDate
 
@@ -406,6 +408,8 @@ enum FolderSidebarSyncStatus: Equatable, Sendable {
             self = .needsAttention
         } else if let progress, progress.total > 0, progress.completed < progress.total {
             self = .syncing(completed: progress.completed, total: progress.total)
+        } else if health == .syncing {
+            self = .gettingMail
         } else if isRefreshing {
             self = .checking
         } else {
@@ -422,6 +426,8 @@ enum FolderSidebarSyncStatus: Equatable, Sendable {
             String(localized: "Needs attention", bundle: .module)
         case .syncing(let completed, let total):
             String(localized: "Syncing \(completed) of \(total)", bundle: .module)
+        case .gettingMail:
+            String(localized: "Getting mail…", bundle: .module)
         case .checking:
             String(localized: "Checking for mail…", bundle: .module)
         case .upToDate:
@@ -434,7 +440,7 @@ enum FolderSidebarSyncStatus: Equatable, Sendable {
         switch self {
         case .offline: "wifi.slash"
         case .needsAttention: "exclamationmark.triangle.fill"
-        case .syncing, .checking: "arrow.triangle.2.circlepath"
+        case .syncing, .gettingMail, .checking: "arrow.triangle.2.circlepath"
         case .upToDate: "circle.fill"
         }
     }
@@ -443,7 +449,7 @@ enum FolderSidebarSyncStatus: Equatable, Sendable {
     var tint: FolderSidebarIconTint {
         switch self {
         case .offline, .needsAttention: .warning
-        case .syncing, .checking: .neutral
+        case .syncing, .gettingMail, .checking: .neutral
         case .upToDate: .success
         }
     }

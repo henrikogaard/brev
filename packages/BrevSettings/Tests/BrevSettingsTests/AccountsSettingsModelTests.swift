@@ -197,6 +197,54 @@ struct AccountsSettingsModelTests {
         }
     }
 
+    // MARK: Mail status
+
+    @Test("an account that can't get mail says why and when Brev tries again")
+    func explainsAPause() async throws {
+        let model = model()
+        await model.load()
+        let retryAt = Date.now.addingTimeInterval(600)
+        homeServer.health = .sample(state: .providerError, updatedAt: .now, reason: "The server is busy.")
+        homeServer.retryAvailableAt = retryAt
+        let paused = try #require(await model.mailStatus(of: Self.home))
+        let problem = try #require(paused.problem)
+        #expect(problem.hasPrefix("The server is busy."))
+        #expect(problem.contains(retryAt.formatted(date: .omitted, time: .shortened)))
+        #expect(paused.freshness != nil)
+        // The server refuses until then, so there is nothing to press.
+        #expect(!paused.canRetry)
+
+        // A pause nobody has explained still says something.
+        homeServer.health = .sample(state: .healthy)
+        #expect(await model.mailStatus(of: Self.home)?.problem?.isEmpty == false)
+    }
+
+    @Test("a failed account can be tried again, but not when it needs a new sign-in")
+    func triesAgain() async throws {
+        let model = model()
+        await model.load()
+        homeServer.health = .sample(state: .providerError, reason: "The connection was lost.")
+        homeServer.healthAfterRefresh = .sample(state: .healthy, updatedAt: .now)
+        let failed = try #require(await model.mailStatus(of: Self.home))
+        #expect(failed.problem == "The connection was lost." && failed.canRetry)
+
+        await model.refreshMail(of: Self.home)
+        let updated = try #require(await model.mailStatus(of: Self.home))
+        #expect(updated.problem == nil && !updated.canRetry && updated.freshness != nil)
+
+        homeServer.health = .sample(state: .authenticationRequired, reason: "Sign in again.")
+        let refused = try #require(await model.mailStatus(of: Self.home))
+        #expect(refused.problem == "Sign in again." && !refused.canRetry)
+    }
+
+    @Test("an account shows no status until it has something to tell")
+    func nothingToTell() {
+        #expect(AccountMailStatus(health: .sample(state: .healthy), retryAt: nil).isEmpty)
+        let syncing = AccountMailStatus(health: .sample(state: .syncing, updatedAt: .now), retryAt: nil)
+        let updated = AccountMailStatus(health: .sample(state: .healthy, updatedAt: .now), retryAt: nil)
+        #expect(syncing.problem == nil && !syncing.isEmpty && syncing != updated)
+    }
+
     // MARK: Conflicts
 
     @Test("a conflict goes away for that account when it is dismissed")

@@ -254,6 +254,27 @@ final class AccountsSettingsModel {
         )
     }
 
+    // MARK: - Mail status
+
+    /// Whether an account gets its mail, or `nil` when its backend doesn't tell.
+    func mailStatus(of account: BrevAccount) async -> AccountMailStatus? {
+        guard let backend = backend(account.id), let sourceID = primarySourceID(of: account),
+              let reporter = backend.extensionService(SyncHealthReporting.self) else { return nil }
+        let health = await reporter.syncHealth(for: sourceID)
+        let retryAt = backend.extensionService(MailboxAvailabilityProviding.self)?.retryAvailableAt
+        return AccountMailStatus(health: health, retryAt: retryAt)
+    }
+
+    /// Gets new mail now. What goes wrong shows in the account's status.
+    func refreshMail(of account: BrevAccount) async {
+        guard let backend = backend(account.id), let sourceID = primarySourceID(of: account) else { return }
+        if let repairer = backend.extensionService(SyncHealthRepairing.self) {
+            try? await repairer.retrySync(for: sourceID)
+        } else {
+            try? await backend.extensionService(MailboxBackgroundRefreshing.self)?.refreshMailbox(for: sourceID)
+        }
+    }
+
     // MARK: - Conflicts
 
     func dismissConflict(_ conflict: ReplayConflict, of account: BrevAccount) async {

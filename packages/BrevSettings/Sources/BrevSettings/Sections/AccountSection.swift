@@ -34,6 +34,8 @@ struct AccountSection: View {
     /// Nil when the provider does not let Brev set up automatic replies.
     @State private var autoReply: AutoReplyModel?
     @State private var editedReply: AutoReplyModel?
+    /// Nil until the account has told how its mail is doing.
+    @State private var mailStatus: AccountMailStatus?
 
     /// What Brev asks before the account goes.
     private enum Question { case signOut, remove }
@@ -75,6 +77,12 @@ struct AccountSection: View {
         ) {
             SettingsGroupStack {
                 failedChangesGroup
+                if let mailStatus, !mailStatus.isEmpty {
+                    AccountMailStatusGroup(status: mailStatus) {
+                        await model.refreshMail(of: account)
+                        self.mailStatus = await model.mailStatus(of: account)
+                    }
+                }
                 AccountUsesGroup(account: account, model: model, sourceModel: sourceModel, connecting: $connecting)
                 mailboxesGroup
                 ownChoicesGroup
@@ -82,6 +90,13 @@ struct AccountSection: View {
             }
         }
         .task(id: account.id) { await model.load() }
+        .task(id: account.id) {
+            // Follows along while the page is open.
+            while !Task.isCancelled {
+                mailStatus = await model.mailStatus(of: account)
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
         .autoReplyEditor($editedReply, settingsStore: settingsStore)
         .onAppear {
             // A page opened from this one may have changed either.

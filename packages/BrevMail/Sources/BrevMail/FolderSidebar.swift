@@ -630,9 +630,9 @@ public struct FolderSidebar: View {
     /// button so the floating Liquid Glass sidebar flows to its bottom edge.
     private func sidebarFooter(_ footer: FolderSidebarFooter) -> some View {
         let statusHelp = footer.identity.map { "\($0.name) — \(footer.status.title)" } ?? footer.status.title
-        return HStack(spacing: BrevSpacing.xs) {
-            if let until = footer.retryAvailableAt, footer.retryNotice != nil {
-                MailSyncPauseLabel(until: until, accountName: footer.accountName)
+        return HStack(alignment: .bottom, spacing: BrevSpacing.xs) {
+            if let until = footer.retryAvailableAt, let notice = footer.retryNotice {
+                MailSyncPauseLabel(until: until, reason: notice.message, accountName: footer.accountName)
             } else if let notice = footer.retryNotice, let retry = footer.onRetry {
                 MailSyncRetryNotice(notice: notice, accountName: footer.accountName, onRetry: retry)
             } else {
@@ -644,6 +644,7 @@ public struct FolderSidebar: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
+                .frame(minHeight: sidebarMetrics.disclosureHitSize)
                 .accessibilityElement(children: .combine)
                 .help(statusHelp)
             }
