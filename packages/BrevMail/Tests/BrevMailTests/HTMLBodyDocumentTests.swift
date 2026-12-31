@@ -478,6 +478,17 @@ struct HTMLBodyDocumentTests {
     }
 
     @MainActor
+    @Test("Cancelling the empty reader before it settles avoids creating WebKit")
+    func cancelledPlaceholderDoesNotPrewarm() async {
+        let store = HTMLBodyWebViewStore()
+        let warmup = Task { await store.prewarmWhenIdle() }
+        warmup.cancel()
+        await warmup.value
+        #expect(!store.isWebViewCreated)
+        #expect(!store.isPrewarmed)
+    }
+
+    @MainActor
     @Test("late prewarm cannot replace a message document")
     func latePrewarmDoesNotReplaceMessageDocument() {
         let store = HTMLBodyWebViewStore()

@@ -2334,13 +2334,33 @@ public final class AppSession {
         restoreContactsAccessIfNoDemoMailboxRemains()
     }
 
-    /// Flushes every connected backend's deferred local-cache writes. Called
-    /// before process suspension or termination so debounced disk writes are
-    /// not lost when the app goes away without a `disconnect()`.
+    /// Flushes deferred mailbox writes and the encrypted assistant history
+    /// before process suspension or termination, even without a disconnect.
     public func flushLocalCaches() async {
-        for backend in backends.values {
-            await backend.flushLocalCaches()
+        await flushLocalCaches { try? await MailboxChatStore.shared.flush() }
+        // A reply or clear may have arrived while a slower mailbox was finishing.
+        if !Task.isCancelled { try? await MailboxChatStore.shared.flush() }
+    }
+
+    func flushLocalCaches(flushChat: @MainActor () async -> Void) async {
+        // Give each mailbox and chat the full quit deadline.
+        await withTaskGroup(of: Void.self) { group in
+            for backend in backends.values {
+                group.addTask { await backend.flushLocalCaches() }
+            }
+            await flushChat()
         }
+    }
+
+    #if os(iOS)
+    /// Ask iOS for time to finish pending mailbox and chat saves before suspension.
+    public func flushLocalCachesBeforeSuspension() {
+        flushLocalCachesBeforeSuspension(begin: BackgroundSaveTime.begin(named: "Save mail and chat history"))
+    }
+    #endif
+
+    func flushLocalCachesBeforeSuspension(begin: BackgroundSaveTime.Begin) {
+        BackgroundSaveTime.run(begin: begin) { await self.flushLocalCaches() }
     }
 
     public func finishInitialMailboxSelection(for accountID: BrevAccount.ID) {

@@ -177,10 +177,11 @@ struct MessageListDateGroupingTests {
             supportsThreadGrouping: true
         )
         var buildCount = 0
-        let first = cache.snapshot(for: key, headers: [header]) {
+        let original = [header]
+        let first = cache.snapshot(for: key, headers: original) {
             buildCount += 1
             return MessageListPresentationSnapshot(
-                headers: [header],
+                headers: original,
                 pinnedMessageIDs: [],
                 groupByDate: true,
                 collapsedDateSectionIDs: [],
@@ -195,7 +196,7 @@ struct MessageListDateGroupingTests {
         var updated = header
         updated.isRead = true
         let newHeaders = [updated]
-        cache.patchMetadataInPlace(ids: ["m1"], newHeaders: newHeaders) { $0.isRead = true }
+        cache.patchMetadataInPlace(ids: ["m1"], previousHeaders: original, newHeaders: newHeaders)
 
         let second = cache.snapshot(for: key, headers: newHeaders) {
             buildCount += 1
@@ -212,6 +213,7 @@ struct MessageListDateGroupingTests {
         #expect(buildCount == 1)
         #expect(second.unreadHeaderCount == 0)
         #expect(second.headers.first?.isRead == true)
+        #expect(second.headers.sharesRetainedBuffer(with: newHeaders))
         #expect(second.filteredUngroupedHeaders.sharesRetainedBuffer(with: second.headers))
         #expect(second.navigationHeaders.sharesRetainedBuffer(with: second.headers))
         #expect(first.navigationHeaders.first?.isRead == false)

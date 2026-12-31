@@ -70,7 +70,8 @@ struct MailboxChatKey: Hashable, Codable, Sendable {
 /// Only completed text pairs cross the persistence boundary. Tool output, source cards,
 /// in-progress actions, attachment answers and the unsent draft stay out of the archive.
 struct MailboxChatExchange: Codable, Equatable, Sendable {
-    let question: String
+    let prompt: MailboxChatQuestion
+    var question: String { prompt.text }
     let answer: String
 
     // Available for navigation in this process, never encoded.
@@ -78,13 +79,13 @@ struct MailboxChatExchange: Codable, Equatable, Sendable {
     var memoryOnly = false
 
     private enum CodingKeys: String, CodingKey {
-        case question
+        case prompt = "question"
         case answer
     }
 
-    init(question: String, answer: String, citations: [MailboxChatCitation] = []) {
+    init(question: String, answer: String, citations: [MailboxChatCitation] = [], id: UUID = UUID()) {
         self.citations = Array(citations.prefix(12))
-        self.question = MailboxToolRuntime.redactSignInCodes(question)
+        prompt = MailboxChatQuestion(MailboxToolRuntime.redactSignInCodes(question), id: id)
         self.answer = MailboxToolRuntime.redactSignInCodes(answer)
     }
 
@@ -92,6 +93,10 @@ struct MailboxChatExchange: Codable, Equatable, Sendable {
 
     var messages: [AIAgentMessage] {
         [.user(question), .assistant(text: answer)]
+    }
+
+    func turns(providerLabel: String) -> [MailboxChatTurnKind] {
+        [.question(prompt), .answer(text: answer, citations: citations, providerLabel: providerLabel)]
     }
 }
 
@@ -133,7 +138,7 @@ final class MailboxChatStore {
     private let fileURL: URL?
     private let cipher: LocalStoreCipher
     private var records: [Record] = []
-    @ObservationIgnored private var readingPositions: [MailboxChatKey: Int] = [:]
+    @ObservationIgnored private var readingPositions: [MailboxChatKey: UUID] = [:]
     private var drafts: [MailboxChatKey: String] = [:]
     private var draftOrder: [MailboxChatKey] = []
     private(set) var isUnavailable = false
@@ -142,7 +147,7 @@ final class MailboxChatStore {
     private var loaded: Bool
     private var canWrite = true
     private static let maxChats = 128
-    private static let maxExchanges = 16
+    static let maxExchanges = 16
     private static let maxBytes = 64 * 1024
 
     init(fileURL: URL?, cipher: LocalStoreCipher = .defaultForDiskStore(), defaults: UserDefaults? = nil) {
@@ -206,9 +211,9 @@ final class MailboxChatStore {
     }
 
     /// Scroll events stay in memory and never invalidate other chat views.
-    func readingPosition(for key: MailboxChatKey) -> Int? { readingPositions[key] }
+    func readingPosition(for key: MailboxChatKey) -> UUID? { readingPositions[key] }
 
-    func setReadingPosition(_ position: Int, for key: MailboxChatKey) {
+    func setReadingPosition(_ position: UUID, for key: MailboxChatKey) {
         guard records.contains(where: { $0.key == key }) else { return }
         readingPositions[key] = position
     }
@@ -269,7 +274,42 @@ final class MailboxChatStore {
     }
 
     func flush() async throws {
-        try await write?.value
+        try await Self.waitForWrites { self.write }
+    }
+
+    /// A reply or a clear can enqueue a newer archive while the previous one
+    /// is saving. Only the last replacement determines the final disk state.
+    static func waitForWrites(_ latest: () -> Task<Void, Error>?) async throws {
+        var pending = latest()
+        while let current = pending {
+            do {
+                try await waitForWrite(current)
+            } catch {
+                try Task.checkCancellation()
+                pending = latest()
+                if pending == current { throw error }
+                continue
+            }
+            pending = latest()
+            if pending == current { return }
+        }
+    }
+
+    /// A suspended keychain or disk write must not hold the Mac quit deadline
+    /// open. Cancelling the caller stops waiting, leaving the atomic save alone.
+    static func waitForWrite(_ write: Task<Void, Error>) async throws {
+        try Task.checkCancellation()
+        let (completion, signal) = AsyncThrowingStream<Void, Error>.makeStream()
+        Task {
+            do {
+                try await write.value
+                signal.finish()
+            } catch {
+                signal.finish(throwing: error)
+            }
+        }
+        for try await _ in completion {}
+        try Task.checkCancellation()
     }
 
     private func persist(erase: Bool = false) {

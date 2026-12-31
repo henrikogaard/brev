@@ -67,6 +67,12 @@ struct MessageListWindow<Section: Identifiable, Item: Identifiable> where Item.I
             return Self.index(of: id, rows: rows, groups: original)
         }
         func resolve(_ start: MessageListWindowStart) -> Int {
+            // Pinned and collapsed sections cannot use the full-list index.
+            // Tail loads and redraws usually leave the anchor at its old offset.
+            if position == nil, (0 ..< total).contains(start.offset),
+               Self.row(at: start.offset, rows: rows, groups: original)?.id == start.id {
+                return start.offset
+            }
             if let row = index(start.id) ?? start.successorID.flatMap(index) { return row }
             // A disclosure can hide the entire slice within a large date
             // group. Keep its header reachable so the user can reopen it.
@@ -110,17 +116,17 @@ struct MessageListWindow<Section: Identifiable, Item: Identifiable> where Item.I
 
     func start(at offset: Int) -> MessageListWindowStart? {
         let first = min(offset, count - MessageListViewport.capacity)
-        guard first > 0, let firstRow = row(at: first) else { return nil }
+        guard first > 0, let firstRow = Self.row(at: first, rows: allRows, groups: allGroups) else { return nil }
         return MessageListWindowStart(
-            id: firstRow.id, successorID: row(at: first + 1)?.id,
+            id: firstRow.id, successorID: Self.row(at: first + 1, rows: allRows, groups: allGroups)?.id,
             sectionID: firstRow.sectionID, offset: first
         )
     }
 
-    private func row(at offset: Int) -> (id: String, sectionID: AnyHashable?)? {
-        if allGroups.isEmpty { return (allRows[offset].id, nil) }
+    private static func row(at offset: Int, rows: [Item], groups: [Group]) -> (id: String, sectionID: AnyHashable?)? {
+        if groups.isEmpty { return (rows[offset].id, nil) }
         var position = offset
-        for group in allGroups {
+        for group in groups {
             if position < group.rows.count { return (group.rows[position].id, AnyHashable(group.id)) }
             position -= group.rows.count
         }
@@ -354,9 +360,92 @@ struct MessageListViewportMarker {
 }
 
 #if os(macOS)
+/// An opt-in marker for the isolated launch harness. Loading headers can
+/// finish well before AppKit attaches the first row in the visible area.
+#if DEBUG
+@MainActor
+final class FirstRowProbe {
+    static let launch = FirstRowProbe(enabled: ProcessInfo.processInfo.environment["BREV_PERF_FIRST_ROW"] == "1") {
+        MailUIPerformanceDiagnostics.logFirstVisibleRow()
+    }
+
+    private(set) var pending: Bool
+    private let report: () -> Void
+
+    init(enabled: Bool, report: @escaping () -> Void) {
+        pending = enabled
+        self.report = report
+    }
+
+    func record() {
+        guard pending else { return }
+        pending = false
+        report()
+    }
+}
+
+final class FirstRowMarker: NSView {
+    var probe = FirstRowProbe.launch
+    private var scheduled = false
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        checkVisibilityAfterLayout()
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        checkVisibilityAfterLayout()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        // AppKit can resize a leaf without calling its layout method.
+        checkVisibilityAfterLayout()
+    }
+
+    override func layout() {
+        super.layout()
+        checkVisibilityAfterLayout()
+    }
+
+    override func viewWillDraw() {
+        super.viewWillDraw()
+        // An ancestor can reveal a clipped row without resizing the marker.
+        checkVisibilityAfterLayout()
+    }
+
+    func checkVisibilityAfterLayout() {
+        guard probe.pending, !scheduled, window != nil else { return }
+        scheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            scheduled = false
+            guard probe.pending, window != nil, !isHiddenOrHasHiddenAncestor,
+                  !frame.isEmpty, enclosingScrollView != nil else { return }
+            // On a non-clipping view, visibleRect can extend beyond its bounds.
+            let visibleBounds = visibleRect.intersection(bounds)
+            guard !visibleBounds.isEmpty else { return }
+            probe.record()
+        }
+    }
+}
+#endif
+
 extension MessageListViewportMarker: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { NSView() }
-    func updateNSView(_ view: NSView, context: Context) { viewport.register(view, id: id) }
+    func makeNSView(context: Context) -> NSView {
+        #if DEBUG
+        if FirstRowProbe.launch.pending { return FirstRowMarker() }
+        #endif
+        return NSView()
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        viewport.register(view, id: id)
+        #if DEBUG
+        (view as? FirstRowMarker)?.checkVisibilityAfterLayout()
+        #endif
+    }
 }
 #else
 extension MessageListViewportMarker: UIViewRepresentable {

@@ -157,7 +157,7 @@ struct MailboxChatPanel: View {
                     currentService: aiBackend?.transparencyLabel,
                     folderName: { id in actionFolders.first { $0.id == id }?.name },
                     onOpen: { onOpenCitation($0.citation) },
-                    onAskAgain: { ask($0) }
+                    onAskAgain: { ask($0, origin: .retry) }
                 )
                 Group {
                     if let disabledReason {
@@ -252,7 +252,7 @@ struct MailboxChatPanel: View {
             includesAttachments: canIncludeAttachmentsForNextMessage ? $includeAttachmentsForNextMessage : nil,
             service: aiBackend.map { AssistantPromptService(label: $0.transparencyLabel) },
             isWorking: controller.isSending,
-            onSend: { ask(draft.wrappedValue) },
+            onSend: { ask(draft.wrappedValue, origin: .composer) },
             onStop: { controller.cancel() },
             onStartOver: controller.turns.isEmpty ? nil : { controller.startOver() },
             savesHistory: controller.supportsPersistence ? $controller.savesHistory : nil
@@ -327,7 +327,7 @@ struct MailboxChatPanel: View {
         selectedChipKind == .inbox ? scopeContext.inbox : focusedFolder
     }
 
-    private func ask(_ question: String) {
+    private func ask(_ question: String, origin: MailboxChatController.SubmissionOrigin) {
         guard showsCurrentSession else { return }
         switch AssistantPromptSubmissionGate.evaluate(
             prompt: question, isSending: controller.isSending, disabledReason: disabledReason
@@ -342,10 +342,12 @@ struct MailboxChatPanel: View {
             let allowAttachments = canIncludeAttachmentsForNextMessage && includeAttachmentsForNextMessage
             // Attachment text is only read by the runner that checks the consent for it.
             let starter = !allowAttachments && chosenStarter?.title == question ? chosenStarter?.intent : nil
-            includeAttachmentsForNextMessage = false
-            chosenStarter = nil
+            if origin == .composer {
+                includeAttachmentsForNextMessage = false
+                chosenStarter = nil
+            }
             controller.submit(
-                userText: question, starterIntent: starter, allowAttachmentReading: allowAttachments,
+                userText: question, starterIntent: starter, allowAttachmentReading: allowAttachments, origin: origin,
                 visibleSelection: (activeContext, chatFolder)
             )
         }

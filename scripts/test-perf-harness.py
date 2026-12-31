@@ -36,13 +36,28 @@ class LaunchStatsTests(unittest.TestCase):
             "not json\n",
             log_line(42, "ui.list finished surface=messageList", "2026-12-18 13:00:00.735000+0100"),
             log_line(42, "ui.list finished surface=messageList", "2026-12-18 13:00:00.900000+0100"),
+            log_line(7, "ui.list.visible", "2026-12-18 13:00:00.921000+0100"),
+            log_line(42, "ui.list.visible", "2026-12-18 13:00:01.120000+0100"),
+            log_line(42, "ui.list.visible", "2026-12-18 13:00:01.141000+0100"),
             log_line(42, "ui.startup.ready surface=workspace", "2026-12-18 13:00:01.456000+0100"),
         ]
-        self.assertEqual(STATS.first_marks(lines, 42, t0), {"list_ms": 735, "ready_ms": 1456})
+        self.assertEqual(STATS.first_marks(lines, 42, t0), {"list_ms": 735, "ready_ms": 1456, "row_ms": 1120})
 
     def test_p95_only_from_twenty_samples(self):
         self.assertNotIn("p95", STATS.describe(list(range(1, 20))))
         self.assertEqual(STATS.describe(list(range(1, 21)))["p95"], 19)
+
+    def test_summary_counts_missing_markers_per_metric(self):
+        runs = [
+            {"label": "a", "row_ms": value, "ready_ms": 50, "list_ms": 30, "rss_mb": None}
+            for value in [*range(1, 22), None]
+        ]
+        metrics = STATS.summary(runs)["a"]
+        self.assertEqual(metrics["row_ms"]["n"], 21)
+        self.assertEqual(metrics["row_ms"]["missing"], 1)
+        self.assertEqual(metrics["row_ms"]["p95"], 20)
+        self.assertEqual(metrics["ready_ms"]["missing"], 0)
+        self.assertEqual(metrics["rss_mb"], {"n": 0, "missing": 22})
 
     def test_sign_test_matches_exact_binomial(self):
         self.assertAlmostEqual(STATS.sign_test(13, 2), 0.0074, places=4)
@@ -60,6 +75,8 @@ class LaunchStatsTests(unittest.TestCase):
         ]
         result = STATS.compare(runs, "a", "b")
         self.assertEqual(result["pairs"], 2)
+        self.assertEqual(result["base"]["missing"], 0)
+        self.assertEqual(result["candidate"]["missing"], 1)
         self.assertEqual((result["candidate_faster"], result["candidate_slower"]), (1, 1))
         self.assertEqual(result["median_delta_ms"], -25)
 
@@ -82,6 +99,7 @@ class LaunchStatsTests(unittest.TestCase):
                 f"a\t1\t1\t9\t{t0}\t260\tlogs/a-1.ndjson\n")
             [run] = STATS.load_runs(out)
         self.assertEqual((run["ready_ms"], run["list_ms"], run["rss_mb"]), (1250, None, 260))
+        self.assertIsNone(run["row_ms"])
 
 
 TRACE = """<?xml version="1.0"?>

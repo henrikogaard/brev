@@ -678,7 +678,11 @@ public final class MailNavigationState {
     public private(set) var selectedThreadHeaders: [MessageHeader] = []
 
     private func syncSelectedHeader() {
-        let next: MessageHeader? = if let id = selectedMessageID, let index = currentFolderIndex(of: id) {
+        // Automatic inbox selection already points at the first row. Defer the
+        // full ID index until navigation or page deduplication actually needs it.
+        let next: MessageHeader? = if let first = currentFolderHeaders.first, first.id == selectedMessageID {
+            first
+        } else if let id = selectedMessageID, let index = currentFolderIndex(of: id) {
             currentFolderHeaders[index]
         } else {
             nil

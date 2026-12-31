@@ -103,26 +103,35 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
         try await prepare(limit: setupTimeout, probe: probe)
     }
 
-    /// Checks the connection with an explicit deadline, stopping the assistant if time runs out.
+    /// Checks the connection with an explicit deadline, stopping the candidate on timeout or cancellation.
     public func prepare(limit: Duration, probe: ACPMCPServerSpec? = nil) async throws {
-        let timer = Task { [sessions] in
-            guard await (try? Task.sleep(for: limit)) != nil else { return false }
-            // What waits for the app fails now.
-            await sessions.shutDown()
-            return true
-        }
-        var failure: (any Error)?
-        do {
-            try await whileInUse {
-                let session = try await sessions.createEphemeralSession(probe: probe)
-                await session.end()
+        try Task.checkCancellation()
+        let deadline = ContinuousClock.now + limit
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask { [self] in
+                try await whileInUse {
+                    let session = try await sessions.createEphemeralSession(probe: probe)
+                    await session.end()
+                }
             }
-        } catch {
-            failure = error
+            group.addTask {
+                try await Task.sleep(until: deadline, clock: .continuous)
+                throw ACPError.noAnswer
+            }
+            defer { group.cancelAll() }
+            do {
+                _ = try await group.next()
+                try Task.checkCancellation()
+            } catch {
+                // The sleep wakes on cancellation even if setup is waiting on a shared launch.
+                // Stop the candidate before joining that waiter and returning to the caller.
+                if Task.isCancelled || (error as? ACPError) == .noAnswer {
+                    await sessions.shutDown()
+                    try Task.checkCancellation()
+                }
+                throw error
+            }
         }
-        timer.cancel()
-        if await timer.value { throw ACPError.noAnswer }
-        if let failure { throw failure }
     }
 
     /// Stops the app for good, for example because the user has chosen another assistant.
@@ -423,7 +432,15 @@ private actor ACPSessionCoordinator {
         for session in victims {
             await session.end()
         }
-        guard users == 0, connection != nil else { return }
+        guard users == 0, let current = connection else { return }
+        let canKeepAlive = try? await current.value.client.canKeepAlive
+        guard users == 0, connection == current, idleStop == nil else { return }
+        // A user retry after signing in needs a fresh process and fresh session grants.
+        // Never restart or replay the failed question on the user's behalf.
+        guard canKeepAlive == true else {
+            await disconnect()
+            return
+        }
         idleStop = Task { [idleTime] in
             guard await (try? Task.sleep(for: idleTime)) != nil, !Task.isCancelled, users == 0 else { return }
             await disconnect()

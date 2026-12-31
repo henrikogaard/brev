@@ -62,18 +62,34 @@ struct PIMRootViewSnapshotTests {
 
     @Test("the page while an organizer opens has the theme's background")
     func loadingBackground() throws {
+        let frame = CGRect(x: 0, y: 0, width: 300, height: 300)
         let page = PIMLoadingState(title: "Loading calendars…")
-            .frame(width: 300, height: 300)
+            .frame(width: frame.width, height: frame.height)
             .background(Color.white)
             .brevTheme(.brevPaper)
-        let image = try #require(ImageRenderer(content: page).cgImage)
-        // One pixel of the corner, as red, green, blue and alpha.
+
+        // Host the UIKit spinner directly. ImageRenderer cannot flatten it.
+        let host = UIHostingController(rootView: page)
+        host.safeAreaRegions = []
+        host.view.backgroundColor = .clear
+        let window = UIWindow(frame: frame)
+        window.overrideUserInterfaceStyle = .light
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        host.view.frame = frame
+        host.view.layoutIfNeeded()
+
+        // Draw the corner directly while the bitmap's storage is pinned.
         var pixel = [UInt8](repeating: 0, count: 4)
-        let context = try #require(CGContext(
-            data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        try pixel.withUnsafeMutableBytes { bytes in
+            let context = try #require(CGContext(
+                data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            host.view.layer.render(in: context)
+        }
         #expect(pixel[3] == 255)
         #expect(pixel != [255, 255, 255, 255], "the page is white in a theme that isn't")
     }

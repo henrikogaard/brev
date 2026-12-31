@@ -40,14 +40,18 @@ struct MessageListPresentationSnapshotTests {
         var window = makeWindow(start: nil)
         for forward in [true, false] {
             var traversed = Set<String>()
-            for _ in 0 ..< 100 {
+            let step = MessageListViewport.capacity / 3
+            for _ in 0 ... rows.count / step {
                 let rendered = grouped ? window.groups.flatMap(\.rows) : window.rows
                 try #require(rendered.count == MessageListViewport.capacity)
                 #expect(rendered.map(\.id) == rows[window.bounds].map(\.id))
                 traversed.formUnion(rendered.map(\.id))
                 if !(forward ? window.hasOlder : window.hasNewer) { break }
                 let next = makeWindow(start: window.start(movingForward: forward))
-                #expect(next.bounds.overlaps(window.bounds))
+                try #require(next.bounds.overlaps(window.bounds))
+                let distance = next.bounds.lowerBound - window.bounds.lowerBound
+                try #require(forward ? distance > 0 : distance < 0)
+                #expect(abs(distance) <= step)
                 window = next
             }
             #expect(traversed.count == rows.count)
@@ -55,6 +59,38 @@ struct MessageListPresentationSnapshotTests {
         let last = try #require(window.index(of: "9999"))
         let jumped = makeWindow(start: window.start(at: last - MessageListViewport.capacity / 2))
         #expect(jumped.bounds.contains(last))
+    }
+
+    @Test("a deep window with a collapsed section verifies one anchor ID on a tail load")
+    func deepWindowAnchorCost() throws {
+        struct TrackedRow: Identifiable {
+            let value: Int
+            let read: () -> Void
+            var id: String {
+                read()
+                return String(value)
+            }
+        }
+        struct Group: Identifiable {
+            let id: Int
+            let rows: [TrackedRow]
+        }
+        var reads = 0
+        let rows = (0 ..< 10200).map { TrackedRow(value: $0) { reads += 1 } }
+        func makeWindow(count: Int, start: MessageListWindowStart?) -> MessageListWindow<Group, TrackedRow> {
+            let groups = [
+                Group(id: 0, rows: Array(rows.prefix(1000))),
+                Group(id: 1, rows: []),
+                Group(id: 2, rows: Array(rows[2000 ..< count]))
+            ]
+            return MessageListWindow(rows: Array(rows.prefix(count)), sections: groups, members: \.rows, start: start)
+        }
+        let start = try #require(makeWindow(count: 10000, start: nil).start(at: 8000))
+        #expect(start.id == "9000")
+        reads = 0
+        let updated = makeWindow(count: 10200, start: start)
+        #expect(updated.bounds.lowerBound == 8000)
+        #expect(reads == 1)
     }
 
     @Test("a prepend preserves the start identity and a collapsed section keeps its disclosure")
@@ -178,6 +214,84 @@ struct MessageListPresentationSnapshotTests {
         let patched = grouped.updatingMetadataInPlace(updatedByID: ["c": changed], unreadDelta: 0)
         #expect(patched.headersByThreadID["a"]?[1] == changed)
         #expect(grouped.headersByThreadID["a"]?[1] == replies[0])
+        // A collapsed child is absent from the visible index. The thread's
+        // source offsets still have to catch duplicates and newer replies.
+        for invalid in [replies[1], Self.header(id: "e", threadID: "a", date: now.addingTimeInterval(60))] {
+            let accepted = cache.appendTailInPlace(
+                previousHeaders: extended, appended: [invalid], newHeaders: extended + [invalid],
+                calendar: Self.calendar, now: now
+            )
+            #expect(!accepted)
+        }
+    }
+
+    @Test("preview patches keep the shared tail buffer and reject later metadata from a stale source")
+    func sharedPreviewBuffer() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let key = Self.key(collapsedDateSectionIDs: [], calendarDay: Self.calendar.startOfDay(for: now))
+        let initial = [Self.header(id: "a", date: now), Self.header(id: "b", date: now)]
+        let cache = MessageListPresentationSnapshotCache()
+        _ = cache.snapshot(for: key, headers: initial) { Self.snapshot(headers: initial, collapsedDateSectionIDs: []) }
+        var preview = initial
+        preview[0].snippet = "Changed"
+        let patched = cache.snapshot(for: key, headers: preview) { Self.snapshot(headers: [], collapsedDateSectionIDs: []) }
+        #expect(patched.headers.sharesRetainedBuffer(with: preview))
+        #expect(patched.navigationHeaders.sharesRetainedBuffer(with: preview))
+        var stale = initial
+        stale[1].isRead.toggle()
+        cache.patchMetadataInPlace(ids: ["b"], previousHeaders: initial, newHeaders: stale)
+        let rebuilt = cache.snapshot(for: key, headers: stale) { Self.snapshot(headers: stale, collapsedDateSectionIDs: []) }
+        #expect(rebuilt.dateSections.first?.visibleHeaders.first?.snippet == initial.first?.snippet)
+    }
+
+    #if os(macOS)
+    @Test("folder keyboard traversal reuses one order across 10k rows and invalidates on visibility changes")
+    @MainActor
+    func cachedKeyboardOrder() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var key = Self.key(collapsedDateSectionIDs: [], calendarDay: Self.calendar.startOfDay(for: now))
+        let initial = (0 ..< 10000).map { Self.header(id: "m-\($0)", date: now.addingTimeInterval(-Double($0))) }
+        let cache = MessageListPresentationSnapshotCache()
+        let snapshot = cache.snapshot(for: key, headers: initial) { Self.snapshot(headers: initial, collapsedDateSectionIDs: []) }
+        let order = snapshot.keyboardModel(threaded: true, expandedThreadIDs: [])
+        let repeated = snapshot.keyboardModel(threaded: true, expandedThreadIDs: [])
+        #expect(order.rows.sharesRetainedBuffer(with: repeated.rows))
+        #expect(repeated.adjacent(to: "m-9998", forward: true) == "m-9999")
+
+        var read = initial
+        read[0].isRead.toggle()
+        cache.patchMetadataInPlace(ids: ["m-0"], previousHeaders: initial, newHeaders: read)
+        let patched = cache.snapshot(for: key, headers: read) { Self.snapshot(headers: [], collapsedDateSectionIDs: []) }
+        let afterRead = patched.keyboardModel(threaded: true, expandedThreadIDs: [])
+        #expect(afterRead.rows.sharesRetainedBuffer(with: order.rows))
+
+        let reply = Self.header(id: "reply", threadID: "m-0", date: now.addingTimeInterval(-10001))
+        let combined = read + [reply]
+        try #require(cache.appendTailInPlace(previousHeaders: read, appended: [reply], newHeaders: combined,
+                                             calendar: Self.calendar, now: now))
+        let joined = cache.snapshot(for: key, headers: combined) { Self.snapshot(headers: [], collapsedDateSectionIDs: []) }
+        let collapsed = joined.keyboardModel(threaded: true, expandedThreadIDs: [])
+        #expect(collapsed.rightArrowAction(from: "m-0") == .expand(threadKey: "m-0"))
+        let expanded = joined.keyboardModel(threaded: true, expandedThreadIDs: ["m-0"])
+        #expect(expanded.adjacent(to: "m-0", forward: true) == "reply")
+        key.collapsedDateSectionIDs = Set(joined.dateSections.map(\.id))
+        let hidden = cache.snapshot(for: key, headers: combined) { Self.snapshot(headers: combined, collapsedDateSectionIDs: []) }
+        #expect(hidden.keyboardModel(threaded: true, expandedThreadIDs: ["m-0"]).rows.isEmpty)
+        #expect(joined.keyboardModel(threaded: true, expandedThreadIDs: ["m-0"]).rows.count == 10001)
+    }
+    #endif
+
+    @Test("a fully visible 10k-row projection reads each ID once and still represents appended replies")
+    func sharedSelectionProjection() {
+        let ids = (0 ..< 10000).map(String.init)
+        var reads = 0
+        var projection = MessageListSelectionProjection(
+            sourceRows: ids, visibleRows: ids, id: { reads += 1; return $0 }, threadKey: { $0 }
+        )
+        #expect(reads == ids.count)
+        projection.appendTail(sourceRows: ["reply"], visibleRows: [], id: { $0 }, threadKey: { _ in "42" })
+        #expect(projection.visibleID(for: "reply", expandedThreadIDs: []) == "42")
+        #expect(projection.visibleID(for: "reply", expandedThreadIDs: ["42"]) == "reply")
     }
 
     @Test("row representation does not change the reader target or expansion state")

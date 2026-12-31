@@ -93,6 +93,45 @@ struct UnifiedInboxPresentationSnapshotTests {
         #expect(row(visible: [second], source: [first, second], count: 1, expanded: [key]) == second.id)
     }
 
+    @Test("keyboard and bulk selection follow displayed sections under a non-date sort",
+          arguments: [false, true], [false, true])
+    @MainActor
+    func displayedDateRows(pinned: Bool, collapsed: Bool) {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let calendar = Calendar(identifier: .gregorian)
+        let folder = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        func item(_ id: String, daysAgo: Int, thread: String? = nil) -> UnifiedInboxItem {
+            Self.item(accountID: "personal", mailboxID: "primary", folder: folder, messageID: id,
+                      subject: id, date: now.addingTimeInterval(-Double(daysAgo) * 86400), threadID: thread)
+        }
+        let parent = item("a", daysAgo: 1)
+        let older = item("b", daysAgo: 30)
+        let today = item("c", daysAgo: 0)
+        let child = item("reply", daysAgo: 2, thread: parent.header.threadID)
+        let key = UnifiedInboxThreadGrouping.key(for: parent)
+        let section = MessageListDateGrouping.sectionTitle(for: older.header.date, referenceDate: now, calendar: calendar)
+        let snapshot = UnifiedInboxPresentationSnapshot(
+            visibleItems: [parent, older, today], pinnedMessageIDs: pinned ? [today.pinID] : [],
+            groupByDate: true, collapsedDateSectionIDs: collapsed ? [section] : [],
+            referenceDate: now, calendar: calendar, threadCounts: [key: 2], sourceItems: [parent, older, today, child]
+        )
+        var expected = [parent.id]
+        if !collapsed { expected.append(older.id) }
+        if pinned { expected.insert(today.id, at: 0) } else { expected.append(today.id) }
+        #expect(snapshot.dateSections.flatMap(\.visibleItems).map(\.id) == expected)
+        #expect(snapshot.visibleBulkRowIDs(expandedThreadKeys: []) == Set(expected))
+        #if os(macOS)
+        #expect(snapshot.keyboardOrder(expandedThreadKeys: []).model.rows.map(\.id) == expected)
+        #endif
+        expected.insert(child.id, at: pinned ? 2 : 1)
+        #expect(snapshot.visibleBulkRowIDs(expandedThreadKeys: [key]) == Set(expected))
+        #if os(macOS)
+        let expanded = snapshot.keyboardOrder(expandedThreadKeys: [key])
+        #expect(expanded.model.rows.map(\.id) == expected)
+        #expect(expanded.adjacent(to: parent.id, forward: true)?.id == child.id)
+        #endif
+    }
+
     @Test("date sections preserve source identity when message IDs collide")
     func dateSectionsPreserveSourceIdentityWhenMessageIDsCollide() throws {
         let referenceDate = Date(timeIntervalSince1970: 1_700_000_000)

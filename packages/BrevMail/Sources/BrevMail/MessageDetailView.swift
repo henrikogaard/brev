@@ -441,7 +441,13 @@ public struct MessageDetailView: View {
                 followUpSettingsRevision &+= 1
                 offlineRetentionRevision &+= 1
                 syncSignInCodeSettingsFromDefaults()
-                checkoutAndPrewarmWebViewStoreIfIdle()
+                if recycledHtmlWebViewStore == nil, let recycler = sharedWebViewStoreRecycler {
+                    recycledHtmlWebViewStore = recycler.checkout()
+                }
+            }
+            .task(id: shouldPrewarmReader) {
+                guard shouldPrewarmReader else { return }
+                await activeHtmlWebViewStore.prewarmWhenIdle()
             }
             .onDisappear {
                 releaseRecycledWebViewStoreOnDisappear()
@@ -511,16 +517,11 @@ public struct MessageDetailView: View {
             }
     }
 
-    private func checkoutAndPrewarmWebViewStoreIfIdle() {
-        if recycledHtmlWebViewStore == nil, let recycler = sharedWebViewStoreRecycler {
-            recycledHtmlWebViewStore = recycler.checkout()
-        }
-        // Prewarm only when sitting idle as the split-view placeholder; when
-        // `header != nil`, `HTMLBodyWebView` is about to load the real message
-        // document directly and must not compete with extra cold WebKit launches.
-        if header == nil, usesRichHTMLBodyRenderer, htmlBodyRenderTarget == .webView {
-            activeHtmlWebViewStore.prewarm()
-        }
+    private var shouldPrewarmReader: Bool {
+        // A task can start before onAppear checks out the shared reader.
+        // Never allocate a fallback WebKit instance while waiting for it.
+        header == nil && usesRichHTMLBodyRenderer && htmlBodyRenderTarget == .webView
+            && (sharedWebViewStoreRecycler == nil || recycledHtmlWebViewStore != nil)
     }
 
     private func releaseRecycledWebViewStoreOnDisappear() {

@@ -68,6 +68,8 @@ struct UnifiedInboxThreadGroupingTests {
         let parents = UnifiedInboxThreadGrouping.parents(from: items, counts: counts)
 
         #expect(parents.map(\.header.id) == ["a", "b"])
+        #expect(parents.sharesRetainedBuffer(with: items))
+        #expect(UnifiedInboxThreadGrouping.parents(from: items, counts: [:]).sharesRetainedBuffer(with: items))
     }
 
     @Test("children exclude the parent and sort oldest first")

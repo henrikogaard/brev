@@ -81,7 +81,7 @@ launch_once() {
   sleep 1.5
   before="$(mock_app_pids "$exe")"
   t0="$(python3 -c 'import time; print(f"{time.time():.6f}")')"
-  /usr/bin/open -n -g --env BREV_USE_MOCK=1 --env BREV_MOCK_EXTRA_MESSAGES="$MESSAGES" \
+  /usr/bin/open -n -g --env BREV_USE_MOCK=1 --env BREV_MOCK_EXTRA_MESSAGES="$MESSAGES" --env BREV_PERF_FIRST_ROW=1 \
     "$bundle" --args -ApplePersistenceIgnoreState YES
   app_pid="$(mock_app_wait_new_pid "$exe" "$before")" || {
     echo "launch-timing: $label run $run did not start" >&2

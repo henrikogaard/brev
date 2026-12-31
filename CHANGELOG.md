@@ -78,6 +78,7 @@ All notable changes to Brev are documented here.
 
 ### Mail
 
+- Large folders do less work when you use the arrow keys, mark messages as read or load older mail. Brev keeps your place as the list grows, including when a date group is collapsed.
 - Search results stay visible while you type. On iPhone, use the filters above the list to narrow a search.
 - What Brev has to say about a message has one place and one look: blocked images, read receipts, mailing lists, signatures and warnings. On iPhone and iPad, a lost connection or a stopped sync looks the same above the message list.
 - An invitation shows the date, place and organizer, takes your answer and opens in Calendar, also in a conversation. If your answer couldn't be sent, you can try again from there.
@@ -176,6 +177,8 @@ All notable changes to Brev are documented here.
 
 ### Ask Brev and AI Writer
 
+- If you ask questions in two windows, both answers appear in the conversation. A reply from the other window keeps your place while you read. **Try Again** leaves your draft and its attachment permission for your next message. Brev saves chat history alongside your mail when you quit or leave the app.
+- On Mac, cancelling setup stops the assistant being tested. If an assistant asks you to sign in on your first question, trying again starts a fresh connection.
 - Keep separate conversations in **Inbox**, **This thread** and **This sender**. Opening other mail leaves your Inbox conversation in place. Brev saves completed questions and answers encrypted on this device. Use **Start Over** to clear one conversation or **Chat History** to turn off saving and remove all saved chats.
 - Ask Brev updates long answers in batches and leaves the sender history alone while you chat. Mail tools check the selected mailbox and conversation before returning results.
 - Switching between linked IMAP replies keeps the answer in progress. When you return to an earlier reply, your assistant remembers what you asked in between. Refreshing a provider keeps your choice of Inbox, This thread or This sender.

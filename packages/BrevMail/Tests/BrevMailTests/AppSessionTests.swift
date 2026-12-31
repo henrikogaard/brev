@@ -2270,8 +2270,8 @@ struct AppSessionTests {
         #expect(session.aiBackend?.transparencyLabel == "Sent to: Private Gateway (ai.example.test)")
     }
 
-    @Test("flushLocalCaches reaches every connected backend")
-    func flushLocalCachesReachesEveryBackend() async {
+    @Test("Chat saves while a mailbox flush is still pending and every backend finishes", .timeLimit(.minutes(2)))
+    func flushLocalCachesReachesEveryBackend() async throws {
         let firstAccount = BrevAccount(
             id: "imap-smtp:first@example.org",
             displayName: "First",
@@ -2282,7 +2282,14 @@ struct AppSessionTests {
             displayName: "Second",
             emailAddress: "second@example.org"
         )
-        let firstBackend = DisconnectTrackingBackend(account: firstAccount)
+        // Each side waits for the other, so a serial implementation cannot finish.
+        // Let Swift Testing bound the whole test, including main-actor scheduling.
+        let (mailStarted, start) = AsyncStream<Void>.makeStream()
+        let (chatSaved, saved) = AsyncStream<Void>.makeStream()
+        let firstBackend = DisconnectTrackingBackend(account: firstAccount) {
+            start.finish()
+            for await _ in chatSaved {}
+        }
         let secondBackend = DisconnectTrackingBackend(account: secondAccount)
         let session = AppSession(
             accountStore: InMemoryAccountStore(
@@ -2303,10 +2310,65 @@ struct AppSessionTests {
         )
 
         await session.restoreAllAccounts()
-        await session.flushLocalCaches()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("history.brv1")
+        let cipher = LocalStoreCipher.ephemeral()
+        let chat = MailboxChatStore(fileURL: url, cipher: cipher)
+        await chat.prepare()
+        let key = try #require(MailboxChatKey(
+            source: MailSourceID(accountID: firstAccount.id, mailboxID: "primary"),
+            profile: "work", provider: "test", scope: .account, folder: nil
+        ))
+        let pair = MailboxChatExchange(question: "What arrived?", answer: "A letter.")
+        chat.append(pair, to: key)
+        await session.flushLocalCaches {
+            defer { saved.finish() }
+            for await _ in mailStarted {}
+            do {
+                try await chat.flush()
+            } catch {
+                Issue.record(error)
+            }
+        }
 
+        let restored = MailboxChatStore(fileURL: url, cipher: cipher)
+        await restored.prepare()
+        #expect(restored.exchanges(for: key) == [pair])
         #expect(await firstBackend.flushCount == 1)
         #expect(await secondBackend.flushCount == 1)
+    }
+
+    @Test("Suspension acquires background time immediately and holds it through the cache flush", .timeLimit(.minutes(2)))
+    func suspensionCoversCacheFlush() async {
+        let started = AsyncStream<Void>.makeStream()
+        let gate = AsyncStream<Void>.makeStream()
+        let finished = AsyncStream<Void>.makeStream()
+        let account = BrevAccount(id: "test", displayName: "Test", emailAddress: "test@example.org")
+        let backend = DisconnectTrackingBackend(account: account) {
+            started.continuation.finish()
+            for await _ in gate.stream {}
+        }
+        let session = AppSession(accountStore: InMemoryAccountStore(), tokenStore: InMemoryTokenStore()) {
+            AppSession.LoginResult(backend: backend, account: account)
+        }
+        await session.signIn()
+        var began = false
+        var ended = 0
+        session.flushLocalCachesBeforeSuspension { _ in
+            began = true
+            return {
+                ended += 1
+                finished.continuation.finish()
+            }
+        }
+        #expect(began)
+        for await _ in started.stream {}
+        #expect(ended == 0)
+        gate.continuation.finish()
+        for await _ in finished.stream {}
+        #expect(await backend.flushCount == 1)
+        #expect(ended == 1)
     }
 
     private static func makeAIProviderDefaults() throws -> UserDefaults {
@@ -2720,9 +2782,11 @@ private class DisconnectTrackingBackend: MailBackend, @unchecked Sendable {
     let account: BrevAccount
     let capabilities: BackendCapabilities = []
     private let state = DisconnectTrackingState()
+    private let onFlush: (@Sendable () async -> Void)?
 
-    init(account: BrevAccount) {
+    init(account: BrevAccount, onFlush: (@Sendable () async -> Void)? = nil) {
         self.account = account
+        self.onFlush = onFlush
     }
 
     var disconnectCount: Int {
@@ -2741,6 +2805,7 @@ private class DisconnectTrackingBackend: MailBackend, @unchecked Sendable {
 
     func flushLocalCaches() async {
         await state.incrementFlushCount()
+        await onFlush?()
     }
 
     func folders() async throws -> [Folder] { [] }

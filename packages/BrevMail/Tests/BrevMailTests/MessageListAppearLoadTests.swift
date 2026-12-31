@@ -21,6 +21,56 @@ import AppKit
 @Suite("Message list appear load", .serialized)
 @MainActor
 struct MessageListAppearLoadTests {
+    #if DEBUG
+    enum InitialVisibility: CaseIterable { case empty, hidden, clipped }
+
+    @Test("The first row reports once after becoming visible", arguments: InitialVisibility.allCases)
+    func delayedVisibility(initial: InitialVisibility) async {
+        func drainQueue() async {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+
+        let frame = NSRect(x: 0, y: 0, width: 320, height: 240)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let scroll = NSScrollView(frame: frame)
+        window.contentView = scroll
+        let document = NSView(frame: frame)
+        scroll.documentView = document
+        var reports = 0
+        let probe = FirstRowProbe(enabled: true) { reports += 1 }
+        let marker = FirstRowMarker(frame: initial == .empty ? .zero : frame)
+        marker.probe = probe
+        document.isHidden = initial == .hidden
+        if initial == .clipped { marker.setFrameOrigin(NSPoint(x: 0, y: frame.height + 10)) }
+        document.addSubview(marker)
+        await drainQueue()
+        #expect(reports == 0)
+
+        switch initial {
+        case .empty:
+            marker.setFrameSize(frame.size)
+        case .hidden:
+            document.isHidden = false
+            marker.viewWillDraw()
+        case .clipped:
+            marker.setFrameOrigin(.zero)
+            marker.viewWillDraw()
+        }
+        await drainQueue()
+        #expect(reports == 1)
+        let second = FirstRowMarker(frame: frame)
+        second.probe = probe
+        document.addSubview(second)
+        marker.viewWillDraw()
+        await drainQueue()
+        #expect(reports == 1)
+    }
+    #endif
+
     @Test(
         "moving a 10k list window in either direction keeps a clipped row within one point",
         .timeLimit(.minutes(1)), arguments: [false, true]

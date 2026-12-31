@@ -63,6 +63,7 @@ public actor ACPClient {
     private var taintedSessionIDs: Set<String> = []
     private var transportFailure: ACPError?
     private var isTransportClosed: Bool { transportFailure != nil }
+    private var needsSignIn = false
     private var readerTask: Task<Void, Never>?
     private var initialization: Task<ACPInitializeResult, Error>?
     /// What the agent has said about the tool calls of the current prompt, by identifier.
@@ -93,6 +94,11 @@ public actor ACPClient {
     /// Returns `true` while the underlying ACP transport has not closed.
     public var isConnected: Bool {
         !isTransportClosed
+    }
+
+    /// Some providers only load the user's login at launch. Don't keep a signed-out process warm.
+    var canKeepAlive: Bool {
+        isConnected && !needsSignIn
     }
 
     /// Marks `sessionID` unusable so future prompts cannot reuse it (e.g. after consent revocation).
@@ -185,6 +191,7 @@ public actor ACPClient {
             _ = try await sendRequest(method: "authenticate", params: [
                 "methodId": "cached_token", "_meta": ["headless": true],
             ])
+            needsSignIn = false
             return try await sendRequest(method: "session/new", params: params)
         }
     }
@@ -290,9 +297,7 @@ public actor ACPClient {
 
     private func acquirePromptTurn() async throws -> UUID {
         try Task.checkCancellation()
-        guard !isTransportClosed else {
-            throw ACPError.transportClosed
-        }
+        if let transportFailure { throw transportFailure }
         if !isPromptInFlight {
             isPromptInFlight = true
             let token = UUID()
@@ -302,8 +307,8 @@ public actor ACPClient {
         let waiterID = UUID()
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                guard !isTransportClosed else {
-                    continuation.resume(throwing: ACPError.transportClosed)
+                if let transportFailure {
+                    continuation.resume(throwing: transportFailure)
                     return
                 }
                 promptWaiters.append((id: waiterID, continuation: continuation))
@@ -313,9 +318,7 @@ public actor ACPClient {
                 await self.cancelPromptWaiter(id: waiterID)
             }
         }
-        guard !isTransportClosed else {
-            throw ACPError.transportClosed
-        }
+        if let transportFailure { throw transportFailure }
         let token = UUID()
         activePromptToken = token
         return token
@@ -347,16 +350,11 @@ public actor ACPClient {
         mayReadAttachments: Bool,
         continuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation
     ) async throws {
-        guard !isTransportClosed else {
-            throw ACPError.transportClosed
-        }
         ensureReaderStarted()
         let token = try await acquirePromptTurn()
         defer { releasePromptTurn(token: token) }
 
-        guard !isTransportClosed else {
-            throw ACPError.transportClosed
-        }
+        if let transportFailure { throw transportFailure }
         guard let targetSessionID = sessionID ?? activeSessionID else {
             throw ACPError.sessionNotInitialized
         }
@@ -426,9 +424,7 @@ public actor ACPClient {
     }
 
     private func sendPromptRequest(id: Int, params: [String: Any]) async throws -> [String: Any] {
-        guard !isTransportClosed else {
-            throw ACPError.transportClosed
-        }
+        if let transportFailure { throw transportFailure }
         let frame: [String: Any] = [
             "jsonrpc": "2.0",
             "id": id,
@@ -441,8 +437,8 @@ public actor ACPClient {
         defer { timer.cancel() }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[String: Any], Error>) in
-                guard !isTransportClosed else {
-                    continuation.resume(throwing: ACPError.transportClosed)
+                if let transportFailure {
+                    continuation.resume(throwing: transportFailure)
                     return
                 }
                 pendingResponses[id] = continuation
@@ -603,8 +599,8 @@ public actor ACPClient {
     }
 
     private func failAllPending(_ error: ACPError) {
-        // The process can exit between initialize and session/new. Preserve the recovery action
-        // across that gap without retaining arbitrary text from the process.
+        // The process can exit between any two requests, including before the first question.
+        // Preserve the recovery action without retaining arbitrary text from the process.
         transportFailure = error == signInError || error == .geminiLaunchBlocked ? error : .transportClosed
         let pending = pendingResponses
         pendingResponses.removeAll()
@@ -644,6 +640,7 @@ public actor ACPClient {
                 let code = (errorObj["code"] as? Int) ?? -32603
                 let message = (errorObj["message"] as? String) ?? ""
                 if code == -32000 || isAboutSigningIn(message) {
+                    needsSignIn = true
                     continuation.resume(throwing: signInError)
                 } else {
                     continuation.resume(throwing: ACPError.remoteError(code: code, message: message))

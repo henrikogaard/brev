@@ -2795,11 +2795,28 @@ public struct FolderSidebar: View {
             && navigation.selectedSourceID == sourceID
     }
 
-    @ViewBuilder
+    // Construct the actions when SwiftUI asks for a menu. An inbox refresh
+    // otherwise resolves every folder's capabilities and localized titles.
+    private struct DeferredFolderMenu<Content: View>: View {
+        let content: () -> Content
+        var body: some View { content() }
+    }
+
     private func folderContextMenu(
         folder: Folder,
         sourceID: MailSourceID?,
         metrics: FolderContextMenuMetrics? = nil
+    ) -> some View {
+        DeferredFolderMenu {
+            folderContextMenuContent(folder: folder, sourceID: sourceID, metrics: metrics)
+        }
+    }
+
+    @ViewBuilder
+    private func folderContextMenuContent(
+        folder: Folder,
+        sourceID: MailSourceID?,
+        metrics: FolderContextMenuMetrics?
     ) -> some View {
         let resolvedMetrics = metrics ?? {
             let collapsedIDs = collapsedFolderIDs(for: sourceID)

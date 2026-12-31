@@ -484,7 +484,7 @@ struct BrevApp: App {
                     // delegate's backend list current, then schedule the next
                     // background refresh window.
                     session.pimSyncScheduler.suspendForSleep()
-                    Task { await session.flushLocalCaches() }
+                    session.flushLocalCachesBeforeSuspension()
                     BrevIOSAppDelegate.currentBackends = session.visibleBackends
                     BrevBackgroundRefreshCoordinator.scheduleNextRefresh()
                 default:

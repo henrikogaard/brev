@@ -1699,7 +1699,7 @@ struct AttachmentQAAndHybridSearchTests {
         func allTurnText(in turns: [MailboxChatTurnKind]) -> String {
             turns.map { turn -> String in
                 switch turn {
-                case .user(let text): text
+                case .question(let prompt): prompt.text
                 case .streaming(let text, let status, _): "\(text)\n\(status ?? "")"
                 case .answer(let text, let citations, _):
                     ([text] + citations.map { "\($0.subject) \($0.snippet ?? "")" })

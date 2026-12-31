@@ -25,6 +25,9 @@ private final class ScriptedAgent: ACPTransport, @unchecked Sendable {
         var mode = ""
         var refusesModes = false
         var newSessionError: String?
+        var sessionsBeforeError = 0
+        var promptError: String?
+        var promptGate: AsyncStream<Void>?
         var errorCode = -32603
         var protocolVersion: Int? = 1
         var authMethods: [[String: String]] = []
@@ -101,7 +104,7 @@ private final class ScriptedAgent: ACPTransport, @unchecked Sendable {
             reply(id, result: [:])
         case "session/new" where script.endsEarly:
             crash()
-        case "session/new" where script.newSessionError != nil && !hasAuthenticated:
+        case "session/new" where script.newSessionError != nil && sessions > script.sessionsBeforeError && !hasAuthenticated:
             reply(id, error: script.newSessionError)
         case "session/new":
             var result: [String: Any] = ["sessionId": "session-\(sessions)"]
@@ -111,7 +114,12 @@ private final class ScriptedAgent: ACPTransport, @unchecked Sendable {
             reply(id, result: result)
         case "session/set_mode" where script.refusesModes:
             reply(id, error: "No such mode")
+        case "session/prompt" where script.promptError != nil:
+            reply(id, error: script.promptError)
         case "session/prompt":
+            if let gate = script.promptGate {
+                for await _ in gate {}
+            }
             let session = (frame["params"] as? [String: Any])?["sessionId"] as? String ?? ""
             for line in script.beforeAnswer {
                 feed.yield(Data(line.replacingOccurrences(of: "SESSION", with: session).utf8))
@@ -237,11 +245,17 @@ struct ACPAgentLifecycleTests {
         private(set) var agents: [ScriptedAgent] = []
         let tools = RecordingTools()
         private var failures: Int
-        private let script: ScriptedAgent.Script
+        private var script: ScriptedAgent.Script
 
         init(_ script: ScriptedAgent.Script = .init(), failures: Int = 0) {
             self.script = script
             self.failures = failures
+        }
+
+        /// The app only checks for an external login at launch.
+        func signIn() {
+            script.newSessionError = nil
+            script.promptError = nil
         }
 
         func start() throws -> ACPConnection {
@@ -410,6 +424,48 @@ struct ACPAgentLifecycleTests {
         #expect(try await ask(backend) == "Hello")
     }
 
+    @Test("A retry after sign-in gets a fresh process and grant", arguments: ["session/new", "session/prompt"])
+    func retriesAfterSignIn(method: String) async throws {
+        let starter = Starter(.init(
+            newSessionError: method == "session/new" ? "Logg inn" : nil,
+            promptError: method == "session/prompt" ? "Logg inn" : nil, errorCode: -32000
+        ))
+        let backend = backend(starter)
+        await #expect(throws: ACPError.signInRequired) { try await ask(backend) }
+        let first = try #require(await starter.agents.first)
+        #expect(first.isClosed)
+        #expect(first.frames(method).count == 1)
+        #expect(await starter.agents.count == 1)
+        #expect(await starter.tools.revoked.count == 1)
+
+        await starter.signIn()
+        #expect(try await ask(backend) == "Hello")
+        #expect(await starter.agents.count == 2)
+        #expect(await starter.tools.opened.count == 2)
+        await backend.shutDown()
+    }
+
+    @Test("A sign-in error opening a second session lets an active chat finish before retiring the provider")
+    func waitsForActiveChat() async throws {
+        let (gate, release) = AsyncStream.makeStream(of: Void.self)
+        defer { release.finish() }
+        let starter = Starter(.init(
+            newSessionError: "Logg inn", sessionsBeforeError: 1, promptGate: gate, errorCode: -32000
+        ))
+        let backend = backend(starter)
+        let chat = Task { try await ask(backend) }
+        try await eventually { await starter.agents.first?.frames("session/prompt").count == 1 }
+        let agent = try #require(await starter.agents.first)
+        await #expect(throws: ACPError.signInRequired) { try await backend.shortcut(.shorten, on: "Text") }
+        #expect(!agent.isClosed)
+        #expect(await starter.tools.revoked.isEmpty)
+        release.finish()
+        #expect(try await chat.value == "Hello")
+        #expect(agent.isClosed)
+        #expect(await starter.tools.revoked.count == 1)
+        #expect(await starter.agents.count == 1)
+    }
+
     @Test("Once Brev has stopped an app for good, it stays stopped")
     func shutsDown() async throws {
         let starter = Starter()
@@ -494,6 +550,7 @@ struct ACPAgentLifecycleTests {
         #expect(auth.first?["methodId"] as? String == "cached_token")
         #expect(auth.first?["_meta"] as? [String: Bool] == ["headless": true])
         #expect(agent.frames("session/new").count == 2)
+        #expect(await client.canKeepAlive)
     }
 
     @Test("A cold start can outlast the ordinary request deadline while a silent session still times out")
@@ -611,6 +668,35 @@ struct ACPAgentLifecycleTests {
         #expect(agent.frames("session/new").isEmpty)
     }
 
+    @Test("A provider that exits before the first question keeps its sign-in instructions")
+    func exitsBeforePrompt() async throws {
+        let agent = ScriptedAgent(.init(lastWords: "Please run codex login"))
+        let client = ACPClient(transport: agent, clientID: "codex")
+        try await client.initialize()
+        let id = try await client.newSession(cwd: "/work", toolServer: nil)
+        agent.crash()
+        try await eventually { await !client.isConnected }
+        await #expect(throws: ACPError.providerSignIn("codex")) {
+            for try await _ in client.prompt(sessionID: id, text: "Hi") {}
+        }
+        #expect(agent.frames("session/prompt").isEmpty)
+    }
+
+    @Test("Cancelling setup stops a silent candidate before its deadline", arguments: ["initialize", "session/new"])
+    func cancelsSetup(method: String) async throws {
+        let starter = Starter(.init(silentMethod: method))
+        let backend = backend(starter)
+        let setup = Task { try await backend.prepare(limit: .seconds(60)) }
+        defer { setup.cancel() }
+        try await eventually { await starter.agents.first?.frames(method).count == 1 }
+        let agent = try #require(await starter.agents.first)
+        setup.cancel()
+        await #expect(throws: CancellationError.self) { try await setup.value }
+        #expect(agent.isClosed)
+        #expect(agent.frames("session/prompt").isEmpty)
+        #expect(await starter.tools.opened.isEmpty)
+    }
+
     @Test("A program that never answers is stopped, and Brev says so")
     func givesUpOnSilentProgram() async throws {
         let starter = Starter(.init(isSilent: true))
@@ -631,7 +717,7 @@ struct ACPAgentLifecycleTests {
 #if os(macOS)
 @Suite("An AI app that Brev's helper runs")
 struct LocalAssistantConnectionTests {
-    @Test("Catalog setup opens a no-mail ACP session through XPC and the process sandbox", arguments: [
+    @Test("Catalog setup and the first chat use separate grants through XPC and the process sandbox", arguments: [
         ("mistral-vibe", "vibe-acp"), ("antigravity", "agy"), ("gemini-cli", "gemini"),
         ("codex", "codex-acp"), ("grok", "grok"),
     ])
@@ -653,7 +739,7 @@ struct LocalAssistantConnectionTests {
         let bin = home.appendingPathComponent("bin")
         try files.createDirectory(at: bin, withIntermediateDirectories: true)
         defer { try? files.removeItem(at: home) }
-        // Shell built-ins only. Stand-ins verify the actual launch and respond to setup, never a prompt.
+        // Shell built-ins only. Each local stand-in checks setup and then a separate synthetic chat.
         let script = blocked ? #"""
         #!/bin/bash -eu
         IFS= read -r line
@@ -676,6 +762,14 @@ struct LocalAssistantConnectionTests {
         IFS= read -r line
         [[ "$line" = *'"mcpServers"'* && "$line" = *'setup-only'* ]]
         echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"probe"}}'
+        IFS= read -r line
+        [[ "$line" = *'"mcpServers"'* && "$line" = *'chat-only'* && "$line" != *'setup-only'* ]]
+        echo '{"jsonrpc":"2.0","id":3,"result":{"sessionId":"chat"}}'
+        IFS= read -r line
+        [[ "$line" = *'"prompt"'* && "$line" = *'"chat"'* && "$line" = *'First question'* ]]
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"chat","update":{\#
+        "sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"First answer"}}}}'
+        echo '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
         IFS= read -r line
         """#
         for name in clientID == "codex" ? [command, "codex"] : [command] {
@@ -703,12 +797,22 @@ struct LocalAssistantConnectionTests {
         let probe = ACPMCPServerSpec.brevMCP(helperPath: "/unused", socketPath: "/unused", sessionToken: "setup-only")
         do {
             try await backend.prepare(limit: .seconds(15), probe: probe)
+            #expect(await tools.opened.isEmpty)
+            let request = AIAgentTurnRequest(
+                messages: [.user("First question")], sessionPartitionKey: "test", sessionAccountID: "chat-only"
+            )
+            var answer = ""
+            for try await event in backend.streamTurn(request) {
+                if case .textDelta(let text) = event { answer += text }
+            }
+            #expect(answer == "First answer")
+            #expect(await tools.opened.count == 1)
         } catch {
             await backend.shutDown()
             throw error
         }
         await backend.shutDown()
-        #expect(await tools.opened.isEmpty)
+        #expect(await tools.revoked.count == 1)
     }
 
     /// Stands in for Brev's helper.

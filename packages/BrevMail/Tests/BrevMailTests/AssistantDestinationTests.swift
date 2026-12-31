@@ -304,9 +304,18 @@ struct AssistantDestinationTests {
             .user("And tomorrow?"),
         ])
 
-        #expect(exchanges.map(\.id) == [0, 1, 3])
+        #expect(exchanges.map(\.startIndex) == [0, 1, 3])
         #expect(exchanges.map(\.question) == [nil, "What needs me?", "And tomorrow?"])
         #expect(exchanges.map(\.turns.count) == [1, 2, 1])
+    }
+
+    @Test("Repeated questions retain distinct scroll targets as shared replies arrive")
+    func repeatedQuestionsKeepTheirIDs() {
+        let turns: [MailboxChatTurnKind] = [.user("Same"), .user("Same")]
+        let ids = AssistantExchange.split(turns).map(\.id)
+        #expect(Set(ids).count == 2)
+        let merged = AssistantExchange.split([.user("Same")] + turns)
+        #expect(Array(merged.dropFirst().map(\.id)) == ids)
     }
 
     @Test("Answers show formatting instead of signs, and nothing in them can be pressed")

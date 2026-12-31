@@ -104,17 +104,22 @@ struct MailboxChatStoreTests {
         #expect(restored.exchanges(for: senderKey) == [senderPair])
         #expect(restored.exchanges(for: thread) == [pair])
         #expect(restored.draft(for: thread).isEmpty)
+        #expect(!plain.contains(pair.prompt.id.uuidString))
+        let legacy = Data(#"{"question":"Prior question","answer":"Prior answer"}"#.utf8)
+        #expect(try JSONDecoder().decode(MailboxChatExchange.self, from: legacy) == pair)
+        let position = try #require(restored.exchanges(for: thread).first?.prompt.id)
+        #expect(position != pair.prompt.id)
         for target in [inboxKey, thread, other] {
-            restored.setReadingPosition(0, for: target)
+            restored.setReadingPosition(position, for: target)
         }
         restored.clear(inboxKey)
         #expect(restored.readingPosition(for: inboxKey) == nil)
-        #expect(restored.readingPosition(for: thread) == 0)
+        #expect(restored.readingPosition(for: thread) == position)
         #expect(restored.exchanges(for: inboxKey).isEmpty)
         #expect(restored.exchanges(for: thread) == [pair])
         await restored.removeAccount("work")
         #expect(restored.readingPosition(for: thread) == nil)
-        #expect(restored.readingPosition(for: other) == 0)
+        #expect(restored.readingPosition(for: other) == position)
         let afterRemoval = MailboxChatStore(fileURL: url, cipher: cipher)
         await afterRemoval.prepare()
         #expect(afterRemoval.exchanges(for: thread).isEmpty)
@@ -411,6 +416,84 @@ struct MailboxChatStoreTests {
         #expect(page.draft.isEmpty)
     }
 
+    @Test("Try Again preserves the next draft and does not consume its attachment permission")
+    func retryKeepsDraft() async throws {
+        let store = MailboxChatStore(fileURL: nil)
+        let backend = RecordingBackend()
+        let message = header("selected")
+        let search: MailboxChatSearch = { _, _ in [message] }
+        let controller = MailboxChatController(
+            scope: .folder, sourceID: source, aiBackend: backend, store: store, search: search
+        )
+        controller.configure(scope: .folder, sourceID: source, aiBackend: backend, focusedFolder: inbox, search: search)
+        controller.draft = "Check the attached contract"
+        let retry = controller.submit(
+            userText: "What happened?", starterIntent: nil, allowAttachmentReading: true, origin: .retry
+        )
+        await retry.value
+        #expect(controller.draft == "Check the attached contract")
+        // Attachment-enabled answers are excluded from shared history.
+        let key = try #require(controller.conversationKey)
+        #expect(store.exchanges(for: key).map(\.question) == ["What happened?"])
+    }
+
+    @Test("Overlapping sends in the inspector and full page preserve both replies and follow-up context", .timeLimit(.minutes(1)))
+    func overlappingSurfaces() async throws {
+        let store = MailboxChatStore(fileURL: nil)
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        defer { release.finish() }
+        let slow = RecordingBackend {
+            signal.yield(())
+            for await _ in gate {}
+        }
+        let message = header("selected")
+        let search: MailboxChatSearch = { _, _ in [message] }
+        func makeController(_ backend: RecordingBackend) -> MailboxChatController {
+            let controller = MailboxChatController(
+                scope: .folder, sourceID: source, aiBackend: backend, store: store, search: search
+            )
+            controller.configure(scope: .folder, sourceID: source, aiBackend: backend, focusedFolder: inbox, search: search)
+            return controller
+        }
+        let inspector = makeController(slow)
+        let page = makeController(RecordingBackend())
+        let task = Task {
+            await inspector.send(userText: "What happened?")
+            signal.finish()
+        }
+        for await _ in started {
+            break
+        }
+        let local = try #require(inspector.lastSubmittedQuestionID)
+        #expect(AssistantExchange.split(inspector.turns).last?.id == local)
+        await page.send(userText: "Who replied?")
+        let remote = try #require(page.lastSubmittedQuestionID)
+        let key = try #require(inspector.conversationKey)
+        page.setReadingPosition(remote, for: key)
+        #expect(inspector.isSending)
+        #expect(inspector.turns == [.user("What happened?")])
+        release.finish()
+        await task.value
+
+        #expect(store.exchanges(for: key).map(\.question) == ["Who replied?", "What happened?"])
+        let reopened = makeController(RecordingBackend())
+        for controller in [inspector, page, reopened] {
+            #expect(controller.turns == page.turns)
+            #expect(AssistantExchange.split(controller.turns).map(\.id) == [remote, local])
+        }
+        #expect(store.readingPosition(for: key) == remote)
+        #expect(inspector.lastSubmittedQuestionID == local)
+        #expect(page.lastSubmittedQuestionID == remote)
+        #expect(reopened.lastSubmittedQuestionID == nil)
+        await inspector.send(userText: "And then?")
+        #expect(inspector.lastSubmittedQuestionID != local)
+        #expect(page.lastSubmittedQuestionID == remote)
+        let prompt = await slow.last
+        #expect(prompt.contains(AIMessage(role: .user, content: "Who replied?")))
+        #expect(prompt.contains(AIMessage(role: .user, content: "What happened?")))
+    }
+
     @Test("Inbox prompts never name a message selected outside Inbox")
     func selectionBoundary() {
         let selected = MailboxAgentActiveContext(
@@ -456,6 +539,35 @@ struct MailboxChatStoreTests {
         #expect(controller.turns.isEmpty)
         #expect(controller.draft.isEmpty)
         #expect(await backend.last.isEmpty)
+    }
+
+    @Test("The quit deadline can stop waiting without cancelling a chat save", .timeLimit(.minutes(1)))
+    func boundedFlush() async throws {
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let write = Task<Void, Error> {
+            for await _ in gate {}
+            try Task.checkCancellation()
+        }
+        defer { release.finish() }
+        let waiting = Task { try await MailboxChatStore.waitForWrite(write) }
+        waiting.cancel()
+        await #expect(throws: CancellationError.self) { try await waiting.value }
+        #expect(!write.isCancelled)
+        release.finish()
+        try await write.value
+    }
+
+    @Test("Flush observes the replacement queued while the first write was running")
+    func flushFollowsReplacement() async {
+        let first = Task<Void, Error> {}
+        let replacement = Task<Void, Error> { throw CocoaError(.fileWriteNoPermission) }
+        var pending = first
+        await #expect(throws: CocoaError.self) {
+            try await MailboxChatStore.waitForWrites {
+                defer { pending = replacement }
+                return pending
+            }
+        }
     }
 
     @Test("An unreadable archive stays intact and a failed write is visible")

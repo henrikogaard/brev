@@ -407,8 +407,8 @@ struct MailboxAgentRunnerTests {
         #expect(loopOutcome.reachedToolRoundLimit == true)
     }
 
-    @Test("resolves pending approval tool calls and deferred siblings cleanly so follow-up history never has orphan calls")
-    func pendingApprovalHistoryStaysBalancedAcrossFollowUpTurns() async throws {
+    @Test("Approval calls and deferred siblings stay balanced with or without a shared reply", arguments: [false, true])
+    func pendingApprovalHistoryStaysBalancedAcrossFollowUpTurns(sharedReply: Bool) async throws {
         let (_, runtime, memoryStore) = makeFixture()
         let scripted = ScriptedAgentAIBackend(rounds: [
             [
@@ -431,18 +431,28 @@ struct MailboxAgentRunnerTests {
             ]
         ])
 
+        let source = MailSourceID(accountID: "acct-main", mailboxID: "default")
+        let store = MailboxChatStore(fileURL: nil)
         let controller = MailboxChatController(
-            scope: .account,
-            sourceID: MailSourceID(accountID: "acct-main", mailboxID: "default"),
-            aiBackend: scripted,
-            toolRuntime: runtime,
-            memoryStore: memoryStore,
-            activeContext: MailboxAgentActiveContext(accountID: "acct-main", sourceID: nil),
-            search: { _, _ in [] }
+            scope: .account, sourceID: source, aiBackend: scripted, store: store, search: { _, _ in [] }
         )
+        controller.configure(
+            scope: .account, sourceID: source, aiBackend: scripted,
+            toolRuntime: runtime, memoryStore: memoryStore, search: { _, _ in [] }
+        )
+        let key = try #require(controller.conversationKey)
+        let other = MailboxChatExchange(question: "Who replied?", answer: "Ada")
+        let observer = controller.transcript.$turns.first { $0.last?.isStreaming == true }.sink { _ in
+            if sharedReply { store.append(other, to: key) }
+        }
 
         // Turn 1 pauses on draft approval.
         await controller.send(userText: "Draft a reply to Ingrid")
+        observer.cancel()
+        if sharedReply {
+            let questions = AssistantExchange.split(controller.turns).compactMap(\.question)
+            #expect(questions == [other.question, "Draft a reply to Ingrid"])
+        }
         guard let draftProposal = controller.turns.compactMap({ turn -> MailboxAgentDraftProposal? in
             if case .draftReview(let proposal, _) = turn { return proposal }
             return nil
@@ -456,8 +466,12 @@ struct MailboxAgentRunnerTests {
         await controller.send(userText: "What else is in my inbox?")
 
         let requests = await scripted.recordedRequests
-        #expect(requests.count == 2)
+        try #require(requests.count == 2)
         let followUpMessages = requests[1].messages
+        if sharedReply {
+            let prefix = Array(followUpMessages.dropFirst().prefix(3))
+            #expect(prefix == other.messages + [.user("Draft a reply to Ingrid")])
+        }
         var expectedToolCallIDs: Set<String> = []
         var seenToolResultIDs: Set<String> = []
         for message in followUpMessages {
@@ -560,8 +574,15 @@ struct MailboxAgentRunnerTests {
             search: { _, _ in [] }
         )
         var paints = 0
-        let observer = controller.$turns.sink { turns in
-            guard case .streaming(let text, _, _) = turns.last, !text.isEmpty else { return }
+        var panelChanges = 0
+        let panel = controller.objectWillChange.sink { _ in panelChanges += 1 }
+        let observer = controller.transcript.$turns.sink { turns in
+            guard case .streaming(let text, _, _) = turns.last else { return }
+            if text.isEmpty {
+                panelChanges = 0 // The placeholder is a structural change.
+                return
+            }
+            #expect(panelChanges == 0)
             paints += 1
             // The first publication runs synchronously before the runner consumes the next delta.
             // Type here so the test never has to race the stream or poll the main actor.
@@ -571,8 +592,12 @@ struct MailboxAgentRunnerTests {
             for letter in "Follow up" {
                 controller.draft.append(letter)
             }
+            panelChanges = 0 // This fixture publishes its transient draft.
         }
-        defer { observer.cancel() }
+        defer {
+            observer.cancel()
+            panel.cancel()
+        }
 
         await controller.send(userText: "What is the latest on the contract?")
         #expect(controller.draft == "Follow up")
@@ -2861,6 +2886,108 @@ struct MailboxAgentRunnerTests {
         #expect(firstKey != secondKey)
     }
 
+    @Test("A reply in another window during streaming replays in order on the next ACP session")
+    func sharedReplyDuringStream() async throws {
+        let (_, runtime, memoryStore) = makeFixture()
+        let source = MailSourceID(accountID: "acct-main", mailboxID: "default")
+        let store = MailboxChatStore(fileURL: nil)
+        let backend = RecordingExternalSessionAIBackend()
+        let controller = MailboxChatController(
+            scope: .account, sourceID: source, aiBackend: backend, store: store, search: { _, _ in [] }
+        )
+        controller.configure(
+            scope: .account, sourceID: source, aiBackend: backend,
+            toolRuntime: runtime, memoryStore: memoryStore, search: { _, _ in [] }
+        )
+        let key = try #require(controller.conversationKey)
+        let other = MailboxChatExchange(question: "Who replied?", answer: "Ada")
+        let observer = controller.transcript.$turns.sink { turns in
+            guard case .streaming(let text, _, _) = turns.last, !text.isEmpty else { return }
+            store.append(other, to: key)
+        }
+        await controller.send(userText: "What happened?")
+        observer.cancel()
+        #expect(controller.turns.first == .user(other.question))
+        #expect(controller.turns.count == 4)
+
+        await controller.send(userText: "And then?")
+        let requests = await backend.recordedRequests
+        try #require(requests.count == 2)
+        #expect(requests[0].sessionPartitionKey != requests[1].sessionPartitionKey)
+        let questions = requests[1].messages.compactMap { if case .user(let text) = $0 { text } else { nil } }
+        #expect(questions == [other.question, "What happened?", "And then?"])
+        #expect(requests[1].messages.contains(.assistant(text: other.answer)))
+    }
+
+    @Test("A shared reply keeps the failed or stopped question last and replays once", .timeLimit(.minutes(1)),
+          arguments: [false, true])
+    func interruptedSharedReply(stop: Bool) async throws {
+        let (_, runtime, memoryStore) = makeFixture()
+        let source = MailSourceID(accountID: "acct-main", mailboxID: "default")
+        let store = MailboxChatStore(fileURL: nil)
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        defer { release.finish() }
+        let backend = RecordingExternalSessionAIBackend {
+            signal.yield(())
+            for await _ in gate {}
+            throw URLError(.networkConnectionLost)
+        }
+        let controller = MailboxChatController(
+            scope: .account, sourceID: source, aiBackend: backend, store: store, search: { _, _ in [] }
+        )
+        controller.configure(
+            scope: .account, sourceID: source, aiBackend: backend,
+            toolRuntime: runtime, memoryStore: memoryStore, search: { _, _ in [] }
+        )
+        let key = try #require(controller.conversationKey)
+        let question = "What happened?"
+        let other = MailboxChatExchange(question: "Who replied?", answer: "Ada")
+        let send = Task {
+            await controller.send(userText: question)
+            signal.finish()
+        }
+        for await _ in started {
+            break
+        }
+        let questionID = try #require(controller.lastSubmittedQuestionID)
+        store.append(other, to: key)
+        #expect(controller.isSending)
+        if stop { controller.cancel() }
+        release.finish()
+        await send.value
+
+        let exchanges = AssistantExchange.split(controller.turns)
+        #expect(exchanges.compactMap(\.question) == [other.question, question])
+        #expect(store.exchanges(for: key) == [other])
+        let latest = try #require(exchanges.last)
+        if stop {
+            #expect(latest.turns == [.user(question)])
+        } else if case .error = latest.turns.last {
+            #expect(latest.question == question)
+        } else {
+            Issue.record("Try Again requires an error on the latest question")
+        }
+
+        // A second window can finish after the error is already on screen.
+        let later = MailboxChatExchange(question: "When?", answer: "Monday")
+        store.append(later, to: key)
+        let updated = AssistantExchange.split(controller.turns)
+        #expect(updated.compactMap(\.question) == [other.question, later.question, question])
+        #expect(updated.last?.turns == latest.turns)
+        #expect(updated.last?.id == questionID)
+        #expect(controller.lastSubmittedQuestionID == questionID)
+
+        let retry = controller.submit(userText: question, starterIntent: nil, allowAttachmentReading: false, origin: .retry)
+        await retry.value
+        #expect(controller.lastSubmittedQuestionID != questionID)
+        let requests = await backend.recordedRequests
+        try #require(requests.count == 2)
+        #expect(requests[0].sessionPartitionKey != requests[1].sessionPartitionKey)
+        #expect(Array(requests[1].messages.dropFirst()) == other.messages + later.messages + [.user(question)])
+        #expect(store.exchanges(for: key).map(\.question) == [other.question, later.question, question])
+    }
+
     @Test("A queued question keeps the selection at Send while browsing the same inbox or sender",
           arguments: [MailboxChatScope.folder, .sender(email: "ada@example.org")])
     func queuedSelection(scope: MailboxChatScope) async throws {
@@ -3281,6 +3408,11 @@ private actor RecordingExternalSessionAIBackend: AIBackend {
     nonisolated let capabilities: AICapabilities = [.streaming, .toolCalling, .externalAgentSession]
 
     private(set) var recordedRequests: [AIAgentTurnRequest] = []
+    private let beforeFirstReply: @Sendable () async throws -> Void
+
+    init(beforeFirstReply: @escaping @Sendable () async throws -> Void = {}) {
+        self.beforeFirstReply = beforeFirstReply
+    }
 
     func generateReply(to _: [AIMessage], instruction _: String?) async throws -> AIResponse {
         AIResponse(text: "Done")
@@ -3293,16 +3425,21 @@ private actor RecordingExternalSessionAIBackend: AIBackend {
     nonisolated func streamTurn(_ request: AIAgentTurnRequest) -> AsyncThrowingStream<AIStreamEvent, Error> {
         AsyncThrowingStream { continuation in
             Task {
-                await self.record(request)
-                continuation.yield(.textDelta("OK"))
-                continuation.yield(.completed(usage: nil))
-                continuation.finish()
+                do {
+                    try await self.record(request)
+                    continuation.yield(.textDelta("OK"))
+                    continuation.yield(.completed(usage: nil))
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
             }
         }
     }
 
-    private func record(_ request: AIAgentTurnRequest) {
+    private func record(_ request: AIAgentTurnRequest) async throws {
         recordedRequests.append(request)
+        if recordedRequests.count == 1 { try await beforeFirstReply() }
     }
 }
 
