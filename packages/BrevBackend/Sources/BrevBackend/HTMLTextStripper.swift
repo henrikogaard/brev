@@ -35,7 +35,8 @@ public enum HTMLTextStripper {
     )
 
     /// Replaces the common named entities plus numeric character references.
-    static func unescapingEntities(_ text: String) -> String {
+    /// Also for text that isn't HTML but comes escaped, such as Gmail's snippets.
+    public static func unescapingEntities(_ text: String) -> String {
         guard text.contains("&") else { return text }
         var result = text
             .replacingOccurrences(of: "&nbsp;", with: " ")

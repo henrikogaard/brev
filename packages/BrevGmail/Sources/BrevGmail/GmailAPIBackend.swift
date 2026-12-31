@@ -102,6 +102,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     /// rather than a retry that cannot succeed.
     private var lastSyncRequiresReauthentication = false
     private var lastSuccessfulSyncAt: Date?
+    /// A sync that is still bringing in mail it has saved parts of.
+    private var isCatchingUp = false
     private var sendAsAliases: [GmailSendAs]?
     private var sendAsProbeCompleted = false
     private var replayInProgress = false
@@ -974,6 +976,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             () -> ([AsyncStream<MailEvent>.Continuation], Task<Void, Never>?, [InFlightBodyFetch]) in
             isConnected = false
             connectionGeneration = UUID()
+            isCatchingUp = false
             completedFolders.removeAll()
             listingReplays.removeAll()
             completeSnapshot = false
@@ -4351,15 +4354,19 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
 
     public func syncHealth(for sourceID: MailSourceID) async -> AccountSyncHealth {
         let state: GmailAccountState? = try? await store.accountState(accountID: account.id)
+        let isPaused = retryAvailableAt != nil
+        // A pause that a message or a folder ran into has no sync error, but the user needs the reason all the same.
         let error = lock.withLock { lastSyncError }
+            ?? (isPaused ? GmailAPIError.quotaExceeded(reason: .rateLimitExceeded, retryAfter: nil).localizedDescription : nil)
+        let isCatchingUp = lock.withLock { self.isCatchingUp }
         let successfulAt = lock.withLock { lastSuccessfulSyncAt }
             ?? state?.lastDeltaSyncAt
             ?? state?.lastFullSyncAt
         let pendingCount = await (try? offlineMutationQueue?.pending().count) ?? 0
         let conflicts = await (try? offlineMutationConflictStore?.conflicts().count) ?? 0
         let requiresReauthentication = lock.withLock { lastSyncRequiresReauthentication }
-        let healthState: SyncHealthState = if error == nil, retryAvailableAt == nil {
-            .healthy
+        let healthState: SyncHealthState = if error == nil {
+            isCatchingUp ? .syncing : .healthy
         } else if requiresReauthentication {
             .authenticationRequired
         } else {
@@ -5580,14 +5587,31 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         _ reconciler: GmailSyncReconciler, generation: UUID, allowsFreshDeliveries: Bool
     ) async throws {
         var changedIDs: [String]?
+        var savedIDs: [String]? = []
         var before: [String: GmailMessageSummary] = [:]
         let state: GmailAccountState
         var freshDeliveryIDs = Set<String>()
+        defer {
+            lock.withLock {
+                if connectionGeneration == generation { isCatchingUp = false }
+            }
+        }
         do {
             let outcome = try await reconciler.deltaSyncWithProvenance { ids in
                 try self.requireConnectionGeneration(generation)
                 changedIDs = ids
+                if let ids { savedIDs?.append(contentsOf: ids) } else { savedIDs = nil }
                 before = try await self.messageSummaries(ids: ids)
+            } didSavePart: { deliveries in
+                try await self.publishChanges(
+                    since: before, changedIDs: changedIDs, freshDeliveryIDs: allowsFreshDeliveries ? deliveries : [],
+                    generation: generation
+                ) {
+                    // Gmail answers, so an earlier problem is over.
+                    self.isCatchingUp = true
+                    self.lastSyncError = nil
+                    self.lastSyncRequiresReauthentication = false
+                }
             }
             state = outcome.state
             freshDeliveryIDs = outcome.freshDeliveryIDs
@@ -5596,8 +5620,13 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             // Too many changes for one pass would stop every later pass at the same place, so they also start over
             // from the newest mail.
             case .missingHistoryCursor, .fullSyncRequired, .historyPaginationLimitExceeded, .historyEventLimitExceeded:
+                changedIDs = nil
+                savedIDs = nil
                 before = try await messageSummaries(ids: nil)
                 try Task.checkCancellation()
+                lock.withLock {
+                    if connectionGeneration == generation { isCatchingUp = true }
+                }
                 let snapshot = try await reconciler.fullSyncWithCoverage()
                 state = snapshot.state
                 lock.withLock {
@@ -5612,6 +5641,33 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             }
         }
         try Task.checkCancellation()
+        try await publishChanges(
+            since: before, changedIDs: changedIDs, freshDeliveryIDs: allowsFreshDeliveries ? freshDeliveryIDs : [],
+            generation: generation
+        ) {
+            profile = GmailProfile(emailAddress: state.emailAddress, historyID: state.historyID)
+            lastSyncError = nil
+            lastSyncRequiresReauthentication = false
+            lastSuccessfulSyncAt = Date()
+            if cachedFolderRefreshTasks["__account__"] == nil {
+                refreshedCachedFolders["__account__"] = lastSuccessfulSyncAt
+            }
+        }
+        // The first sync after connecting checks them all.
+        await settleStoredDrafts(changedIDs: savedIDs, isFirstSync: !allowsFreshDeliveries)
+        guard allowsFreshDeliveries else { return }
+        // A failed first sync never got to the sender addresses, and after a refused sign-in not to scheduled messages.
+        if !lock.withLock({ sendAsProbeCompleted }) { await probeSendAsMetadata(generation: generation) }
+        guard lock.withLock({ scheduledPollTask == nil }) else { return }
+        do { try await prepareScheduledDelivery(generation: generation) }
+        catch { recordSyncFailure(error, generation: generation) }
+    }
+
+    /// Tells the subscribers what a commit has changed. `update` runs together with the new label catalog.
+    private func publishChanges(
+        since before: [String: GmailMessageSummary], changedIDs: [String]?, freshDeliveryIDs: Set<String>,
+        generation: UUID, update: () -> Void
+    ) async throws {
         let after = try await messageSummaries(ids: changedIDs)
         let labels = try await store.labels(accountID: account.id)
         var events = Self.diff(before: before, after: after, labels: labels)
@@ -5627,17 +5683,11 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             for event in events {
                 mutationRevisions.record(event)
             }
-            if allowsFreshDeliveries, isConnected {
+            if isConnected {
                 freshDeliveryRegistry.record(freshDeliveryIDs)
             }
             labelCatalog = labels
-            profile = GmailProfile(emailAddress: state.emailAddress, historyID: state.historyID)
-            lastSyncError = nil
-            lastSyncRequiresReauthentication = false
-            lastSuccessfulSyncAt = Date()
-            if cachedFolderRefreshTasks["__account__"] == nil {
-                refreshedCachedFolders["__account__"] = lastSuccessfulSyncAt
-            }
+            update()
             return Array(subscribers.values)
         }
         for event in events {
@@ -5645,14 +5695,6 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 continuation.yield(event)
             }
         }
-        // The first sync after connecting checks them all.
-        await settleStoredDrafts(changedIDs: changedIDs, isFirstSync: !allowsFreshDeliveries)
-        guard allowsFreshDeliveries else { return }
-        // A failed first sync never got to the sender addresses, and after a refused sign-in not to scheduled messages.
-        if !lock.withLock({ sendAsProbeCompleted }) { await probeSendAsMetadata(generation: generation) }
-        guard lock.withLock({ scheduledPollTask == nil }) else { return }
-        do { try await prepareScheduledDelivery(generation: generation) }
-        catch { recordSyncFailure(error, generation: generation) }
     }
 
     private func recordSyncFailure(_ error: Error, generation: UUID? = nil) {
@@ -6281,7 +6323,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             cc: correspondents(headers["cc"] ?? ""),
             bcc: correspondents(headers["bcc"] ?? ""),
             subject: headers["subject"] ?? "",
-            snippet: message.snippet ?? "",
+            snippet: HTMLTextStripper.unescapingEntities(message.snippet ?? ""),
             date: date,
             internalDate: message.internalDate.flatMap(Double.init).flatMap {
                 $0.isFinite ? Date(timeIntervalSince1970: $0 / 1000) : nil
@@ -6560,7 +6602,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     }
 }
 
-private extension Array {
+extension Array {
     func chunked(maxCount: Int) -> [[Element]] {
         guard maxCount > 0 else { return [self] }
         var chunks: [[Element]] = []

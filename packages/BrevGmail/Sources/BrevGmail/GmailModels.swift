@@ -128,16 +128,20 @@ public struct GmailMessagePage: Codable, Sendable, Equatable {
 public struct GmailMessageReference: Codable, Sendable, Equatable, Identifiable {
     public let id: String
     public let threadID: String?
+    /// All labels on the message. Only history has them, and it leaves them out when there are none.
+    public let labelIDs: [String]?
 
     /// Creates a Gmail message reference.
-    public init(id: String, threadID: String? = nil) {
+    public init(id: String, threadID: String? = nil, labelIDs: [String]? = nil) {
         self.id = id
         self.threadID = threadID
+        self.labelIDs = labelIDs
     }
 
     private enum CodingKeys: String, CodingKey {
         case id
         case threadID = "threadId"
+        case labelIDs = "labelIds"
     }
 }
 

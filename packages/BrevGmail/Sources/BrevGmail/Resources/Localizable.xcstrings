@@ -1,6 +1,16 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Brev has reached Gmail's limit for today.": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev har nådd dagsgrensen hos Gmail."
+          }
+        }
+      }
+    },
     "Gmail can't send encrypted mail with Bcc recipients without revealing them. Remove the Bcc recipients or turn off encryption.": {
       "extractionState": "manual",
       "localizations": {
@@ -19,6 +29,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Et Gmail-filter trenger minst én betingelse og én handling."
+          }
+        }
+      }
+    },
+    "Gmail is getting too many requests from Brev right now.": {
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gmail får for mange forespørsler fra Brev akkurat nå."
           }
         }
       }
@@ -646,16 +666,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Gmail avviste forespørselen (feil %lld)."
-          }
-        }
-      }
-    },
-    "Gmail asked Brev to wait (%@). Try again later.": {
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gmail ba Brev om å vente (%@). Prøv igjen senere."
           }
         }
       }

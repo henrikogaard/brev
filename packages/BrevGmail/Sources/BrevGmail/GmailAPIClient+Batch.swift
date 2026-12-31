@@ -14,8 +14,8 @@ import Foundation
 
 extension GmailAPIClient {
     /// Fetches many messages through Gmail's HTTP batch endpoint, 25 per request
-    /// and sequentially paced so multi-batch syncs stay below Gmail's per-user
-    /// quota ceiling. A 404 part becomes a `.httpFailure(404)` result exactly
+    /// and one at a time, so that one fetch doesn't use up what Gmail lets a user
+    /// have open at once. The transport counts their quota. A 404 part becomes a `.httpFailure(404)` result exactly
     /// like a single request; rate-limited parts retry serially after a short
     /// backoff (or pause immediately on long `Retry-After` / daily quota), and
     /// any other failed, missing, or undecodable part is refetched through
@@ -190,7 +190,8 @@ extension GmailAPIClient {
             let boundary = GmailBatchMultipart.makeBoundary()
             let response = try await transport.sendBatch(
                 body: GmailBatchMultipart.makeBody(boundary: boundary, requestTargets: targets),
-                boundary: boundary
+                boundary: boundary,
+                quotaUnits: ids.count * GmailQuotaCost.message(format: format)
             )
             return GmailBatchMultipart.parseResponse(
                 response.data,

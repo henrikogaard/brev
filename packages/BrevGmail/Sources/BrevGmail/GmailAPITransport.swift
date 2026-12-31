@@ -215,8 +215,8 @@ public struct GmailAPITransportConfiguration: Sendable, Equatable {
     public var retryBaseDelay: TimeInterval
     /// Maximum in-request wait. Longer provider delays defer work to a later sync.
     public var retryMaxDelay: TimeInterval
-    /// Minimum spacing between consecutive HTTP batch requests so multi-batch
-    /// syncs stay below Gmail's 250 quota units/second per-user ceiling.
+    /// Minimum spacing between consecutive HTTP batch requests. Gmail also limits how
+    /// many requests one user has open at once, and it runs the parts of a batch side by side.
     public var minBatchInterval: TimeInterval
 
     /// Creates transport configuration.
@@ -375,12 +375,17 @@ public enum GmailAPIError: Error, Sendable, Equatable, LocalizedError, IMAPFallb
                 localized: "Google refused to give Brev access to Gmail.",
                 bundle: .module
             )
-        case .retryable(let statusCode, _): return String(
-                localized: "Gmail isn't available right now (error \(statusCode)).",
+        case .retryable(statusCode: 429, _), .quotaExceeded(.rateLimitExceeded, _), .quotaExceeded(.userRateLimitExceeded, _),
+             .quotaExceeded(.quotaExceeded, _): return String(
+                localized: "Gmail is getting too many requests from Brev right now.",
                 bundle: .module
             )
-        case .quotaExceeded(let reason, _): return String(
-                localized: "Gmail asked Brev to wait (\(reason.rawValue)). Try again later.",
+        case .quotaExceeded(.dailyLimitExceeded, _): return String(
+                localized: "Brev has reached Gmail's limit for today.",
+                bundle: .module
+            )
+        case .retryable(let statusCode, _): return String(
+                localized: "Gmail isn't available right now (error \(statusCode)).",
                 bundle: .module
             )
         case .httpFailure(let statusCode): return String(
@@ -426,6 +431,8 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
     private var pause: (until: Date, error: GmailAPIError)?
     private let sleep: @Sendable (UInt64) async throws -> Void
     private let jitter: @Sendable (TimeInterval) -> TimeInterval
+    /// What this account has spent of Gmail's quota. All its clients share this transport.
+    private let quota = GmailQuotaWindow()
 
     /// Creates a transport with injected credentials and HTTP execution.
     public init(
@@ -559,12 +566,34 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
         }
     }
 
+    /// Units this account has spent in the last minute.
+    var spentQuotaUnits: Int { quota.total(at: now()) }
+
+    /// Waits until `units` fit in what the current task may spend. Opening, sending and changing a message
+    /// never waits here: Gmail decides about those.
+    private func reserveQuota(_ units: Int, isList: Bool = false) async throws {
+        let ceiling: Int = switch GmailRequestPriority.current {
+        case .background: GmailQuotaWindow.backgroundCeiling
+        case .userInitiated: isList ? GmailQuotaWindow.listCeiling : .max
+        }
+        // Others can take the units that this task waited for. It goes ahead after a few tries.
+        for _ in 0 ..< 8 {
+            guard let wait = quota.reserve(units, below: ceiling, at: now()) else { return }
+            try await sleep(UInt64(max(0.05, wait) * 1_000_000_000))
+            try Task.checkCancellation()
+            if let pause = activePause { throw pause.error }
+        }
+        quota.record(units, at: now())
+    }
+
     /// Sends one multipart request to Gmail's HTTP batch endpoint (the REST
     /// base path prefixed with `/batch`, same host). It makes a single attempt
     /// and does not retry: callers fall back to single requests, which carry
     /// retry and re-authentication handling. A paused account sends nothing.
-    func sendBatch(body: Data, boundary: String) async throws -> (data: Data, boundary: String) {
+    /// Gmail charges `quotaUnits`, the sum of the parts.
+    func sendBatch(body: Data, boundary: String, quotaUnits: Int) async throws -> (data: Data, boundary: String) {
         if let pause = activePause { throw pause.error }
+        try await reserveQuota(quotaUnits, isList: true)
         guard var components = URLComponents(url: configuration.baseURL, resolvingAgainstBaseURL: false),
               components.scheme?.lowercased() == "https" else { throw GmailAPIError.invalidRequest }
         components.percentEncodedPath = "/batch" + components.percentEncodedPath
@@ -626,6 +655,8 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
 
     private func perform(_ request: GmailAPIRequest, isAttachment: Bool = false) async throws -> Data {
         if let pause = activePause { throw pause.error }
+        let quotaUnits = GmailQuotaCost.units(for: request)
+        try await reserveQuota(quotaUnits)
         let token: String
         do {
             token = try await accessTokenProvider.accessToken()
@@ -646,6 +677,8 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
                 throw pause.error
             }
             attempt += 1
+            // Gmail charges for a refused request too.
+            if attempt > 1 { quota.record(quotaUnits, at: now()) }
             let result: (Data, URLResponse)
             do {
                 result = try await httpExecutor.data(for: urlRequest)

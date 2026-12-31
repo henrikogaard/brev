@@ -203,6 +203,21 @@ struct GmailAPIBackendTests {
         #expect(await transport.networkCalls == 0)
     }
 
+    @Test("a preview shows the characters Gmail has escaped")
+    func previewIsReadable() async throws {
+        let store = InMemoryGmailAccountStore()
+        try await store.replaceSnapshot(Self.snapshot(messages: [
+            Self.message(
+                id: "quoted", threadID: "quoted", labels: ["INBOX"],
+                snippet: "She said &quot;tea &amp; cake&quot; isn&#39;t &lt;enough&gt;"
+            )
+        ]))
+        let backend = GmailAPIBackend(account: Self.account, transport: StubGmailTransport(), store: store)
+        let provider = try #require(backend.extensionService(CachedMessageHeaderProviding.self))
+        let header = await provider.cachedMessageHeader(messageID: "quoted", folderID: "INBOX")
+        #expect(header?.snippet == "She said \"tea & cake\" isn't <enough>")
+    }
+
     @Test("cached Gmail conversations include other folders and retain an uncached selected anchor")
     func cachedConversationUsesNativeThread() async throws {
         let source = MailSourceID(accountID: Self.account.id, mailboxID: Self.account.id)
@@ -1728,13 +1743,14 @@ struct GmailAPIBackendTests {
         labels: [String],
         payload: GmailMessagePart? = nil,
         raw: String? = nil,
-        internalDate: String = "1787648400000"
+        internalDate: String = "1787648400000",
+        snippet: String? = nil
     ) -> GmailMessage {
         GmailMessage(
             id: id,
             threadID: threadID,
             labelIDs: labels,
-            snippet: "Snippet for \(id)",
+            snippet: snippet ?? "Snippet for \(id)",
             internalDate: internalDate,
             payload: payload,
             raw: raw
