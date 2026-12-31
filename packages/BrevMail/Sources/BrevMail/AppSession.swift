@@ -1749,14 +1749,13 @@ public final class AppSession {
 
         let remaining = toRestore
         let maxConcurrentSecondaryRestores = 2
-        var nextIndex = 0
-        while nextIndex < remaining.count {
-            guard canApplyRestoreResponse(request) else { break }
-            let end = min(nextIndex + maxConcurrentSecondaryRestores, remaining.count)
-            let batch = Array(remaining[nextIndex ..< end])
-            nextIndex = end
+        // Even an empty group pauses here, which would show a single mailbox as still being restored.
+        if !remaining.isEmpty {
             await withTaskGroup(of: Void.self) { group in
-                for account in batch {
+                for (index, account) in remaining.enumerated() {
+                    // Start the next account as soon as one finishes, so a slow server holds up only its own.
+                    if index >= maxConcurrentSecondaryRestores { await group.next() }
+                    guard canApplyRestoreResponse(request) else { break }
                     group.addTask { @MainActor in
                         await self.restoreOneAccount(
                             account,

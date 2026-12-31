@@ -257,7 +257,7 @@ public struct BrevMailRootView: View {
     /// Whether the macOS AI Sidebar column is open. Persisted so relaunching
     /// restores the sidebar exactly as the user left it, in step with the
     /// restored window frame (see `brevRestoresWindowFrame`).
-    @AppStorage("mail.aiSidebar.presented")
+    @BrevPreference("mail.aiSidebar.presented")
     private var isMailContextColumnPresented = true
     #if os(macOS)
     @SceneStorage("mail.context.tab") private var mailContextTab = MailContextColumnTab.sender
@@ -326,7 +326,7 @@ public struct BrevMailRootView: View {
     /// build already matches the restored window — a wrong seed makes the
     /// cluster visibly re-form item by item at every launch once the real
     /// geometry arrives.
-    @AppStorage("mail.reader.lastPaneWidth")
+    @BrevPreference("mail.reader.lastPaneWidth")
     private var lastKnownReaderPaneWidth = Double(
         MailPaneColumnWidthPolicy.readerMinimumWidth(platform: .macOS) ?? 420
     )
@@ -516,19 +516,19 @@ public struct BrevMailRootView: View {
     private static let todaySignInCodeHeaderLimit = 25
     @State private var notificationDelegate = BrevNotificationDelegate()
     @State private var isInitialMailboxSelectionPresented = false
-    @AppStorage(MailProfileStorage.storageKey) private var customProfileStorage = ""
-    @AppStorage("mail.profiles.activeID.v1") private var activeProfileID = MailProfile.allMailboxesID
-    @AppStorage(MailKeyboardPreferences.singleKeyShortcuts) private var singleKeyShortcutsEnabled = true
-    @AppStorage(MailboxSourcePreferencesStorage.storageKey) private var mailboxSourcePreferencesData = Data()
-    @AppStorage(FolderVisibilityPreferencesStorage.storageKey) private var folderVisibilityPreferencesData = Data()
-    @AppStorage(FolderAppearancePreferences.storageKey) private var folderAppearanceData = Data()
-    @AppStorage(FolderAliasPreferencesStorage.storageKey) private var folderAliasPreferencesData = Data()
+    @BrevPreference(MailProfileStorage.storageKey) private var customProfileStorage = ""
+    @BrevPreference("mail.profiles.activeID.v1") private var activeProfileID = MailProfile.allMailboxesID
+    @BrevPreference(MailKeyboardPreferences.singleKeyShortcuts) private var singleKeyShortcutsEnabled = true
+    @BrevPreference(MailboxSourcePreferencesStorage.storageKey) private var mailboxSourcePreferencesData = Data()
+    @BrevPreference(FolderVisibilityPreferencesStorage.storageKey) private var folderVisibilityPreferencesData = Data()
+    @BrevPreference(FolderAppearancePreferences.storageKey) private var folderAppearanceData = Data()
+    @BrevPreference(FolderAliasPreferencesStorage.storageKey) private var folderAliasPreferencesData = Data()
     @State private var localMessageWorkflowStateData = Data()
-    @AppStorage(SmartMailboxSettings.storageKey) private var smartMailboxData = Data()
-    @AppStorage(VIPSenderSettings.Key.senders) private var vipSenderData = Data()
-    @AppStorage(AIWriterSettings.Key.isEnabled) private var aiWriterEnabled = false
-    @AppStorage(AIWriterSettings.Key.consentGiven) private var aiWriterConsentGiven = false
-    @AppStorage(AIWriterSettings.Key.proactiveOnDeviceTriageEnabled)
+    @BrevPreference(SmartMailboxSettings.storageKey) private var smartMailboxData = Data()
+    @BrevPreference(VIPSenderSettings.Key.senders) private var vipSenderData = Data()
+    @BrevPreference(AIWriterSettings.Key.isEnabled) private var aiWriterEnabled = false
+    @BrevPreference(AIWriterSettings.Key.consentGiven) private var aiWriterConsentGiven = false
+    @BrevPreference(AIWriterSettings.Key.proactiveOnDeviceTriageEnabled)
     private var proactiveOnDeviceTriageEnabled = false
     /// Decoded once per persisted-data change. These values are read by many
     /// sidebar/list subtrees during one SwiftUI update; decoding JSON in each
@@ -542,17 +542,17 @@ public struct BrevMailRootView: View {
     /// derivation, so both must not hit UserDefaults/JSONDecoder per body pass.
     @State private var cachedVIPSenderEmails = Set(VIPSenderSettings.load().senders.map(\.email))
     @State private var cachedCustomProfiles = MailProfileStorage.load()
-    @AppStorage(MailboxViewPreferenceKey.readingPanePlacement)
+    @BrevPreference(MailboxViewPreferenceKey.readingPanePlacement)
     private var readingPanePlacementRaw = MailboxReadingPanePlacement.side.rawValue
-    @AppStorage("folders.showStarred") private var showStarredFolders = true
-    @AppStorage("folders.showSnoozed") private var showSnoozedFolders = true
-    @AppStorage("folders.showScheduled") private var showScheduledFolders = true
-    @AppStorage("folders.showAllMail") private var showAllMailFolders = false
-    @AppStorage("folders.showSpam") private var showSpamFolders = true
-    @AppStorage("folders.showTrash") private var showTrashFolders = true
-    @AppStorage("folders.showArchive") private var showArchiveFolders = true
-    @AppStorage("folders.showIcons") private var showSidebarIcons = true
-    @AppStorage(FetchScheduleSettings.Key.interval) private var fetchIntervalRaw =
+    @BrevPreference("folders.showStarred") private var showStarredFolders = true
+    @BrevPreference("folders.showSnoozed") private var showSnoozedFolders = true
+    @BrevPreference("folders.showScheduled") private var showScheduledFolders = true
+    @BrevPreference("folders.showAllMail") private var showAllMailFolders = false
+    @BrevPreference("folders.showSpam") private var showSpamFolders = true
+    @BrevPreference("folders.showTrash") private var showTrashFolders = true
+    @BrevPreference("folders.showArchive") private var showArchiveFolders = true
+    @BrevPreference("folders.showIcons") private var showSidebarIcons = true
+    @BrevPreference(FetchScheduleSettings.Key.interval) private var fetchIntervalRaw =
         FetchScheduleSettings.defaults.interval.rawValue
 
     private let backend: any MailBackend
@@ -1964,7 +1964,7 @@ public struct BrevMailRootView: View {
     #if os(iOS)
     /// iOS presents the Mail Context column as a sheet (no trailing column).
     @State private var isMailContextSheetPresented = false
-    @AppStorage(MailNavigationState.launchHomeKey) private var opensHomeAtLaunch = false
+    @BrevPreference(MailNavigationState.launchHomeKey) private var opensHomeAtLaunch = false
     @State private var showsHomeAssistant = false
     #endif
 
@@ -3859,14 +3859,12 @@ public struct BrevMailRootView: View {
         now: Date
     ) async -> [ProactiveIncomingInvite] {
         let cutoff = now.addingTimeInterval(-ProactiveAssistantEngine.alertScanWindow)
-        var invites: [ProactiveIncomingInvite] = []
         let headersBySource: [(MailSourceID, [MessageHeader])]
         if let inbox {
             headersBySource = inbox
         } else {
-            var collected: [(MailSourceID, [MessageHeader])] = []
-            for section in sections where section.loadError == nil {
-                let owner = backend(for: section.id)
+            let inputs = sections.filter { $0.loadError == nil }.map { ($0, backend(for: $0.id)) }
+            headersBySource = await MailConcurrentWork.map(inputs) { section, owner in
                 var headers: [MessageHeader] = []
                 for folder in section.folders where folder.role == .inbox {
                     if let cached = try? await Self.cachedBoundedMessageHeaders(
@@ -3879,27 +3877,34 @@ public struct BrevMailRootView: View {
                         headers.append(contentsOf: cached)
                     }
                 }
-                collected.append((section.id, headers))
+                return (section.id, headers)
             }
-            headersBySource = collected
         }
 
-        for (sourceID, headers) in headersBySource {
-            let owner = backend(for: sourceID)
-            guard let bodyProvider = owner.extensionService(CachedMessageBodyProviding.self) else { continue }
-            for header in headers.prefix(25) {
-                guard !Task.isCancelled else { return invites }
-                guard let body = await bodyProvider.cachedBody(for: header.id, sourceID: sourceID) else { continue }
-                if let invite = await ProactiveAssistantEngine.extractCachedIncomingInvite(
-                    header: header,
-                    body: body,
-                    sourceID: sourceID,
-                    cachedAttachmentData: { attachment in
-                        await bodyProvider.cachedAttachmentData(attachment, sourceID: sourceID)
-                    }
-                ) {
-                    invites.append(invite)
+        // Today waits for this, so read the accounts side by side and off the main thread.
+        let owners = headersBySource.map { ($0.0, $0.1, backend(for: $0.0)) }
+        return await MailConcurrentWork.map(owners) { sourceID, headers, owner in
+            await Self.cachedIncomingInvites(in: headers, sourceID: sourceID, owner: owner)
+        }.flatMap { $0 }
+    }
+
+    private nonisolated static func cachedIncomingInvites(
+        in headers: [MessageHeader], sourceID: MailSourceID, owner: any MailBackend
+    ) async -> [ProactiveIncomingInvite] {
+        guard let bodyProvider = owner.extensionService(CachedMessageBodyProviding.self) else { return [] }
+        var invites: [ProactiveIncomingInvite] = []
+        for header in headers.prefix(25) {
+            guard !Task.isCancelled else { return invites }
+            guard let body = await bodyProvider.cachedBody(for: header.id, sourceID: sourceID) else { continue }
+            if let invite = await ProactiveAssistantEngine.extractCachedIncomingInvite(
+                header: header,
+                body: body,
+                sourceID: sourceID,
+                cachedAttachmentData: { attachment in
+                    await bodyProvider.cachedAttachmentData(attachment, sourceID: sourceID)
                 }
+            ) {
+                invites.append(invite)
             }
         }
         return invites
@@ -11800,17 +11805,9 @@ public struct BrevMailRootView: View {
                !updatedIDs.isEmpty,
                backend.extendedCapabilities.contains(.cachedMessageHeaders),
                let provider = backend.extensionService(CachedMessageHeaderProviding.self) {
-                var readIDs: [String] = []
-                var updates: [MessageHeader.ID: MessageHeader] = [:]
-                for messageID in updatedIDs {
-                    if let cached = await provider.cachedMessageHeader(
-                        messageID: messageID,
-                        folderID: updatedFolderID
-                    ) {
-                        if cached.isRead { readIDs.append(messageID) }
-                        updates[messageID] = cached
-                    }
-                }
+                // One read for the whole change: a big sync can update hundreds of messages at once.
+                let updates = await provider.cachedMessageHeaders(messageIDs: updatedIDs, folderID: updatedFolderID)
+                let readIDs = updatedIDs.filter { updates[$0]?.isRead == true }
                 if !updates.isEmpty {
                     navigation.unifiedInboxChange.send(.init(
                         origin: .backend(ObjectIdentifier(backend)), folderID: updatedFolderID, updated: updates
@@ -12196,7 +12193,7 @@ private struct CompactReaderWebViewPrewarmer: View {
     let recycler: ThreadWebViewStoreRecycler
 
     @Environment(\.htmlBodyRenderTarget) private var renderTarget
-    @AppStorage(MailboxViewPreferenceKey.useRichRenderer) private var useRichRenderer = true
+    @BrevPreference(MailboxViewPreferenceKey.useRichRenderer) private var useRichRenderer = true
 
     var body: some View {
         Color.clear
