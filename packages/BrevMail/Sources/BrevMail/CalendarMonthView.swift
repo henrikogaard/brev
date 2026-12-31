@@ -197,9 +197,7 @@ public struct CalendarMonthView: View {
         #endif
         .padding(.vertical, BrevSpacing.sm)
         .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(BrevSeparator.color(for: theme))
-                .frame(height: 0.5)
+            BrevHairline(BrevSeparator.color(for: theme))
         }
         .accessibilityHidden(true)
     }

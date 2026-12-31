@@ -1,0 +1,130 @@
+/*
+ Brev - Mail Client for macOS and iOS
+ Copyright (c) 2026 Brev contributors
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the conditions in the LICENSE file.
+ */
+
+import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
+
+extension View {
+    /// A right-click menu for a row. Use it instead of `contextMenu` wherever rows are clicked to select them.
+    ///
+    /// On macOS 27 AppKit asks the row under every mouse-down for its menu. SwiftUI then builds all of it, symbols
+    /// and submenus included, and builds it again whenever the list changes. For a message row that took longer
+    /// than selecting the message, and more so for every row clicked before it.
+    func mailRowMenu(@ViewBuilder _ content: @escaping () -> some View) -> some View {
+        contextMenu { MailRowMenu(content: content) }
+    }
+}
+
+/// A row's menu, left empty when only a plain click asked for it.
+private struct MailRowMenu<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    #if os(macOS)
+    @State private var hold = MailRowMenuHold()
+    #endif
+
+    var body: some View {
+        #if os(macOS)
+        if !hold.isHeld() { content() }
+        #else
+        content()
+        #endif
+    }
+}
+
+#if os(macOS)
+/// Whether one row's menu is held back.
+@MainActor
+@Observable
+final class MailRowMenuHold {
+    /// Changes when the menu may be built after all, so SwiftUI asks for it again.
+    private var releases = 0
+    @ObservationIgnored private var held = false
+    @ObservationIgnored private var isBuilt = false
+
+    /// Asked while SwiftUI makes the menu.
+    func isHeld() -> Bool {
+        _ = releases
+        if !held, !isBuilt {
+            held = MailRowMenuClicks.shared.hold(self)
+            isBuilt = !held
+        }
+        return held
+    }
+
+    /// Lets the next request build the menu.
+    func release() {
+        guard held else { return }
+        held = false
+        isBuilt = true
+        releases += 1
+    }
+}
+
+/// Tells a click that can open a menu from one that cannot. The left button without Control cannot; everything
+/// else can: the right button, the keyboard and the accessibility tools.
+@MainActor
+final class MailRowMenuClicks {
+    static let shared = MailRowMenuClicks()
+
+    private var monitor: Any?
+    /// The clicked row, while AppKit handles a plain mouse-down.
+    private weak var plainClickRow: NSView?
+    private let held = NSMapTable<NSView, NSHashTable<MailRowMenuHold>>.weakToStrongObjects()
+
+    private init() {
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            MainActor.assumeIsolated { self?.willHandle(event) }
+            return event
+        }
+    }
+
+    func willHandle(_ event: NSEvent) {
+        guard let row = Self.row(at: event) else { return }
+        if event.type == .leftMouseDown, !event.modifierFlags.contains(.control) {
+            // These tools open the menu without an event that would release it.
+            let workspace = NSWorkspace.shared
+            guard !workspace.isVoiceOverEnabled, !workspace.isSwitchControlEnabled else { return }
+            plainClickRow = row
+            DispatchQueue.main.async { self.plainClickRow = nil }
+        } else {
+            guard let holds = held.object(forKey: row)?.allObjects, !holds.isEmpty else { return }
+            held.removeObject(forKey: row)
+            for hold in holds {
+                hold.release()
+            }
+            // AppKit asks for the menu next. SwiftUI only takes the change in with a layout pass.
+            row.layoutSubtreeIfNeeded()
+        }
+    }
+
+    /// Holds a menu back if a plain click is what asked for it.
+    fileprivate func hold(_ hold: MailRowMenuHold) -> Bool {
+        guard let plainClickRow else { return false }
+        let holds = held.object(forKey: plainClickRow) ?? .weakObjects()
+        holds.add(hold)
+        held.setObject(holds, forKey: plainClickRow)
+        return true
+    }
+
+    /// The list row under the pointer, or the window's content where rows are not a list's.
+    private static func row(at event: NSEvent) -> NSView? {
+        guard let content = event.window?.contentView else { return nil }
+        var view = (content.superview ?? content).hitTest(event.locationInWindow)
+        while let candidate = view, !(candidate is NSTableRowView) {
+            view = candidate.superview
+        }
+        return view ?? content
+    }
+}
+#endif

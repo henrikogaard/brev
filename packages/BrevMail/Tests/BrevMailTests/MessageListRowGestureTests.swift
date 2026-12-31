@@ -97,7 +97,7 @@ struct MessageListRowGestureTests {
     }
 
     @Test("selected disclosure routes through wide, compact and stacked layouts",
-          arguments: [600.0, 340.0, 190.0], [false, true])
+          arguments: [600.0, 340.0, 150.0], [false, true])
     func chevronDelivery(width: Double, compact: Bool) async throws {
         let fixture = HostedGestureRow(width: width, compact: compact)
         defer { fixture.close() }
@@ -145,9 +145,9 @@ struct MessageListRowGestureTests {
         defer { fixture.close() }
         try await fixture.waitForChevron()
         let oldFrame = try #require(fixture.toggleFrame)
-        fixture.state.width = 190
+        fixture.state.width = 150
         try await fixture.waitUntil("resized row and chevron") {
-            fixture.rowFrame.width == 190 && fixture.hasChevron && fixture.toggleFrame != oldFrame
+            fixture.rowFrame.width == 150 && fixture.hasChevron && fixture.toggleFrame != oldFrame
         }
         let frame = try #require(fixture.toggleFrame)
         #expect(frame != oldFrame)
@@ -261,7 +261,15 @@ private final class HostedGestureRow {
     }
 
     var hoverTrackingAreas: [NSTrackingArea] {
-        host.trackingAreas.filter { $0.options.contains(.mouseEnteredAndExited) }
+        rowTracking?.trackingAreas.filter { $0.options.contains(.mouseEnteredAndExited) } ?? []
+    }
+
+    /// The view behind the parent row that follows the pointer.
+    private var rowTracking: MessageListRowTrackingView? {
+        func all(in view: NSView) -> [MessageListRowTrackingView] {
+            (view as? MessageListRowTrackingView).map { [$0] } ?? view.subviews.flatMap { all(in: $0) }
+        }
+        return all(in: host).first { host.convert($0.bounds, from: $0).midY.rounded() == rowFrame.midY.rounded() }
     }
 
     func waitForRow() async throws {
@@ -320,9 +328,9 @@ private final class HostedGestureRow {
         for area in hoverTrackingAreas {
             let event = HostingTrackingEvent(area: area, point: location, hostWindow: window, entered: entered)
             if entered {
-                host.mouseEntered(with: event)
+                rowTracking?.mouseEntered(with: event)
             } else {
-                host.mouseExited(with: event)
+                rowTracking?.mouseExited(with: event)
             }
         }
         await Task.yield()

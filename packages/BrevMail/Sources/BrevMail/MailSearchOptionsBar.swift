@@ -46,7 +46,7 @@ struct MailSearchOptionsBar: View {
         .padding(.vertical, BrevSpacing.xs)
         #if os(iOS)
             .overlay(alignment: .bottom) {
-                Rectangle().fill(BrevSeparator.color(for: theme)).frame(height: 0.5)
+                BrevHairline(BrevSeparator.color(for: theme))
             }
         #endif
     }

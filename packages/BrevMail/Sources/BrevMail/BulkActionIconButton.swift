@@ -326,9 +326,7 @@ struct MailBulkActionBar<Overflow: View>: View {
         .padding(.vertical, BrevSpacing.sm)
         .background(Color.clear)
         .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(BrevSeparator.color(for: theme))
-                .frame(height: 0.5)
+            BrevHairline(BrevSeparator.color(for: theme))
         }
     }
 }

@@ -358,11 +358,9 @@ struct SubscriptionsView: View {
                     row(for: group)
                         .padding(.horizontal, BrevSpacing.lg)
                         .overlay(alignment: .bottom) {
-                            Rectangle()
-                                .fill(BrevSeparator.color(for: theme))
-                                .frame(height: 0.5)
+                            BrevHairline(BrevSeparator.color(for: theme))
                         }
-                        .contextMenu { menu(for: group) }
+                        .mailRowMenu { menu(for: group) }
                 }
             }
             // Under the page's title, with the buttons near the sender they
@@ -390,7 +388,7 @@ struct SubscriptionsView: View {
                         .tint(theme.accent.color)
                     }
                 }
-                .contextMenu { menu(for: group) }
+                .mailRowMenu { menu(for: group) }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)

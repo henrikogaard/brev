@@ -309,7 +309,7 @@ struct ThreadMessageCard: View {
             }
         }
         .overlay(alignment: .top) {
-            Rectangle().fill(theme.textPrimary.color.opacity(0.10)).frame(height: 0.5)
+            BrevHairline(theme.textPrimary.color.opacity(0.10))
         }
         .padding(.horizontal, BrevSpacing.md)
         .padding(.vertical, interfaceDensity.desktopSpacing(BrevSpacing.xs))

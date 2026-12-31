@@ -51,9 +51,7 @@ struct CollapsibleOptionsStrip<Content: View>: View {
         .accessibilityValue(summary)
         .background(Color.clear)
         .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(BrevSeparator.color(for: theme))
-                .frame(height: 0.5)
+            BrevHairline(BrevSeparator.color(for: theme))
         }
     }
 

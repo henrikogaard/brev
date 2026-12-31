@@ -220,15 +220,16 @@ public final class CalendarBrowsingModel {
         var byDay: [Date: [PIMEventOccurrence]] = [:]
         var undated: [PIMEventOccurrence] = []
         for occurrence in visible {
-            if let day = CalendarEventPresentation.dayStart(
+            guard let start = CalendarEventPresentation.dayStart(
                 for: occurrence,
                 calendar: calendar
-            ) {
-                if byDay[day] == nil { order.append(day) }
-                byDay[day, default: []].append(occurrence)
-            } else {
+            ) else {
                 undated.append(occurrence)
+                continue
             }
+            guard let day = listedDay(for: occurrence, startingOn: start) else { continue }
+            if byDay[day] == nil { order.append(day) }
+            byDay[day, default: []].append(occurrence)
         }
         var sections = order.sorted().map { day in
             DaySection(
@@ -245,6 +246,14 @@ public final class CalendarBrowsingModel {
         }
         memoizedDays = sections
         return sections
+    }
+
+    /// The agenda starts at the selected day, though the week beside it also holds the days
+    /// before. An event still running from an earlier day is listed under the selected day.
+    private func listedDay(for occurrence: PIMEventOccurrence, startingOn day: Date) -> Date? {
+        guard viewMode == .agenda, day < selectedDay else { return day }
+        return CalendarGridLayout.coversDay(occurrence, day: selectedDay, calendar: calendar)
+            ? selectedDay : nil
     }
 
     // MARK: - Grid navigation
@@ -764,8 +773,20 @@ public final class CalendarBrowsingModel {
         }
     }
 
-    private func recomputeProjection() {
+    /// What the projection reads. On the Mac the agenda stands beside its whole week,
+    /// so the days before the selected one are needed as well.
+    private var projectionInterval: DateInterval {
         let interval = activeInterval
+        #if os(macOS)
+        if viewMode == .agenda, let weekStart = selectedWeekDays.first, weekStart < interval.start {
+            return DateInterval(start: weekStart, end: interval.end)
+        }
+        #endif
+        return interval
+    }
+
+    private func recomputeProjection() {
+        let interval = projectionInterval
         let allDayInterval = DateInterval(
             start: CalendarEventPresentation.floatingDay(interval.start, from: calendar.timeZone, to: .gmt),
             end: CalendarEventPresentation.floatingDay(interval.end, from: calendar.timeZone, to: .gmt)

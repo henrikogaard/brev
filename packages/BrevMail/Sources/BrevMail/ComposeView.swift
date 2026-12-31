@@ -1458,7 +1458,7 @@ public struct ComposeView: View {
         .padding(.horizontal, BrevSpacing.md)
         .padding(.vertical, BrevSpacing.xs)
         .overlay(alignment: .bottom) {
-            Rectangle().fill(theme.border.color).frame(height: 0.5)
+            BrevHairline(theme.border.color)
         }
     }
 

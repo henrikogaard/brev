@@ -530,6 +530,19 @@ struct MailContextTabBar: View {
     }
 }
 
+enum MailContextToolbarPolicy {
+    /// The toggle, with the space around it.
+    static let toggleWidth: CGFloat = 40
+    /// What the reader's actions take up when all of them show.
+    static let readerActionsWidth: CGFloat = 340
+
+    /// The room above the column beside the toggle. None in a narrow reader, whose actions need some of it.
+    static func tabsWidth(columnWidth: CGFloat, readerFitsItsActions: Bool) -> CGFloat? {
+        guard readerFitsItsActions, columnWidth > toggleWidth else { return nil }
+        return columnWidth - toggleWidth
+    }
+}
+
 /// The hairline between the reader and the AI Sidebar. The list and reader
 /// already meet at one; the inspector's edge had only a change of grey (#405).
 private struct MailContextColumnLeadingEdge: View {
@@ -681,6 +694,9 @@ struct MailContextInspectorModifier: ViewModifier {
     /// live resize. Nil only before `onChange(initial:)` first runs; until then
     /// the column follows `isPresented` directly.
     @State private var columnPresentation: Bool?
+    @State private var columnWidth: CGFloat = 0
+    /// Not the width itself, which would update the toolbar for every step of a resize.
+    @State private var readerFitsItsActions = false
 
     /// Shows or hides the column without animation, so AppKit starts no live
     /// resize.
@@ -746,6 +762,11 @@ struct MailContextInspectorModifier: ViewModifier {
 
         if platform == .macOS, let width = MailPaneColumnWidthPolicy.mailContext(platform: platform) {
             content
+                .onGeometryChange(for: Bool.self) {
+                    $0.size.width >= MailContextToolbarPolicy.readerActionsWidth
+                } action: {
+                    readerFitsItsActions = $0
+                }
                 .inspector(isPresented: Binding(
                     get: { columnPresentation ?? isPresented },
                     set: { presented in
@@ -757,6 +778,7 @@ struct MailContextInspectorModifier: ViewModifier {
                     }
                 )) {
                     columnHost
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { columnWidth = $0 }
                         .inspectorColumnWidth(
                             min: width.minimum,
                             ideal: width.ideal,
@@ -772,11 +794,19 @@ struct MailContextInspectorModifier: ViewModifier {
                             // its overflow menu.
                             #if compiler(>=6.2)
                             if #available(macOS 26.0, *) {
-                                ToolbarSpacer(.flexible, placement: .primaryAction)
                                 if isPresented {
                                     ToolbarItem(placement: .primaryAction) {
+                                        // As wide as the column, so the reader's actions end where
+                                        // the reader does. A stretchy space here shared the room
+                                        // with the one before them, and they floated in the middle.
                                         MailContextTabBar(selection: $selectedTab)
                                             .padding(.leading, BrevSpacing.xs)
+                                            .frame(
+                                                minWidth: MailContextToolbarPolicy.tabsWidth(
+                                                    columnWidth: columnWidth, readerFitsItsActions: readerFitsItsActions
+                                                ),
+                                                alignment: .trailing
+                                            )
                                     }
                                     .sharedBackgroundVisibility(.hidden)
                                 }

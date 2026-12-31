@@ -166,4 +166,20 @@ struct MailContextColumnWidthPolicyTests {
         ) == 290)
     }
 }
+
+@Suite("AI Sidebar toolbar room")
+struct MailContextToolbarPolicyTests {
+    @Test("the reader's icons end at the column, or beside the toggle when it is closed")
+    func tabsTakeTheColumnsWidth() throws {
+        let open = try #require(MailContextToolbarPolicy.tabsWidth(columnWidth: 320, readerFitsItsActions: true))
+        let columnWidth = open + MailContextToolbarPolicy.toggleWidth
+        #expect(columnWidth == 320)
+        #expect(MailContextToolbarPolicy.tabsWidth(columnWidth: 0, readerFitsItsActions: true) == nil)
+    }
+
+    @Test("a narrow reader keeps the room for its own icons")
+    func aNarrowReaderKeepsTheRoom() {
+        #expect(MailContextToolbarPolicy.tabsWidth(columnWidth: 320, readerFitsItsActions: false) == nil)
+    }
+}
 #endif

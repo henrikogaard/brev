@@ -236,6 +236,7 @@ struct CalendarBrowsingModelTests {
         summary: String? = nil,
         location: String? = nil,
         start: Date? = nil,
+        end: Date? = nil,
         isAllDay: Bool = false,
         syncedAt: Date = fixedNow
     ) -> PIMEvent {
@@ -247,6 +248,7 @@ struct CalendarBrowsingModelTests {
             summary: summary,
             location: location,
             start: start,
+            end: end,
             isAllDay: isAllDay,
             syncedAt: syncedAt
         )
@@ -768,6 +770,47 @@ struct CalendarBrowsingModelTests {
         #expect(model.days[1].events.map(\.id) == ["later"])
         #expect(model.days[2].id == "undated")
         #expect(model.days[2].day == nil)
+    }
+
+    @Test("the agenda starts at the selected day and lists running events there")
+    func agendaStartsAtSelectedDay() async throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        // Tuesday to Thursday of one week.
+        let dates = try [29, 30, 31].map {
+            try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: $0, hour: 9)))
+        }
+        let thursday = calendar.startOfDay(for: dates[2])
+        let model = try await makeModel(
+            sources: [Self.source(id: "s1")],
+            events: [
+                "s1|c1": [
+                    Self.event(
+                        id: "past", sourceID: "s1", collectionID: "c1",
+                        start: dates[0], end: dates[0].addingTimeInterval(3600)
+                    ),
+                    Self.event(
+                        id: "running", sourceID: "s1", collectionID: "c1",
+                        start: dates[1], end: dates[2].addingTimeInterval(7200)
+                    ),
+                    Self.event(
+                        id: "today", sourceID: "s1", collectionID: "c1",
+                        start: dates[2], end: dates[2].addingTimeInterval(3600)
+                    ),
+                ],
+            ]
+        )
+
+        await model.load()
+        model.selectDay(dates[2])
+
+        #expect(model.days.map(\.day) == [thursday])
+        #expect(model.days.first?.events.map(\.id) == ["running", "today"])
+        #if os(macOS)
+        // The week beside the agenda still shows the days before.
+        #expect(model.events(onDay: dates[0]).map(\.id) == ["past"])
+        #expect(model.events(onDay: dates[1]).map(\.id) == ["running"])
+        #endif
     }
 
     // MARK: - Staleness

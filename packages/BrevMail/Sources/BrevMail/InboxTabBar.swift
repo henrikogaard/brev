@@ -47,9 +47,7 @@ private struct InboxTabBarModifier: ViewModifier {
     func body(content: Content) -> some View {
         bar(content)
             .overlay(alignment: .bottom) {
-                Rectangle()
-                    .fill(BrevSeparator.color(for: theme))
-                    .frame(height: 0.5)
+                BrevHairline(BrevSeparator.color(for: theme))
             }
             .mailDenseListChromeDynamicType()
     }

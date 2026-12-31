@@ -176,6 +176,13 @@ final class MessageListViewport {
     /// A second window shift must wait for the final offset correction or cancellation.
     var hasPendingRestore: Bool { !anchors.isEmpty }
 
+    init() {
+        #if os(macOS)
+        // Listens from here on; made during a scroll it would miss that the list is moving.
+        _ = MailLiveScrollMonitor.shared
+        #endif
+    }
+
     func register(_ marker: Marker, id: String) {
         markers.setObject(id as NSString, forKey: marker)
         guard waitingForRow == id else { return }
@@ -194,6 +201,33 @@ final class MessageListViewport {
         cancelRestore()
         start = nil
     }
+
+    #if os(macOS)
+    /// Waits for the list to come to rest before a page of older mail goes in.
+    ///
+    /// Adding a page takes the list several frames, which showed as a jerk in the middle of every longer scroll.
+    /// It ends early when little of the list is left to scroll through.
+    func waitForScrollToPause(
+        isScrolling: @MainActor () -> Bool = { MailLiveScrollMonitor.shared.isLiveScrolling }
+    ) async {
+        while isScrolling(), !Task.isCancelled, let left = screensBelow, left > Self.scrollReserve {
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+    }
+
+    nonisolated static let scrollReserve: CGFloat = 0.5
+
+    /// How far the list goes on below what shows, counted in heights of the visible part.
+    private var screensBelow: CGFloat? {
+        for case let marker as Marker in markers.keyEnumerator() {
+            guard let scroll = geometry(of: marker)?.scroll, let document = scroll.documentView else { continue }
+            let visible = scroll.contentView.bounds
+            guard visible.height > 0 else { return nil }
+            return (document.frame.maxY - visible.maxY) / visible.height
+        }
+        return nil
+    }
+    #endif
 
     /// Capture immediately before changing the data, never before an
     /// asynchronous fetch. Someone at the very top should see new arrivals.
@@ -354,6 +388,7 @@ final class MessageListViewport {
     #endif
 }
 
+/// Places a row in its list's viewport. On macOS the row's own `MessageListRowTracking` carries it.
 struct MessageListViewportMarker {
     let id: String
     let viewport: MessageListViewport
@@ -384,7 +419,7 @@ final class FirstRowProbe {
     }
 }
 
-final class FirstRowMarker: NSView {
+class FirstRowMarker: NSView {
     var probe = FirstRowProbe.launch
     private var scheduled = false
 
@@ -431,22 +466,6 @@ final class FirstRowMarker: NSView {
     }
 }
 #endif
-
-extension MessageListViewportMarker: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView {
-        #if DEBUG
-        if FirstRowProbe.launch.pending { return FirstRowMarker() }
-        #endif
-        return NSView()
-    }
-
-    func updateNSView(_ view: NSView, context: Context) {
-        viewport.register(view, id: id)
-        #if DEBUG
-        (view as? FirstRowMarker)?.checkVisibilityAfterLayout()
-        #endif
-    }
-}
 #else
 extension MessageListViewportMarker: UIViewRepresentable {
     func makeUIView(context: Context) -> UIView { UIView() }

@@ -45,6 +45,8 @@ public struct ContactsRootView: View {
     /// Drives iOS push navigation onto the detail column on selection.
     @State private var preferredCompactColumn = NavigationSplitViewColumn
         .sidebar
+    /// The first contact under the letter chosen in the list's heading.
+    @State private var scrollTarget: PIMContact.ID?
     /// The sheet request: a new contact, or an edit of the cached one.
     @State private var editorRequest: EditorRequest?
 
@@ -142,6 +144,22 @@ public struct ContactsRootView: View {
 
     // MARK: - List column
 
+    #if os(macOS)
+    @ViewBuilder
+    private var letterMenu: some View {
+        let sections = model.sections
+        if ContactsListView.isLong(sections) {
+            ContactsLetterMenu(sections: sections) { scrollTarget = $0 }
+                .labelStyle(.iconOnly)
+                .foregroundStyle(theme.textSecondary.color)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help(String(localized: "Jump to letter", bundle: .module))
+        }
+    }
+    #endif
+
     private var listColumn: some View {
         VStack(spacing: 0) {
             notices
@@ -171,7 +189,7 @@ public struct ContactsRootView: View {
             }
             #if os(macOS)
             if model.hasSources {
-                PIMListHeader(title: listTitle, count: model.visibleContacts.count) {}
+                PIMListHeader(title: listTitle, count: model.visibleContacts.count) { letterMenu }
             }
             #endif
             content
@@ -214,7 +232,8 @@ public struct ContactsRootView: View {
         } else {
             ContactsListView(
                 sections: sections,
-                selectedContactID: Bindable(model).selectedContactID.showingPIMDetail(in: $preferredCompactColumn)
+                selectedContactID: Bindable(model).selectedContactID.showingPIMDetail(in: $preferredCompactColumn),
+                scrollTarget: $scrollTarget
             )
             #if os(iOS)
             .refreshable { await syncNowWithReplay() }

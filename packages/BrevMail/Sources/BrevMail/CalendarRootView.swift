@@ -920,7 +920,8 @@ public struct CalendarRootView: View {
     #endif
 }
 
-/// The next seven days beside the agenda.
+/// The selected day's week beside the agenda. iPhone and iPad show the next seven days,
+/// since only a few of them fit.
 private struct CalendarComingWeekView: View {
     @Environment(\.calendar) private var calendar
 
@@ -937,7 +938,11 @@ private struct CalendarComingWeekView: View {
     @State private var focusedDay: Date?
 
     var body: some View {
+        #if os(macOS)
+        let days = model.selectedWeekDays
+        #else
         let days = (0 ..< 7).compactMap { calendar.date(byAdding: .day, value: $0, to: model.selectedDay) }
+        #endif
         CalendarWeekView(
             days: days,
             allDayFor: { model.allDayEvents(onDay: $0) },

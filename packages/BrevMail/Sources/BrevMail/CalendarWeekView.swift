@@ -26,7 +26,11 @@ public struct CalendarWeekView: View {
     @Environment(\.layoutDirection) private var layoutDirection
     @State private var showEntireWeek = false
     /// Hour height, ruler width and today circle scale with Dynamic Type.
-    @ScaledMetric(relativeTo: .caption) private var hourHeight: CGFloat = 28
+    #if os(macOS)
+    @ScaledMetric(relativeTo: .caption) private var hourHeight: CGFloat = 40
+    #else
+    @ScaledMetric(relativeTo: .caption) private var hourHeight: CGFloat = 56
+    #endif
     @ScaledMetric(relativeTo: .caption) private var scaledRulerWidth: CGFloat = 48
     private var rulerWidth: CGFloat { min(86, max(44, scaledRulerWidth)) }
     @ScaledMetric(relativeTo: .subheadline) private var dayCircleSize: CGFloat = 28
@@ -125,20 +129,14 @@ public struct CalendarWeekView: View {
     private func columns(_ days: [Date], compactHeader: Bool, canZoom: Bool = false) -> some View {
         let lanes = days.map(lanesFor)
         let overview = canZoom && !compactHeader
-        #if os(iOS)
-        let height = hourHeight * 2
         let timed = lanes.flatMap { $0 }
         let start = timed.isEmpty ? 8 : CalendarGridLayout.initialHour(in: timed, selected: selectedOccurrenceID)
-        #else
-        let height = hourHeight
-        let start = 0
-        #endif
         return VStack(spacing: 0) {
             headerRow(days, compact: compactHeader, canZoom: canZoom)
             if days.contains(where: { !allDayFor($0).isEmpty }) {
                 allDayRow(days, overview: overview)
             }
-            CalendarTimeGrid(minimumHourHeight: height, initialHour: start) { hourHeight in
+            CalendarTimeGrid(minimumHourHeight: hourHeight, initialHour: start) { hourHeight in
                 HStack(spacing: 0) {
                     hourRuler(hourHeight: hourHeight)
                     ForEach(days.indices, id: \.self) { index in
@@ -151,11 +149,7 @@ public struct CalendarWeekView: View {
                             day: days[index],
                             overview: overview
                         )
-                        #if os(iOS)
-                        .overlay(alignment: .leading) {
-                            BrevSeparator.color(for: theme).frame(width: 0.5)
-                        }
-                        #endif
+                        .overlay(alignment: .leading) { CalendarGridLine(axis: .vertical) }
                     }
                 }
             }
@@ -204,12 +198,12 @@ public struct CalendarWeekView: View {
                         Text(day.formatted(
                             CalendarGridLayout.displayStyle(.dateTime.weekday(.abbreviated), calendar: calendar)
                         ))
-                        .brevFont(.caption)
+                        .brevFont(.caption, desktopSize: 12)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                         .foregroundStyle(theme.textSecondary.color)
                         Text(day.formatted(CalendarGridLayout.displayStyle(.dateTime.day(), calendar: calendar)))
-                            .brevFont(.subheadline)
+                            .brevFont(.subheadline, desktopSize: 16)
                             .foregroundStyle(
                                 isToday(day)
                                     ? theme.onAccent.color
@@ -273,7 +267,7 @@ public struct CalendarWeekView: View {
             }
         }
         .padding(.vertical, BrevSpacing.xs)
-        .background(theme.bgSecondary.color)
+        .modifier(CalendarAllDayBackground())
         .accessibilityElement(children: .contain)
         .accessibilityLabel(
             String(localized: "All-day events", bundle: .module)
@@ -291,9 +285,7 @@ public struct CalendarWeekView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                     .monospacedDigit()
-                #if os(iOS)
                     .alignmentGuide(.top) { $0[VerticalAlignment.center] }
-                #endif
                     .frame(height: hourHeight, alignment: .top)
             }
         }

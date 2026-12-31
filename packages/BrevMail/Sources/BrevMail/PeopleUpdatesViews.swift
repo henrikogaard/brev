@@ -147,7 +147,7 @@ struct UpdatesBundleRowView<ChildContent: View>: View {
                 }
             }
             .padding(.vertical, BrevSpacing.xs)
-            .contextMenu {
+            .mailRowMenu {
                 if canArchive {
                     Button(action: onArchiveBundle) {
                         Label(String(localized: "Archive All", bundle: .module), systemImage: "archivebox")
