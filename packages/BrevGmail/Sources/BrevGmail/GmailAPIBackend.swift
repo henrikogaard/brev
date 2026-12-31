@@ -1257,7 +1257,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
 
     private func replayListing(_ replay: ListingReplay, in folder: Folder, generation: UUID) async throws
         -> (headers: [MessageHeader], nextPageToken: String?) {
-        let local = try await cachedListingMessages(replay.ids)
+        let local = try await cachedMessages(ids: replay.ids)
         let labels = try lock.withLock {
             guard generation == listingGeneration else { throw CancellationError() }
             return labelCatalog
@@ -1306,7 +1306,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         )
         var seen = Set<MessageHeader.ID>()
         let ids = page.messages.map(\.id).filter { seen.insert($0).inserted }
-        let cached = try await cachedListingMessages(ids)
+        let cached = try await cachedMessages(ids: ids)
         // A cached message may have entered this label since the last delta.
         // Refresh its membership before marking even the first page complete.
         let missing = ids.filter { id in
@@ -1330,7 +1330,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         return message.labelIDs.contains(folder.id)
     }
 
-    private func cachedListingMessages(_ ids: [String]) async throws -> [String: GmailMessage] {
+    /// Reads messages from the store in one go when it can. IDs without a row are left out.
+    private func cachedMessages(ids: [String]) async throws -> [String: GmailMessage] {
         if let reader = store as? any GmailStoreAcceleratedRead {
             return try await reader.messages(accountID: account.id, messageIDs: ids)
         }
@@ -1576,15 +1577,34 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
 
     /// Reads one cached message by ID, preserving the requested label membership without network access.
     public func cachedMessageHeader(messageID: MessageHeader.ID, folderID: Folder.ID) async -> MessageHeader? {
-        guard let message = try? await store.message(accountID: account.id, messageID: messageID) else {
-            guard folderID == Self.draftsFolder.id else { return nil }
-            return await localDraftHeaders(in: Self.draftsFolder).first { $0.id == messageID }
+        await cachedMessageHeaders(messageIDs: [messageID], folderID: folderID)[messageID]
+    }
+
+    /// Reads cached messages by ID with one store read and one label lookup, without network access.
+    public func cachedMessageHeaders(
+        messageIDs: [MessageHeader.ID], folderID: Folder.ID
+    ) async -> [MessageHeader.ID: MessageHeader] {
+        guard !messageIDs.isEmpty else { return [:] }
+        let messages = await (try? cachedMessages(ids: messageIDs)) ?? [:]
+        let members = messages.values.filter { message in
+            folderID == "ALL_MAIL"
+                ? !message.labelIDs.contains("TRASH") && !message.labelIDs.contains("SPAM")
+                : message.labelIDs.contains(folderID)
         }
-        let belongsToFolder = folderID == "ALL_MAIL"
-            ? !message.labelIDs.contains("TRASH") && !message.labelIDs.contains("SPAM")
-            : message.labelIDs.contains(folderID)
-        guard belongsToFolder, let labels = try? await store.labels(accountID: account.id) else { return nil }
-        return Self.header(from: message, folderID: folderID, labels: labels)
+        var headers: [MessageHeader.ID: MessageHeader] = [:]
+        if !members.isEmpty, let labels = try? await store.labels(accountID: account.id) {
+            let labelNameByID = Self.labelNameMap(from: labels)
+            for message in members {
+                headers[message.id] = Self.header(from: message, folderID: folderID, labelNameByID: labelNameByID)
+            }
+        }
+        if folderID == Self.draftsFolder.id, messageIDs.contains(where: { messages[$0] == nil }) {
+            let missing = Set(messageIDs).subtracting(messages.keys)
+            for header in await localDraftHeaders(in: Self.draftsFolder) where missing.contains(header.id) {
+                headers[header.id] = header
+            }
+        }
+        return headers
     }
 
     /// Returns unexpired Gmail History fresh-delivery message IDs observed at or after `since`.
