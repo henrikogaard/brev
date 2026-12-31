@@ -69,6 +69,8 @@ actor FakeJMAPServer {
     private var queriedIDs: [String] = []
     /// Leaves `state` out of `Email/get`, which RFC 8620 does not allow.
     private var omitsEmailState = false
+    /// Emails the server refuses to change or delete.
+    private var lockedIDs: Set<String> = []
     /// `SetError` type for every submission, which then delivers nothing.
     private var submissionRejection: String?
     private var identities = [(id: "id-1", email: "kari@example.org")]
@@ -100,6 +102,8 @@ actor FakeJMAPServer {
     }
 
     func failRequests(_ failure: (@Sendable (JMAPRequest) throws -> Void)?) { requestFailure = failure }
+
+    func lock(ids: Set<String>) { lockedIDs = ids }
 
     func rejectSubmissions(type: String) { submissionRejection = type }
 
@@ -469,6 +473,10 @@ actor FakeJMAPServer {
                 notUpdated[id] = Self.notFound
                 continue
             }
+            guard !lockedIDs.contains(id) else {
+                notUpdated[id] = Self.forbidden
+                continue
+            }
             apply(patch.objectValue ?? [:], to: id)
             updated[id] = .null
         }
@@ -477,6 +485,10 @@ actor FakeJMAPServer {
         for id in Self.destroyIDs(in: call) {
             guard emails[id] != nil else {
                 notDestroyed[id] = Self.notFound
+                continue
+            }
+            guard !lockedIDs.contains(id) else {
+                notDestroyed[id] = Self.forbidden
                 continue
             }
             remove(id: id)
@@ -489,6 +501,7 @@ actor FakeJMAPServer {
     }
 
     private static let notFound: JMAPJSONValue = .object(["type": .string("notFound")])
+    private static let forbidden: JMAPJSONValue = .object(["type": .string("forbidden")])
 
     private func apply(_ patch: [String: JMAPJSONValue], to id: String) {
         for (path, value) in patch {
