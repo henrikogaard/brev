@@ -358,9 +358,7 @@ struct SubscriptionsView: View {
                     row(for: group)
                         .padding(.horizontal, BrevSpacing.lg)
                         .overlay(alignment: .bottom) {
-                            Rectangle()
-                                .fill(BrevSeparator.color(for: theme))
-                                .frame(height: 0.5)
+                            BrevHairline(BrevSeparator.color(for: theme))
                         }
                         .contextMenu { menu(for: group) }
                 }

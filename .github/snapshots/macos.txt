@@ -1,6 +1,7 @@
 # macOS suites whose references were recorded on macOS 26 or newer.
 # The `test` job in build.yml skips them on older hosts, and the macOS pixel
 # comparison in snapshot-review.yml runs them. Format: <package> <suite>.
+# MailRowMenuTests compares no pictures. It covers what only macOS 27 does.
 
 BrevMail AllAttachmentsViewSnapshotTests
 BrevMail AssistantDestinationSnapshotTests
@@ -31,6 +32,7 @@ BrevMail MailContextColumnSnapshotTests
 BrevMail MailRootStatusRailSnapshotTests
 BrevMail MailSearchStatusSnapshotTests
 BrevMail MailUndoToastSnapshotTests
+BrevMail MailRowMenuTests
 BrevMail MegaThreadConversationSnapshotTests
 BrevMail MessageAttachmentCardSnapshotTests
 BrevMail MessageListRefreshSnapshotTests

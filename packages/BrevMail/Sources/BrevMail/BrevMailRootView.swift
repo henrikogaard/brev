@@ -468,6 +468,9 @@ public struct BrevMailRootView: View {
     @State private var nextBackgroundAccountRefreshRequestID = 0
     @State private var activeBackgroundAccountRefreshRequestID: Int?
     @State private var sourceSectionsRevision = 0
+    /// The window as it is now, for the actions of a message list that skipped its latest updates.
+    @State private var newestWindow = MessageListNewest<BrevMailRootView>()
+    @State private var listUnreadCount = MailListUnreadCount()
     @State private var sourceLoadOwnership = MailListLoadOwnership()
     @State private var isLoadingSources = false
     @State private var sourceLoadWorkTask: Task<Void, Never>?
@@ -970,8 +973,16 @@ public struct BrevMailRootView: View {
         // compact controls at the split-view root squeezes native toolbar pills.
         // On iPhone the reader is pushed onto the message list's navigation
         // stack as the split view's detail column, not layered over the workspace.
+        // A view body takes a declaration here, not an assignment.
+        // swiftlint:disable:next redundant_discardable_let
+        let _ = newestWindow.update(self)
         mailRootContent
             .environment(\.mailboxChatProfileID, normalizedActiveProfileID)
+            .onAppear { newestWindow.appear(self) }
+            .onDisappear { newestWindow.disappear() }
+            .onChange(of: selectedMessageDestinationUnreadCount, initial: true) { _, count in
+                listUnreadCount.value = count
+            }
         #if os(macOS)
             // The quick-reply bar keeps its text in memory: closing the main
             // window or quitting saves it as a draft, like a docked reply.
@@ -3362,7 +3373,7 @@ public struct BrevMailRootView: View {
         .frame(maxWidth: .infinity)
         .frame(height: MailRootInlineReplyLayout.height)
         .overlay(alignment: .top) {
-            Rectangle().fill(theme.border.color).frame(height: 0.5)
+            BrevHairline(theme.border.color)
         }
     }
 
@@ -4137,27 +4148,29 @@ public struct BrevMailRootView: View {
                 savedSearchID: mailbox.id,
                 savedSearchTitle: mailbox.name,
                 paneTitle: selectedMessageDestinationTitle,
+                unreadCount: listUnreadCount,
                 savedSearchQuery: mailbox.query,
-                localMessageWorkflowState: localMessageWorkflowStateBinding,
-                currentWorkflowStateProvider: { currentLocalMessageWorkflowState() },
+                localMessageWorkflowState: listWorkflowStateBinding,
+                currentWorkflowStateProvider: { current.currentLocalMessageWorkflowState() },
                 isWorkBlocked: isMessageWorkBlocked,
                 isMutationWorkBlocked: isCommandMutationBlocked,
-                composeActions: composePresentationActions,
+                composeActions: listComposeActions,
                 onSelectMessage: { header in
                     #if os(iOS)
-                    openSelectedMessageOnCompact(header: header)
+                    current.openSelectedMessageOnCompact(header: header)
                     #endif
                 },
                 onOpenInNewWindow: canDetachReaderWindow ? { item in
-                    openMessageInNewWindow(item.header, sourceID: item.sourceID)
+                    current.openMessageInNewWindow(item.header, sourceID: item.sourceID)
                 } : nil,
                 onMutation: { event in
-                    await handleMessageListMutation(event)
+                    await current.handleMessageListMutation(event)
                 },
-                currentBackendsProvider: { currentBackendsProvider() },
-                sourceSectionsRevisionProvider: { sourceSectionsRevision },
-                isSourceAvailable: { sourceID in sourceSections.contains { $0.id == sourceID } }
+                currentBackendsProvider: { current.currentBackendsProvider() },
+                sourceSectionsRevisionProvider: { current.sourceSectionsRevision },
+                isSourceAvailable: { sourceID in current.sourceSections.contains { $0.id == sourceID } }
             )
+            .equatable()
         }
     }
 
@@ -4290,38 +4303,41 @@ public struct BrevMailRootView: View {
                         navigation: navigation,
                         backends: backends,
                         sourceSections: visibleSourceSections,
-                        currentSourceSectionsProvider: { visibleSourceSections },
-                        followUpSettingsProvider: { settingsStore.followUpSettings() },
+                        currentSourceSectionsProvider: { current.visibleSourceSections },
+                        followUpSettingsProvider: { current.settingsStore.followUpSettings() },
                         sourceSectionsRevision: sourceSectionsRevision,
-                        currentSourceSectionsRevisionProvider: { sourceSectionsRevision },
+                        currentSourceSectionsRevisionProvider: { current.sourceSectionsRevision },
                         canFileLocally: localBackend != nil,
                         accountOwnedMailboxEmailsByAccountID: accountOwnedMailboxEmailsByAccountID,
                         smartView: isCrossAccountFolderSearchActive ? nil : selectedSmartView,
                         isCrossAccountFolderSearch: isCrossAccountFolderSearchActive,
                         paneTitle: selectedMessageDestinationTitle,
-                        localMessageWorkflowState: localMessageWorkflowStateBinding,
-                        currentWorkflowStateProvider: { currentLocalMessageWorkflowState() },
+                        unreadCount: listUnreadCount,
+                        localMessageWorkflowState: listWorkflowStateBinding,
+                        currentWorkflowStateProvider: { current.currentLocalMessageWorkflowState() },
                         isWorkBlocked: isMessageWorkBlocked,
                         isMutationWorkBlocked: isCommandMutationBlocked,
-                        composeActions: composePresentationActions,
+                        composeActions: listComposeActions,
                         onSelectMessage: { header in
                             #if os(iOS)
-                            openSelectedMessageOnCompact(header: header)
+                            current.openSelectedMessageOnCompact(header: header)
                             #endif
                         },
                         onOpenInNewWindow: canDetachReaderWindow ? { item in
-                            openMessageInNewWindow(item.header, sourceID: item.sourceID)
+                            current.openMessageInNewWindow(item.header, sourceID: item.sourceID)
                         } : nil,
                         onMutation: { event in
-                            await handleMessageListMutation(event)
+                            await current.handleMessageListMutation(event)
                         },
                         onRefresh: listPullToRefresh,
-                        currentBackendsProvider: { currentBackendsProvider() },
-                        sourceSectionsRevisionProvider: { sourceSectionsRevision },
-                        isSourceAvailable: { sourceID in sourceSections.contains { $0.id == sourceID } },
+                        currentBackendsProvider: { current.currentBackendsProvider() },
+                        sourceSectionsRevisionProvider: { current.sourceSectionsRevision },
+                        isSourceAvailable: { sourceID in current.sourceSections.contains { $0.id == sourceID } },
                         aiBackendsByAccountID: aiBackends,
+                        aiBackendRevision: aiBackendsGeneration,
                         triageStore: onDeviceThreadTriageStore
                     )
+                    .equatable()
                 } else {
                     Group {
                         MessageListView(
@@ -4335,34 +4351,37 @@ public struct BrevMailRootView: View {
                             folder: selectedFolder,
                             paneTitle: selectedMessageDestinationTitle,
                             paneContext: selectedMessageDestinationContext,
+                            unreadCount: listUnreadCount,
                             allFolders: folders,
                             searchSyntaxDescription: selectedSearchSyntaxDescription,
-                            localMessageWorkflowState: localMessageWorkflowStateBinding,
-                            currentWorkflowStateProvider: { currentLocalMessageWorkflowState() },
+                            localMessageWorkflowState: listWorkflowStateBinding,
+                            currentWorkflowStateProvider: { current.currentLocalMessageWorkflowState() },
                             isWorkBlocked: isMessageWorkBlocked,
                             isMutationWorkBlocked: isCommandMutationBlocked,
-                            composeActions: composePresentationActions,
+                            composeActions: listComposeActions,
                             onSelectMessage: { header in
                                 #if os(iOS)
-                                openSelectedMessageOnCompact(header: header)
+                                current.openSelectedMessageOnCompact(header: header)
                                 #endif
                             },
                             onMutation: { event in
-                                await handleMessageListMutation(event)
+                                await current.handleMessageListMutation(event)
                             },
                             onUnreadCountChanged: { folderID, delta in
-                                applyUnreadCountChange(folderID: folderID, delta: delta)
+                                current.applyUnreadCountChange(folderID: folderID, delta: delta)
                             },
                             onOpenInNewWindow: canDetachReaderWindow ? { header in
-                                openMessageInNewWindow(header, sourceID: navigation.selectedSourceID)
+                                current.openMessageInNewWindow(header, sourceID: navigation.selectedSourceID)
                             } : nil,
                             onRefresh: listPullToRefresh,
-                            currentBackendsProvider: { currentBackendsProvider() },
-                            sourceSectionsRevisionProvider: { sourceSectionsRevision },
-                            isSourceAvailable: { sourceID in sourceSections.contains { $0.id == sourceID } },
+                            currentBackendsProvider: { current.currentBackendsProvider() },
+                            sourceSectionsRevisionProvider: { current.sourceSectionsRevision },
+                            isSourceAvailable: { sourceID in current.sourceSections.contains { $0.id == sourceID } },
                             aiBackend: selectedAIBackend,
+                            aiBackendRevision: aiBackendsGeneration,
                             triageStore: onDeviceThreadTriageStore
                         )
+                        .equatable()
                     }
                 }
             }
@@ -4943,7 +4962,7 @@ public struct BrevMailRootView: View {
     /// so the list view re-rendering after the refresh cannot cancel it mid-fetch.
     private var listPullToRefresh: (() async -> Bool?)? {
         {
-            await Task { await refreshVisibleMail() }.value
+            await Task { await current.refreshVisibleMail() }.value
         }
     }
     #else
@@ -6490,6 +6509,28 @@ public struct BrevMailRootView: View {
 
     private var composePresentationActions: MailComposePresentationActions {
         composeActions(forReader: false)
+    }
+
+    /// The window as it is now. A message list that shows nothing new keeps the closures it got earlier, and they
+    /// must not act on an account or a setting from back then.
+    private var current: BrevMailRootView { newestWindow.list ?? self }
+
+    private var listComposeActions: MailComposePresentationActions {
+        MailComposePresentationActions(
+            isBlocked: isComposePresentationBlocked,
+            newMessage: { current.presentNewMessage() },
+            reply: { current.presentReply(to: $0, sourceID: $1) },
+            replyAll: { current.presentReplyAll(to: $0, sourceID: $1) },
+            forward: { current.presentForward(of: $0, sourceID: $1) },
+            openDraft: { current.openDraft($0, sourceID: $1) }
+        )
+    }
+
+    private var listWorkflowStateBinding: Binding<LocalMessageWorkflowState> {
+        Binding(
+            get: { current.localMessageWorkflowStateBinding.wrappedValue },
+            set: { current.localMessageWorkflowStateBinding.wrappedValue = $0 }
+        )
     }
 
     private func composeActions(forReader: Bool) -> MailComposePresentationActions {
@@ -11897,9 +11938,8 @@ struct MacSystemSidebarToggleRemoval: ViewModifier {
 #endif
 
 enum BrevMailToolbarRuntime {
-    static var usesNativeToolbar: Bool {
-        usesNativeToolbar(environment: ProcessInfo.processInfo.environment)
-    }
+    /// Read once: every toolbar item asks, and each look copied the whole process environment.
+    static let usesNativeToolbar = usesNativeToolbar(environment: ProcessInfo.processInfo.environment)
 
     /// The native AppKit toolbar stays opt-in via `BREV_ENABLE_NATIVE_TOOLBAR=1`.
     ///

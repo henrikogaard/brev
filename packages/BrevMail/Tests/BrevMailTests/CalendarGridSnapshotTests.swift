@@ -199,5 +199,42 @@ struct CalendarGridSnapshotTests {
                 .environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }
+
+    @Test("the week shows its days, hours and events apart from the background", arguments: ["light", "dark"])
+    func week(mode: String) {
+        let days = CalendarGridLayout.weekDays(containing: Self.monday, calendar: Self.utc)
+        let events = [
+            Self.event(id: "all", summary: "Offsite", hour: 0, isAllDay: true),
+            Self.event(id: "e1", summary: "Standup", hour: 9, durationMinutes: 30),
+            Self.event(id: "e2", summary: "Design review with the team", hour: 10, durationMinutes: 120),
+            Self.event(id: "e3", summary: "Cancelled call", hour: 13, status: .cancelled),
+        ]
+        let size = CGSize(width: 900, height: 700)
+        let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
+        let view = CalendarWeekView(
+            days: days,
+            allDayFor: { CalendarGridLayout.allDayEvents(events, onDay: $0, calendar: Self.utc) },
+            lanesFor: { CalendarGridLayout.timedLanes(events, onDay: $0, calendar: Self.utc) },
+            collectionFor: { _ in Self.collection },
+            selectedOccurrenceID: .constant(nil),
+            now: days[2]
+        )
+        .frame(width: size.width, height: size.height)
+        .background(theme.bgPrimary.color)
+        .brevTheme(theme)
+        .environment(\.colorScheme, theme.mode.colorScheme)
+        .environment(\.calendar, Self.utc)
+
+        let host = NSHostingController(rootView: view)
+        host.view.frame = CGRect(origin: .zero, size: size)
+
+        assertSnapshot(
+            of: organizerImage(of: host, size: size),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
+            named: "week-\(mode)",
+            record: ProcessInfo.processInfo
+                .environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
 }
 #endif

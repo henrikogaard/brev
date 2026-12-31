@@ -105,6 +105,8 @@ All notable changes to Brev are documented here.
 - On Mac, Undo appears at the bottom of the open message, above the reply field. New Message, Create Task and other small windows open at their full size, with a title bar in the color of your theme.
 - On Mac, the buttons in the system's own questions follow the accent color you chose in System Settings. Before, they were always teal.
 - Large folders open, scroll and refresh faster. On Mac, your mail is on screen up to a second sooner at launch.
+- On Mac, opening an unread message takes about half the work it did, and no longer gets slower the more messages you open. The mail list scrolls more evenly, and older mail is added when you pause instead of in the middle of a scroll.
+- On Mac, the buttons above an open message stand at its right edge instead of in the middle of the window. A long sender name is shortened, so every row in the mail list has the same height, and thin lines no longer go missing on displays that aren't Retina.
 - Mail that is already on your device shows at launch before Brev has signed in or reached the network. A slow Keychain or mail server no longer holds the window back. If a sign-in is missing, your mail is still there, and Brev asks you to sign in again.
 - Newsletters with many pictures, long lists and Settings take less work to show. Preparing cached mail for Spotlight waits until Brev has started.
 - Brev asks Gmail about new mail with about half as many requests. A label that you rename or delete in another app can take up to five minutes to change in Brev.
@@ -127,7 +129,7 @@ All notable changes to Brev are documented here.
 - Formatted messages open faster on iPhone and iPad by reusing warm WebKit views across back-navigation transitions, and if WebKit takes too long to display a message, Brev shows the plain text with a Try Again button instead of leaving placeholder lines on screen.
 - Faster responsiveness across Mac, iPhone and iPad: stepping between single messages and conversations reuses warm WebKit readers instead of rebuilding them, 50+ message conversations fold intermediate runs and bound concurrent WebKit cards while preserving measured heights, link-safety scanning runs off the main thread, typing and moving the cursor in Compose skip unnecessary draft/Handoff rescans, opening sparse Gmail labels, searching 100k+ cached Gmail and IMAP headers and bodies via in-memory trigram and concurrent WAL SQLite FTS5, and reading cached mail or conversations during background sync no longer stall behind full-account scans, actor queues or single-lane IMAP queues, unchanged IMAP page refreshes skip redundant re-encryption and WAL writes, scrolling through large folders appends pages incrementally, and Calendar, Contacts and Tasks cache filtered projections across selections.
 - New-mail notifications are on by default after you add an account. Choose all Inbox mail, people and VIPs, or VIPs only. They appear only for unread Inbox mail and can play one of three new tones.
-- Home on iPhone and iPad and Today on Mac gather replies, events and tasks. Before, Today left out events after the fourth one. Cleaning up shows who the mail is from first, and Triage on iPhone has four large buttons.
+- Home on iPhone and iPad and Today on Mac gather replies, events and tasks. Before, Today left out events after the fourth one. Cleaning up shows who the mail is from first, and Triage on iPhone has four large buttons. The weekday and the date at the top are in the same typeface.
 - The Inbox widget uses your theme and account colors, shows clock times and opens the message you tap. It also comes in Lock Screen sizes. With previews off, it says how many messages are unread. Before, it said that you were all caught up.
 - An expanded notification shows which account the message came to, and the share sheet shows thumbnails and sizes.
 - All Attachments, Subscriptions, Smart Views and saved searches show cached results at once and say when a list is incomplete.
@@ -175,6 +177,8 @@ All notable changes to Brev are documented here.
 - All-day events stay on the same dates across time zones.
 - Find a time zone by its city and choose it with Return. Phone numbers, addresses and places open in the system's own apps.
 - Pick a 12-hour or 24-hour clock for every time in Brev, from the message list to the calendar. Week, Month and Agenda have new layouts on every device.
+- The agenda lists an event that is still going on under the day you chose, and the lines for the hours no longer run through events.
+- On Mac, the agenda shows the whole week beside it, with hour lines, taller hours and events in the color of their calendar. In Contacts, the menu for jumping to a letter is in the list's heading.
 - On Mac, a sidebar lists your calendars, contact groups and task lists. Tick the calendars you want to see. The chosen day, open tasks and upcoming birthdays show until you select something.
 - Contact edits stay in the original account and address book and keep custom fields.
 - Repeating CalDAV events with moved dates sync without a crash. An incomplete server answer no longer hides events you already have.

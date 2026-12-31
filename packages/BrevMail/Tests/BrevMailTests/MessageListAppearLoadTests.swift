@@ -425,7 +425,12 @@ private struct WindowedList: View {
                 Text(verbatim: row.id)
                     .frame(height: 48)
                     .background {
-                        if showMarkers { MessageListViewportMarker(id: row.id, viewport: viewport) }
+                        if showMarkers {
+                            MessageListRowTracking(
+                                hoverState: MessageListRowHoverState(),
+                                marker: MessageListViewportMarker(id: row.id, viewport: viewport)
+                            )
+                        }
                     }
             }
             .listStyle(.plain)

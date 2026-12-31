@@ -72,6 +72,8 @@ struct UnifiedInboxListView: View {
     #endif
     @Bindable private var navigation: MailNavigationState
     @StableBinding private var localMessageWorkflowState: LocalMessageWorkflowState
+    /// The state behind the binding when the window made this list, to tell later whether it changed.
+    private let givenWorkflowState: LocalMessageWorkflowState
     private let backends: [any MailBackend]
     private let currentBackendsProvider: (@MainActor () -> [any MailBackend])?
     private let currentWorkflowStateProvider: (@MainActor () -> LocalMessageWorkflowState)?
@@ -94,6 +96,7 @@ struct UnifiedInboxListView: View {
     private let savedSearchID: String?
     private let savedSearchTitle: String?
     private let paneTitle: String?
+    private let unreadCount: MailListUnreadCount?
     private let savedSearchQuery: SmartMailbox.SavedQuery?
     private let isMutationWorkBlocked: Bool
     private let isWorkBlocked: Bool
@@ -108,6 +111,7 @@ struct UnifiedInboxListView: View {
     /// from every account. nil reloads the cached list only.
     private let onRefresh: (() async -> Bool?)?
     private let aiBackendsByAccountID: [BrevAccount.ID: any AIBackend]
+    private let aiBackendRevision: Int
     private let triageStore: OnDeviceThreadTriageStore?
 
     @State private var requestedScope: String?
@@ -125,6 +129,7 @@ struct UnifiedInboxListView: View {
     @State private var errorMessage: String?
     @State private var pageCursors: [MailSourceID: UnifiedInboxPageCursor] = [:]
     @State private var viewport = MessageListViewport()
+    @State private var newest = MessageListNewest<UnifiedInboxListView>()
     @State private var pageProgress = MessageListPageProgress()
     private var isLoadingMore: Bool {
         get { pageProgress.isLoading }
@@ -223,6 +228,7 @@ struct UnifiedInboxListView: View {
         savedSearchID: String? = nil,
         savedSearchTitle: String? = nil,
         paneTitle: String? = nil,
+        unreadCount: MailListUnreadCount? = nil,
         savedSearchQuery: SmartMailbox.SavedQuery? = nil,
         localMessageWorkflowState: Binding<LocalMessageWorkflowState> = .constant(.defaults),
         currentWorkflowStateProvider: (@MainActor () -> LocalMessageWorkflowState)? = nil,
@@ -237,10 +243,12 @@ struct UnifiedInboxListView: View {
         sourceSectionsRevisionProvider: (() -> Int)? = nil,
         isSourceAvailable: ((MailSourceID) -> Bool)? = nil,
         aiBackendsByAccountID: [BrevAccount.ID: any AIBackend] = [:],
+        aiBackendRevision: Int = 0,
         triageStore: OnDeviceThreadTriageStore? = nil
     ) {
         self.navigation = navigation
         _localMessageWorkflowState = StableBinding(localMessageWorkflowState)
+        givenWorkflowState = localMessageWorkflowState.wrappedValue
         self.currentWorkflowStateProvider = currentWorkflowStateProvider
         self.backends = backends
         self.sourceSections = sourceSections
@@ -255,6 +263,7 @@ struct UnifiedInboxListView: View {
         self.savedSearchID = savedSearchID
         self.savedSearchTitle = savedSearchTitle
         self.paneTitle = paneTitle
+        self.unreadCount = unreadCount
         self.savedSearchQuery = savedSearchQuery
         self.isWorkBlocked = isWorkBlocked
         self.isMutationWorkBlocked = isMutationWorkBlocked
@@ -267,6 +276,7 @@ struct UnifiedInboxListView: View {
         self.sourceSectionsRevisionProvider = sourceSectionsRevisionProvider
         self.isSourceAvailable = isSourceAvailable
         self.aiBackendsByAccountID = aiBackendsByAccountID
+        self.aiBackendRevision = aiBackendRevision
         self.triageStore = triageStore
         // A smart view *is* a saved filter, so entering one seeds the shared
         // filter with its query. The filter now lives on the navigation state
@@ -438,7 +448,12 @@ struct UnifiedInboxListView: View {
 
     var body: some View {
         // Same stage boundaries as the folder list: short generic types at launch (#269).
+        // A view body takes a declaration here, not an assignment.
+        // swiftlint:disable:next redundant_discardable_let
+        let _ = newest.update(self)
         MailRenderStage { contentWithQuestions }
+            .onAppear { newest.appear(self) }
+            .onDisappear { newest.disappear() }
             .onNavigationChange(of: \.mailboxFilter, in: navigation) { _ in viewport.reset() }
             .onChange(of: mailboxSortOrder) { viewport.reset() }
             .onChange(of: activeInboxCategory) { viewport.reset() }
@@ -639,10 +654,10 @@ struct UnifiedInboxListView: View {
             .mailListHeader {
                 VStack(spacing: 0) {
                     if BrevMailToolbarRuntime.usesNativeToolbar, let paneTitle {
-                        MailListTitle(
-                            title: paneTitle,
-                            context: nil,
-                            unreadCount: paneUnreadCount
+                        MailListPaneTitle(
+                            title: paneTitle, context: nil,
+                            count: showsPaneUnreadCount ? unreadCount : nil,
+                            fallback: showsPaneUnreadCount ? unifiedInboxUnreadCount : nil
                         )
                     }
                     if showsInboxCategoryBar {
@@ -1462,9 +1477,8 @@ struct UnifiedInboxListView: View {
         items.filter { selectedItemIDs.contains($0.id) }
     }
 
-    private var paneUnreadCount: Int? {
-        guard smartView == nil, savedSearchTitle == nil, !isCrossAccountFolderSearch else { return nil }
-        return unifiedInboxUnreadCount
+    private var showsPaneUnreadCount: Bool {
+        smartView == nil && savedSearchTitle == nil && !isCrossAccountFolderSearch
     }
 
     private var listSelectionIsFocused: Bool {
@@ -1500,7 +1514,10 @@ struct UnifiedInboxListView: View {
                 // tallied over the visible items, not all loaded items.
                 unreadCount: isScopedView && !isConstrained
                     ? presentation.visibleItems.reduce(into: 0) { $0 += $1.header.isRead ? 0 : 1 }
-                    : max(unifiedInboxUnreadCount, presentation.unreadItemCount),
+                    : max(
+                        (showsPaneUnreadCount ? unreadCount?.value : nil) ?? unifiedInboxUnreadCount,
+                        presentation.unreadItemCount
+                    ),
                 loadedCount: items.count,
                 visibleCount: presentation.visibleItems.count,
                 pinnedCount: presentation.pinnedItemCount,
@@ -1927,7 +1944,7 @@ struct UnifiedInboxListView: View {
                 .listRowSeparator(.hidden)
                 .messageListThemedRowBackground()
                 #if os(macOS)
-                    .contextMenu { messageContextMenu(for: child) }
+                    .mailRowMenu { messageContextMenu(for: child) }
                     .simultaneousGesture(TapGesture(count: 2).onEnded {
                         guard !isInSelectionMode, child.folder.role != .drafts,
                               MessageRowQuickActionPointer.shared.allowsRowDoubleClick else { return }
@@ -1961,13 +1978,12 @@ struct UnifiedInboxListView: View {
                 accountDotColor: accountDotColor,
                 signInCodeSettings: signInCodeSettings
             )
-            .background(MessageListViewportMarker(id: item.id, viewport: viewport).allowsHitTesting(false))
             #if os(iOS)
-                .background {
-                    MessageRowMoreDialog(subject: item.header.subject, isPresented: isSwipeMorePresented(for: item.id)) {
-                        swipeMoreActionButtons(for: item)
-                    }
+            .background {
+                MessageRowMoreDialog(subject: item.header.subject, isPresented: isSwipeMorePresented(for: item.id)) {
+                    swipeMoreActionButtons(for: item)
                 }
+            }
             #endif
         }
         .messageListRowContent()
@@ -1999,7 +2015,7 @@ struct UnifiedInboxListView: View {
                 leadingSwipeButton(action, for: item)
             }
         }
-        .contextMenu { messageContextMenu(for: item) }
+        .mailRowMenu { messageContextMenu(for: item) }
         .onAppear {
             triageViewportTracker.rowAppeared(
                 item.id,
@@ -2072,40 +2088,13 @@ struct UnifiedInboxListView: View {
             isBlockedSender: false,
             hasFollowUp: followUpReminder != nil,
             followUpDue: followUpReminder?.isDue() == true,
-            onActivate: {
-                if !isInSelectionMode {
-                    // Drafts reopen in the composer instead of the reader.
-                    if item.folder.role == .drafts,
-                       composeActions.openDraft(item.header, sourceID: item.sourceID) {
-                        return
-                    }
-                    // Sources without threading never reach a count above 1,
-                    // so the capability check already happened upstream.
-                    MessageListInlineExpansion.expandIfNeeded(
-                        threadID: threadKey,
-                        threadCount: threadCount,
-                        isThreadingEnabled: true,
-                        hasUnfoldedReader: hasUnfoldedReader,
-                        in: &expandedThreadKeys
-                    )
-                    rowSelection.suppressReveal(of: item.header.id, in: item.sourceID)
-                    selectMessage(item, expandsSelectedMessage: false)
-                } else {
-                    toggleSelection(for: item)
-                }
-            }
-        ) {
-            toggleSelection(for: item)
-        } onToggleThread: {
-            guard threadCount > 1 else { return }
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
-                MessageListInlineExpansion.toggle(
-                    threadID: threadKey,
-                    in: &expandedThreadKeys
-                )
-            }
-        }
+            onActivate: { current.activateRow(item, threadKey: threadKey, threadCount: threadCount) },
+            onToggleCheck: { current.toggleSelection(for: current.currentItem(item)) },
+            onToggleThread: { current.toggleThread(threadKey, threadCount: threadCount) }
+        )
         .withQuickActions(rowQuickActions(for: item))
+        .withViewportMarker(MessageListViewportMarker(id: item.id, viewport: viewport))
+        .equatable()
         .accessibilityHint(showsRowSourceContext ? item.sourceSubtitle : "")
         #if os(iOS)
             // iOS hides the separator under the selected row, so this trait stays
@@ -2562,6 +2551,43 @@ struct UnifiedInboxListView: View {
     }
 
     /// Hover quick-triage actions for a macOS row. iOS rows keep their swipe actions.
+    /// This list as it is now, for a row that skipped its latest updates.
+    private var current: UnifiedInboxListView { newest.list ?? self }
+
+    private func currentItem(_ item: UnifiedInboxItem) -> UnifiedInboxItem {
+        items.first { $0.id == item.id } ?? item
+    }
+
+    private func activateRow(_ row: UnifiedInboxItem, threadKey: String, threadCount: Int) {
+        let item = currentItem(row)
+        guard !isInSelectionMode else {
+            toggleSelection(for: item)
+            return
+        }
+        // Drafts reopen in the composer instead of the reader.
+        if item.folder.role == .drafts, composeActions.openDraft(item.header, sourceID: item.sourceID) {
+            return
+        }
+        // Sources without threading never reach a count above 1,
+        // so the capability check already happened upstream.
+        MessageListInlineExpansion.expandIfNeeded(
+            threadID: threadKey,
+            threadCount: threadCount,
+            isThreadingEnabled: true,
+            hasUnfoldedReader: hasUnfoldedReader,
+            in: &expandedThreadKeys
+        )
+        rowSelection.suppressReveal(of: item.header.id, in: item.sourceID)
+        selectMessage(item, expandsSelectedMessage: false)
+    }
+
+    private func toggleThread(_ threadKey: String, threadCount: Int) {
+        guard threadCount > 1 else { return }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+            MessageListInlineExpansion.toggle(threadID: threadKey, in: &expandedThreadKeys)
+        }
+    }
+
     private func rowQuickActions(for item: UnifiedInboxItem) -> MessageRowQuickActions? {
         #if os(macOS)
         MessageRowQuickActions(
@@ -2570,7 +2596,7 @@ struct UnifiedInboxListView: View {
             ),
             isEnabled: !isMutationActionBlocked
         ) { action in
-            performRowQuickAction(action, for: item)
+            current.performRowQuickAction(action, for: current.currentItem(item))
         }
         #else
         nil
@@ -3589,6 +3615,9 @@ struct UnifiedInboxListView: View {
                 return UnifiedInboxMoreLoadResult.failure(error.localizedDescription)
             }
         }
+        #if os(macOS)
+        await viewport.waitForScrollToPause()
+        #endif
         guard loadOwnership.accepts(loadRequest) else { return }
         for result in results {
             switch result {
@@ -4613,4 +4642,52 @@ struct UnifiedInboxListView: View {
         }
         #endif
     }
+}
+
+/// Follows only its own values, like `MessageListView`.
+extension UnifiedInboxListView: Equatable {
+    nonisolated static func == (lhs: UnifiedInboxListView, rhs: UnifiedInboxListView) -> Bool {
+        isSameOnMainThread { inputs.allSatisfy { $0.isSame(lhs, rhs) } }
+    }
+
+    /// Every value the window gives the list. A test checks that none is missing.
+    static let inputs: [MailListInput<UnifiedInboxListView>] = [
+        .init("_navigation") { $0.navigation === $1.navigation },
+        .value("givenWorkflowState") { $0.givenWorkflowState },
+        .value("backends") { $0.backends.map(ObjectIdentifier.init) },
+        .init("sourceSections") { lhs, rhs in
+            // Without the shared count the list shows the accounts' own.
+            rhs.unreadCount == nil
+                ? lhs.sourceSections == rhs.sourceSections
+                : lhs.sourceSections.isSame(exceptUnreadCounts: rhs.sourceSections)
+        },
+        .value("sourceSectionsRevision") { $0.sourceSectionsRevision },
+        .value("canFileLocally") { $0.canFileLocally },
+        .value("accountOwnedMailboxEmailsByAccountID") { $0.accountOwnedMailboxEmailsByAccountID },
+        .value("smartView") { $0.smartView },
+        .value("isCrossAccountFolderSearch") { $0.isCrossAccountFolderSearch },
+        .value("savedSearchID") { $0.savedSearchID },
+        .value("savedSearchTitle") { $0.savedSearchTitle },
+        .value("paneTitle") { $0.paneTitle },
+        .init("unreadCount") { $0.unreadCount === $1.unreadCount },
+        .value("savedSearchQuery") { $0.savedSearchQuery },
+        .value("isMutationWorkBlocked") { $0.isMutationWorkBlocked },
+        .value("isWorkBlocked") { $0.isWorkBlocked },
+        .value("composeActions") { $0.composeActions.isBlocked },
+        .value("aiBackendsByAccountID") { $0.aiBackendsByAccountID.mapValues(\.identifier) },
+        .value("aiBackendRevision") { $0.aiBackendRevision },
+        .init("triageStore") { $0.triageStore === $1.triageStore },
+        .action("_localMessageWorkflowState") { _ in true },
+        .action("currentBackendsProvider") { $0.currentBackendsProvider != nil },
+        .action("currentWorkflowStateProvider") { $0.currentWorkflowStateProvider != nil },
+        .action("sourceSectionsRevisionProvider") { $0.sourceSectionsRevisionProvider != nil },
+        .action("isSourceAvailable") { $0.isSourceAvailable != nil },
+        .action("currentSourceSectionsProvider") { _ in true },
+        .action("followUpSettingsProvider") { _ in true },
+        .action("currentSourceSectionsRevisionProvider") { _ in true },
+        .action("onSelectMessage") { $0.onSelectMessage != nil },
+        .action("onOpenInNewWindow") { $0.onOpenInNewWindow != nil },
+        .action("onMutation") { _ in true },
+        .action("onRefresh") { $0.onRefresh != nil },
+    ]
 }

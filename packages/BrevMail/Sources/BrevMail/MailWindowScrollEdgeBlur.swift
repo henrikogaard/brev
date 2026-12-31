@@ -179,6 +179,18 @@ private struct MailListHeaderModifier<Header: View>: ViewModifier {
     }
 }
 
+/// A list's heading, with the count the window keeps or, without one, the count the list knows.
+struct MailListPaneTitle: View {
+    let title: String
+    let context: String?
+    let count: MailListUnreadCount?
+    let fallback: Int?
+
+    var body: some View {
+        MailListTitle(title: title, context: context, unreadCount: count == nil ? fallback : count?.value)
+    }
+}
+
 struct MailListTitle: View {
     @AppStorage(MailboxViewPreferenceKey.listDensity) private var density = MailboxListDensity.platformDefault
     @Environment(\.brevTheme) private var theme

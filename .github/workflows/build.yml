@@ -183,7 +183,7 @@ jobs:
             # These tests depend on timely main actor work, including AppKit
             # layout and delivery of 1,025 chat deltas. Run them serially
             # below so a busy parallel suite cannot exhaust their time limits.
-            main_actor_suites='BrevMailTests\.(CalendarEditingModelTests/EditorDialogTests|HTMLBodyDocumentTests|HTMLBodyReaderScriptsTests|HTMLBodyStallRecoveryTests|MacListSearchBarTests|MessageBodyStyleTests|MailConcurrentWorkTests|MailboxAgentRunnerTests/typingDuringStream|MessageListAppearLoadTests|SignInCodeArrivalControllerTests|SignInCodePanelTests|UnifiedInboxKeyboardNavHostedTests)'
+            main_actor_suites='BrevMailTests\.(CalendarEditingModelTests/EditorDialogTests|HTMLBodyDocumentTests|HTMLBodyReaderScriptsTests|HTMLBodyStallRecoveryTests|MacListSearchBarTests|MessageBodyStyleTests|MailConcurrentWorkTests|MailboxAgentRunnerTests/(typingDuringStream|interruptedSharedReply)|MailboxChatStoreTests/overlappingSurfaces|MessageListAppearLoadTests|MessageListUpdatesTests|NewMailNotificationCoordinatorTests/coalescesBadgeLifecycleChanges|SignInCodeArrivalControllerTests|SignInCodePanelTests|UnifiedInboxKeyboardNavHostedTests)'
             test_args+=(--skip "$main_actor_suites")
             # Only the two expanded-card tests host windows and wait for SwiftUI.
             thread_card_tests='BrevMailTests\.ThreadMessageBodyPresentationTests/(textBeforeInvite|retryAfterTimeout)'

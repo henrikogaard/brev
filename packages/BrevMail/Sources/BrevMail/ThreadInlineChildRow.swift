@@ -561,9 +561,7 @@ struct ThreadInlineChildRow: View {
         #if os(macOS)
         .overlay(alignment: .bottom) {
             if position.isLast {
-                Rectangle()
-                    .fill(theme.separator.color)
-                    .frame(height: 0.5)
+                BrevHairline(theme.separator.color)
                     .padding(.leading, BrevSpacing.md)
             }
         }
@@ -606,10 +604,9 @@ struct ThreadInlineChildRow: View {
                 isInSelectionMode: isInSelectionMode,
                 backing: isHighlighted ? rowSelectionFill : theme.bgSecondary.color,
                 foreground: isHighlighted ? selectionPalette.text.color : theme.textSecondary.color,
-                controlSide: controlSide
+                controlSide: controlSide,
+                topInset: topOpeningSpacing + max(0, rowVerticalPadding + (senderPointSize * 1.2 - barHeight) / 2)
             )
-            .padding(.top, topOpeningSpacing + max(0, rowVerticalPadding + (senderPointSize * 1.2 - barHeight) / 2))
-            .padding(.trailing, BrevSpacing.md)
         }
         #endif
     }
@@ -697,9 +694,7 @@ private struct ThreadInlineChildRowCardBackground: View {
             } else if !position.isLast {
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
-                    Rectangle()
-                        .fill(innerSeparatorColor)
-                        .frame(height: 0.5)
+                    BrevHairline(innerSeparatorColor)
                         .padding(.leading, BrevSpacing.sm)
                 }
             }

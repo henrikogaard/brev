@@ -187,9 +187,7 @@ struct TriageView<ReaderContent: View>: View {
             .frame(maxWidth: .infinity)
             .background(theme.bgSecondary.color)
             .overlay(alignment: .top) {
-                Rectangle()
-                    .fill(BrevSeparator.color(for: theme))
-                    .frame(height: 0.5)
+                BrevHairline(BrevSeparator.color(for: theme))
             }
         }
     }

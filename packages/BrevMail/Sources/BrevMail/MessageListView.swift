@@ -58,6 +58,8 @@ public struct MessageListView: View {
     #endif
     @Bindable private var navigation: MailNavigationState
     @StableBinding private var localMessageWorkflowState: LocalMessageWorkflowState
+    /// The state behind the binding when the window made this list, to tell later whether it changed.
+    private let givenWorkflowState: LocalMessageWorkflowState
     private let backend: any MailBackend
     private let currentBackendsProvider: (@MainActor () -> [any MailBackend])?
     private let currentWorkflowStateProvider: (@MainActor () -> LocalMessageWorkflowState)?
@@ -71,6 +73,7 @@ public struct MessageListView: View {
     private let folderDisplayName: String?
     private let paneTitle: String?
     private let paneContext: String?
+    private let unreadCount: MailListUnreadCount?
     private let allFolders: [Folder]
     private let searchSyntaxDescription: ServerSearchSyntaxDescription?
     private let isMutationWorkBlocked: Bool
@@ -85,6 +88,7 @@ public struct MessageListView: View {
     /// the refresh never reached the backend; nil here reloads the cached list only.
     private let onRefresh: (() async -> Bool?)?
     private let aiBackend: (any AIBackend)?
+    private let aiBackendRevision: Int
     private let triageStore: OnDeviceThreadTriageStore?
 
     @State private var loadedFolderHeaders: [MessageHeader] = []
@@ -94,6 +98,7 @@ public struct MessageListView: View {
     @State private var headers: [MessageHeader] = []
     @State private var isLoading = false
     @State private var viewport = MessageListViewport()
+    @State private var newest = MessageListNewest<MessageListView>()
     @State private var pageProgress = MessageListPageProgress()
     private var isLoadingMore: Bool {
         get { pageProgress.isLoading }
@@ -297,7 +302,7 @@ public struct MessageListView: View {
     /// Memoizes `UpdatesSenderBundler.bundle` per filtered headers buffer + overrides.
     @State private var updatesBundlesCache = UpdatesSenderBundlesCache()
 
-    public init(
+    init(
         navigation: MailNavigationState,
         backend: any MailBackend,
         sourceID: MailSourceID? = nil,
@@ -307,6 +312,7 @@ public struct MessageListView: View {
         folderDisplayName: String? = nil,
         paneTitle: String? = nil,
         paneContext: String? = nil,
+        unreadCount: MailListUnreadCount? = nil,
         allFolders: [Folder] = [],
         searchSyntaxDescription: ServerSearchSyntaxDescription? = nil,
         localMessageWorkflowState: Binding<LocalMessageWorkflowState> = .constant(.defaults),
@@ -323,10 +329,12 @@ public struct MessageListView: View {
         sourceSectionsRevisionProvider: (() -> Int)? = nil,
         isSourceAvailable: ((MailSourceID) -> Bool)? = nil,
         aiBackend: (any AIBackend)? = nil,
+        aiBackendRevision: Int = 0,
         triageStore: OnDeviceThreadTriageStore? = nil
     ) {
         self.navigation = navigation
         _localMessageWorkflowState = StableBinding(localMessageWorkflowState)
+        givenWorkflowState = localMessageWorkflowState.wrappedValue
         self.backend = backend
         self.sourceID = sourceID
         self.canFileLocally = canFileLocally
@@ -335,6 +343,7 @@ public struct MessageListView: View {
         self.folderDisplayName = folderDisplayName
         self.paneTitle = paneTitle
         self.paneContext = paneContext
+        self.unreadCount = unreadCount
         self.allFolders = allFolders
         self.searchSyntaxDescription = searchSyntaxDescription
         self.isWorkBlocked = isWorkBlocked
@@ -350,6 +359,7 @@ public struct MessageListView: View {
         self.sourceSectionsRevisionProvider = sourceSectionsRevisionProvider
         self.isSourceAvailable = isSourceAvailable
         self.aiBackend = aiBackend
+        self.aiBackendRevision = aiBackendRevision
         self.triageStore = triageStore
         if !navigation.hasUserSelectedSearchExecution {
             navigation.searchExecution = MessageListSearchExecutionPolicy.defaultExecution(
@@ -361,7 +371,12 @@ public struct MessageListView: View {
     public var body: some View {
         // Each stage keeps its own nested type out of the parent's, so launch
         // resolves several short generic types instead of one very deep one (#269).
+        // A view body takes a declaration here, not an assignment.
+        // swiftlint:disable:next redundant_discardable_let
+        let _ = newest.update(self)
         MailRenderStage { workflowObservedContent }
+            .onAppear { newest.appear(self) }
+            .onDisappear { newest.disappear() }
             .onChange(of: localMessageWorkflowState) {
                 snoozeWakeScheduleRevision += 1
                 reconcileNavigationHeaders(selectFirstIfNeeded: selectsFirstMessageWhenNeeded)
@@ -619,12 +634,11 @@ public struct MessageListView: View {
                             VStack(spacing: 0) {
                                 #if os(macOS)
                                 if BrevMailToolbarRuntime.usesNativeToolbar, let paneTitle {
-                                    MailListTitle(
-                                        title: paneTitle,
-                                        context: paneContext,
-                                        // The folder's own count: loaded headers can include other
-                                        // folders during an "All mailboxes" search.
-                                        unreadCount: folder?.unreadCount
+                                    // The folder's own count: loaded headers can include other
+                                    // folders during an "All mailboxes" search.
+                                    MailListPaneTitle(
+                                        title: paneTitle, context: paneContext,
+                                        count: unreadCount, fallback: folder?.unreadCount
                                     )
                                 }
                                 #endif
@@ -1611,13 +1625,12 @@ public struct MessageListView: View {
                 signInCodeSettings: signInCodeSettings,
                 rowThreadCount: rowThreadCount
             )
-            .background(MessageListViewportMarker(id: header.id, viewport: viewport).allowsHitTesting(false))
             #if os(iOS)
-                .background {
-                    MessageRowMoreDialog(subject: header.subject, isPresented: isSwipeMorePresented(for: header.id)) {
-                        swipeMoreActionButtons(for: header)
-                    }
+            .background {
+                MessageRowMoreDialog(subject: header.subject, isPresented: isSwipeMorePresented(for: header.id)) {
+                    swipeMoreActionButtons(for: header)
                 }
+            }
             #endif
         }
         .messageListRowContent(
@@ -1670,12 +1683,7 @@ public struct MessageListView: View {
                 leadingSwipeButton(action, for: header)
             }
         }
-        .contextMenu {
-            FolderMessageRowContextMenu(
-                header: header,
-                buildMenu: { messageContextMenu(for: $0) }
-            )
-        }
+        .mailRowMenu { messageContextMenu(for: header) }
         .onAppear {
             triageViewportTracker.rowAppeared(
                 header.id,
@@ -1742,56 +1750,58 @@ public struct MessageListView: View {
             isBlockedSender: blockedSenderEmailSet.contains(header.from.email.lowercased()),
             hasFollowUp: followUpReminder != nil,
             followUpDue: followUpReminder?.isDue() == true,
-            onActivate: {
-                // macOS: a plain click always single-selects; `selectMessage` ends
-                // any selection. iOS keeps tap-to-toggle while in selection mode.
-                if !navigation.isInSelectionMode || plainClickReplacesBulkSelection {
-                    // Drafts reopen in the composer instead of the reader.
-                    if folder?.role == .drafts, composeActions.openDraft(header, sourceID: sourceID) {
-                        return
-                    }
-                    if rowThreadCount > 1 {
-                        MessageListInlineExpansion.expandIfNeeded(
-                            threadID: header.threadID,
-                            threadCount: rowThreadCount,
-                            isThreadingEnabled: backend.groupsMessagesIntoThreads,
-                            hasUnfoldedReader: hasUnfoldedReader,
-                            in: &expandedThreadIDs
-                        )
-                    }
-                    #if os(macOS)
-                    rowSelection.suppressReveal(of: header.id, in: sourceID)
-                    listKeyboardFocus = true
-                    #endif
-                    selectMessage(header, expandsSelectedMessage: false)
-                } else {
-                    toggleSelection(for: header)
-                }
-            }
-        ) {
-            toggleSelection(for: header)
-        } onToggleThread: {
-            guard backend.groupsMessagesIntoThreads,
-                  rowThreadCount > 1
-            else { return }
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
-                MessageListInlineExpansion.toggle(
-                    threadID: header.threadID,
-                    in: &expandedThreadIDs
-                )
-            }
-        }
+            onActivate: { current.activateRow(header, threadCount: rowThreadCount) },
+            onToggleCheck: { current.toggleSelection(for: header) },
+            onToggleThread: { current.toggleThread(of: header, threadCount: rowThreadCount) }
+        )
         #if os(macOS)
-        .withModifiedClick { modifier in
-            handleModifiedClick(modifier, for: header)
-        }
+        .withModifiedClick { current.handleModifiedClick($0, for: header) }
         .withQuickActions(rowQuickActions(for: header))
         #endif
+        .withViewportMarker(MessageListViewportMarker(id: header.id, viewport: viewport))
+        .equatable()
         #if os(iOS)
-        // iOS hides the separator under the selected row, so this trait stays
-        // with the selection read. macOS never shows row separators.
-        .listRowSeparator(isSelected ? .hidden : rowSeparatorVisibility)
+            // iOS hides the separator under the selected row, so this trait stays
+            // with the selection read. macOS never shows row separators.
+            .listRowSeparator(isSelected ? .hidden : rowSeparatorVisibility)
         #endif
+    }
+
+    /// This list as it is now, for a row that skipped its latest updates.
+    private var current: MessageListView { newest.list ?? self }
+
+    private func activateRow(_ header: MessageHeader, threadCount: Int) {
+        // macOS: a plain click always single-selects; `selectMessage` ends
+        // any selection. iOS keeps tap-to-toggle while in selection mode.
+        guard !navigation.isInSelectionMode || plainClickReplacesBulkSelection else {
+            toggleSelection(for: header)
+            return
+        }
+        // Drafts reopen in the composer instead of the reader.
+        if folder?.role == .drafts, composeActions.openDraft(header, sourceID: sourceID) {
+            return
+        }
+        if threadCount > 1 {
+            MessageListInlineExpansion.expandIfNeeded(
+                threadID: header.threadID,
+                threadCount: threadCount,
+                isThreadingEnabled: backend.groupsMessagesIntoThreads,
+                hasUnfoldedReader: hasUnfoldedReader,
+                in: &expandedThreadIDs
+            )
+        }
+        #if os(macOS)
+        rowSelection.suppressReveal(of: header.id, in: sourceID)
+        listKeyboardFocus = true
+        #endif
+        selectMessage(header, expandsSelectedMessage: false)
+    }
+
+    private func toggleThread(of header: MessageHeader, threadCount: Int) {
+        guard backend.groupsMessagesIntoThreads, threadCount > 1 else { return }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+            MessageListInlineExpansion.toggle(threadID: header.threadID, in: &expandedThreadIDs)
+        }
     }
 
     private var usesCompactMessageRows: Bool {
@@ -1876,17 +1886,6 @@ public struct MessageListView: View {
             } label: {
                 Label(String(localized: "More", bundle: .module), systemImage: "ellipsis.circle")
             }
-        }
-    }
-
-    /// Defers context-menu presentation, UserDefaults offline-pin lookups, and
-    /// folder/label candidate sorting until the user actually opens the menu.
-    private struct FolderMessageRowContextMenu<MenuContent: View>: View {
-        let header: MessageHeader
-        let buildMenu: (MessageHeader) -> MenuContent
-
-        var body: some View {
-            buildMenu(header)
         }
     }
 
@@ -2052,7 +2051,7 @@ public struct MessageListView: View {
             actions: MessageRowQuickActions.available(canArchive: offersArchive(for: header)),
             isEnabled: !isMutationActionBlocked
         ) { action in
-            performRowQuickAction(action, for: header)
+            current.performRowQuickAction(action, for: header)
         }
         #else
         nil
@@ -2473,9 +2472,7 @@ public struct MessageListView: View {
                 .listRowSeparator(.hidden)
                 .messageListThemedRowBackground()
                 #if os(macOS)
-                    .contextMenu {
-                        FolderMessageRowContextMenu(header: child, buildMenu: { messageContextMenu(for: $0) })
-                    }
+                    .mailRowMenu { messageContextMenu(for: child) }
                     .simultaneousGesture(TapGesture(count: 2).onEnded {
                         guard !navigation.isInSelectionMode, folder?.role != .drafts,
                               MessageRowQuickActionPointer.shared.allowsRowDoubleClick else { return }
@@ -2889,7 +2886,7 @@ public struct MessageListView: View {
             MessageListFolderStats(
                 folderName: folderDisplayName ?? folder.name,
                 totalCount: max(folder.totalCount, max(loadedFolderHeaders.count, headers.count)),
-                unreadCount: max(folder.unreadCount, presentation.unreadHeaderCount),
+                unreadCount: max(unreadCount?.value ?? folder.unreadCount, presentation.unreadHeaderCount),
                 loadedCount: max(loadedFolderHeaders.count, headers.count),
                 visibleCount: presentation.headers.count,
                 pinnedCount: presentation.pinnedHeaderCount,
@@ -3663,6 +3660,9 @@ public struct MessageListView: View {
                 }
                 return filed.page
             }
+            #if os(macOS)
+            await viewport.waitForScrollToPause()
+            #endif
             guard canApplyPageResponse(request) else { return }
             let previousHeaders = headers
             let new: [MessageHeader]
@@ -5161,6 +5161,51 @@ public struct MessageListView: View {
     }
 }
 
+/// The window redraws for anything that changes in it, from a sync status to one more message read. The list then
+/// went through all its rows as well, which took longer than drawing the change. It now follows only its own values.
+extension MessageListView: Equatable {
+    public nonisolated static func == (lhs: MessageListView, rhs: MessageListView) -> Bool {
+        isSameOnMainThread { inputs.allSatisfy { $0.isSame(lhs, rhs) } }
+    }
+
+    /// Every value the window gives the list. A test checks that none is missing.
+    static let inputs: [MailListInput<MessageListView>] = [
+        .init("_navigation") { $0.navigation === $1.navigation },
+        .value("givenWorkflowState") { $0.givenWorkflowState },
+        .init("backend") { $0.backend === $1.backend },
+        .value("sourceID") { $0.sourceID },
+        .value("canFileLocally") { $0.canFileLocally },
+        .value("accountOwnedMailboxEmails") { $0.accountOwnedMailboxEmails },
+        .init("folder") { lhs, rhs in
+            guard let old = lhs.folder, let new = rhs.folder else { return lhs.folder == rhs.folder }
+            // Without the shared count the list shows the folder's own.
+            return rhs.unreadCount == nil ? old == new : old.isSame(exceptUnreadCount: new)
+        },
+        .value("folderDisplayName") { $0.folderDisplayName },
+        .value("paneTitle") { $0.paneTitle },
+        .value("paneContext") { $0.paneContext },
+        .init("unreadCount") { $0.unreadCount === $1.unreadCount },
+        .init("allFolders") { $0.allFolders.isSame(exceptUnreadCounts: $1.allFolders) },
+        .value("searchSyntaxDescription") { $0.searchSyntaxDescription },
+        .value("isMutationWorkBlocked") { $0.isMutationWorkBlocked },
+        .value("isWorkBlocked") { $0.isWorkBlocked },
+        .value("composeActions") { $0.composeActions.isBlocked },
+        .value("aiBackend") { $0.aiBackend?.identifier },
+        .value("aiBackendRevision") { $0.aiBackendRevision },
+        .init("triageStore") { $0.triageStore === $1.triageStore },
+        .action("_localMessageWorkflowState") { _ in true },
+        .action("currentBackendsProvider") { $0.currentBackendsProvider != nil },
+        .action("currentWorkflowStateProvider") { $0.currentWorkflowStateProvider != nil },
+        .action("sourceSectionsRevisionProvider") { $0.sourceSectionsRevisionProvider != nil },
+        .action("isSourceAvailable") { $0.isSourceAvailable != nil },
+        .action("onSelectMessage") { $0.onSelectMessage != nil },
+        .action("onMutation") { _ in true },
+        .action("onUnreadCountChanged") { _ in true },
+        .action("onOpenInNewWindow") { $0.onOpenInNewWindow != nil },
+        .action("onRefresh") { $0.onRefresh != nil },
+    ]
+}
+
 struct NaturalLanguageSearchChipStrip: View {
     @Environment(\.brevTheme) private var theme
 
@@ -5711,6 +5756,8 @@ struct MessageListRow: View {
     let followUpDue: Bool
     /// Optional fixed clock for deterministic date-label snapshots.
     let referenceDate: Date?
+    /// When the row was made, as far as its time label can tell.
+    let clock = Self.clock()
     let onActivate: () -> Void
     let onToggleCheck: () -> Void
     let onToggleThread: () -> Void
@@ -5733,6 +5780,16 @@ struct MessageListRow: View {
     func withQuickActions(_ quickActions: MessageRowQuickActions?) -> MessageListRow {
         var row = self
         row.quickActions = quickActions
+        return row
+    }
+
+    /// The row's place in its list's viewport; nil outside a list.
+    private(set) var viewportMarker: MessageListViewportMarker?
+
+    /// Returns the row marked for its list's viewport.
+    func withViewportMarker(_ marker: MessageListViewportMarker) -> MessageListRow {
+        var row = self
+        row.viewportMarker = marker
         return row
     }
 
@@ -5846,7 +5903,8 @@ struct MessageListRow: View {
         self.isSelected = MessageListRowPresentationPolicy.isHighlighted(
             isSelected: isSelected, isInSelectionMode: isInSelectionMode, isChecked: isChecked
         )
-        self.isFocusedPane = isFocusedPane
+        // Only a selected row shows it, so moving the focus renders that row and no other.
+        self.isFocusedPane = isFocusedPane || !self.isSelected
         self.isChecked = isChecked
         self.isInSelectionMode = isInSelectionMode
         self.isPinned = isPinned
@@ -5912,54 +5970,20 @@ struct MessageListRow: View {
             }
             unreadMarker
             if showAvatar, !usesAccessibilityLayout {
-                BrevAvatarView(
-                    email: header.from.email,
-                    displayName: header.from.name,
-                    size: rowAvatarSize
-                )
-                // The initials' circle can have the selection's own colour.
-                .overlay {
-                    if isSelected {
-                        Circle().strokeBorder(selectionPalette.detail.color.opacity(0.45), lineWidth: 1)
-                    }
-                }
-                .overlay(alignment: .bottomTrailing) { accountDot }
                 // The initials would be read before the sender's name (audit L10).
                 // The account name is in the row's text, or, when the dot
                 // replaces that line (#405), it is this element's label.
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(verbatim: replacesSourceLine ? (sourceContext ?? "") : ""))
-                .accessibilityHidden(!replacesSourceLine)
+                if replacesSourceLine {
+                    avatar
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(Text(verbatim: sourceContext ?? ""))
+                } else {
+                    avatar.accessibilityHidden(true)
+                }
             }
             VStack(alignment: .leading, spacing: density == .compact ? BrevSpacing.xxs : BrevSpacing.xs) {
                 senderMetadataHeader
-                // Status glyphs sit with the subject they qualify. In the
-                // trailing column they competed with the arrival time for the
-                // same right edge, leaving the row with two end points.
-                HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.xs) {
-                    Text(header.subject)
-                        .font(fontFamily.font(size: subjectPointSize, weight: header.isRead ? .regular : .medium))
-                        .foregroundStyle(isSelected ? selectionPalette.text.color : theme.textPrimary.color)
-                        .lineLimit(MessageListRowPresentationPolicy.subjectLineLimit(
-                            usesAccessibilityLayout: usesAccessibilityLayout
-                        ))
-
-                    if contentPresentation.showsStatusIcons {
-                        rowStatusIcons
-                    }
-                }
-                #if os(macOS)
-                // Under the arrival time, not beside it: every row's time then ends at
-                // the same edge, and the hover buttons never cover the chevron. An
-                // overlay keeps thread rows as tall as the others.
-                .padding(.trailing, threadCount > 1 ? threadControlSide + BrevSpacing.xs : 0)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .overlay(alignment: .topTrailing) {
-                    if threadCount > 1 {
-                        threadControls
-                    }
-                }
-                #endif
+                subjectLine(showsStatusIcons: contentPresentation.showsStatusIcons)
                 if let signInCode {
                     SignInCodeListChip(code: signInCode)
                 }
@@ -6021,38 +6045,24 @@ struct MessageListRow: View {
         .padding(.vertical, rowVerticalPadding)
         .frame(minHeight: minimumRowHeight)
         .background {
-            ZStack {
-                MessageListRowBackgroundView(
-                    hoverState: hoverState,
-                    isSelected: isSelected,
-                    selectionFill: rowSelectionFill,
-                    selectionBorder: isSelected ? selectionPalette.edge(
-                        in: theme, increasedContrast: contrast == .increased
-                    )?.color : nil,
-                    hoverFill: (theme.usesLayeredSurfaces ? theme.bgTertiary : theme.bgSecondary).color,
-                    chrome: .current
-                )
-                if isThreadExpanded, threadCount > 1 {
-                    ThreadParentConnectorStem(
-                        railX: expandedThreadRailX,
-                        stemTopY: expandedThreadStemTopY
-                    )
-                }
-            }
+            MessageListRowBackgroundView(
+                hoverState: hoverState,
+                isSelected: isSelected,
+                selectionFill: rowSelectionFill,
+                selectionBorder: isSelected ? selectionPalette.edge(
+                    in: theme, increasedContrast: contrast == .increased
+                )?.color : nil,
+                hoverFill: (theme.usesLayeredSurfaces ? theme.bgTertiary : theme.bgSecondary).color,
+                separator: separatorColor,
+                stem: isThreadExpanded && threadCount > 1
+                    ? ThreadParentConnectorStem(railX: expandedThreadRailX, stemTopY: expandedThreadStemTopY) : nil,
+                chrome: .current
+            )
         }
-        // Rows hid the list separator, so length alone separated them and long
-        // snippets merged into one block. A hairline keeps the continuous
-        // surface while giving the eye a stopping point; expanded thread
-        // parents omit it so they flow seamlessly into their nested replies.
         #if os(macOS)
-        .overlay(alignment: .bottom) {
-            if !isSelected, !(isThreadExpanded && threadCount > 1) {
-                Rectangle()
-                    .fill(theme.separator.color)
-                    .frame(height: 0.5)
-                    .padding(.leading, BrevSpacing.md)
-            }
-        }
+        .background(MessageListRowTracking(hoverState: hoverState, marker: viewportMarker))
+        #else
+        .background { viewportMarker?.allowsHitTesting(false) }
         #endif
         .contentShape(Rectangle())
         .coordinateSpace(name: Self.rowCoordinateSpace)
@@ -6096,25 +6106,19 @@ struct MessageListRow: View {
                 }
         )
         #if os(macOS)
-        // After the row's tap gesture, so the buttons receive their own clicks;
-        // before `onHover`, so the pointer on the bar keeps the row hovered.
+        // After the row's tap gesture, so the buttons receive their own clicks.
         .overlay(alignment: .topTrailing) { quickActionsBar }
-        #endif
+        #else
         .onHover { hovering in
-            #if os(macOS)
-            if hovering, MailLiveScrollMonitor.shared.isLiveScrolling {
-                return
-            }
-            #endif
             if hoverState.isHovered != hovering {
                 hoverState.isHovered = hovering
             }
         }
+        #endif
         .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
         .accessibilityAddTraits(MessageListRowPresentationPolicy.isAccessibilitySelected(
             isSelected: isSelected, isInSelectionMode: isInSelectionMode, isChecked: isChecked
-        ) ? .isSelected : [])
+        ) ? [.isButton, .isSelected] : .isButton)
         .accessibilityRowStatusValue(
             isCompactWidth || showsThreadDisclosure,
             value: rowAccessibilityStatusValue
@@ -6132,6 +6136,17 @@ struct MessageListRow: View {
         .messageRowQuickActionAccessibility(quickActions, header: header)
     }
 
+    /// Rows hid the list separator, so length alone separated them and long snippets merged into one block. A
+    /// hairline keeps the continuous surface while giving the eye a stopping point; expanded thread parents omit
+    /// it so they flow seamlessly into their nested replies.
+    private var separatorColor: Color? {
+        #if os(macOS)
+        isSelected || (isThreadExpanded && threadCount > 1) ? nil : theme.separator.color
+        #else
+        nil
+        #endif
+    }
+
     #if os(macOS)
     /// Hover quick-triage bar over the sender line's trailing date. The thread
     /// chevron sits a line below, so the disclosure stays clickable.
@@ -6147,10 +6162,9 @@ struct MessageListRow: View {
                 isInSelectionMode: isInSelectionMode,
                 backing: isSelected ? rowSelectionFill : theme.bgSecondary.color,
                 foreground: isSelected ? selectionPalette.text.color : theme.textSecondary.color,
-                controlSide: Self.quickActionControlSide
+                controlSide: Self.quickActionControlSide,
+                topInset: max(0, rowVerticalPadding + (senderLineHeight - barHeight) / 2)
             )
-            .padding(.top, max(0, rowVerticalPadding + (senderLineHeight - barHeight) / 2))
-            .padding(.trailing, BrevSpacing.md)
         }
     }
 
@@ -6199,6 +6213,19 @@ struct MessageListRow: View {
             values.append(String(localized: "Has attachments", bundle: .module))
         }
         return values.joined(separator: ", ")
+    }
+
+    private var avatar: some View {
+        BrevAvatarView(email: header.from.email, displayName: header.from.name, size: rowAvatarSize)
+            .overlay(alignment: .bottomTrailing) {
+                if isSelected {
+                    // The initials' circle can have the selection's own colour.
+                    Circle().strokeBorder(selectionPalette.detail.color.opacity(0.45), lineWidth: 1)
+                        .overlay(alignment: .bottomTrailing) { accountDot }
+                } else {
+                    accountDot
+                }
+            }
     }
 
     /// Which account the message came from, as a dot on the avatar's corner.
@@ -6259,19 +6286,23 @@ struct MessageListRow: View {
     }
 
     /// The leading accent dot marks unread state without competing with sender
-    /// weight or the subject line.
+    /// weight or the subject line. A read row keeps only its place.
     @ViewBuilder
     private var unreadMarker: some View {
-        unreadDot
+        if header.isRead {
+            Color.clear.frame(width: unreadDotSize, height: unreadDotSize)
+        } else {
+            unreadDot
+        }
     }
 
     /// A filled accent dot in the leading gutter.
     private var unreadDot: some View {
         Circle()
         #if os(iOS)
-            .fill(header.isRead ? Color.clear : MailAccentHierarchyPolicy.iOSUnreadIndicatorColor(in: theme))
+            .fill(MailAccentHierarchyPolicy.iOSUnreadIndicatorColor(in: theme))
         #else
-            .fill(header.isRead ? Color.clear : theme.semanticAccent.color)
+            .fill(theme.semanticAccent.color)
         #endif
             .frame(width: unreadDotSize, height: unreadDotSize)
         #if os(iOS)
@@ -6281,9 +6312,7 @@ struct MessageListRow: View {
         #endif
             .accessibilityLabel(String(localized: "Unread", bundle: .module))
         #if os(iOS)
-            .accessibilityHidden(header.isRead || isCompactWidth)
-        #else
-            .accessibilityHidden(header.isRead)
+            .accessibilityHidden(isCompactWidth)
         #endif
     }
 
@@ -6361,6 +6390,49 @@ struct MessageListRow: View {
             )
     }
 
+    /// Status glyphs sit with the subject they qualify. In the trailing column they competed with the arrival
+    /// time for the same right edge, leaving the row with two end points.
+    @ViewBuilder
+    private func subjectLine(showsStatusIcons: Bool) -> some View {
+        #if os(macOS)
+        if threadCount > 1 {
+            // Under the arrival time, not beside it: every row's time then ends at the same edge, and the hover
+            // buttons never cover the chevron. An overlay keeps thread rows as tall as the others.
+            subjectAndStatus(showsStatusIcons: showsStatusIcons)
+                .padding(.trailing, threadControlSide + BrevSpacing.xs)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .topTrailing) { threadControls }
+        } else {
+            subjectAndStatus(showsStatusIcons: showsStatusIcons)
+        }
+        #else
+        subjectAndStatus(showsStatusIcons: showsStatusIcons)
+        #endif
+    }
+
+    @ViewBuilder
+    private func subjectAndStatus(showsStatusIcons: Bool) -> some View {
+        let subject = Text(header.subject)
+            .font(fontFamily.font(size: subjectPointSize, weight: header.isRead ? .regular : .medium))
+            .foregroundStyle(isSelected ? selectionPalette.text.color : theme.textPrimary.color)
+            .lineLimit(MessageListRowPresentationPolicy.subjectLineLimit(
+                usesAccessibilityLayout: usesAccessibilityLayout
+            ))
+        if showsStatusIcons, hasStatusIcons {
+            HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.xs) {
+                subject
+                rowStatusIcons
+            }
+        } else {
+            subject
+        }
+    }
+
+    /// Most rows have no status glyph, and an empty group still costs a new row its share.
+    private var hasStatusIcons: Bool {
+        isPinned || header.isFlagged || hasFollowUp || isBlockedSender || !statusIndicators.isEmpty
+    }
+
     /// Whether the avatar's account dot stands in for the account-name line.
     private var replacesSourceLine: Bool {
         MessageListRowContentPolicy.accountDotReplacesSourceLine(
@@ -6393,27 +6465,10 @@ struct MessageListRow: View {
         )
         if usesAccessibilityLayout {
             stackedSenderMetadata(dateLabel: compactDate, spokenDateLabel: spokenDate)
-        } else if isCompactWidth {
-            ViewThatFits(in: .horizontal) {
-                senderMetadataRow(
-                    dateLabel: compactDate,
-                    spokenDateLabel: spokenDate,
-                    senderMinimumWidth: MessageListSenderPresentation.minimumWidth
-                )
-                stackedSenderMetadata(dateLabel: compactDate, spokenDateLabel: spokenDate)
-            }
-        } else if !showsAbsoluteArrivalTime {
-            // In default relative-time mode, `primaryDate` and `compactDate`
-            // are identical; skipping the redundant third ViewThatFits branch
-            // avoids an extra measurement pass on every scrolled row while still
-            // letting very narrow panes stack metadata onto a second line.
-            ViewThatFits(in: .horizontal) {
-                senderMetadataRow(
-                    dateLabel: compactDate,
-                    spokenDateLabel: spokenDate,
-                    senderMinimumWidth: MessageListSenderPresentation.minimumWidth
-                )
-                stackedSenderMetadata(dateLabel: compactDate, spokenDateLabel: spokenDate)
+        } else if isCompactWidth || !showsAbsoluteArrivalTime {
+            MessageListSenderLine {
+                senderIdentity
+                metadataTail(dateLabel: compactDate, spokenDateLabel: spokenDate)
             }
         } else {
             let primaryDate = MessageListDatePresentation.label(
@@ -6519,11 +6574,23 @@ struct MessageListRow: View {
         return topPadding + dotTopOffset + unreadDotSize + 5
     }
 
-    /// The sender, then the thread's message count (#306).
     private func senderIdentityRow(senderMinimumWidth: CGFloat) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.xs) {
-            senderName()
-            if threadCount > 1 {
+        // `ViewThatFits` measures the ideal width, which is the whole name unless this says otherwise. A long name
+        // then moved the time to a line of its own, and the rows got different heights.
+        senderIdentity.frame(
+            minWidth: usesAccessibilityLayout ? nil : senderMinimumWidth,
+            idealWidth: usesAccessibilityLayout ? nil : senderMinimumWidth,
+            maxWidth: .infinity,
+            alignment: .leading
+        )
+    }
+
+    /// The sender, then the thread's message count (#306).
+    @ViewBuilder
+    private var senderIdentity: some View {
+        if threadCount > 1 {
+            HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.xs) {
+                senderName()
                 #if os(iOS)
                 threadBadge
                 #else
@@ -6549,23 +6616,9 @@ struct MessageListRow: View {
                 }
                 #endif
             }
+        } else {
+            senderName()
         }
-        .frame(
-            minWidth: usesAccessibilityLayout ? nil : senderMinimumWidth,
-            idealWidth: usesAccessibilityLayout ? nil : idealSenderWidth(minimum: senderMinimumWidth),
-            maxWidth: .infinity,
-            alignment: .leading
-        )
-    }
-
-    /// `ViewThatFits` measures the ideal width, which is the whole name unless this says otherwise. On iPad a long
-    /// name then moved the time to a line of its own while selecting, and the rows got different heights.
-    private func idealSenderWidth(minimum: CGFloat) -> CGFloat? {
-        #if os(iOS)
-        minimum
-        #else
-        nil
-        #endif
     }
 
     /// The attachment clip and arrival time stay pinned flush-right at priority 1 so long sender names truncate
@@ -6847,9 +6900,7 @@ struct MessageListFolderStatsFooter: View {
         .padding(.vertical, BrevSpacing.xs)
         .background(Color.clear)
         .overlay(alignment: .top) {
-            Rectangle()
-                .fill(BrevSeparator.color(for: theme))
-                .frame(height: 0.5)
+            BrevHairline(BrevSeparator.color(for: theme))
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(presentation.accessibilityLabel)
@@ -6951,22 +7002,42 @@ private struct MessageListRowBackgroundView: View {
     let selectionFill: Color
     let selectionBorder: Color?
     let hoverFill: Color
+    /// The line under the row; nil draws none.
+    let separator: Color?
+    /// An expanded thread's rail; nil draws none.
+    let stem: ThreadParentConnectorStem?
     let chrome: MessageListRowSelectionChrome
 
     var body: some View {
-        if isSelected || hoverState.isHovered {
-            let shape = RoundedRectangle(cornerRadius: chrome.cornerRadius, style: .continuous)
-            shape
-                .fill(isSelected ? selectionFill : hoverFill)
-                .overlay {
-                    if isSelected, let selectionBorder {
-                        shape.strokeBorder(selectionBorder)
-                    }
-                }
-                .padding(.horizontal, chrome.horizontalInset)
-                .padding(.vertical, chrome.verticalInset)
+        // A plain row, which nearly every row is, has the line and nothing else.
+        if isSelected || hoverState.isHovered || stem != nil {
+            ZStack(alignment: .bottom) {
+                if isSelected || hoverState.isHovered { fill }
+                stem
+                line
+            }
         } else {
-            Color.clear
+            Color.clear.overlay(alignment: .bottom) { line }
+        }
+    }
+
+    private var fill: some View {
+        let shape = RoundedRectangle(cornerRadius: chrome.cornerRadius, style: .continuous)
+        return shape
+            .fill(isSelected ? selectionFill : hoverFill)
+            .overlay {
+                if isSelected, let selectionBorder {
+                    shape.strokeBorder(selectionBorder)
+                }
+            }
+            .padding(.horizontal, chrome.horizontalInset)
+            .padding(.vertical, chrome.verticalInset)
+    }
+
+    @ViewBuilder
+    private var line: some View {
+        if let separator {
+            BrevHairline(separator).padding(.leading, BrevSpacing.md)
         }
     }
 }

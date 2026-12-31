@@ -16,20 +16,24 @@ import BrevThemes
 import SwiftUI
 
 /// The directory under letter headings. A long list also gets the system's letter index, or a
-/// letter menu where the system has none.
+/// letter menu where the system has none. On the Mac that menu is in the heading above the list.
 public struct ContactsListView: View {
     @Environment(\.brevTheme) private var theme
     /// Letter buckets in alphabetical order ("#" trails).
     let sections: [ContactsBrowsingModel.LetterSection]
     /// Selection shared with the detail pane.
     @Binding var selectedContactID: PIMContact.ID?
+    /// Set to a contact to put it at the top of the list. The list sets it back to nil.
+    @Binding var scrollTarget: PIMContact.ID?
 
     public init(
         sections: [ContactsBrowsingModel.LetterSection],
-        selectedContactID: Binding<PIMContact.ID?>
+        selectedContactID: Binding<PIMContact.ID?>,
+        scrollTarget: Binding<PIMContact.ID?> = .constant(nil)
     ) {
         self.sections = sections
         _selectedContactID = selectedContactID
+        _scrollTarget = scrollTarget
     }
 
     public var body: some View {
@@ -54,41 +58,42 @@ public struct ContactsListView: View {
                 .contentMargins(.top, 0, for: .scrollContent)
                 .listSectionSpacing(.compact)
             #endif
-                .letterIndex(isShown: isLong)
+                .letterIndex(isShown: Self.isLong(sections))
                 .scrollContentBackground(.hidden)
                 .accessibilityLabel(String(localized: "Contacts", bundle: .module))
                 .modifier(DirectorySelection(selection: $selectedContactID, proxy: proxy) {
                     sections.flatMap { $0.contacts.map(\.id) }
                 })
+                .onChange(of: scrollTarget) { _, target in
+                    guard let target else { return }
+                    proxy.scrollTo(target, anchor: .top)
+                    scrollTarget = nil
+                }
+            #if os(iOS)
                 .toolbar {
-                    if isLong, !Self.systemHasLetterIndex {
+                    if Self.isLong(sections), !Self.systemHasLetterIndex {
                         ToolbarItem(placement: .secondaryAction) {
-                            Menu {
-                                ForEach(sections) { section in
-                                    if let first = section.contacts.first {
-                                        Button(section.letter) { proxy.scrollTo(first.id, anchor: .top) }
-                                    }
-                                }
-                            } label: {
-                                Label(String(localized: "Jump to letter", bundle: .module), systemImage: "textformat.abc")
-                            }
+                            ContactsLetterMenu(sections: sections) { proxy.scrollTo($0, anchor: .top) }
                         }
                     }
                 }
+            #endif
         }
     }
 
     /// Whether scrolling alone is a slow way through the list.
-    private var isLong: Bool {
+    static func isLong(_ sections: [ContactsBrowsingModel.LetterSection]) -> Bool {
         sections.count > 1 && sections.reduce(0) { $0 + $1.contacts.count } >= 20
     }
 
+    #if os(iOS)
     private static var systemHasLetterIndex: Bool {
-        #if os(iOS) && compiler(>=6.2)
+        #if compiler(>=6.2)
         if #available(iOS 26, *) { return true }
         #endif
         return false
     }
+    #endif
 
     private func rows(of section: ContactsBrowsingModel.LetterSection) -> some View {
         ForEach(section.contacts) { contact in
@@ -110,6 +115,24 @@ public struct ContactsListView: View {
                 .listRowSeparator(.hidden)
             #endif
                 .listRowBackground(PIMSelectionRowBackground(isSelected: selected))
+        }
+    }
+}
+
+/// Leads to the first contact under each letter.
+struct ContactsLetterMenu: View {
+    let sections: [ContactsBrowsingModel.LetterSection]
+    let onSelect: (PIMContact.ID) -> Void
+
+    var body: some View {
+        Menu {
+            ForEach(sections) { section in
+                if let first = section.contacts.first {
+                    Button(section.letter) { onSelect(first.id) }
+                }
+            }
+        } label: {
+            Label(String(localized: "Jump to letter", bundle: .module), systemImage: "textformat.abc")
         }
     }
 }

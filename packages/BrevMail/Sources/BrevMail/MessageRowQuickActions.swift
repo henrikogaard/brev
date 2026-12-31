@@ -117,6 +117,8 @@ struct MessageRowQuickActionsBar: View {
     let backing: Color
     let foreground: Color
     var controlSide: CGFloat = 20
+    /// Distance from the row's top edge.
+    var topInset: CGFloat = 0
 
     var body: some View {
         if MessageRowQuickActions.showsBar(
@@ -156,6 +158,8 @@ struct MessageRowQuickActionsBar: View {
             // The row exposes the same actions as named accessibility actions,
             // which do not depend on hover; hiding the bar avoids duplicates.
             .accessibilityHidden(true)
+            .padding(.top, topInset)
+            .padding(.trailing, BrevSpacing.md)
         }
     }
 

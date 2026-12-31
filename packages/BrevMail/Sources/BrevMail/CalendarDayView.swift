@@ -86,22 +86,47 @@ public struct CalendarDayView: View {
 struct CalendarTimeGrid<Content: View>: View {
     let minimumHourHeight: CGFloat
     var initialHour = 0
-    #if os(iOS)
+    /// Room for the upper half of the first hour label, which stands on its line.
     @ScaledMetric(relativeTo: .caption) private var inset: CGFloat = 12
-    #else
-    private let inset: CGFloat = 0
-    #endif
     @ViewBuilder let content: (CGFloat) -> Content
 
     var body: some View {
         GeometryReader { viewport in
-            let height = max(minimumHourHeight, viewport.size.height / 24)
+            let height = max(minimumHourHeight, (viewport.size.height - inset) / 24)
             let overflow = max(0, height * 24 + inset - viewport.size.height)
             // Use an initial anchor so scrolling remains under the user's control after sync.
             let offset = min(1, CGFloat(initialHour) * height / max(1, overflow))
             ScrollView { content(height).padding(.top, inset) }
                 .defaultScrollAnchor(UnitPoint(x: 0.5, y: offset))
         }
+    }
+}
+
+/// A line between hours or days.
+struct CalendarGridLine: View {
+    @Environment(\.brevTheme) private var theme
+    let axis: Axis
+    var opacity = BrevSeparator.interiorOpacity
+
+    var body: some View {
+        BrevHairline(BrevSeparator.color(for: theme, opacity: opacity), axis: axis)
+    }
+}
+
+/// Sets the all-day events apart from the hours below them.
+struct CalendarAllDayBackground: ViewModifier {
+    #if os(iOS)
+    @Environment(\.brevTheme) private var theme
+    #endif
+
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content.overlay(alignment: .bottom) {
+            CalendarGridLine(axis: .horizontal, opacity: BrevSeparator.edgeOpacity)
+        }
+        #else
+        content.background(theme.bgSecondary.color)
+        #endif
     }
 }
 
@@ -129,7 +154,7 @@ struct AllDayStrip: View {
         .padding(.horizontal, BrevSpacing.sm)
         .padding(.vertical, BrevSpacing.xs)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.bgSecondary.color)
+        .modifier(CalendarAllDayBackground())
         .accessibilityElement(children: .contain)
         .accessibilityLabel(
             String(localized: "All-day events", bundle: .module)
@@ -175,7 +200,7 @@ struct CalendarEventChip: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: BrevRadius.sm)
-                    .fill(isSelected ? theme.selection.color : theme.bgSecondary.color)
+                    .fill(isSelected ? theme.selection.color : restingFill)
             )
             .contentShape(Rectangle())
         }
@@ -191,6 +216,14 @@ struct CalendarEventChip: View {
         .accessibilityAddTraits(
             isSelected ? .isSelected : []
         )
+    }
+
+    private var restingFill: Color {
+        #if os(macOS)
+        chipColor.opacity(CalendarDayColumn.eventTintOpacity)
+        #else
+        theme.bgSecondary.color
+        #endif
     }
 
     /// The collection's provider color, or the theme info color when the
@@ -224,6 +257,12 @@ struct CalendarDayColumn: View {
 
     @ScaledMetric(relativeTo: .caption) private var lineHeight: CGFloat = 16
     private let hours = 0 ..< 24
+    /// How much of its calendar's colour an event is filled with.
+    #if os(macOS)
+    static let eventTintOpacity = 0.18
+    #else
+    static let eventTintOpacity = 0.14
+    #endif
 
     var body: some View {
         HStack(spacing: 0) {
@@ -239,14 +278,10 @@ struct CalendarDayColumn: View {
             ForEach(hours, id: \.self) { hour in
                 Text(verbatim: CalendarGridLayout.hourLabel(hour, calendar: calendar))
                     .brevFont(.caption)
-                #if os(iOS)
                     .foregroundStyle(theme.textSecondary.color)
                     .lineLimit(1).minimumScaleFactor(0.7)
                     .monospacedDigit()
                     .alignmentGuide(.top) { $0[VerticalAlignment.center] }
-                #else
-                    .foregroundStyle(theme.textTertiary.color)
-                #endif
                     .frame(height: hourHeight, alignment: .top)
             }
         }
@@ -261,14 +296,7 @@ struct CalendarDayColumn: View {
                 VStack(spacing: 0) {
                     ForEach(hours, id: \.self) { _ in
                         VStack(spacing: 0) {
-                            Rectangle()
-                            #if os(iOS)
-                                .fill(BrevSeparator.color(for: theme))
-                                .frame(height: 0.5)
-                            #else
-                                .fill(theme.bgSecondary.color)
-                                .frame(height: 1)
-                            #endif
+                            CalendarGridLine(axis: .horizontal)
                             Spacer(minLength: 0)
                         }
                         .frame(height: hourHeight, alignment: .top)
@@ -278,7 +306,6 @@ struct CalendarDayColumn: View {
                 ForEach(placements) { placement in
                     eventBlock(placement, width: geo.size.width)
                 }
-                #if os(iOS)
                 if let day, calendar.isDateInToday(day) {
                     TimelineView(.everyMinute) { clock in
                         let time = calendar.dateComponents([.hour, .minute], from: clock.date)
@@ -300,7 +327,6 @@ struct CalendarDayColumn: View {
                             .accessibilityHidden(true)
                     }
                 }
-                #endif
             }
         }
         .frame(height: hourHeight * 24)
@@ -354,26 +380,20 @@ struct CalendarDayColumn: View {
                         Text(title)
                         #endif
                     }
-                    .brevFont(.caption)
+                    .brevFont(.caption, desktopSize: 12)
                     .foregroundStyle(theme.textPrimary.color)
                     .strikethrough(event.status == .cancelled)
-                    #if os(iOS)
-                        .fontWeight(.semibold)
-                    #endif
-                        .lineLimit(titleLines)
+                    .fontWeight(.semibold)
+                    .lineLimit(titleLines)
                     if showTime {
                         Text(CalendarEventPresentation.agendaTimeText(
                             for: occurrence,
                             calendar: calendar
                         ))
                         .brevFont(.caption)
-                        #if os(iOS)
-                            .foregroundStyle(theme.textSecondary.color)
-                            .minimumScaleFactor(0.8)
-                        #else
-                            .foregroundStyle(theme.textPrimary.color)
-                        #endif
-                            .lineLimit(1)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .minimumScaleFactor(0.8)
+                        .lineLimit(1)
                     }
                 }
             }
@@ -385,11 +405,9 @@ struct CalendarDayColumn: View {
                 height: height,
                 alignment: .topLeading
             )
-            #if os(iOS)
-            .background(selected ? theme.selection.color : tint.opacity(overview ? 0.38 : 0.14))
-            #else
-            .background(selected ? theme.selection.color : theme.bgSecondary.color)
-            #endif
+            .background(selected ? theme.selection.color : tint.opacity(overview ? 0.38 : Self.eventTintOpacity))
+            // Without it the hour lines run through the text.
+            .background(theme.bgPrimary.color)
             .overlay(alignment: .leading) { tint.frame(width: 3) }
             .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
             .overlay {

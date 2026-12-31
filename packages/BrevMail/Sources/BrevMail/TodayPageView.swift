@@ -240,7 +240,8 @@ struct TodayPageView: View {
     private var dateTitle: some View {
         let day = Self.dateTitle(now, locale: locale)
         let weekday = Text(verbatim: day.weekday)
-            .font(.system(.largeTitle, design: .serif, weight: .medium))
+            .brevFont(.largeTitle)
+            .fontWeight(.semibold)
             .foregroundStyle(theme.textPrimary.color)
         let profile = profileName.map { Text(verbatim: $0) }
         return ViewThatFits(in: .horizontal) {
