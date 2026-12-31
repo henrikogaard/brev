@@ -13,6 +13,7 @@
 #if os(macOS)
 import AppKit
 import BrevBackend
+import BrevDesign
 @testable import BrevMail
 import BrevThemes
 import SwiftUI
@@ -366,6 +367,30 @@ struct MacMailAuxiliaryWindowConfigurationTests {
         #expect(darkHostingView.appearance?.name == .aqua)
     }
 
+    @Test("typing replaces only compose toolbar buttons whose content changed")
+    @MainActor
+    func composeToolbarKeepsUnchangedButtons() throws {
+        let fixture = ComposeAcceleratorFixture(action: {})
+        defer { fixture.window.close() }
+        let toolbar = try #require(fixture.window.toolbar)
+        let send = MacComposeToolbarItemIdentifier.send
+        let more = MacComposeToolbarItemIdentifier.more
+        func update(sendEnabled: Bool, theme: BrevTheme = .brevMonoLight) -> Int {
+            let before = fixture.delegate.contentReplacementCount
+            fixture.delegate.updateContentViews(
+                [send: AnyView(Button("Send") {}.disabled(!sendEnabled)), more: AnyView(Text(verbatim: "More"))],
+                revisions: [send: [sendEnabled]], theme: theme, in: toolbar
+            )
+            return fixture.delegate.contentReplacementCount - before
+        }
+        #expect(update(sendEnabled: false) == 2)
+        // More has no revision, so it always follows the draft.
+        #expect(update(sendEnabled: false) == 1)
+        #expect(update(sendEnabled: true) == 2)
+        #expect(update(sendEnabled: true, theme: .brevMonoDark) == 2)
+        #expect(update(sendEnabled: true, theme: .brevMonoDark) == 1)
+    }
+
     @Test("compose toolbar Send item toggles prominent accent style with sendAction on macOS 26+")
     @MainActor
     func composeToolbarSendProminenceTracksSendAction() throws {
@@ -462,7 +487,7 @@ struct MacComposeWindowKeyboardTests {
                 onClose: close
             )
             view.inspection = { compose.mounted = $0 }
-            return AnyView(view.defaultAppStorage(defaults))
+            return AnyView(view.brevPreferenceStore(defaults))
         }
         let coordinator = MacMailAuxiliaryWindowPresenter.Coordinator(sheet: sheet, makeContent: content)
         coordinator.update(sheet: sheet, makeContent: content, theme: .brevMonoLight, ownerView: NSView())

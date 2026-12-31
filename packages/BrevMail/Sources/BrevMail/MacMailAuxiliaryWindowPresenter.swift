@@ -230,7 +230,25 @@ enum MacComposeToolbarItemIdentifier {
 
 @MainActor
 final class MacComposeToolbarDelegate: NSObject, NSToolbarDelegate {
+    /// What a toolbar item last showed, so an unchanged one is left alone while the user types.
+    private struct Applied: Equatable {
+        let item: ObjectIdentifier
+        let revision: AnyHashable
+        let theme: BrevTheme
+    }
+
+    private struct AppliedStyle: Equatable {
+        let item: ObjectIdentifier
+        /// The tint's theme for the filled Send button, `nil` for a plain item.
+        let prominentTheme: BrevTheme?
+    }
+
     private var contentViews: [NSToolbarItem.Identifier: AnyView] = [:]
+    private var revisions: [NSToolbarItem.Identifier: AnyHashable] = [:]
+    private var applied: [NSToolbarItem.Identifier: Applied] = [:]
+    private var appliedStyles: [NSToolbarItem.Identifier: AppliedStyle] = [:]
+    /// Counts hosted buttons replaced by `updateContentViews` (testing hook).
+    private(set) var contentReplacementCount = 0
     private var theme: BrevTheme = .brevMonoLight
     private weak var observedToolbar: NSToolbar?
     var sendAction: (() -> Void)? {
@@ -272,16 +290,26 @@ final class MacComposeToolbarDelegate: NSObject, NSToolbarDelegate {
         item.minSize = size
         item.maxSize = size
         applyToolbarItemStyle(item)
+        applied[itemIdentifier] = appliedContent(for: item)
         return item
     }
 
+    private func appliedContent(for item: NSToolbarItem) -> Applied? {
+        revisions[item.itemIdentifier].map { Applied(item: ObjectIdentifier(item), revision: $0, theme: theme) }
+    }
+
+    /// Shows the newest buttons.
+    /// - Parameter revisions: A value per button that changes with everything it shows. A button whose
+    ///   value and theme are unchanged keeps its view; one without a value is always replaced.
     func updateContentViews(
         _ views: [NSToolbarItem.Identifier: AnyView],
+        revisions: [NSToolbarItem.Identifier: AnyHashable] = [:],
         theme: BrevTheme? = nil,
         in toolbar: NSToolbar?
     ) {
         observedToolbar = toolbar ?? observedToolbar
         contentViews = views
+        self.revisions = revisions
         if let theme {
             self.theme = theme
         }
@@ -292,6 +320,10 @@ final class MacComposeToolbarDelegate: NSObject, NSToolbarDelegate {
                   let hostingView = item.view as? NSHostingView<AnyView> else {
                 continue
             }
+            let next = appliedContent(for: item)
+            if let next, applied[item.itemIdentifier] == next { continue }
+            applied[item.itemIdentifier] = next
+            contentReplacementCount += 1
             let width = MacComposeToolbarItemIdentifier.itemWidth(for: item.itemIdentifier)
             hostingView.rootView = themedRootView(content, width: width)
             hostingView.appearance = appearance
@@ -309,9 +341,13 @@ final class MacComposeToolbarDelegate: NSObject, NSToolbarDelegate {
     private func applyToolbarItemStyle(_ item: NSToolbarItem) {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
-            if item.itemIdentifier == MacComposeToolbarItemIdentifier.send,
-               sendAction != nil,
-               !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+            let isProminent = item.itemIdentifier == MacComposeToolbarItemIdentifier.send
+                && sendAction != nil
+                && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+            let next = AppliedStyle(item: ObjectIdentifier(item), prominentTheme: isProminent ? theme : nil)
+            guard appliedStyles[item.itemIdentifier] != next else { return }
+            appliedStyles[item.itemIdentifier] = next
+            if isProminent {
                 item.style = .prominent
                 item.backgroundTintColor = NSColor(theme.accent.color)
             } else {
