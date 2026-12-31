@@ -213,7 +213,8 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
     private static let sqlChunkSize = 400
     /// Rows that one search step reads, decrypts and matches before it checks for cancellation.
     private static let searchChunkSize = 512
-    private static let parallelDecodeThreshold = 64
+    /// Decoding on several cores is faster but costs over twice the processor time, so small reads stay on one.
+    private static let parallelDecodeThreshold = 512
 
     private static let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
