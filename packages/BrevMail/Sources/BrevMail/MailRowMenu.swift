@@ -84,6 +84,13 @@ final class MailRowMenuHold {
 final class MailRowMenuClicks {
     static let shared = MailRowMenuClicks()
 
+    /// The plain click that asks for the menu was seen on macOS 27. macOS 15 doesn't fill a menu in time once it
+    /// was held back, so older systems get the whole menu.
+    nonisolated static var isNeeded: Bool {
+        if #available(macOS 27, *) { return true }
+        return false
+    }
+
     private var monitor: Any?
     private var opening: Any?
     /// The clicked row, while AppKit handles a plain mouse-down.
@@ -92,6 +99,7 @@ final class MailRowMenuClicks {
     private weak var releasedRow: NSTableRowView?
 
     private init() {
+        guard Self.isNeeded else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
             MainActor.assumeIsolated { self?.willHandle(event) }
             return event

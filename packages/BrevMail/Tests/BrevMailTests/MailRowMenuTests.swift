@@ -16,7 +16,7 @@ import AppKit
 import SwiftUI
 import Testing
 
-@Suite("Row menus", .serialized)
+@Suite("Row menus", .serialized, .enabled(if: MailRowMenuClicks.isNeeded))
 @MainActor
 struct MailRowMenuTests {
     @Test("a plain click leaves the row's menu unbuilt, a right-click on it still gets all of it")
