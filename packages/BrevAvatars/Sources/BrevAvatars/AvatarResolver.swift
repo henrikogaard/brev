@@ -106,6 +106,7 @@ typealias SystemContactPhotoProvider = NoContactPhotoProvider
 ///   providers with misses on every render pass.
 public actor AvatarResolver {
     public static let shared = AvatarResolver()
+    public nonisolated(unsafe) static var galleryImages: [String: Data] = [:]
 
     private struct CacheEntry: Sendable {
         let avatar: ResolvedAvatar
@@ -205,6 +206,9 @@ public actor AvatarResolver {
     func resolveWithExpiry(email: String, displayName: String?) async -> (avatar: ResolvedAvatar, expiresAt: Date) {
         let key = Self.normalize(email)
         let now = Date()
+        if let data = Self.galleryImages[key] {
+            return (ResolvedAvatar(email: key, source: .contacts, imageData: data), .distantFuture)
+        }
         if var entry = cache[key] {
             guard entry.expiresAt > now else {
                 cache.removeValue(forKey: key)

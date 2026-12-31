@@ -45,6 +45,10 @@ public final class MockBackend: MailBackend, AutoReplyManaging, ServerRuleManagi
     private let supportsScheduledSend: Bool
     private let scheduledSendSnapshot: MockScheduledSendSnapshot
 
+    public nonisolated(unsafe) static var galleryBodies: [String: MessageBody] = [:]
+    public nonisolated(unsafe) static var galleryWork: [MessageHeader]?
+    public nonisolated(unsafe) static var galleryWorkFolders: [Folder]?
+
     /// Creates a preview or demo backend; scheduled-send fixtures persist only when a directory is supplied.
     /// - Parameters:
     ///   - supportsScheduledSend: Whether the backend exposes scheduled-send services.
@@ -907,8 +911,8 @@ public final class MockBackend: MailBackend, AutoReplyManaging, ServerRuleManagi
             return (
                 mailbox.id,
                 MockMailboxData(
-                    folders: workPreviewFolders,
-                    messagesByFolder: workPreviewMessages(for: mailbox)
+                    folders: galleryWorkFolders ?? workPreviewFolders,
+                    messagesByFolder: galleryWork.map { ["inbox": $0] } ?? workPreviewMessages(for: mailbox)
                 )
             )
         }) { _, latest in latest }
@@ -2646,7 +2650,10 @@ private actor Store {
             searchIndexByMailboxID[mailboxID] = built
             entries = built
         }
-        return entries.compactMap { $0.matches(prepared) ? $0.header : nil }
+        let found = entries.compactMap { $0.matches(prepared) ? $0.header : nil }
+        // A question in a picture is written in whole sentences. This stand-in only knows single words.
+        if found.isEmpty, !MockBackend.galleryBodies.isEmpty { return entries.map(\.header).filter { $0.subject.contains("Hemsedal") } }
+        return found
     }
 
     func allMessages(in mailboxID: Mailbox.ID) throws -> [MessageHeader] {
@@ -2934,6 +2941,7 @@ private actor Store {
     }
 
     private static func previewBodyFallback(for messageID: String) -> MessageBody {
+        if let body = MockBackend.galleryBodies[messageID] { return body }
         if let stressBody = MockBackend.stressBody(for: messageID) {
             return stressBody
         }

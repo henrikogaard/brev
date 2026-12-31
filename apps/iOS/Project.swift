@@ -153,7 +153,7 @@ let project = Project(
         // own scheme, so testing BrevIOS never starts it.
         .target(
             name: "BrevIOSUITests",
-            destinations: [.iPhone],
+            destinations: [.iPhone, .iPad],
             product: .uiTests,
             bundleId: "\(BrevConstants.bundleIDPrefix).ios.uitests",
             deploymentTargets: BrevConstants.iOSDeploymentTarget,

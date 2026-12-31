@@ -460,10 +460,19 @@ public enum AppSessionFactory {
 
         #if DEBUG
         if configuration.isDemoModeRequested() {
-            let mock = mockRegistry.make(configuration.makeDemoBackend)
+            let mock = mockRegistry.make(GalleryFixture.isOn ? { GalleryFixture.makeBackend() } : configuration.makeDemoBackend)
+            if GalleryFixture.isOn {
+                if ProcessInfo.processInfo.environment["BREV_GALLERY_AI"] == "1" {
+                    UserDefaults.standard.register(defaults: ["ai.enabled": true, "ai.consentGiven": true])
+                }
+                let seeded = DispatchSemaphore(value: 0)
+                Task.detached { try? await GalleryFixture.seed(brevDirectory: pimBrevDirectory); seeded.signal() }
+                seeded.wait()
+            }
             let store = InMemoryAccountStore(accounts: [mock.account], current: mock.account)
             return AppSession(
                 backend: mock,
+                aiBackend: GalleryFixture.isOn ? GalleryAI() : nil,
                 accountStore: store,
                 tokenStore: KeychainTokenStore(),
                 loginCoordinator: { try await mockRegistry.login(configuration.makeDemoBackend) },

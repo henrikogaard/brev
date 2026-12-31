@@ -260,7 +260,7 @@ public struct BrevMailRootView: View {
     @AppStorage("mail.aiSidebar.presented")
     private var isMailContextColumnPresented = true
     #if os(macOS)
-    @SceneStorage("mail.context.tab") private var mailContextTab = MailContextColumnTab.sender
+    @SceneStorage("mail.context.tab") private var mailContextTab = GalleryFixture.startsInChat ? MailContextColumnTab.chat : .sender
 
     // Compact presentation belongs to this window. Never write an automatic
     // collapse back to the user's shared wide-window preference.
