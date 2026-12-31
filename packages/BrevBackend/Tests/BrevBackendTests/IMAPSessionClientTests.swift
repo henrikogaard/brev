@@ -1318,17 +1318,13 @@ struct IMAPSessionClientTests {
                 "* OK [CAPABILITY IMAP4rev1 CONDSTORE] IMAP4rev1 ready",
                 "A0001 OK LOGIN completed",
                 "A0002 OK [READ-WRITE] SELECT completed",
-                bodyStructure,
+                bodyStructure.dropLast() + " BODY[HEADER] {\(headers.utf8.count)}",
+                ")",
                 "A0003 OK FETCH completed",
-                "* 9 FETCH (UID 43 BODY[HEADER] {\(headers.utf8.count)}",
+                "* 9 FETCH (UID 43 BODY[1.1] {\(plain.utf8.count)}",
+                " BODY[1.2] {\(html.utf8.count)}",
                 ")",
                 "A0004 OK FETCH completed",
-                "* 9 FETCH (UID 43 BODY[1.1] {\(plain.utf8.count)}",
-                ")",
-                "A0005 OK FETCH completed",
-                "* 9 FETCH (UID 43 BODY[1.2] {\(html.utf8.count)}",
-                ")",
-                "A0006 OK FETCH completed",
             ],
             dataReads: [Data(headers.utf8), Data(plain.utf8), Data(html.utf8)]
         )
@@ -1350,10 +1346,8 @@ struct IMAPSessionClientTests {
         #expect(await transport.sentLines == [
             "A0001 LOGIN \"person@example.org\" \"secret\"",
             "A0002 SELECT \"INBOX\" (CONDSTORE)",
-            "A0003 UID FETCH 43 (BODYSTRUCTURE)",
-            "A0004 UID FETCH 43 (BODY.PEEK[HEADER])",
-            "A0005 UID FETCH 43 (BODY.PEEK[1.1])",
-            "A0006 UID FETCH 43 (BODY.PEEK[1.2])",
+            "A0003 UID FETCH 43 (BODYSTRUCTURE BODY.PEEK[HEADER])",
+            "A0004 UID FETCH 43 (BODY.PEEK[1.1] BODY.PEEK[1.2])",
         ])
     }
 
@@ -1367,14 +1361,12 @@ struct IMAPSessionClientTests {
                 "* OK [CAPABILITY IMAP4rev1 CONDSTORE] IMAP4rev1 ready",
                 "A0001 OK LOGIN completed",
                 "A0002 OK [READ-WRITE] SELECT completed",
-                bodyStructure,
-                "A0003 OK FETCH completed",
-                "* 9 FETCH (UID 44 BODY[HEADER] {\(headers.utf8.count)}",
+                bodyStructure.dropLast() + " BODY[HEADER] {\(headers.utf8.count)}",
                 ")",
-                "A0004 OK FETCH completed",
+                "A0003 OK FETCH completed",
                 "* 9 FETCH (UID 44 BODY[1] {\(html.utf8.count)}",
                 ")",
-                "A0005 OK FETCH completed",
+                "A0004 OK FETCH completed",
             ],
             dataReads: [Data(headers.utf8), Data(html.utf8)]
         )

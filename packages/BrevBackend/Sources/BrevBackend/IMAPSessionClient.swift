@@ -2455,26 +2455,46 @@ public actor IMAPSessionClient {
         uid: Int,
         tagCounter: inout Int
     ) async throws -> MessageBody {
-        let structureTag = nextTag(&tagCounter)
-        let structureResponses = try await execute(
-            tag: structureTag,
-            commandName: "UID FETCH BODYSTRUCTURE",
-            command: "UID FETCH \(uid) (BODYSTRUCTURE)"
+        let combined = try await fetchMessageItems(
+            sections: ["HEADER"],
+            includingStructure: true,
+            uid: uid,
+            tagCounter: &tagCounter
         )
+        var structureResponses = combined.responses
+        if !structureResponses.contains(where: { $0.range(of: "BODYSTRUCTURE", options: .caseInsensitive) != nil }) {
+            structureResponses = try await execute(
+                tag: nextTag(&tagCounter),
+                commandName: "UID FETCH BODYSTRUCTURE",
+                command: "UID FETCH \(uid) (BODYSTRUCTURE)"
+            )
+        }
         guard let plan = IMAPBodyStructurePlan.parse(fetchResponses: structureResponses, uid: uid) else {
             throw IMAPClientError.malformedResponse(structureResponses.joined(separator: "\n"))
         }
 
-        let headerData = try await fetchMessagePartData(
-            uid: uid,
-            section: "HEADER",
-            tagCounter: &tagCounter
-        )
+        let headerData: Data
+        if let data = combined.sections["HEADER"] {
+            headerData = data
+        } else {
+            headerData = try await fetchMessagePartData(uid: uid, section: "HEADER", tagCounter: &tagCounter)
+        }
+        let textParts = [plan.plainTextPart, plan.htmlPart, plan.readReceiptPart].compactMap(\.self)
+        // One part gains nothing from the combined form, and has the same fallback.
+        let partData = textParts.count > 1
+            ? try await fetchMessageItems(
+                sections: textParts.map(\.section),
+                includingStructure: false,
+                uid: uid,
+                tagCounter: &tagCounter
+            ).sections
+            : [:]
         let parser = IMAPMessageBodyParser()
         let plainBody: MessageBody?
         if let part = plan.plainTextPart {
             plainBody = try await fetchAndDecodeStructuredPart(
                 part,
+                fetched: partData,
                 uid: uid,
                 parser: parser,
                 tagCounter: &tagCounter
@@ -2486,6 +2506,7 @@ public actor IMAPSessionClient {
         if let part = plan.htmlPart {
             htmlBody = try await fetchAndDecodeStructuredPart(
                 part,
+                fetched: partData,
                 uid: uid,
                 parser: parser,
                 tagCounter: &tagCounter
@@ -2497,6 +2518,7 @@ public actor IMAPSessionClient {
         if let part = plan.readReceiptPart {
             receiptBody = try await fetchAndDecodeStructuredPart(
                 part,
+                fetched: partData,
                 uid: uid,
                 parser: parser,
                 tagCounter: &tagCounter
@@ -2532,16 +2554,76 @@ public actor IMAPSessionClient {
 
     private func fetchAndDecodeStructuredPart(
         _ part: IMAPBodyStructurePart,
+        fetched: [String: Data],
         uid: Int,
         parser: IMAPMessageBodyParser,
         tagCounter: inout Int
     ) async throws -> MessageBody {
+        if let data = fetched[part.section] {
+            return parser.decodedStructuredPart(data, part: part)
+        }
         let data = try await fetchMessagePartData(
             uid: uid,
             section: part.section,
             tagCounter: &tagCounter
         )
         return parser.decodedStructuredPart(data, part: part)
+    }
+
+    /// What one FETCH returned for a message. `responses` has the text of the
+    /// responses without section contents.
+    private struct FetchedMessageItems {
+        var responses: [String] = []
+        var sections: [String: Data] = [:]
+    }
+
+    /// Fetches several items of one message in a single round trip. Contents are
+    /// matched to the `BODY[<section>]` label the server gave them, since it may
+    /// answer in any order, in several responses and with other updates between.
+    /// Anything the server left out is missing from the result, and so is
+    /// everything when it refuses the command. The caller then asks separately.
+    private func fetchMessageItems(
+        sections: [String],
+        includingStructure: Bool,
+        uid: Int,
+        tagCounter: inout Int
+    ) async throws -> FetchedMessageItems {
+        var fetched = FetchedMessageItems()
+        guard !rejectsCombinedFetch else { return fetched }
+        let items = (includingStructure ? ["BODYSTRUCTURE"] : []) + sections.map { "BODY.PEEK[\($0)]" }
+        let tag = nextTag(&tagCounter)
+        try await transport.writeLine("\(tag) UID FETCH \(uid) (\(items.joined(separator: " ")))")
+        while true {
+            let line = try await readLine(commandName: "UID FETCH")
+            if line.hasPrefix("\(tag) ") {
+                do {
+                    try Self.validateTaggedResponse(line, tag: tag, commandName: "UID FETCH")
+                } catch IMAPClientError.commandFailed {
+                    // NO can be about this one message. BAD means the server
+                    // does not take the combined form at all.
+                    rejectsCombinedFetch = line.split(separator: " ").dropFirst().first?.uppercased() == "BAD"
+                    return FetchedMessageItems()
+                }
+                return fetched
+            }
+            var contents: [String: Data] = [:]
+            let response = try await readResponseLineResolvingLiterals(line, commandName: "UID FETCH") { prefix, data in
+                guard let label = Self.trailingSectionLabel(in: prefix) else {
+                    return prefix + Self.responseLiteralToken(String(decoding: data, as: UTF8.self))
+                }
+                contents[label.section] = data
+                return String(prefix[..<label.start])
+            }
+            let responseUIDs = Self.fetchUIDValues(in: response)
+            guard response.hasPrefix("* "),
+                  response.range(of: " FETCH ", options: .caseInsensitive) != nil,
+                  !responseUIDs.isEmpty,
+                  responseUIDs.allSatisfy({ $0 == uid })
+            else { continue }
+            contents.merge(Self.inlineSections(in: response)) { literal, _ in literal }
+            fetched.responses.append(response)
+            fetched.sections.merge(contents) { first, _ in first }
+        }
     }
 
     private func fetchMessagePartData(
@@ -2571,6 +2653,57 @@ public actor IMAPSessionClient {
             )
             return literal
         }
+    }
+
+    /// The `BODY[<section>]` label right before a literal, if the literal has one.
+    private static func trailingSectionLabel(in prefix: String) -> (section: String, start: String.Index)? {
+        // `~` marks a binary literal, and `<0>` the start of a partial section.
+        guard let range = prefix.range(
+            of: #"BODY(\.PEEK)?\[[^\]"]*\](<\d+>)?\s*~?$"#,
+            options: [.regularExpression, .caseInsensitive]
+        ), isFetchAttributeBoundary(before: range.lowerBound, in: prefix) else { return nil }
+        return sectionName(in: prefix[range]).map { ($0, range.lowerBound) }
+    }
+
+    private static func sectionName(in label: Substring) -> String? {
+        guard let open = label.firstIndex(of: "["), let close = label.firstIndex(of: "]") else { return nil }
+        return label[label.index(after: open) ..< close].uppercased()
+    }
+
+    /// Sections sent as `NIL` or as a quoted string instead of a literal.
+    private static func inlineSections(in response: String) -> [String: Data] {
+        let label = #"BODY(\.PEEK)?\["#
+        guard response.range(of: label, options: [.regularExpression, .caseInsensitive]) != nil else { return [:] }
+        var sections: [String: Data] = [:]
+        var isInsideQuotedString = false
+        var index = response.startIndex
+        while index < response.endIndex {
+            let character = response[index]
+            if isInsideQuotedString, character == "\\" {
+                response.formIndex(after: &index)
+                guard index < response.endIndex else { break }
+            } else if character == "\"" {
+                isInsideQuotedString.toggle()
+            } else if !isInsideQuotedString,
+                      character == "B" || character == "b",
+                      isFetchAttributeBoundary(before: index, in: response),
+                      let range = response[index...].range(
+                          of: label + #"[^\]"]*\](<\d+>)?\s+"#,
+                          options: [.regularExpression, .caseInsensitive, .anchored]
+                      ),
+                      let section = sectionName(in: response[range]) {
+                var parser = IMAPSExpressionParser(String(response[range.upperBound...]))
+                switch parser.parseValue() {
+                case .nilValue: sections[section] = Data()
+                case .string(let value): sections[section] = Data(value.utf8)
+                default: break
+                }
+                index = range.upperBound
+                continue
+            }
+            response.formIndex(after: &index)
+        }
+        return sections
     }
 
     private func readLiteralData(
@@ -3146,7 +3279,9 @@ public actor IMAPSessionClient {
             let line = try await readResponseLineResolvingLiterals(
                 readLine(commandName: commandName),
                 commandName: commandName
-            )
+            ) { prefix, data in
+                prefix + Self.responseLiteralToken(String(decoding: data, as: UTF8.self))
+            }
             guard line.hasPrefix("\(tag) ") else {
                 if commandName == "CAPABILITY" || commandName == "LOGIN" {
                     noteServerCapabilities(fromResponseLine: line)
@@ -3173,9 +3308,13 @@ public actor IMAPSessionClient {
         }
     }
 
+    /// Reads the literals that `line` announces and the text after them.
+    /// `replacing` gets the text before a literal and its bytes, and returns
+    /// what stands for both in the result.
     private func readResponseLineResolvingLiterals(
         _ line: String,
-        commandName: String
+        commandName: String,
+        replacing: (_ prefix: String, _ literal: Data) -> String
     ) async throws -> String {
         // Resolve chained literals iteratively (not recursively) and bound the
         // total: each literal is individually capped by `trailingLiteral`, but a
@@ -3204,9 +3343,8 @@ public actor IMAPSessionClient {
                 byteCount: literal.byteCount,
                 commandName: commandName
             )
-            let literalString = String(decoding: literalData, as: UTF8.self)
-            let suffix = try await readLine(commandName: commandName)
-            current = "\(prefix)\(Self.responseLiteralToken(literalString))\(suffix)"
+            let resolved = replacing(prefix, literalData)
+            current = try await resolved + readLine(commandName: commandName)
         }
         return current
     }
