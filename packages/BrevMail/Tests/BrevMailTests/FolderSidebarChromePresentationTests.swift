@@ -470,11 +470,25 @@ struct FolderSidebarChromePresentationTests {
         // A server that can't be reached is offline even when the network is up.
         #expect(FolderSidebarSyncStatus(isOnline: true, isRefreshing: false, progress: nil, health: .offline)
             == .offline)
-        for state in [SyncHealthState.healthy, .syncing, .indexing] {
+        for state in [SyncHealthState.healthy, .indexing] {
             #expect(FolderSidebarSyncStatus(isOnline: true, isRefreshing: false, progress: nil, health: state)
                 == .upToDate)
         }
         #expect(FolderSidebarSyncStatus.needsAttention.tint == .warning)
+    }
+
+    @Test("an account that is catching up is never shown as up to date")
+    func catchingUp() {
+        for isRefreshing in [true, false] {
+            #expect(FolderSidebarSyncStatus(isOnline: true, isRefreshing: isRefreshing, progress: nil, health: .syncing)
+                == .gettingMail)
+        }
+        // A count says more, and no network explains more.
+        #expect(FolderSidebarSyncStatus(isOnline: true, isRefreshing: true, progress: (1, 3), health: .syncing)
+            == .syncing(completed: 1, total: 3))
+        #expect(FolderSidebarSyncStatus(isOnline: false, isRefreshing: true, progress: nil, health: .syncing) == .offline)
+        #expect(FolderSidebarSyncStatus.gettingMail.tint == .neutral)
+        #expect(FolderSidebarSyncStatus.gettingMail.title != FolderSidebarSyncStatus.upToDate.title)
     }
 
     @Test("footer identity uses the first account's name, else its address")

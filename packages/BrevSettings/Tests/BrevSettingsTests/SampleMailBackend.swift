@@ -15,7 +15,8 @@ import Foundation
 
 /// A mail service that answers only what the account and rule pages ask for.
 @MainActor
-final class SampleMailBackend: MailBackend, ServerRuleManaging, SyncConflictManaging {
+final class SampleMailBackend: MailBackend, ServerRuleManaging, SyncConflictManaging, SyncHealthReporting,
+    MailboxAvailabilityProviding, MailboxBackgroundRefreshing {
     struct Unreachable: LocalizedError {
         var errorDescription: String? { "The server did not answer." }
     }
@@ -29,6 +30,12 @@ final class SampleMailBackend: MailBackend, ServerRuleManaging, SyncConflictMana
     var conflicts: [ReplayConflict] = []
     var unsyncedChanges = 0
     private(set) var openedMailboxID: Mailbox.ID?
+
+    /// How the mail of the account is doing.
+    var health: AccountSyncHealth?
+    nonisolated(unsafe) var retryAvailableAt: Date?
+    /// What the next try to get mail leaves behind.
+    var healthAfterRefresh: AccountSyncHealth?
 
     var folderList: [Folder] = []
     var rules: [ServerRule] = []
@@ -99,6 +106,18 @@ final class SampleMailBackend: MailBackend, ServerRuleManaging, SyncConflictMana
 
     func reorderServerRules(ids _: [String], sourceID _: MailSourceID) async throws { fatalError("unused") }
 
+    // MARK: Mail status
+
+    func syncHealth(for sourceID: MailSourceID) async -> AccountSyncHealth {
+        health ?? .sample(sourceID: sourceID, state: .healthy)
+    }
+
+    nonisolated func hasIncompleteCache(in _: Folder) -> Bool { false }
+
+    func refreshMailbox(for _: MailSourceID) async throws {
+        health = healthAfterRefresh
+    }
+
     // MARK: Conflicts
 
     func replayConflicts(for _: MailSourceID) async -> [ReplayConflict] { conflicts }
@@ -141,4 +160,19 @@ final class SampleMailBackend: MailBackend, ServerRuleManaging, SyncConflictMana
     func search(_: SearchQuery) async throws -> [MessageHeader] { fatalError("unused") }
     func calendarEvent(from _: String) async throws -> CalendarEvent { fatalError("unused") }
     func replyToCalendarInvite(messageID _: String, response _: AttendeeState) async throws { fatalError("unused") }
+}
+
+extension AccountSyncHealth {
+    /// An account that is `state`, with nothing waiting.
+    static func sample(
+        sourceID: MailSourceID = MailSourceID(accountID: "home", mailboxID: "home-main"),
+        state: SyncHealthState,
+        updatedAt: Date? = nil,
+        reason: String? = nil
+    ) -> AccountSyncHealth {
+        AccountSyncHealth(
+            sourceID: sourceID, state: state, lastSuccessfulSyncAt: updatedAt, lastErrorDescription: reason,
+            indexStatus: .notBuilt, cacheSizeBytes: 0, pendingMutationCount: 0
+        )
+    }
 }

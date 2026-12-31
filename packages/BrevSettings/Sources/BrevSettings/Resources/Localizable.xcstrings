@@ -2445,6 +2445,17 @@
         }
       }
     },
+    "Brev can't get new mail for this account." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev kan ikke hente ny e-post for denne kontoen."
+          }
+        }
+      }
+    },
     "Brev can't turn on editing right now. Restart Brev and try again." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2796,6 +2807,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Brev-testvarsel"
+          }
+        }
+      }
+    },
+    "Brev tries again at %@." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brev prøver igjen kl. %@."
           }
         }
       }
@@ -5939,6 +5961,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Hent llama.cpp"
+          }
+        }
+      }
+    },
+    "Getting mail…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Henter e-post …"
           }
         }
       }
@@ -13654,6 +13687,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Inntil tre korte utdrag av tidligere e-post til de samme mottakerne, uten private opplysninger."
+          }
+        }
+      }
+    },
+    "Updated %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oppdatert %@"
           }
         }
       }

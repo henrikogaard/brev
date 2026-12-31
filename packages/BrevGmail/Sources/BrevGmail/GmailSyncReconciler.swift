@@ -66,11 +66,18 @@ public struct GmailSyncConfiguration: Sendable, Equatable {
     public let maxInitialMessages: Int
     /// Maximum history pages fetched in one delta reconciliation.
     public let maxHistoryPages: Int
-    /// Maximum history events assembled before one atomic commit.
+    /// Maximum history events assembled in one delta.
     public let maxHistoryEvents: Int
     /// Minimum interval between `labels.list` catalog refreshes on delta polls
     /// when no unknown label ID appears (seconds). Defaults to 300s (5 min).
     public let labelListRefreshInterval: TimeInterval
+    /// Messages one delta may fetch, about five minutes of Gmail's quota. With more than this waiting, starting over
+    /// from the newest mail is quicker.
+    var maxDeltaDetails = 1000
+    /// Messages fetched before the result is saved.
+    var detailsPerCommit = 100
+    /// History records per page, Gmail's maximum. A page costs the same whatever its size.
+    var historyPageSize = 500
 
     /// Creates sync bounds, clamping concurrency to Gmail's safe batch range.
     public init(
@@ -113,6 +120,8 @@ public final class GmailSyncReconciler: @unchecked Sendable {
     private var didRepairInbox = false
     private let labelSyncLock = NSLock()
     private var lastLabelListSyncedAt: Date?
+    private let fullSyncLock = NSLock()
+    private var unfinishedFullSync: UnfinishedFullSync?
 
     /// Creates a reconciler for one stable Gmail account identifier.
     public init(
@@ -140,14 +149,16 @@ public final class GmailSyncReconciler: @unchecked Sendable {
     /// labels are complete. Legacy snapshots have no such proof.
     func fullSyncWithCoverage() async throws -> (state: GmailAccountState, complete: Bool) {
         try Task.checkCancellation()
-        let profile = try await api { try await client.getProfile() }
+        let listing = try await startOrResumeFullSync()
+        let profile = listing.profile
+        let references = listing.references
+        let complete = listing.complete
         let rawLabels = try await api { try await client.listLabels() }
         if !rawLabels.isEmpty {
             markLabelListSynced(at: now())
         }
         let labels = await hydrateSystemLabelCounts(rawLabels)
-        let (references, complete) = try await collectMessageReferences()
-        let details = try await fetchDetails(for: references.map(\.id))
+        let details = try await fetchListedDetails(listing)
         try Task.checkCancellation()
 
         let state = GmailAccountState(
@@ -178,6 +189,7 @@ public final class GmailSyncReconciler: @unchecked Sendable {
                     historyID: profile.historyID,
                     lastDeltaSyncAt: state.lastFullSyncAt
                 ))
+                fullSyncLock.withLock { unfinishedFullSync = nil }
                 guard let updated = try await store.accountState(accountID: accountID) else {
                     throw GmailAccountStoreError.accountMismatch
                 }
@@ -186,6 +198,7 @@ public final class GmailSyncReconciler: @unchecked Sendable {
             try await store.replaceSnapshot(
                 GmailAccountSnapshot(accountID: accountID, state: state, labels: labels, messages: details.messages)
             )
+            fullSyncLock.withLock { unfinishedFullSync = nil }
             return (state, complete)
         } catch is CancellationError {
             throw CancellationError()
@@ -198,7 +211,7 @@ public final class GmailSyncReconciler: @unchecked Sendable {
         }
     }
 
-    /// Applies all available history pages as one atomic, idempotent delta.
+    /// Applies all available history pages as one idempotent delta. The cursor moves only when everything is in.
     /// An expired cursor is surfaced as `fullSyncRequired` without changing the
     /// persisted cursor or cached messages.
     @discardableResult
@@ -214,8 +227,27 @@ public final class GmailSyncReconciler: @unchecked Sendable {
         try await deltaSyncWithProvenance(beforeCommit: { _ in })
     }
 
-    /// Exposes the exact write set before the atomic commit so the event producer can capture prior membership.
-    func deltaSyncWithProvenance(beforeCommit: ([String]?) async throws -> Void) async throws -> GmailSyncOutcome {
+    /// Delta sync for a caller that follows what is written.
+    ///
+    /// A long delta is saved in parts, so a sync that is interrupted continues where it was: messages that are
+    /// already here aren't fetched again. All of it runs in the background of what the user does.
+    /// - Parameters:
+    ///   - beforeCommit: Gets the exact write set before each commit, so the event producer can capture prior
+    ///     membership. `nil` means that any message can change.
+    ///   - didSavePart: Runs after each commit except the last, with the fresh deliveries in it.
+    func deltaSyncWithProvenance(
+        beforeCommit: ([String]?) async throws -> Void,
+        didSavePart: (Set<String>) async throws -> Void = { _ in }
+    ) async throws -> GmailSyncOutcome {
+        try await GmailRequestPriority.$current.withValue(.background) {
+            try await performDeltaSync(beforeCommit: beforeCommit, didSavePart: didSavePart)
+        }
+    }
+
+    private func performDeltaSync(
+        beforeCommit: ([String]?) async throws -> Void,
+        didSavePart: (Set<String>) async throws -> Void
+    ) async throws -> GmailSyncOutcome {
         try Task.checkCancellation()
         guard let current = try await store.accountState(accountID: accountID),
               let historyID = current.historyID,
@@ -238,54 +270,76 @@ public final class GmailSyncReconciler: @unchecked Sendable {
             throw GmailSyncError.api(error)
         }
 
-        var finalActions: [String: Bool] = [:]
-        var addedIDs = Set<String>()
-        var deletedIDs = Set<String>()
-        for page in pages {
-            for event in page.history {
-                for change in event.messagesAdded {
-                    finalActions[change.message.id] = true
-                    addedIDs.insert(change.message.id)
-                }
-                for change in event.labelsAdded {
-                    finalActions[change.message.id] = true
-                }
-                for change in event.labelsRemoved {
-                    finalActions[change.message.id] = true
-                }
-                // A deletion in the same history record wins over any other
-                // event representation for that message.
-                for change in event.messagesDeleted {
-                    finalActions[change.message.id] = false
-                    deletedIDs.insert(change.message.id)
-                }
-            }
+        let changes = GmailHistoryChanges(pages: pages)
+        let cached = try await cachedMessages(ids: Array(changes.changedIDs))
+        let relabeled = changes.relabeled(cached)
+        var missing = changes.idsToFetch(cached: cached)
+        guard missing.count <= configuration.maxDeltaDetails else {
+            throw GmailSyncError.historyEventLimitExceeded(limit: configuration.maxDeltaDetails)
         }
-        let freshDeliveryIDs = addedIDs.subtracting(deletedIDs)
-
-        let changedIDSet = Set(finalActions.compactMap { $0.value ? $0.key : nil })
-        let removedIDSet = Set(finalActions.compactMap { $0.value ? nil : $0.key })
         let needsMetadataBackfill = (current.metadataHeadersVersion < GmailAPIClient.metadataHeadersVersion)
-        var backfillIDs: [String] = []
         if needsMetadataBackfill {
-            let cachedMessages = await (try? store.messages(accountID: accountID)) ?? []
-            backfillIDs = cachedMessages
+            let known = changes.removedIDs.union(missing)
+            missing += await ((try? store.messages(accountID: accountID)) ?? [])
                 .map(\.id)
-                .filter { !changedIDSet.contains($0) && !removedIDSet.contains($0) }
+                .filter { !known.contains($0) }
                 .prefix(configuration.maxInitialMessages)
-                .map { $0 }
         }
-        let changedIDs = Array(changedIDSet.union(backfillIDs)).sorted()
-        let removedIDs = Array(removedIDSet).sorted()
-        let details = try await fetchDetails(for: changedIDs)
+
+        let context = GmailDeltaContext(
+            pages: pages, changes: changes, historyID: historyID, needsMetadataBackfill: needsMetadataBackfill
+        )
+        var parts = missing.chunked(maxCount: configuration.detailsPerCommit)
+        var pending = GmailDeltaPart(messages: relabeled, removedIDs: changes.removedIDs)
+        if parts.count > 1 {
+            // What needs no request is right at once, before the wait for the rest.
+            try await commit(pending, of: context, at: .start, beforeCommit: beforeCommit)
+            try await didSavePart([])
+            pending = GmailDeltaPart()
+        }
+        let last = parts.popLast() ?? []
+        for part in parts {
+            pending = try await GmailDeltaPart(fetchDetails(for: part))
+            if !pending.isEmpty {
+                try await commit(pending, of: context, at: .middle, beforeCommit: beforeCommit)
+                try await didSavePart(changes.freshDeliveryIDs.intersection(pending.messages.map(\.id)))
+            }
+            if let failure = pending.failure { throw GmailSyncError.api(failure) }
+            pending = GmailDeltaPart()
+        }
+        try await pending.add(fetchDetails(for: last))
+        if let failure = pending.failure {
+            // What did arrive needs no second fetch.
+            if !pending.isEmpty {
+                try await commit(pending, of: context, at: .start, beforeCommit: beforeCommit)
+                try await didSavePart(changes.freshDeliveryIDs.intersection(pending.messages.map(\.id)))
+            }
+            throw GmailSyncError.api(failure)
+        }
+        try await commit(pending, of: context, at: .end, beforeCommit: beforeCommit)
+        guard let updated = try await store.accountState(accountID: accountID) else {
+            throw GmailSyncError.store(.accountMismatch)
+        }
+        return GmailSyncOutcome(state: updated, freshDeliveryIDs: changes.freshDeliveryIDs)
+    }
+
+    /// Writes one part of a delta together with the labels it needs. Only the last part moves the cursor.
+    private func commit(
+        _ part: GmailDeltaPart,
+        of context: GmailDeltaContext,
+        at position: GmailDeltaPart.Position,
+        beforeCommit: ([String]?) async throws -> Void
+    ) async throws {
+        let isLast = position == .end
+        let completesBackfill = isLast && context.needsMetadataBackfill
         let currentLabels = try await store.labels(accountID: accountID)
         let currentLabelByID = Dictionary(uniqueKeysWithValues: currentLabels.map { ($0.id, $0) })
 
         var referencedLabelIDs = Set<String>()
-        for message in details.messages {
+        for message in part.messages {
             referencedLabelIDs.formUnion(message.labelIDs)
         }
-        for page in pages {
+        for page in context.pages {
             for event in page.history {
                 for change in event.labelsAdded {
                     referencedLabelIDs.formUnion(change.labelIDs)
@@ -298,7 +352,7 @@ public final class GmailSyncReconciler: @unchecked Sendable {
         let hasUnknownLabelID = referencedLabelIDs.contains { currentLabelByID[$0] == nil }
         let pollTimestamp = now()
         let shouldFetchLabelList = currentLabels.isEmpty
-            || needsMetadataBackfill
+            || completesBackfill
             || hasUnknownLabelID
             || !isLabelListFresh(at: pollTimestamp)
         let rawLabels: [GmailLabel]
@@ -311,11 +365,12 @@ public final class GmailSyncReconciler: @unchecked Sendable {
             rawLabels = currentLabels
         }
 
-        let targetHydrationIDs = await affectedHydratedLabelIDs(
-            pages: pages,
-            fetchedMessages: details.messages,
-            missingIDs: details.missingIDs,
-            removedIDSet: removedIDSet,
+        // Counting walks through the whole history, so a long delta does it when it starts and when it is done.
+        let targetHydrationIDs = position == .middle ? [] : await affectedHydratedLabelIDs(
+            pages: context.pages,
+            fetchedMessages: part.messages,
+            missingIDs: part.missingIDs,
+            removedIDSet: context.changes.removedIDs,
             rawLabels: rawLabels,
             existingLabels: currentLabelByID
         )
@@ -333,43 +388,54 @@ public final class GmailSyncReconciler: @unchecked Sendable {
             labels = rawLabels
         }
         let changedLabels = labels.filter { currentLabelByID[$0.id] != $0 }
-        let currentLabelIDs = Set(currentLabels.map(\.id))
         let nextLabelIDs = Set(labels.map(\.id))
-        let finalHistoryID = pages.reversed().compactMap(\.historyID).first ?? historyID
+        let removedLabelIDs = labels.isEmpty ? [] : Set(currentLabelByID.keys).subtracting(nextLabelIDs)
         // Only a quiet pass can compare: otherwise the cache lags behind the counts by the changes in this pass.
-        var corrected: [GmailMessage] = []
-        if finalActions.isEmpty {
-            corrected = try await messagesToRepairInOverfullInbox(catalog: labels)
+        var messages = part.messages
+        if context.changes.isEmpty {
+            let backfilled = Set(messages.map(\.id))
+            messages += try await messagesToRepairInOverfullInbox(catalog: labels).filter { !backfilled.contains($0.id) }
         }
-        let backfilled = Set(details.messages.map(\.id))
+        // History can name a label that was deleted later. Saving it on a message would fail the whole commit.
+        let storedLabelIDs = Set(currentLabelByID.keys).union(nextLabelIDs).subtracting(removedLabelIDs)
+        messages = messages.map { message in
+            guard part.relabeledIDs.contains(message.id), !storedLabelIDs.isSuperset(of: message.labelIDs) else { return message }
+            return message.withLabelIDs(message.labelIDs.filter(storedLabelIDs.contains))
+        }
         let delta = GmailStoreDelta(
             accountID: accountID,
             upsertedLabels: changedLabels,
-            removedLabelIDs: labels.isEmpty ? [] : currentLabelIDs.subtracting(nextLabelIDs).sorted(),
-            upsertedMessages: details.messages + corrected.filter { !backfilled.contains($0.id) },
+            removedLabelIDs: removedLabelIDs.sorted(),
+            upsertedMessages: messages,
             // A changed message whose detail fetch returns 404 no longer exists
             // server-side, so it is removed locally instead of aborting the delta.
-            removedMessageIDs: (removedIDs + details.missingIDs).sorted(),
-            historyID: finalHistoryID,
-            lastDeltaSyncAt: pollTimestamp,
-            metadataHeadersVersion: needsMetadataBackfill ? GmailAPIClient.metadataHeadersVersion : nil
+            removedMessageIDs: (part.removedIDs.sorted() + part.missingIDs).sorted(),
+            historyID: isLast ? context.pages.reversed().compactMap(\.historyID).first ?? context.historyID : nil,
+            lastDeltaSyncAt: isLast ? pollTimestamp : nil,
+            metadataHeadersVersion: completesBackfill ? GmailAPIClient.metadataHeadersVersion : nil
         )
         // Removing a label also rewrites cached members absent from this history page.
         try await beforeCommit(delta.removedLabelIDs.isEmpty ? delta.upsertedMessages.map(\.id) + delta.removedMessageIDs : nil)
         try Task.checkCancellation()
         do {
             try await store.apply(delta)
-            guard let updated = try await store.accountState(accountID: accountID) else {
-                throw GmailSyncError.store(.accountMismatch)
-            }
-            return GmailSyncOutcome(state: updated, freshDeliveryIDs: freshDeliveryIDs)
-        } catch let error as GmailSyncError {
-            throw error
         } catch let error as GmailAccountStoreError {
             throw GmailSyncError.store(error)
         } catch {
             throw GmailSyncError.store(.databaseFailure)
         }
+    }
+
+    private func cachedMessages(ids: [String]) async throws -> [String: GmailMessage] {
+        guard !ids.isEmpty else { return [:] }
+        if let reader = store as? any GmailStoreAcceleratedRead {
+            return try await reader.messages(accountID: accountID, messageIDs: ids)
+        }
+        var found: [String: GmailMessage] = [:]
+        for id in ids {
+            found[id] = try await store.message(accountID: accountID, messageID: id)
+        }
+        return found
     }
 
     /// Chooses a full or delta sync based on the persisted cursor.
@@ -660,7 +726,7 @@ public final class GmailSyncReconciler: @unchecked Sendable {
             let page = try await api {
                 try await client.listHistory(
                     startHistoryID: startHistoryID,
-                    maxResults: configuration.pageSize,
+                    maxResults: configuration.historyPageSize,
                     pageToken: pageToken,
                     labelID: nil,
                     historyTypes: []
@@ -678,9 +744,9 @@ public final class GmailSyncReconciler: @unchecked Sendable {
 
     /// Fetches message details, treating a 404 for an individual message as a
     /// missing message instead of failing the whole sync. Any other API error
-    /// still propagates.
-    private func fetchDetails(for ids: [String]) async throws -> (messages: [GmailMessage], missingIDs: [String]) {
-        guard !ids.isEmpty else { return ([], []) }
+    /// comes with the messages that did arrive.
+    private func fetchDetails(for ids: [String]) async throws -> GmailFetchedDetails {
+        guard !ids.isEmpty else { return GmailFetchedDetails() }
         try Task.checkCancellation()
         let results = try await api {
             try await self.client.getMessages(
@@ -690,21 +756,50 @@ public final class GmailSyncReconciler: @unchecked Sendable {
                 maxConcurrentRequests: self.configuration.maxConcurrentDetailFetches
             )
         }
-        var details: [GmailMessage] = []
-        var missingIDs: [String] = []
+        var details = GmailFetchedDetails()
         for id in ids {
             switch results[id] {
             case .success(let message):
-                details.append(message)
+                details.messages.append(message)
             case .failure(.httpFailure(statusCode: 404)):
-                missingIDs.append(id)
+                details.missingIDs.append(id)
             case .failure(let error):
-                throw GmailSyncError.api(error)
+                details.failure = details.failure ?? error
             case nil:
-                throw GmailSyncError.api(.malformedResponse)
+                details.failure = details.failure ?? .malformedResponse
             }
         }
-        return (details.sorted { $0.id < $1.id }, missingIDs.sorted())
+        details.messages.sort { $0.id < $1.id }
+        details.missingIDs.sort()
+        return details
+    }
+
+    /// Continues a full sync that was interrupted a moment ago. The history position is from its start, so the next
+    /// delta brings what has changed since.
+    private func startOrResumeFullSync() async throws -> UnfinishedFullSync {
+        let startedAt = now()
+        if let unfinished = fullSyncLock.withLock({ unfinishedFullSync }),
+           (0 ..< UnfinishedFullSync.lifetime).contains(startedAt.timeIntervalSince(unfinished.startedAt)) {
+            return unfinished
+        }
+        let profile = try await api { try await client.getProfile() }
+        let (references, complete) = try await collectMessageReferences()
+        return UnfinishedFullSync(startedAt: startedAt, profile: profile, references: references, complete: complete)
+    }
+
+    private func fetchListedDetails(_ listing: UnfinishedFullSync) async throws -> GmailFetchedDetails {
+        var listing = listing
+        let known = Set(listing.details.messages.map(\.id)).union(listing.details.missingIDs)
+        let missing = listing.references.map(\.id).filter { !known.contains($0) }
+        for part in missing.chunked(maxCount: configuration.detailsPerCommit) {
+            let fetched = try await fetchDetails(for: part)
+            listing.details.messages += fetched.messages
+            listing.details.missingIDs += fetched.missingIDs
+            fullSyncLock.withLock { unfinishedFullSync = listing }
+            if let failure = fetched.failure { throw GmailSyncError.api(failure) }
+        }
+        listing.details.messages.sort { $0.id < $1.id }
+        return listing.details
     }
 
     private func api<T>(_ operation: () async throws -> T) async throws -> T {
@@ -714,6 +809,161 @@ public final class GmailSyncReconciler: @unchecked Sendable {
             throw error
         } catch let error as GmailAPIError {
             throw GmailSyncError.api(error)
+        }
+    }
+}
+
+/// Message details from one request, with the failure that kept the rest away.
+private struct GmailFetchedDetails {
+    var messages: [GmailMessage] = []
+    var missingIDs: [String] = []
+    var failure: GmailAPIError?
+}
+
+/// What a full sync had when it was interrupted.
+private struct UnfinishedFullSync {
+    /// After this, starting again is safer than trusting the old listing.
+    static let lifetime: TimeInterval = 600
+
+    let startedAt: Date
+    let profile: GmailProfile
+    let references: [GmailMessageReference]
+    let complete: Bool
+    var details = GmailFetchedDetails()
+}
+
+/// What every part of a delta is written with.
+private struct GmailDeltaContext {
+    let pages: [GmailHistoryPage]
+    let changes: GmailHistoryChanges
+    /// The position that the delta started from.
+    let historyID: String
+    let needsMetadataBackfill: Bool
+}
+
+/// Messages of a delta that are written together.
+private struct GmailDeltaPart {
+    enum Position {
+        case start, middle, end
+    }
+
+    var messages: [GmailMessage] = []
+    /// Cached messages that only got other labels.
+    var relabeledIDs = Set<String>()
+    var removedIDs = Set<String>()
+    var missingIDs: [String] = []
+    /// What kept the rest of the messages away.
+    var failure: GmailAPIError?
+
+    var isEmpty: Bool { messages.isEmpty && removedIDs.isEmpty && missingIDs.isEmpty }
+
+    init(messages: [GmailMessage] = [], removedIDs: Set<String> = []) {
+        self.messages = messages
+        relabeledIDs = Set(messages.map(\.id))
+        self.removedIDs = removedIDs
+    }
+
+    init(_ details: GmailFetchedDetails) {
+        add(details)
+    }
+
+    /// A fetched message replaces the copy that only got other labels.
+    mutating func add(_ details: GmailFetchedDetails) {
+        let fetched = Set(details.messages.map(\.id)).union(details.missingIDs)
+        messages = messages.filter { !fetched.contains($0.id) } + details.messages
+        relabeledIDs.subtract(fetched)
+        missingIDs += details.missingIDs
+        failure = details.failure
+    }
+}
+
+/// The outcome of a stretch of Gmail history, message by message.
+///
+/// Gmail never changes a message, only its labels, and history tells which labels it has. So a cached message can
+/// follow along without being fetched.
+struct GmailHistoryChanges {
+    /// Messages that arrived and are still there.
+    private(set) var freshDeliveryIDs = Set<String>()
+    /// Messages that arrived or got other labels, and are still there.
+    private(set) var changedIDs = Set<String>()
+    /// Messages that are gone.
+    private(set) var removedIDs = Set<String>()
+    /// Each label that came or went, with its last state.
+    private var labels: [String: [String: Bool]] = [:]
+    /// All labels on a message after its last change.
+    private var allLabels: [String: [String]] = [:]
+    private var addedIDs = Set<String>()
+
+    var isEmpty: Bool { changedIDs.isEmpty && removedIDs.isEmpty }
+
+    init(pages: [GmailHistoryPage]) {
+        var deletedIDs = Set<String>()
+        for event in pages.flatMap(\.history) {
+            for change in event.messagesAdded {
+                keep(change.message.id)
+                addedIDs.insert(change.message.id)
+            }
+            for change in event.labelsAdded {
+                note(change, isPresent: true)
+            }
+            for change in event.labelsRemoved {
+                note(change, isPresent: false)
+            }
+            // A deletion in the same history record wins over any other
+            // event representation for that message.
+            for change in event.messagesDeleted {
+                changedIDs.remove(change.message.id)
+                removedIDs.insert(change.message.id)
+                deletedIDs.insert(change.message.id)
+            }
+        }
+        freshDeliveryIDs = addedIDs.subtracting(deletedIDs)
+    }
+
+    private mutating func keep(_ id: String) {
+        changedIDs.insert(id)
+        removedIDs.remove(id)
+    }
+
+    private mutating func note(_ change: GmailHistoryLabelChange, isPresent: Bool) {
+        let id = change.message.id
+        keep(id)
+        allLabels[id] = change.message.labelIDs
+        labels[id, default: [:]].merge(change.labelIDs.map { ($0, isPresent) }) { $1 }
+    }
+
+    /// The labels that a cached message has now, or `nil` when only Gmail can tell.
+    private func currentLabels(of message: GmailMessage) -> [String]? {
+        guard let changes = labels[message.id] else { return message.labelIDs }
+        if let all = allLabels[message.id], !all.isEmpty { return all }
+        // Gmail leaves the list out for a message without labels. Then nothing may be left of the known ones either.
+        let isBare = !changes.isEmpty && !changes.values.contains(true) && message.labelIDs.allSatisfy { changes[$0] == false }
+        return isBare ? [] : nil
+    }
+
+    /// The cached messages whose labels have changed, with the new labels.
+    func relabeled(_ cached: [String: GmailMessage]) -> [GmailMessage] {
+        cached.values.compactMap { message in
+            guard changedIDs.contains(message.id), let labels = currentLabels(of: message),
+                  Set(labels) != Set(message.labelIDs) else { return nil }
+            return message.withLabelIDs(labels)
+        }.sorted { $0.id < $1.id }
+    }
+
+    /// Messages to get from Gmail, new mail first and the newest of it first.
+    ///
+    /// A message that isn't cached and only lost labels, or was marked as unread, belongs in no list that Brev has
+    /// finished. It comes when its folder is opened.
+    func idsToFetch(cached: [String: GmailMessage]) -> [String] {
+        changedIDs.filter { id in
+            if let message = cached[id] { return currentLabels(of: message) == nil }
+            guard !addedIDs.contains(id), let changes = labels[id], !changes.isEmpty else { return true }
+            return changes.contains { $0.value && $0.key != "UNREAD" }
+        }.sorted { first, second in
+            let isNew = (addedIDs.contains(first), addedIDs.contains(second))
+            if isNew.0 != isNew.1 { return isNew.0 }
+            // Gmail's IDs are hexadecimal numbers that grow with time.
+            return (first.count, first) > (second.count, second)
         }
     }
 }

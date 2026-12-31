@@ -35,11 +35,10 @@ struct GmailBatchResponsePart: Equatable {
 /// "no result" so callers fall back to single requests.
 enum GmailBatchMultipart {
     /// Parts sent per batch request. Gmail accepts up to 50; 25 keeps requests
-    /// and responses small (125 quota units per metadata batch).
+    /// and responses small (500 quota units per metadata batch).
     static let maxPartsPerRequest = 25
-    /// Upper bound on concurrent batch requests for one fetch. Keeping batches
-    /// sequential prevents two 25-part requests from saturating Gmail's
-    /// 250 quota-units/second per-user ceiling in a single burst.
+    /// Upper bound on concurrent batch requests for one fetch. Gmail limits how
+    /// many requests a user has open at once and counts every part.
     static let maxConcurrentBatches = 1
 
     /// Creates a boundary that cannot collide with Gmail JSON bodies.

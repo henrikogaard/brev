@@ -78,6 +78,10 @@ All notable changes to Brev are documented here.
 
 ### Mail
 
+- Gmail accounts with much new mail get up to date again. Brev used to read all changes at once, run into Gmail's limit, throw everything away and start over, which also kept you from opening mail. It now stays below the limit, shows the newest mail first and goes on where it stopped.
+- When an account can't get mail, Brev says why and when it tries again: in the sidebar, in the message you are opening and on the account's page in Settings. A message that had to wait opens by itself.
+- Mail made for a wide window is made smaller to fit, instead of being cut off or getting scroll bars of its own. In dark themes, a sender's own black or white background no longer draws a box, table lines are no longer glaring white, and text stays readable.
+- Previews of Gmail messages show quotation marks and other signs instead of codes such as `&quot;`.
 - Large folders do less work when you use the arrow keys, mark messages as read or load older mail. Brev keeps your place as the list grows, including when a date group is collapsed.
 - Search results stay visible while you type. On iPhone, use the filters above the list to narrow a search.
 - What Brev has to say about a message has one place and one look: blocked images, read receipts, mailing lists, signatures and warnings. On iPhone and iPad, a lost connection or a stopped sync looks the same above the message list.

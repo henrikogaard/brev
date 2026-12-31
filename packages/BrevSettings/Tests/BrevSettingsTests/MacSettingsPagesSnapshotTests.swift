@@ -118,6 +118,29 @@ struct MacSettingsPagesSnapshotTests {
         try await snapshot(page, theme: .brevMonoLight, isEmpty: true)
     }
 
+    @Test("an account's page tells why no mail comes, or that it is on its way")
+    func mailStatus() async throws {
+        // None of these shows a time, which would follow the clock settings of the Mac.
+        let failed = AccountSyncHealth.sample(
+            state: .providerError,
+            reason: "Brev has reached Gmail's limit for today. Mail that is already on this device can still be read."
+        )
+        let refused = AccountSyncHealth.sample(state: .authenticationRequired, reason: "Sign in again to get mail.")
+        let syncing = AccountSyncHealth.sample(state: .syncing)
+        let view = SettingsGroupStack {
+            ForEach([failed, refused, syncing], id: \.self) { health in
+                AccountMailStatusGroup(status: AccountMailStatus(health: health, retryAt: nil)) {}
+            }
+        }
+        .frame(width: 560)
+        .padding(20)
+        let image = try await LoadedSettingsImage.capture(
+            SettingsFixture.host(view, theme: .brevMonoLight), size: CGSize(width: 600, height: 400),
+            showing: "Sign in again to get mail."
+        )
+        LoadedSettingsImage.assert(image, named: "light", testName: #function)
+    }
+
     @Test("a rule on the server names the folder it moves mail to")
     func serverRules() async throws {
         let fixture = try SettingsFixture()

@@ -340,7 +340,7 @@ struct MailRootTopChromeStatusRail: View {
             )
         case .importProgress(let notice) where notice.action == .retry && statusBannerState.retryAvailableAt != nil:
             if !statusBannerState.placesRetryInSidebar, let until = statusBannerState.retryAvailableAt {
-                MailSyncPauseLabel(until: until, accountName: statusBannerState.accountName)
+                MailSyncPauseLabel(until: until, reason: notice.message, accountName: statusBannerState.accountName)
                     .padding(.horizontal, BrevSpacing.md)
                     .padding(.vertical, BrevSpacing.xs)
             }
@@ -366,11 +366,12 @@ struct MailRootTopChromeStatusRail: View {
     }
 }
 
-/// Use the actual provider deadline, including the day for a longer pause.
+/// Why the provider has stopped Brev, and when it goes on: the actual deadline, with the day for a longer pause.
 struct MailSyncPauseLabel: View {
     @Environment(\.locale) private var locale
     @Environment(\.brevTheme) private var theme
     let until: Date
+    var reason: String?
     let accountName: String?
 
     var body: some View {
@@ -381,17 +382,23 @@ struct MailSyncPauseLabel: View {
         let title = String(localized: LocalizedStringResource(
             "Next try: \(deadline)", locale: locale, bundle: .atURL(Bundle.module.bundleURL)
         ))
-        Label(title, systemImage: "clock")
-            .brevFont(.caption)
-            .foregroundStyle(theme.textSecondary.color)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityHint(Text(accountName ?? ""))
-            .help([accountName, title].compactMap { $0 }.joined(separator: " — "))
+        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+            if let reason {
+                Text(verbatim: reason)
+                    .textSelection(.enabled)
+            }
+            Label(title, systemImage: "clock")
+                .accessibilityHint(Text(accountName ?? ""))
+        }
+        .brevFont(.caption)
+        .foregroundStyle(theme.textSecondary.color)
+        .fixedSize(horizontal: false, vertical: true)
+        .help([accountName, title].compactMap { $0 }.joined(separator: " — "))
     }
 }
 
 #if os(macOS)
-/// A compact account status with a separate retry target and inspectable provider details.
+/// What is wrong with the account and why, with a way to try again. A click shows a long reason in full.
 struct MailSyncRetryNotice: View {
     let notice: ImportProgressBannerPresentation
     let accountName: String?
@@ -401,16 +408,23 @@ struct MailSyncRetryNotice: View {
     @State private var showsDetails = false
 
     var body: some View {
-        HStack(spacing: BrevSpacing.sm) {
+        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
             Button {
                 showsDetails.toggle()
             } label: {
-                HStack(spacing: BrevSpacing.xs) {
-                    BrevStatusSymbol(.warning)
-                    Text(notice.title)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .lineLimit(1)
+                VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                    HStack(spacing: BrevSpacing.xs) {
+                        BrevStatusSymbol(.warning)
+                        Text(verbatim: notice.title)
+                    }
+                    if let message = notice.message {
+                        Text(verbatim: message)
+                            .lineLimit(4)
+                    }
                 }
+                .foregroundStyle(theme.textSecondary.color)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
                 .contentShape(Rectangle())
             }
             .brevPlainButtonStyle()
@@ -431,7 +445,6 @@ struct MailSyncRetryNotice: View {
             .buttonStyle(.borderless)
             .foregroundStyle(theme.accent.color)
             .fixedSize()
-            .layoutPriority(1)
         }
         .brevFont(.caption)
     }

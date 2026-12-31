@@ -21,14 +21,15 @@ import Testing
 @Suite("Mail root status rail snapshots")
 @MainActor
 struct MailRootStatusRailSnapshotTests {
-    @Test("a paused mailbox gives a retry time and accessible cache status", arguments: [false, true])
+    @Test("a paused mailbox gives a reason, a retry time and accessible cache status", arguments: [false, true])
     func pausedMailbox(dark: Bool) async throws {
         let theme = dark ? BrevTheme.brevMonoDark : .brevMonoLight
         let status = try #require(MessageListPresentation.unavailableStatus(isOnline: true, incomplete: true, paused: true))
         let time = Date.now.addingTimeInterval(120)
+        let reason = "Gmail is getting too many requests from Brev right now."
         let size = CGSize(width: 540, height: 240)
         let view = HStack(spacing: 0) {
-            MailSyncPauseLabel(until: time, accountName: "inbox@example.test")
+            MailSyncPauseLabel(until: time, reason: reason, accountName: "inbox@example.test")
                 .frame(width: 164).padding(12)
             Divider()
             MessageListEmptyStateView(status: status)
@@ -47,6 +48,9 @@ struct MailRootStatusRailSnapshotTests {
         defer { window.close() }
         let label = try await MailHostedControl.element(in: window, containing: "Next try")
         #expect(label.frame.width <= 164)
+        let explanation = try await MailHostedControl.element(in: window, containing: reason)
+        #expect(explanation.frame.width <= 164)
+        #expect(!explanation.frame.intersects(label.frame))
         let title = try await MailHostedControl.element(in: window, containing: status.title)
         #expect(title.frame.minX > label.frame.maxX)
         let snapshot = Self.retinaImage(of: host, size: size)

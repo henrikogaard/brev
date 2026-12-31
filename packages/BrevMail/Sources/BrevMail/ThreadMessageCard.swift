@@ -125,6 +125,8 @@ struct ThreadMessageCard: View {
     @State private var reloadAttempt = 0
     @State private var isLoading = false
     @State private var errorMessage: String?
+    /// When the provider lets Brev ask for the message again.
+    @State private var bodyRetryAt: Date?
     @State private var parsedInvite: ICSParser.ParsedEvent?
     @State private var calendarInviteEvent: CalendarEvent?
     @State private var inviteLoadStatus: MessageDetailStatus?
@@ -311,6 +313,7 @@ struct ThreadMessageCard: View {
         }
         .padding(.horizontal, BrevSpacing.md)
         .padding(.vertical, interfaceDensity.desktopSpacing(BrevSpacing.xs))
+        .retriesMessageBody(at: isExpanded ? bodyRetryAt : nil) { reloadAttempt &+= 1 }
         .task(id: isExpanded ? reloadAttempt : nil) {
             guard isExpanded else {
                 releaseOwnedWebViewStore()
@@ -942,6 +945,7 @@ struct ThreadMessageCard: View {
         nativeHTMLImportRefreshPending = false
         isLoading = true
         errorMessage = nil
+        bodyRetryAt = nil
         defer { if bodyLoadID == requestID { isLoading = false } }
         do {
             let raw = try await bodyWithReaderTimeout(for: messageID)
@@ -963,7 +967,9 @@ struct ThreadMessageCard: View {
         } catch is CancellationError {
             // Task cancelled — normal during scroll off-screen.
         } catch {
-            if !Task.isCancelled, bodyLoadID == requestID { errorMessage = error.localizedDescription }
+            guard !Task.isCancelled, bodyLoadID == requestID else { return }
+            bodyRetryAt = MessageBodyRetry.date(for: backend)
+            errorMessage = MessageBodyRetry.explanation(error.localizedDescription, retryAt: bodyRetryAt)
         }
     }
 

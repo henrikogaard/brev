@@ -163,6 +163,21 @@ struct MessageDetailPresentationTests {
         ) == .surfaceFallbackNotice("The connection was lost."))
     }
 
+    @Test("a message the provider holds back says why and when Brev asks again", arguments: [true, false])
+    func bodyLoadFailureDuringAPause(showsSnippet: Bool) {
+        let retryAt = Date(timeIntervalSince1970: 1_780_100_000)
+        let outcome = MessageDetailPresentation.bodyLoadFailureOutcome(
+            error: MailBackendError.network(underlying: "The server is busy."),
+            hasDisplayedFallbackBody: showsSnippet,
+            retryAt: retryAt
+        )
+        let reason = MessageBodyRetry.explanation("The server is busy.", retryAt: retryAt)
+        #expect(outcome == (showsSnippet ? .surfaceFallbackNotice(reason) : .surfaceError(reason)))
+        #expect(reason.hasPrefix("The server is busy."))
+        #expect(reason.contains(retryAt.formatted(date: .omitted, time: .shortened)))
+        #expect(MessageBodyRetry.explanation("The server is busy.", retryAt: nil) == "The server is busy.")
+    }
+
     @Test("collapsed recipient line matches reader and thread-card summary")
     func collapsedRecipientLineMatchesReaderAndCards() {
         #expect(MessageDetailPresentation.collapsedRecipientLine([]) == "")

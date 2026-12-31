@@ -192,6 +192,7 @@ struct MessageBodyStyle: Equatable, Sendable {
         let darkOverrides: String
         if renderingMode == .dark {
             darkOverrides = """
+            html{--brev-text:\(bodyTextColor);--brev-link:\(linkColorHex);--brev-line:\(borderColorCSS)}\
             html,body{background:\(baseBackground)!important;\
             color:\(bodyTextColor)!important;}\
             :where(body *:not(img):not(video):not(canvas):not(iframe):not(object):not(embed):not(svg)){\
