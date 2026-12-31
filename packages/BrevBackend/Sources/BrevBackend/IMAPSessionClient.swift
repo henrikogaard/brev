@@ -18,12 +18,27 @@ public protocol IMAPSessionTransport: Sendable {
     func upgradeToTLS(server: MailServerSettings) async throws
     func readLine() async throws -> String
     func readData(maxLength: Int) async throws -> Data
+    /// Returns a line that has already arrived, or `nil` when the next one must be waited for.
+    func bufferedLine() async -> String?
+    /// Returns up to `maxLength` bytes that have already arrived, or `nil` when there are none.
+    func bufferedData(maxLength: Int) async -> Data?
     func writeLine(_ line: String) async throws
     func writeData(_ data: Data) async throws
     func disconnect() async
 }
 
 public extension IMAPSessionTransport {
+    /// Transports without a readable buffer always go through `readLine()`.
+    func bufferedLine() async -> String? {
+        nil
+    }
+
+    /// Transports without a readable buffer always go through `readData(maxLength:)`.
+    func bufferedData(maxLength: Int) async -> Data? {
+        _ = maxLength
+        return nil
+    }
+
     func upgradeToTLS(server: MailServerSettings) async throws {
         _ = server
         throw IMAPClientError.unsupportedTLSMode(.startTLS)
@@ -190,40 +205,80 @@ public struct IMAPAppendResult: Sendable, Hashable {
 }
 
 struct IMAPLineBuffer: Sendable {
+    /// Consumed bytes stay in place until at least this many can be dropped at once.
+    private static let compactionThreshold = 64 * 1024
+
     private var storage = Data()
+    /// Offset of the first byte that is not consumed yet.
+    private var readOffset = 0
+    /// Offset up to which there is no line terminator, so a long line that
+    /// arrives in many reads is searched only once.
+    private var searchOffset = 0
 
     /// Bytes buffered but not yet consumed as a line. Lets the reader bound
     /// memory when a server streams without a line terminator (MailTransportLimits).
-    var pendingByteCount: Int { storage.count }
+    var pendingByteCount: Int { storage.count - readOffset }
 
     mutating func append(_ data: Data) {
         storage.append(data)
     }
 
+    /// Returns the next complete line, or `nil` when more bytes are needed.
+    /// Bytes that are not UTF-8 are replaced, because a dropped line would look
+    /// the same as a missing one and leave the reader waiting for the server.
     mutating func takeLine() -> String? {
-        if let crlfRange = storage.firstRange(of: Data([13, 10])) {
-            let line = Data(storage[..<crlfRange.lowerBound])
-            storage.removeSubrange(..<crlfRange.upperBound)
-            return String(data: line, encoding: .utf8)
-        }
-
-        guard let lineFeedIndex = storage.firstIndex(of: 10) else {
+        guard let terminator = nextTerminator() else {
+            searchOffset = storage.count
             return nil
         }
-        var line = Data(storage[..<lineFeedIndex])
-        if line.last == 13 {
-            line.removeLast()
+        let line = storage.withUnsafeBytes { bytes in
+            String(decoding: bytes[readOffset ..< terminator.lowerBound], as: UTF8.self)
         }
-        storage.removeSubrange(...lineFeedIndex)
-        return String(data: line, encoding: .utf8)
+        consume(through: terminator.upperBound)
+        return line
     }
 
     mutating func takeData(maxLength: Int) -> Data? {
-        guard maxLength > 0, !storage.isEmpty else { return nil }
-        let count = min(maxLength, storage.count)
-        let data = Data(storage.prefix(count))
-        storage.removeSubrange(..<storage.index(storage.startIndex, offsetBy: count))
+        guard maxLength > 0, pendingByteCount > 0 else { return nil }
+        let end = readOffset + min(maxLength, pendingByteCount)
+        let data = storage.withUnsafeBytes { Data($0[readOffset ..< end]) }
+        consume(through: end)
         return data
+    }
+
+    /// The first CRLF, or the first bare LF when no CRLF has arrived.
+    private func nextTerminator() -> Range<Int>? {
+        storage.withUnsafeBytes { bytes -> Range<Int>? in
+            guard let base = bytes.baseAddress else { return nil }
+            var bareLineFeed: Int?
+            var cursor = max(readOffset, searchOffset)
+            while cursor < bytes.count,
+                  let match = memchr(base + cursor, 10, bytes.count - cursor) {
+                let index = UnsafeRawPointer(match) - base
+                if index > readOffset, bytes[index - 1] == 13 {
+                    return index - 1 ..< index + 1
+                }
+                bareLineFeed = bareLineFeed ?? index
+                cursor = index + 1
+            }
+            return bareLineFeed.map { $0 ..< $0 + 1 }
+        }
+    }
+
+    private mutating func consume(through offset: Int) {
+        readOffset = offset
+        if readOffset == storage.count {
+            if storage.count > Self.compactionThreshold {
+                storage = Data()
+            } else {
+                storage.removeAll(keepingCapacity: true)
+            }
+            readOffset = 0
+        } else if readOffset >= Self.compactionThreshold, readOffset >= storage.count / 2 {
+            storage.removeSubrange(storage.startIndex ..< storage.startIndex + readOffset)
+            readOffset = 0
+        }
+        searchOffset = readOffset
     }
 }
 
@@ -3077,7 +3132,12 @@ public actor IMAPSessionClient {
         timeoutNanoseconds: UInt64? = nil,
         teardownGeneration: Int? = nil
     ) async throws -> String {
-        try await withResponseTimeout(
+        // A line in memory cannot stall, so it needs no timer. The timer starts
+        // as soon as a response has to wait for the server.
+        if let line = await transport.bufferedLine() {
+            return line
+        }
+        return try await withResponseTimeout(
             commandName: commandName,
             timeoutNanoseconds: timeoutNanoseconds,
             teardownGeneration: teardownGeneration
@@ -3090,7 +3150,10 @@ public actor IMAPSessionClient {
         maxLength: Int,
         commandName: String
     ) async throws -> Data {
-        try await withResponseTimeout(commandName: commandName) {
+        if let data = await transport.bufferedData(maxLength: maxLength) {
+            return data
+        }
+        return try await withResponseTimeout(commandName: commandName) {
             try await self.transport.readData(maxLength: maxLength)
         }
     }
