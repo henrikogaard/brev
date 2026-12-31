@@ -435,25 +435,34 @@ public final class TasksBrowsingModel {
     /// User-initiated sync for one tasks source; reloads the cache
     /// afterward so the list reflects the fresh snapshot.
     public func syncNow(sourceID: PIMSource.ID) async {
-        guard sources.contains(where: { $0.id == sourceID }),
-              let taskSyncService,
-              !syncingSourceIDs.contains(sourceID)
-        else { return }
-        syncingSourceIDs.insert(sourceID)
-        defer { syncingSourceIDs.remove(sourceID) }
-        var reason: String?
-        do {
+        await sync([sourceID])
+    }
+
+    private func sync(_ requestedIDs: [PIMSource.ID]) async {
+        guard let taskSyncService else { return }
+        let sourceIDs = requestedIDs.filter { id in
+            sources.contains { $0.id == id } && !syncingSourceIDs.contains(id)
+        }
+        guard !sourceIDs.isEmpty else { return }
+        syncingSourceIDs.formUnion(sourceIDs)
+        var unfinished = Set(sourceIDs)
+        defer { syncingSourceIDs.subtract(unfinished) }
+        let reasons = await PIMSyncPass.run(sourceIDs) { [collectionService] sourceID in
             try await collectionService?.retryMissingDiscovery(for: sourceID)
-            reason = try await taskSyncService.syncNow(sourceID: sourceID).failures.first?.message
-        } catch {
-            reason = error.localizedDescription
+            return try await taskSyncService.syncNow(sourceID: sourceID).failures.first?.message
+        } finished: { sourceID in
+            // The last one stays marked until its items are shown.
+            guard unfinished.count > 1 else { return }
+            unfinished.remove(sourceID)
+            syncingSourceIDs.remove(sourceID)
         }
-        // Reloading clears `lastError`, so the reason comes after it.
+        // Reloading clears `lastError`, so the reasons come after it.
         await load()
-        if let reason, let source = sources.first(where: { $0.id == sourceID }),
-           let failure = PIMProblem.unsavedSyncFailure(of: source, reason: reason) {
-            lastError = failure
+        let failures = sourceIDs.compactMap { id -> String? in
+            guard let reason = reasons[id], let source = sources.first(where: { $0.id == id }) else { return nil }
+            return PIMProblem.unsavedSyncFailure(of: source, reason: reason)
         }
+        if !failures.isEmpty { lastError = failures.joined(separator: "\n") }
     }
 
     /// Whether any source can run a Sync Now pass right now.
@@ -462,10 +471,9 @@ public final class TasksBrowsingModel {
     }
 
     /// Syncs every syncable source — the toolbar's single Sync action.
+    /// The cache is reloaded once, after the last source.
     public func syncAll() async {
-        for source in sources where canSyncNow(source) {
-            await syncNow(sourceID: source.id)
-        }
+        await sync(sources.filter(canSyncNow).map(\.id))
     }
 
     var cacheSourceIDs: [PIMSource.ID] {
