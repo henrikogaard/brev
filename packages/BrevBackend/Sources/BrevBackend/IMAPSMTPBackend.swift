@@ -4884,6 +4884,25 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         return await cachedHeaders(folderID: folderID)?.first { $0.id == messageID }
     }
 
+    /// Returns the cached headers for `messageIDs` from one read of the local store.
+    public func cachedMessageHeaders(
+        messageIDs: [MessageHeader.ID],
+        folderID: Folder.ID
+    ) async -> [MessageHeader.ID: MessageHeader] {
+        guard !messageIDs.isEmpty else { return [:] }
+        let headers: [MessageHeader]
+        if let indexed = headerCache as? IndexedIMAPMailboxHeaderCache {
+            do {
+                try await indexed.prepare(folderID: folderID)
+                headers = try await indexed.index.imapHeaders(ids: messageIDs, folderID: folderID, account: account)
+            } catch { return [:] }
+        } else {
+            let wanted = Set(messageIDs)
+            headers = await cachedHeaders(folderID: folderID)?.filter { wanted.contains($0.id) } ?? []
+        }
+        return Dictionary(headers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
     /// Apply an offline-retention window to one folder by evicting cached
     /// message *bodies* that fall outside it. Headers stay (they are cheap
     /// and power the list/search); only the heavy body bytes are dropped,

@@ -2256,6 +2256,11 @@ struct IMAPSMTPBackendTests {
             messageID: "INBOX:43",
             folderID: "Archive"
         ) == nil)
+        let batch = await service.cachedMessageHeaders(
+            messageIDs: ["INBOX:43", "INBOX:404", "INBOX:43"], folderID: "INBOX"
+        )
+        #expect(batch.mapValues(\.subject) == ["INBOX:43": "Cached notification preview"])
+        #expect(await service.cachedMessageHeaders(messageIDs: ["INBOX:43"], folderID: "Archive").isEmpty)
     }
 
     @Test("first page messages return cached headers before IMAP listing completes")
