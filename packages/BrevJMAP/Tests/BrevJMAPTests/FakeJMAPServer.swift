@@ -39,7 +39,11 @@ actor FakeJMAPServer {
     private static let maxObjects = 500
 
     private let accountID: String
-    private let mailboxRoles: [String]
+    private var mailboxRoles: [String]
+    /// Mailboxes added after the first state, `s1`.
+    private var addedMailboxes = 0
+    /// Answers every `*/changes` call with `cannotCalculateChanges`.
+    private var forgetsStates = false
     private(set) var emails: [String: [String: JMAPJSONValue]] = [:] {
         didSet { emailState += 1 }
     }
@@ -114,6 +118,12 @@ actor FakeJMAPServer {
         interruptionsLeft = 1
     }
 
+    /// Runs `action` while the next read of named emails is on its way to the server.
+    func interruptNextRead(with action: @escaping @Sendable () async throws -> Void) {
+        interruption = ({ $0.name == "Email/get" && $0.arguments["ids"] != nil }, action)
+        interruptionsLeft = 1
+    }
+
     /// Runs `action` before the server answers a request for a later page of a query.
     func interruptLaterPages(_ count: Int = 1, with action: @escaping @Sendable () async throws -> Void) {
         interruption = ({ $0.name == "Email/query" && $0.arguments["position"] != .int(0) }, action)
@@ -128,6 +138,13 @@ actor FakeJMAPServer {
     }
 
     func omitEmailState() { omitsEmailState = true }
+
+    func addMailbox(role: String) {
+        mailboxRoles.append(role)
+        addedMailboxes += 1
+    }
+
+    func forgetStates(_ forgets: Bool) { forgetsStates = forgets }
 
     func addIdentity(id: String, email: String) { identities.append((id, email)) }
 
@@ -174,6 +191,11 @@ actor FakeJMAPServer {
     /// Files an email somewhere else, as webmail or another device would.
     func refile(id: String, in mailboxes: [String]) {
         emails[id]?["mailboxIds"] = .object(Dictionary(uniqueKeysWithValues: mailboxes.map { ($0, .bool(true)) }))
+        recordChange(of: id)
+    }
+
+    func markRead(id: String) {
+        emails[id]?["keywords"] = .object(["$seen": .bool(true)])
         recordChange(of: id)
     }
 
@@ -311,6 +333,7 @@ actor FakeJMAPServer {
         var arguments: [String: JMAPJSONValue] = ["accountId": .string(accountID), "state": .string("s1")]
         switch call.name {
         case "Mailbox/get":
+            arguments["state"] = .string("s\(1 + addedMailboxes)")
             arguments["list"] = .array(mailboxRoles.map {
                 .object(["id": .string("mb-\($0)"), "name": .string($0.capitalized), "role": .string($0)])
             })
@@ -319,8 +342,14 @@ actor FakeJMAPServer {
                 .object(["id": .string($0.id), "name": .string("Kari"), "email": .string($0.email)])
             })
         case "Mailbox/changes":
-            arguments.merge(Self.changes(from: "s1", to: "s1")) { _, new in new }
+            guard !forgetsStates else { return [Self.error("cannotCalculateChanges", for: call)] }
+            let since = call.arguments["sinceState"]?.stringValue ?? ""
+            let added = mailboxRoles.suffix(addedMailboxes).dropFirst((Int(since.dropFirst()) ?? 1) - 1)
+            arguments.merge(Self.changes(
+                from: since, to: "s\(1 + addedMailboxes)", created: added.map { "mb-\($0)" }
+            )) { _, new in new }
         case "Email/changes":
+            guard !forgetsStates else { return [Self.error("cannotCalculateChanges", for: call)] }
             let since = call.arguments["sinceState"]?.stringValue ?? ""
             let seen = Int(since.dropFirst()) ?? 0
             let changed = history.filter { $0.value.changed > seen }
