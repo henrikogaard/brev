@@ -2255,7 +2255,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
 
         let groups = try Self.messageReferencesByFolder(from: messageIDs).filter { $0.folderID != folderID }
         try await prepareIndexedHeaderCaches(folderIDs: groups.map(\.folderID))
-        for group in groups {
+        try await applyByFolder(groups, of: messageIDs) { group in
             try await withAuthenticatedOAuthRetry { credential in
                 try await moveMessagesOperation(
                     self.configuration,
@@ -2394,7 +2394,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         let groups = try Self.messageReferencesByFolder(from: messageIDs)
         try await prepareIndexedHeaderCaches(folderIDs: groups.map(\.folderID))
 
-        for group in groups {
+        try await applyByFolder(groups, of: messageIDs) { group in
             if let trashFolder, group.folderID != trashFolder.id {
                 guard let moveMessagesOperation else {
                     throw MailBackendError.notSupported(capabilities)
@@ -4675,6 +4675,18 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     }
 
     public func apply(_ mutation: PendingMutation) async throws {
+        do {
+            try await replay(mutation)
+        } catch let partial as PartialMutationError {
+            let completed = Set(partial.completedMessageIDs)
+            throw MutationReplayError.partiallyApplied(
+                remainingMessageIDs: mutation.messageIDs.filter { !completed.contains($0) },
+                underlying: partial.underlying
+            )
+        }
+    }
+
+    private func replay(_ mutation: PendingMutation) async throws {
         try validateMutationSource(mutation.sourceID)
         switch mutation.kind {
         case .setRead(let isRead):
@@ -6227,14 +6239,20 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         try validateSourceID(sourceID)
     }
 
+    /// Queues what is left of `mutation`. Messages the server has already changed are not repeated.
     private func enqueueOfflineMutation(
         _ mutation: PendingMutation,
         for error: any Error
     ) async throws -> Bool {
         guard let offlineMutationQueue,
-              Self.shouldQueueOfflineMutation(for: error)
+              Self.shouldQueueOfflineMutation(for: PartialMutationError.reason(for: error))
         else {
             return false
+        }
+        var mutation = mutation
+        if let partial = error as? PartialMutationError {
+            let completed = Set(partial.completedMessageIDs)
+            mutation.messageIDs.removeAll { completed.contains($0) }
         }
         try await offlineMutationQueue.enqueue(mutation)
         return true
@@ -6792,6 +6810,25 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             .filter { !$0.isEmpty }
     }
 
+    /// Applies a bulk change one folder at a time. The server and the local store keep the folders that are
+    /// done when a later one fails, so the error then names their messages.
+    private func applyByFolder(
+        _ groups: [(folderID: Folder.ID, uids: [Int])],
+        of messageIDs: [MessageHeader.ID],
+        operation: ((folderID: Folder.ID, uids: [Int])) async throws -> Void
+    ) async throws {
+        var completed = Set<MessageHeader.ID>()
+        for group in groups {
+            do {
+                try await operation(group)
+            } catch {
+                guard !completed.isEmpty else { throw error }
+                throw PartialMutationError(completedMessageIDs: messageIDs.filter(completed.contains), underlying: error)
+            }
+            completed.formUnion(Self.messageIDs(from: group))
+        }
+    }
+
     private func setSystemFlag(
         _ flag: IMAPSystemFlag,
         isEnabled: Bool,
@@ -6803,7 +6840,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             throw MailBackendError.notSupported(capabilities)
         }
 
-        for group in try Self.messageReferencesByFolder(from: messageIDs) {
+        try await applyByFolder(Self.messageReferencesByFolder(from: messageIDs), of: messageIDs) { group in
             try await withAuthenticatedOAuthRetry { credential in
                 try await setMessageFlagOperation(
                     self.configuration,
@@ -6889,7 +6926,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             throw MailBackendError.notSupported(.labels)
         }
 
-        for group in try Self.messageReferencesByFolder(from: messageIDs) {
+        try await applyByFolder(Self.messageReferencesByFolder(from: messageIDs), of: messageIDs) { group in
             try await withAuthenticatedOAuthRetry { credential in
                 try await setMessageLabelsOperation(
                     self.configuration,
