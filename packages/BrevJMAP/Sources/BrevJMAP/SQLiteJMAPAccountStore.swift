@@ -125,6 +125,8 @@ public protocol JMAPAccountStore: Sendable {
         limit: Int?,
         since: Date?
     ) async throws -> [MessageHeader]
+    /// Returns up to `limit` cached headers in `folderID`, newest-first, after the first `offset` of them.
+    func headers(accountID: String, folderID: String, limit: Int, offset: Int) async throws -> [MessageHeader]
     /// Returns one cached header in `folderID`, or `nil` when absent.
     func header(accountID: String, folderID: String, messageID: String) async throws -> MessageHeader?
     /// Returns the cached headers in one folder for a set of changed message IDs.
@@ -554,6 +556,17 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
             bindings.append(.int64(Int64(limit)))
         }
         return try decodeStoredHeaders(readBlobs(sql + ";", bindings: bindings))
+    }
+
+    /// Returns up to `limit` cached headers in `folderID`, newest-first, after the first `offset` of them.
+    public func headers(accountID: String, folderID: String, limit: Int, offset: Int) async throws -> [MessageHeader] {
+        try validateIdentifier(accountID)
+        try validateIdentifier(folderID)
+        guard limit > 0 else { return [] }
+        return try decodeStoredHeaders(readBlobs("""
+        SELECT header_json FROM jmap_headers WHERE account_id = ? AND folder_id = ?
+        ORDER BY received_at DESC, message_id ASC LIMIT ? OFFSET ?;
+        """, bindings: [.text(accountID), .text(folderID), .int64(Int64(limit)), .int64(Int64(max(0, offset)))]))
     }
 
     /// Returns one cached header in `folderID`, or `nil` when absent.
@@ -1651,6 +1664,15 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
 }
 
 public extension JMAPAccountStore {
+    /// Reads the skipped headers too when a store has no offset query.
+    func headers(accountID: String, folderID: String, limit: Int, offset: Int) async throws -> [MessageHeader] {
+        let (end, overflows) = max(0, offset).addingReportingOverflow(max(0, limit))
+        guard !overflows else { return [] }
+        return try await Array(
+            headers(accountID: accountID, folderID: folderID, limit: end, since: nil).dropFirst(max(0, offset))
+        )
+    }
+
     /// Picks the headers out of one read of the folder when a store has no bulk query.
     func headers(accountID: String, folderID: String, ids: Set<String>) async throws -> [MessageHeader] {
         guard !ids.isEmpty else { return [] }

@@ -657,17 +657,13 @@ public final class JMAPBackend: MailBackend,
             } else {
                 offset = 0
             }
-            let cachedAll = try await store.headers(
-                accountID: account.id,
-                folderID: folder.id,
-                limit: offset + Self.pageSize + 1,
-                since: nil
+            // One more than a page tells whether another page follows.
+            let cached = try await store.headers(
+                accountID: account.id, folderID: folder.id, limit: Self.pageSize + 1, offset: offset
             )
-            if offset < cachedAll.count {
-                let slice = Array(cachedAll.dropFirst(offset).prefix(Self.pageSize))
-                let hasMore = cachedAll.count > offset + Self.pageSize
-                let nextToken = hasMore ? "cached:\(offset + Self.pageSize)" : nil
-                return (slice, nextToken)
+            if !cached.isEmpty {
+                let nextToken = cached.count > Self.pageSize ? "cached:\(offset + Self.pageSize)" : nil
+                return (Array(cached.prefix(Self.pageSize)), nextToken)
             }
             if !connected {
                 throw MailBackendError.notConnected
@@ -1032,30 +1028,20 @@ public final class JMAPBackend: MailBackend,
         }
         let allInTrash: Bool
         if let trashMailbox {
-            var resolvedAllInTrash = true
-            for id in messageIDs {
-                let inMemoryTrash: Bool = lock.withLock {
-                    if let trashList = headersByFolderID[trashMailbox.id],
-                       trashList.contains(where: { $0.id == id }) {
-                        return true
-                    }
-                    if let email = emailsByID[id] {
-                        return email.mailboxIds[trashMailbox.id] == true && email.mailboxIds.count == 1
-                    }
-                    return false
-                }
-                if inMemoryTrash { continue }
-                if await (try? store?.header(
-                    accountID: account.id,
-                    folderID: trashMailbox.id,
-                    messageID: id
-                )) != nil {
-                    continue
-                }
-                resolvedAllInTrash = false
-                break
+            let elsewhere = lock.withLock {
+                let trashed = Set((headersByFolderID[trashMailbox.id] ?? []).map(\.id))
+                return Set(messageIDs.filter { id in
+                    guard !trashed.contains(id) else { return false }
+                    guard let email = emailsByID[id] else { return true }
+                    return email.mailboxIds[trashMailbox.id] != true || email.mailboxIds.count != 1
+                })
             }
-            allInTrash = resolvedAllInTrash
+            if elsewhere.isEmpty {
+                allInTrash = true
+            } else {
+                let stored = try? await store?.headers(accountID: account.id, folderID: trashMailbox.id, ids: elsewhere)
+                allInTrash = elsewhere.isSubset(of: (stored ?? []).map(\.id))
+            }
         } else {
             allInTrash = true
         }
@@ -2056,6 +2042,28 @@ public final class JMAPBackend: MailBackend,
             return row
         }
         return try? await store?.header(accountID: account.id, folderID: folderID, messageID: messageID)
+    }
+
+    /// Returns the cached headers for `messageIDs` with one store read, without performing any network request.
+    public func cachedMessageHeaders(
+        messageIDs: [MessageHeader.ID],
+        folderID: Folder.ID
+    ) async -> [MessageHeader.ID: MessageHeader] {
+        var missing = Set(messageIDs)
+        var found: [MessageHeader.ID: MessageHeader] = [:]
+        func add(_ headers: [MessageHeader]) {
+            for header in headers where missing.remove(header.id) != nil {
+                found[header.id] = header
+            }
+        }
+        add(lock.withLock { headersByFolderID[folderID] ?? [] })
+        if !missing.isEmpty, let draftsMailbox, draftsMailbox.id == folderID {
+            add(deviceOnlyHeaders(in: draftsMailbox.toFolder()))
+        }
+        if !missing.isEmpty, let store {
+            await add((try? store.headers(accountID: account.id, folderID: folderID, ids: missing)) ?? [])
+        }
+        return found
     }
 
     /// Returns Inbox message IDs observed as genuine fresh deliveries at or after `since`.
