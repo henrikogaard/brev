@@ -811,11 +811,10 @@ private struct BuiltWhenShown<Content: View>: View {
 
 /// Runs an action when background mail is switched on or off, or when its interval changes.
 ///
-/// SwiftUI can't follow a single setting whose key has a dot in it. Whatever holds the `AppStorage` is updated at every
-/// write to any setting. Here that is only this modifier. In the app it was the whole mail window.
+/// Kept out of the app's body, which goes through the whole mail window when it is updated.
 private struct BackgroundMailSettingsListener: ViewModifier {
-    @AppStorage(NotificationSettings.backgroundMailEnabledStorageKey) private var isEnabled = false
-    @AppStorage(FetchScheduleSettings.Key.interval) private var interval = FetchScheduleSettings.defaults.interval.rawValue
+    @BrevPreference(NotificationSettings.backgroundMailEnabledStorageKey) private var isEnabled = false
+    @BrevPreference(FetchScheduleSettings.Key.interval) private var interval = FetchScheduleSettings.defaults.interval.rawValue
     let action: () -> Void
 
     func body(content: Content) -> some View {
@@ -1255,7 +1254,7 @@ private var applicationSupportURL: URL {
 
 private struct BrevWindowToolbarBackgroundModifier: ViewModifier {
     let theme: BrevTheme
-    @AppStorage("window.transparentMainTitlebar") private var unifiedTitlebar = true
+    @BrevPreference("window.transparentMainTitlebar") private var unifiedTitlebar = true
 
     @ViewBuilder
     func body(content: Content) -> some View {

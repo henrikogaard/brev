@@ -209,7 +209,7 @@ public struct SettingsView: View {
             .environment(navigation)
             .environment(\.settingsAccountSources, accountSourceOrder)
             .brevDesktopSizing()
-            .defaultAppStorage(settingsStore.defaults)
+            .brevPreferenceStore(settingsStore.defaults)
         #if os(macOS)
             .onChange(of: navigation.place, initial: true) { _, place in host?.lastPlace.place = place }
         #else

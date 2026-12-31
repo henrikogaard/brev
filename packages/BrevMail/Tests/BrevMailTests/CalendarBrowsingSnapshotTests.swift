@@ -135,7 +135,7 @@ struct CalendarBrowsingSnapshotTests {
             .brevTheme(theme)
             .environment(\.colorScheme, theme.mode.colorScheme)
             .modifier(CalendarClockModifier())
-            .defaultAppStorage(defaults)
+            .brevPreferenceStore(defaults)
             .environment(\.calendar, calendar)
             .environment(\.locale, Locale(identifier: "en_US"))
 

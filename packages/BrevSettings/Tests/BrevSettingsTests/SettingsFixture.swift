@@ -201,7 +201,7 @@ final class SettingsFixture {
                     .navigationBarTitleDisplayMode(.inline)
             }
             .environment(SettingsNavigationState(selected: .accounts))
-            .defaultAppStorage(store.defaults)
+            .brevPreferenceStore(store.defaults)
         )
     }
     #endif
@@ -227,7 +227,7 @@ final class SettingsFixture {
             .environment(SettingsNavigationState(selected: .accounts, availability: .allVisible))
             .environment(\.settingsAccountSources, Self.mailboxes.map(\.id))
             .environment(\.settingsSearchTarget, row)
-            .defaultAppStorage(store.defaults), theme: theme, fillsWindow: true)
+            .brevPreferenceStore(store.defaults), theme: theme, fillsWindow: true)
     }
 
     /// Dresses a view like a window of the app.

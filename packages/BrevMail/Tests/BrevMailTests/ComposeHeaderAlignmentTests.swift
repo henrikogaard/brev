@@ -56,7 +56,7 @@ struct ComposeHeaderAlignmentTests {
         )
         view.inspection = { mounted = $0 }
         let size = NSSize(width: 700, height: 600)
-        let host = NSHostingView(rootView: AnyView(view.defaultAppStorage(defaults)))
+        let host = NSHostingView(rootView: AnyView(view.brevPreferenceStore(defaults)))
         host.frame = NSRect(origin: .zero, size: size)
         host.layoutSubtreeIfNeeded()
         defer { host.rootView = AnyView(EmptyView()) }

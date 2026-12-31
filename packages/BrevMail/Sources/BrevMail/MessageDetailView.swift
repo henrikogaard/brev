@@ -237,20 +237,20 @@ public struct MessageDetailView: View {
         }
     }
 
-    @AppStorage(MailboxViewPreferenceKey.useRichRenderer) private var useRichRenderer = true
-    @AppStorage(MailboxViewPreferenceKey.allowRemoteContent) private var allowRemoteContentDefault = false
-    @AppStorage(MailboxViewPreferenceKey.allowRemoteContentForTrustedSenders)
+    @BrevPreference(MailboxViewPreferenceKey.useRichRenderer) private var useRichRenderer = true
+    @BrevPreference(MailboxViewPreferenceKey.allowRemoteContent) private var allowRemoteContentDefault = false
+    @BrevPreference(MailboxViewPreferenceKey.allowRemoteContentForTrustedSenders)
     private var allowRemoteContentForTrustedSenders = false
-    @AppStorage(MessageTrackingPixelPreference.storageKey)
+    @BrevPreference(MessageTrackingPixelPreference.storageKey)
     private var stripTrackingPixels = MessageTrackingPixelPreference.enabledByDefault
-    @AppStorage(MailboxViewPreferenceKey.showSenderAvatars) private var showSenderAvatars = true
+    @BrevPreference(MailboxViewPreferenceKey.showSenderAvatars) private var showSenderAvatars = true
     @SectionFontFamily(.reader) private var mailboxFontFamily
-    @AppStorage(MailboxViewPreferenceKey.textSize) private var textSizeRaw = MailboxTextSize.medium.rawValue
-    @AppStorage(MailboxViewPreferenceKey.listDensity) private var listDensityRaw = MailboxListDensity.platformDefault.rawValue
+    @BrevPreference(MailboxViewPreferenceKey.textSize) private var textSizeRaw = MailboxTextSize.medium.rawValue
+    @BrevPreference(MailboxViewPreferenceKey.listDensity) private var listDensityRaw = MailboxListDensity.platformDefault.rawValue
     /// Persisted local workflow state (snooze/done/notes) — drives the
     /// consolidated reader menu's toggle titles. Decoded on demand; the menu
     /// is built rarely, so no cache is needed.
-    @AppStorage(LocalMessageWorkflowStateStorage.storageKey) private var localWorkflowStateData = Data()
+    @BrevPreference(LocalMessageWorkflowStateStorage.storageKey) private var localWorkflowStateData = Data()
 
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass

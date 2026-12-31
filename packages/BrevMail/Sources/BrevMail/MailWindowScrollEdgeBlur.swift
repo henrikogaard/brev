@@ -192,7 +192,7 @@ struct MailListPaneTitle: View {
 }
 
 struct MailListTitle: View {
-    @AppStorage(MailboxViewPreferenceKey.listDensity) private var density = MailboxListDensity.platformDefault
+    @BrevPreference(MailboxViewPreferenceKey.listDensity) private var density = MailboxListDensity.platformDefault
     @Environment(\.brevTheme) private var theme
     let title: String
     let context: String?

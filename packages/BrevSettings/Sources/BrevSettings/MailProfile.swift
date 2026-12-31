@@ -62,7 +62,7 @@ public enum MailProfileStorage {
     public static let storageKey = "mail.profiles.custom.v1"
 
     /// Reads the persisted custom-profile payload. Used to seed the root
-    /// view's cached decode before `AppStorage` values are readable.
+    /// view's cached decode before saved values are readable.
     public static func load(from defaults: UserDefaults = .standard) -> [MailProfile] {
         decode(defaults.string(forKey: storageKey) ?? "")
     }

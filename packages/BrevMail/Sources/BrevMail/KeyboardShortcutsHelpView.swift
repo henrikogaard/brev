@@ -308,7 +308,7 @@ extension MailKeyboardShortcutInventory {
 public struct KeyboardShortcutsHelpView: View {
     @Environment(\.brevTheme) private var theme
     #if os(macOS)
-    @AppStorage(MailKeyboardPreferences.singleKeyShortcuts) private var usesSingleKeys = true
+    @BrevPreference(MailKeyboardPreferences.singleKeyShortcuts) private var usesSingleKeys = true
     #endif
 
     public init() {}

@@ -309,7 +309,7 @@ struct BrevMailSnapshotTests {
             .background(theme.bgPrimary.color)
             .brevTheme(theme)
             .htmlBodyRenderTarget(.staticSnapshot)
-            .defaultAppStorage(defaults)
+            .brevPreferenceStore(defaults)
 
         let host = UIHostingController(rootView: view)
         host.view.backgroundColor = .clear

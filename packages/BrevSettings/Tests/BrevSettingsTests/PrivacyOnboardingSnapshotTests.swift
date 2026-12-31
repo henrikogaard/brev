@@ -13,6 +13,7 @@
 #if os(macOS)
 import AppKit
 import BrevAI
+import BrevDesign
 @testable import BrevSettings
 import BrevThemes
 import SwiftUI
@@ -51,7 +52,7 @@ struct PrivacyOnboardingSnapshotTests {
             mode: origin, settingsStore: store, appleIntelligenceAvailability: availability, onAvatarPreferencesChanged: { _ in }
         )
         let image = try await LoadedSettingsImage.capture(
-            SettingsFixture.host(sheet.defaultAppStorage(defaults), theme: mode == "dark" ? .brevMonoDark : .brevMonoLight),
+            SettingsFixture.host(sheet.brevPreferenceStore(defaults), theme: mode == "dark" ? .brevMonoDark : .brevMonoLight),
             size: CGSize(width: 560, height: 720), showing: "Load images from people I know"
         )
         LoadedSettingsImage.assert(image, named: mode, testName: testName)

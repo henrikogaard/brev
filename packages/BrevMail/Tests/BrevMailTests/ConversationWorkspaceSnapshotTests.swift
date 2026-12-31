@@ -13,6 +13,7 @@
 #if os(macOS)
 import AppKit
 import BrevBackend
+import BrevDesign
 @testable import BrevMail
 import BrevSettings
 import BrevThemes
@@ -105,7 +106,7 @@ struct ConversationWorkspaceSnapshotTests {
         .background(theme.bgPrimary.color)
         .brevTheme(theme)
         .htmlBodyRenderTarget(.staticSnapshot)
-        .defaultAppStorage(defaults)
+        .brevPreferenceStore(defaults)
         let host = NSHostingController(rootView: view)
         // Match the system appearance to the theme so AppKit-drawn controls
         // (the ••• menu) don't follow the host Mac's light/dark setting.

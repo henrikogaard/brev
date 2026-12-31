@@ -17,7 +17,7 @@ import SwiftUI
 
 /// Names drafts and scheduled messages that were lost with the local encryption key, until dismissed.
 struct LocalStoreRecoveryNotice: View {
-    @AppStorage(LocalStoreRecoveryLog.defaultsKey) private var storedLosses = Data()
+    @BrevPreference(LocalStoreRecoveryLog.defaultsKey) private var storedLosses = Data()
 
     var body: some View {
         let losses = LocalStoreRecoveryLog.losses(in: storedLosses)

@@ -13,6 +13,7 @@
 #if os(iOS)
 import BrevAI
 import BrevBackend
+import BrevDesign
 @testable import BrevSettings
 import SwiftUI
 import Testing
@@ -127,7 +128,7 @@ extension SettingsFormSnapshotTests {
                 .navigationBarTitleDisplayMode(.inline)
         }
         .environment(SettingsNavigationState(selected: .aiWriter))
-        .defaultAppStorage(sample.store.defaults)
+        .brevPreferenceStore(sample.store.defaults)
         try await loadedSnapshot(view, "ai-" + page.rawValue, height: page == .inUse ? 1100 : 812)
     }
 

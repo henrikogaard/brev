@@ -13,6 +13,7 @@
 #if os(macOS)
 import AppKit
 import BrevBackend
+import BrevDesign
 @testable import BrevMail
 import BrevSettings
 import SwiftUI
@@ -65,7 +66,7 @@ struct MailSingleKeyShortcutTests {
         }
         .focusable()
         .modifier(MailSingleKeyShortcutModifier(focused: true) { actions.append($0); return true })
-        .defaultAppStorage(defaults))
+        .brevPreferenceStore(defaults))
         window.contentView = host
         window.makeKeyAndOrderFront(nil)
         host.layoutSubtreeIfNeeded()

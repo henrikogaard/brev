@@ -13,6 +13,7 @@
 #if os(macOS)
 import AppKit
 @testable import BrevBackend
+import BrevDesign
 @testable import BrevMail
 import SwiftUI
 import Testing
@@ -459,7 +460,7 @@ struct ComposeDraftPreservationTests {
             }
         )
         view.inspection = { mounted = $0 }
-        let host = NSHostingView(rootView: AnyView(view.defaultAppStorage(defaults)))
+        let host = NSHostingView(rootView: AnyView(view.brevPreferenceStore(defaults)))
         host.frame = NSRect(x: 0, y: 0, width: 700, height: 600)
         host.layoutSubtreeIfNeeded()
         defer {
@@ -3327,7 +3328,7 @@ struct ComposeDraftPreservationTests {
                 }
             )
             view.inspection = { [weak self] in self?.mounted = $0 }
-            host = NSHostingView(rootView: AnyView(view.defaultAppStorage(defaults)))
+            host = NSHostingView(rootView: AnyView(view.brevPreferenceStore(defaults)))
             host?.frame = NSRect(x: 0, y: 0, width: 700, height: 600)
             host?.layoutSubtreeIfNeeded()
         }

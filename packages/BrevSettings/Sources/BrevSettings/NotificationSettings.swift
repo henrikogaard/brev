@@ -138,7 +138,7 @@ public struct NotificationSettings: Equatable, Sendable, Codable {
         static let newMailPanelEnabled = "notifications.newMailPanelEnabled"
     }
 
-    /// Stable `UserDefaults` key for background mail presence (`@AppStorage` binding).
+    /// Stable `UserDefaults` key for background mail presence (for views that bind to it).
     public static let backgroundMailEnabledStorageKey = Key.backgroundMailEnabled
 
     public var notificationsEnabled: Bool

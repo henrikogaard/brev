@@ -104,7 +104,7 @@ public struct SmartMailboxSettings: Codable, Equatable, Sendable {
     }
 
     /// Stable `UserDefaults` key for the persisted mailboxes, exposed so
-    /// `@AppStorage` bindings can observe changes without duplicating the literal.
+    /// `@BrevPreference` bindings can observe changes without duplicating the literal.
     public static let storageKey = Key.mailboxes
 
     public var mailboxes: [SmartMailbox]

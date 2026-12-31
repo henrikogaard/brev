@@ -10,6 +10,7 @@
  furnished to do so, subject to the following conditions in the LICENSE file.
  */
 
+import BrevDesign
 import BrevSettings
 import BrevThemes
 import Foundation
@@ -34,7 +35,7 @@ private struct BrevRootAppearanceModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.locale) private var locale
-    @AppStorage private var clockFormat: CalendarClockFormat
+    @BrevPreference private var clockFormat: CalendarClockFormat
     @Bindable var session: AppSession
     let defaults: UserDefaults
     /// Cached at init and refreshed only when the persisted theme settings
@@ -48,7 +49,7 @@ private struct BrevRootAppearanceModifier: ViewModifier {
     init(session: AppSession, defaults: UserDefaults) {
         _session = Bindable(session)
         self.defaults = defaults
-        _clockFormat = AppStorage(wrappedValue: .system, CalendarClockFormat.key, store: defaults)
+        _clockFormat = BrevPreference(wrappedValue: .system, CalendarClockFormat.key, store: defaults)
         _followsSystem = State(
             initialValue: ThemePreferences.followsSystemAppearance(defaults: defaults)
         )

@@ -13,6 +13,7 @@
 #if os(macOS)
 import AppKit
 import BrevBackend
+import BrevDesign
 @testable import BrevMail
 import BrevSettings
 import BrevThemes
@@ -196,7 +197,7 @@ struct UnifiedInboxKeyboardNavHostedTests {
             onChangeTheme: { _ in }
         )
         .brevTheme(.brevMonoDark)
-        .defaultAppStorage(defaults)
+        .brevPreferenceStore(defaults)
 
         let host = NSHostingController(rootView: rootView)
         let window = NSWindow(contentViewController: host)
@@ -252,7 +253,7 @@ struct UnifiedInboxKeyboardNavHostedTests {
             onChangeTheme: { _ in }
         )
         .brevTheme(.brevMonoDark)
-        .defaultAppStorage(defaults)
+        .brevPreferenceStore(defaults)
 
         let host = NSHostingController(rootView: rootView)
         let window = NSWindow(contentViewController: host)

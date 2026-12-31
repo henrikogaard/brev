@@ -13,6 +13,7 @@
 #if os(iOS)
 import BrevAI
 import BrevBackend
+import BrevDesign
 @testable import BrevMail
 import BrevSettings
 import BrevThemes
@@ -285,7 +286,7 @@ struct PhoneMailboxSnapshotTests {
         preferences.setVisible(true, id: candidates[2].id)
         defaults.set(preferences.data, forKey: MailboxFavorites.storageKey)
         let view = FolderSidebar(navigation: MailNavigationState(), folders: [], sourceSections: sections)
-            .defaultAppStorage(defaults)
+            .brevPreferenceStore(defaults)
             .brevTheme(.brevMonoLight)
             .background(BrevTheme.brevMonoLight.bgSecondary.color)
         let host = lightHost(view)
@@ -503,7 +504,7 @@ struct PhoneMailboxSnapshotTests {
         )
         .brevTheme(.brevMonoLight)
         .htmlBodyRenderTarget(.staticSnapshot)
-        .defaultAppStorage(defaults)
+        .brevPreferenceStore(defaults)
         let host = lightHost(view)
         assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)),
                        named: "standard",
@@ -558,7 +559,7 @@ struct PhoneMailboxSnapshotTests {
         .background(theme.bgSecondary.color)
         .brevTheme(theme)
         .environment(\.colorScheme, dark ? .dark : .light)
-        .defaultAppStorage(defaults))
+        .brevPreferenceStore(defaults))
         assertSnapshot(of: host,
                        as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)),
                        named: dark ? "dark" : "light",
@@ -595,7 +596,7 @@ struct PhoneMailboxSnapshotTests {
         .background(theme.bgSecondary.color)
         .brevTheme(theme)
         .environment(\.colorScheme, dark ? .dark : .light)
-        .defaultAppStorage(defaults)
+        .brevPreferenceStore(defaults)
         let host = UIHostingController(rootView: view)
         assertSnapshot(of: host,
                        as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)),
@@ -634,7 +635,7 @@ struct PhoneMailboxSnapshotTests {
         }
         .background(theme.bgSecondary.color)
         .brevTheme(theme)
-        .defaultAppStorage(defaults)
+        .brevPreferenceStore(defaults)
         let host = lightHost(view)
         host.view.frame = CGRect(x: 0, y: 0, width: 320, height: 640)
         assertSnapshot(of: host, as: .image(size: CGSize(width: 320, height: 640), traits: .init(displayScale: 2)),

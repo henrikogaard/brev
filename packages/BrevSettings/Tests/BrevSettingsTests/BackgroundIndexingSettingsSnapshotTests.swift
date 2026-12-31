@@ -12,6 +12,7 @@
 
 #if os(macOS)
 import BrevBackend
+import BrevDesign
 @testable import BrevSettings
 import BrevThemes
 import SwiftUI
@@ -73,7 +74,7 @@ struct BackgroundIndexingSettingsSnapshotTests {
             )
             .padding(24)
             .frame(width: 600, height: height, alignment: .topLeading)
-            .defaultAppStorage(defaults)
+            .brevPreferenceStore(defaults)
             let image = try await LoadedSettingsImage.capture(
                 SettingsFixture.host(group, theme: theme), size: CGSize(width: 600, height: height), showing: text
             )

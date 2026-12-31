@@ -13,6 +13,7 @@
 #if os(macOS)
 import AppKit
 import BrevBackend
+import BrevDesign
 @testable import BrevMail
 import BrevSettings
 import BrevThemes
@@ -166,7 +167,7 @@ private final class MailWindow {
             }
             .environment(\.brevWorkspace, workspace)
             .brevTheme(.brevMonoLight)
-            .defaultAppStorage(defaults)
+            .brevPreferenceStore(defaults)
         window = NSWindow(contentViewController: NSHostingController(rootView: root))
         window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
         window.setContentSize(NSSize(width: 1200, height: 760))

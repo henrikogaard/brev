@@ -215,7 +215,7 @@ struct SenderWarningHistoryModifier: ViewModifier {
     let mailboxEmail: String?
     let contactActions: MailSenderContactActions?
     private let cache: SenderWarningHistoryCache
-    @AppStorage(MailboxViewPreferenceKey.allowRemoteContentForTrustedSenders)
+    @BrevPreference(MailboxViewPreferenceKey.allowRemoteContentForTrustedSenders)
     private var allowRemoteContentForTrustedSenders = false
     @State private var loaded: (Request, SenderWarningHistory)?
     @State private var systemContactEmails: Set<String> = []
