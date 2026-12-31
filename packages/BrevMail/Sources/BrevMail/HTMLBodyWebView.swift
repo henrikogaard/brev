@@ -219,10 +219,11 @@ final class HTMLBodyWebViewStore: ObservableObject {
         let prefs = WKWebpagePreferences()
         prefs.allowsContentJavaScript = false
         config.defaultWebpagePreferences = prefs
-        config.userContentController.addUserScript(WKUserScript(
-            source: HTMLBodyDocument.readerLayout, injectionTime: .atDocumentEnd,
-            forMainFrameOnly: true, in: .defaultClient
-        ))
+        for script in [HTMLBodyDocument.readerLayout, HTMLBodyDocument.settleColors, HTMLBodyDocument.fitToWidth] {
+            config.userContentController.addUserScript(WKUserScript(
+                source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient
+            ))
+        }
         config.suppressesIncrementalRendering = false
         return config
     }
@@ -1665,10 +1666,12 @@ extension WebViewRepresentable {
             // `documentElement.scrollHeight` is floored at the web view's own
             // viewport height, so short emails would never shrink below the
             // initial frame and left a large empty area in the message card.
-            webView.evaluateJavaScript(
-                "document.body.scrollHeight"
-            ) { [weak self, weak webView] result, _ in
-                guard let height = result as? CGFloat, height > 0 else { return }
+            webView.callAsyncJavaScript(
+                "return globalThis.brevFit ? brevFit(cap) : { height: document.body.scrollHeight, isTooWide: false };",
+                arguments: ["cap": Self.maxContentHeight], in: nil, in: .defaultClient
+            ) { [weak self, weak webView] result in
+                guard case .success(let value) = result, let report = value as? [String: Any],
+                      let height = report["height"] as? CGFloat, height > 0 else { return }
                 MainActor.assumeIsolated {
                     guard let self, let webView, generation == self.loadGeneration,
                           measurement == self.measurementID, webView.navigationDelegate === self else { return }
@@ -1688,8 +1691,10 @@ extension WebViewRepresentable {
                     // frame can't show all of it, so re-enable the web view's own
                     // scrolling to keep the tail reachable. Below the cap it stays
                     // off so it doesn't fight the message's outer ScrollView.
-                    // Without this, long iOS bodies were silently truncated.
-                    webView.scrollView.isScrollEnabled = height > Self.maxContentHeight
+                    // Without this, long iOS bodies were silently truncated. The same goes for
+                    // a mail that is still too wide at its smallest.
+                    let isTooWide = report["isTooWide"] as? Bool ?? false
+                    webView.scrollView.isScrollEnabled = height > Self.maxContentHeight || isTooWide
                     #endif
                 }
             }
@@ -1921,8 +1926,18 @@ enum HTMLBodyDocument {
         if (image.complete) fallback();
         else image.addEventListener('error', fallback, {once:true});
     }
+    // A table with joined borders can't have round corners, and the reader joins them.
+    const rounded = Array.from(document.querySelectorAll('table')).filter(table => {
+        const style = getComputedStyle(table);
+        return style.borderCollapse === 'collapse' && parseFloat(style.borderTopLeftRadius) > 0;
+    });
+    for (const table of rounded) {
+        table.style.borderCollapse = 'separate';
+        if (!table.hasAttribute('cellspacing')) table.style.borderSpacing = '0';
+    }
     const tables = Array.from(document.querySelectorAll('table'))
         .filter(table => getComputedStyle(table).getPropertyValue('--brev-data').trim() === '1');
+    globalThis.brevTables = tables;
     for (const table of tables) {
         const wrapper = document.createElement('div');
         wrapper.style.cssText = 'overflow-x:auto;max-width:100%;min-width:0';
@@ -2007,15 +2022,20 @@ enum HTMLBodyDocument {
         if (selected) selection.addRange(selected);
     }
     if (selected) {
+        // A wide mail is made smaller. Older WebKit gives boxes in its own, larger measure.
+        const body = document.body, zoom = parseFloat(body.style.zoom) || 1;
+        const scale = Math.abs(body.getBoundingClientRect().width - body.offsetWidth) < 1 ? zoom : 1;
         const box = selected.getBoundingClientRect();
-        const capped = document.body.scrollHeight > cap;
-        if (capped && (box.top < 0 || box.bottom > innerHeight)) scrollBy(0, box.top - innerHeight / 2);
+        const capped = document.body.scrollHeight * zoom > cap;
+        if (capped && (box.top * scale < 0 || box.bottom * scale > innerHeight)) {
+            scrollBy(0, box.top * scale - innerHeight / 2);
+        }
         const region = selected.startContainer.parentElement.closest('pre,table');
         const scroller = region?.tagName === 'PRE' ? region : region?.parentElement;
         if (scroller && scroller.scrollWidth > scroller.clientWidth) {
             scroller.scrollLeft += box.left - scroller.getBoundingClientRect().left - scroller.clientWidth / 2;
         }
-        report.position = Math.max(0, selected.getBoundingClientRect().top + (capped ? 0 : scrollY));
+        report.position = Math.max(0, selected.getBoundingClientRect().top * scale + (capped ? 0 : scrollY));
     }
     return report;
     """#
