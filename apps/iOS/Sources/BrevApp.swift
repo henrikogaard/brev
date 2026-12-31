@@ -51,6 +51,8 @@ struct BrevApp: App {
     @State private var isShowingPrivacyOnboardingSheet = false
     @State private var settingsMailboxContextStore = SettingsMailboxContextStore()
     @State private var isShowingAddAccountSheet = false
+    /// The account the setup sheet signs in to again. Empty adds a new one.
+    @State private var addAccountPrefillEmail = ""
     @State private var showRestoreErrorAlert = false
     /// Hoisted so brev://event deep links can reveal a record in the
     /// shared instance (#10); the Calendar view renders this model.
@@ -183,6 +185,10 @@ struct BrevApp: App {
             affectsOtherDevicesProvider: { account in
                 await session.revokesProviderAccessOnRemoval(of: account)
             },
+            onSignInRestoredAccount: { entry in
+                addAccountPrefillEmail = entry.account.emailAddress
+                isShowingAddAccountSheet = true
+            },
             onAIProviderConfigurationChanged: {
                 await session.reloadConfiguredAIBackends()
             },
@@ -203,7 +209,7 @@ struct BrevApp: App {
     private var addAccountSheet: some View {
         MailAccountSetupSheet(
             session: session,
-            initialEmailAddress: session.authFailedIMAPAccountEmail ?? ""
+            initialEmailAddress: addAccountPrefillEmail
         ) {
             isShowingAddAccountSheet = false
         }
@@ -235,10 +241,15 @@ struct BrevApp: App {
                             showSettings = true
                         },
                         onOpenAISettings: { openOrganizerSettings(.aiWriter) },
+                        onOpenSmartViewSettings: {
+                            readerCommandHandoff = nil
+                            openOrganizerSettings(.smartViews)
+                        },
                         onRequestReauthentication: { account in
                             guard session.reauthenticate(account: account) == .credentialsRequired else {
                                 return
                             }
+                            addAccountPrefillEmail = account.emailAddress
                             isShowingAddAccountSheet = true
                         },
                         onSettingsMailboxContextChange: { settingsMailboxContextStore.update($0) },
@@ -461,6 +472,7 @@ struct BrevApp: App {
             }
             .onChange(of: isShowingAddAccountSheet) { _, isPresented in
                 if !isPresented {
+                    addAccountPrefillEmail = ""
                     presentPrivacyOnboardingIfNeeded(hasReaderCommandHandoff: readerCommandHandoff != nil)
                 }
             }
@@ -476,6 +488,7 @@ struct BrevApp: App {
                     // Foreground: cancel any pending background-refresh request,
                     // resume PIM ticks, and let the foreground scheduler drive refreshes.
                     BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: BrevBackgroundRefreshCoordinator.taskIdentifier)
+                    session.notificationCoordinator.discardInterruptedRefreshes()
                     session.pimSyncScheduler.resumeAfterWake()
                     session.signInCodeNotificationPresenter.pruneExpired()
                 case .background:
@@ -518,7 +531,8 @@ struct BrevApp: App {
                             coordinator: session.pimSourceCoordinator,
                             collectionService: session.pimCollectionService
                         )
-                    )
+                    ),
+                    driveFeature: session.googleDriveFeature
                 )
                 .environment(\.openURL, browserOpenURLAction)
                 // A detached scene is its own root, so it resolves the persisted
@@ -549,7 +563,9 @@ struct BrevApp: App {
                     },
                     trustedEncryptionIdentityCountProvider: { account in
                         AppSessionFactory.trustedEncryptionIdentityCount(for: account)
-                    }
+                    },
+                    agentMemoryStore: session.agentMemoryStore,
+                    driveFeature: session.googleDriveFeature
                 )
                 .brevRootAppearance(session: session)
             }

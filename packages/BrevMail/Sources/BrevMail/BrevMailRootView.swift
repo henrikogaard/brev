@@ -1853,6 +1853,17 @@ public struct BrevMailRootView: View {
         )
     }
 
+    #if os(iOS)
+    /// A sheet covers the toast of the workspace behind it. The assistant offers one Undo
+    /// for a bulk archive, so its sheets show the toast below the message field.
+    private func hostingUndoToast(_ content: some View) -> some View {
+        content.safeAreaInset(edge: .bottom, spacing: 0) {
+            undoToastContent(bottomPadding: BrevSpacing.sm)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: undoToastIdentity)
+        }
+    }
+    #endif
+
     @ViewBuilder
     private var mailWorkspaceChrome: some View {
         #if os(macOS)
@@ -1879,7 +1890,7 @@ public struct BrevMailRootView: View {
         }
         .sheet(isPresented: $showsHomeAssistant) {
             NavigationStack {
-                assistantDestinationPane
+                hostingUndoToast(assistantDestinationPane)
                     .navigationTitle(Text("Ask Brev", bundle: .module))
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
@@ -1897,7 +1908,7 @@ public struct BrevMailRootView: View {
             // inspector uses.
             let chatBackend = selectedBackend
             NavigationStack {
-                MailboxChatPanel(
+                hostingUndoToast(MailboxChatPanel(
                     scope: MailContextColumnScopePolicy.chatScope(
                         selectedHeader: navigation.selectedHeader,
                         focusedFolder: selectedFolder
@@ -1941,7 +1952,7 @@ public struct BrevMailRootView: View {
                     },
                     onOpenSettings: onOpenSettings,
                     onScheduleFollowUpReminder: scheduleCommittedFollowUpReminder
-                )
+                ))
                 .navigationTitle(Text("Ask Brev", bundle: .module))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
