@@ -234,27 +234,27 @@ public struct MessageListView: View {
         #endif
     }
 
-    @AppStorage(MailboxViewPreferenceKey.groupByThread) private var groupByThread = true
-    @AppStorage(MailboxViewPreferenceKey.groupByDate) private var groupByDate = true
-    @AppStorage(MailboxViewPreferenceKey.showAbsoluteArrivalTime) private var showAbsoluteArrivalTime = false
-    @AppStorage(MailboxViewPreferenceKey.showSenderAvatars) private var showSenderAvatars = true
-    @AppStorage(MailboxViewPreferenceKey.previewLineCount) private var previewLineCountRaw = MailboxPreviewLineCount
+    @BrevPreference(MailboxViewPreferenceKey.groupByThread) private var groupByThread = true
+    @BrevPreference(MailboxViewPreferenceKey.groupByDate) private var groupByDate = true
+    @BrevPreference(MailboxViewPreferenceKey.showAbsoluteArrivalTime) private var showAbsoluteArrivalTime = false
+    @BrevPreference(MailboxViewPreferenceKey.showSenderAvatars) private var showSenderAvatars = true
+    @BrevPreference(MailboxViewPreferenceKey.previewLineCount) private var previewLineCountRaw = MailboxPreviewLineCount
         .platformDefault.rawValue
     @SectionFontFamily(.messageList) private var mailboxFontFamily
-    @AppStorage(MailboxViewPreferenceKey.textSize) private var textSizeRaw = MailboxTextSize.medium.rawValue
-    @AppStorage(MailboxViewPreferenceKey.listDensity) private var listDensityRaw = MailboxListDensity.platformDefault.rawValue
-    @AppStorage(MailboxViewPreferenceKey.sortOrder) private var sortOrderRaw = MailboxSortOrder.newestFirst.rawValue
-    @AppStorage(MailboxViewPreferenceKey.showFolderStats) private var showFolderStats = false
-    @AppStorage(MailboxViewPreferenceKey.folderStatsDetail) private var folderStatsDetailRaw =
+    @BrevPreference(MailboxViewPreferenceKey.textSize) private var textSizeRaw = MailboxTextSize.medium.rawValue
+    @BrevPreference(MailboxViewPreferenceKey.listDensity) private var listDensityRaw = MailboxListDensity.platformDefault.rawValue
+    @BrevPreference(MailboxViewPreferenceKey.sortOrder) private var sortOrderRaw = MailboxSortOrder.newestFirst.rawValue
+    @BrevPreference(MailboxViewPreferenceKey.showFolderStats) private var showFolderStats = false
+    @BrevPreference(MailboxViewPreferenceKey.folderStatsDetail) private var folderStatsDetailRaw =
         MailboxFolderStatsDetail.compact.rawValue
-    @AppStorage(MailboxViewPreferenceKey.inboxClassificationMode) private var inboxClassificationModeRaw =
+    @BrevPreference(MailboxViewPreferenceKey.inboxClassificationMode) private var inboxClassificationModeRaw =
         InboxClassificationMode.off.rawValue
-    @AppStorage(MailPinnedMessages.storageKey) private var pinnedMessageIDsRaw = ""
-    @AppStorage(LocalRulesSettings.Key.isAutomaticExecutionEnabled)
+    @BrevPreference(MailPinnedMessages.storageKey) private var pinnedMessageIDsRaw = ""
+    @BrevPreference(LocalRulesSettings.Key.isAutomaticExecutionEnabled)
     private var isAutomaticLocalRulesEnabled = false
-    @AppStorage(AIWriterSettings.Key.isEnabled) private var aiEnabled = false
-    @AppStorage(AIWriterSettings.Key.consentGiven) private var aiConsentGiven = false
-    @AppStorage(AIWriterSettings.Key.proactiveOnDeviceTriageEnabled)
+    @BrevPreference(AIWriterSettings.Key.isEnabled) private var aiEnabled = false
+    @BrevPreference(AIWriterSettings.Key.consentGiven) private var aiConsentGiven = false
+    @BrevPreference(AIWriterSettings.Key.proactiveOnDeviceTriageEnabled)
     private var proactiveOnDeviceTriageEnabled = false
     @State private var triageOwnerID = "message-list:\(UUID().uuidString)"
     @State private var activeInboxCategory: InboxCategory = .all
@@ -3676,7 +3676,12 @@ public struct MessageListView: View {
             let extended = new.isEmpty ? previousHeaders : previousHeaders + new
             let appendedToTail = presentationSnapshotCache.appendTailInPlace(
                 previousHeaders: previousHeaders, appended: new,
-                newHeaders: extended, calendar: calendar, now: Date()
+                newHeaders: extended, calendar: calendar, now: Date(),
+                workflowProjection: {
+                    workflowConversationProjectionCache.projection(
+                        for: extended, sourceID: workflowSourceID, state: localMessageWorkflowState
+                    )
+                }
             )
             let tailOnly = appendedToTail && expandedThreadIDs.isEmpty
             withTransaction(MessageListPageProgress.publication(tailOnly: tailOnly)) {
@@ -4380,12 +4385,27 @@ public struct MessageListView: View {
 
             await notifyMutationUpdated(messageIDs: ids)
         } catch {
+            // The server may have accepted some of the messages. Keep those, with their undo.
+            let completedIDs = Set((error as? PartialMutationError)?.completedMessageIDs ?? [])
+            let completed = originals.filter { completedIDs.contains($0.id) }
+            if !completed.isEmpty {
+                undoQueue?.registerFlag(.read, originals: completed, newValue: value,
+                                        sourceID: workflowSourceID, backend: backend, lease: undoLease)
+            }
             guard canApplyMutationResponse(request) else {
                 finishMutation(request)
                 return
             }
             handleMutationFailure(error, rollback: rollback)
             finishMutation(request)
+            guard !completed.isEmpty else { return }
+            navigation.updateHeaders(ids: completedIDs) { $0.isRead = value }
+            updateCachedHeaders(ids: completedIDs, allowsInPlacePatch: true) { $0.isRead = value }
+            if let currentFolderID = folder?.id {
+                let changedCount = completed.filter { $0.isRead != value }.count
+                onUnreadCountChanged(currentFolderID, value ? -changedCount : changedCount)
+            }
+            await notifyMutationUpdated(messageIDs: completed.map(\.id))
         }
     }
 
@@ -4421,12 +4441,23 @@ public struct MessageListView: View {
 
             await notifyMutationUpdated(messageIDs: ids)
         } catch {
+            // The server may have accepted some of the messages. Keep those, with their undo.
+            let completedIDs = Set((error as? PartialMutationError)?.completedMessageIDs ?? [])
+            let completed = originals.filter { completedIDs.contains($0.id) }
+            if !completed.isEmpty {
+                undoQueue?.registerFlag(.flagged, originals: completed, newValue: value,
+                                        sourceID: workflowSourceID, backend: backend, lease: undoLease)
+            }
             guard canApplyMutationResponse(request) else {
                 finishMutation(request)
                 return
             }
             handleMutationFailure(error, rollback: rollback)
             finishMutation(request)
+            guard !completed.isEmpty else { return }
+            navigation.updateHeaders(ids: completedIDs) { $0.isFlagged = value }
+            updateCachedHeaders(ids: completedIDs, allowsInPlacePatch: true) { $0.isFlagged = value }
+            await notifyMutationUpdated(messageIDs: completed.map(\.id))
         }
     }
 
@@ -4489,6 +4520,7 @@ public struct MessageListView: View {
                 finishMutation(request)
                 return
             }
+            if let partial = error as? PartialMutationError { completedIDs.formUnion(partial.completedMessageIDs) }
             let restored = rollback.restore(navigation: navigation, excludingRemovedIDs: completedIDs)
             headers = restored.headers
             loadedFolderHeaders = restored.loadedFolderHeaders
@@ -4545,6 +4577,7 @@ public struct MessageListView: View {
                 finishMutation(request)
                 return
             }
+            if let partial = error as? PartialMutationError { completedIDs.formUnion(partial.completedMessageIDs) }
             let restored = rollback.restore(navigation: navigation, excludingRemovedIDs: completedIDs)
             headers = restored.headers
             loadedFolderHeaders = restored.loadedFolderHeaders
@@ -5356,7 +5389,7 @@ struct MailboxFilterMenu: View {
     @Environment(\.brevTheme) private var theme
     // Same key the list views read, so the toolbar's Sort By section and the
     // list agree without allocating closure-backed bindings on every root pass.
-    @AppStorage(MailboxViewPreferenceKey.sortOrder)
+    @BrevPreference(MailboxViewPreferenceKey.sortOrder)
     private var sortOrderRaw = MailboxSortOrder.newestFirst.rawValue
     let navigation: MailNavigationState
     var lockedFilters: Set<MailboxQuickFilter> = []
@@ -6764,7 +6797,7 @@ struct MessageListRow: View {
 /// stray taps (audit L3). Shared by the per-folder `MessageListView` and the
 /// `UnifiedInboxListView` so both group by date identically.
 struct MessageListDateSectionHeader: View {
-    @AppStorage(MailboxViewPreferenceKey.listDensity) private var density = MailboxListDensity.platformDefault
+    @BrevPreference(MailboxViewPreferenceKey.listDensity) private var density = MailboxListDensity.platformDefault
     @Environment(\.brevTheme) private var theme
     let title: String
     let count: Int

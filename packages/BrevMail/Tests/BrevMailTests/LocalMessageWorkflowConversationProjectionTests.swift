@@ -21,6 +21,25 @@ struct LocalMessageWorkflowConversationProjectionTests {
     private let otherSource = MailSourceID(accountID: "acct-1", mailboxID: "work")
     private let now = Date(timeIntervalSince1970: 10000)
 
+    @Test("a cached projection survives read changes but not a changed conversation link")
+    func cacheKeepsConversationsAcrossReadChanges() {
+        let parent = Self.header(id: "parent", folder: "Inbox", rfcID: "parent@example")
+        var arrival = Self.header(id: "arrival", folder: "Inbox", rfcID: "arrival@example")
+        let metadata = LocalMessageSnoozeConversationMetadata(rfcIdentifiers: ["parent@example"])
+        let state = Self.state(anchor: parent, source: source, metadata: metadata, wakeAt: now.addingTimeInterval(60))
+        let cache = LocalMessageWorkflowConversationProjectionCache()
+        func snoozed(_ headers: [MessageHeader], _ id: String) -> Bool {
+            cache.projection(for: headers, sourceID: source, state: state, now: now)
+                .isSnoozed(.init(sourceID: source, messageID: id))
+        }
+        #expect(snoozed([parent, arrival], "parent"))
+        #expect(!snoozed([parent, arrival], "arrival"))
+        arrival.isRead.toggle()
+        #expect(!snoozed([parent, arrival], "arrival"))
+        arrival.references = ["parent@example"]
+        #expect(snoozed([parent, arrival], "arrival"))
+    }
+
     @Test("RFC-linked cached parents and arrivals match but equal subjects and thread IDs do not")
     func linkedMembersMatchWithoutSubjectOrThreadFallback() {
         let parent = Self.header(id: "archive-parent", folder: "Archive", rfcID: "parent@example")
