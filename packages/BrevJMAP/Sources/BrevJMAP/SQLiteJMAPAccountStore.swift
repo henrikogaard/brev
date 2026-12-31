@@ -209,6 +209,9 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
 
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     private static let sqlChunkSize = 400
+    /// Rows that one search step reads, decrypts and matches before it checks for cancellation.
+    private static let searchChunkSize = 512
+    private static let parallelDecodeThreshold = 64
 
     private static let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
@@ -216,11 +219,13 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         return encoder
     }()
 
-    private static let decoder: JSONDecoder = {
+    private static let decoder = makeDecoder()
+
+    private static func makeDecoder() -> JSONDecoder {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
         return decoder
-    }()
+    }
 
     /// Shared default disk-backed store at `Application Support/Brev/jmap-cache.sqlite`
     /// encrypted with the device-only Keychain key outside automated test harnesses.
@@ -242,6 +247,9 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
     private var readDatabase: OpaquePointer?
     private let databaseURL: URL?
     private let cipher: LocalStoreCipher
+    private let headerTexts = JMAPHeaderTextCache()
+    /// Messages by account whose header rows the running transaction writes or deletes. Guarded by `lock`.
+    private var changedMessageIDs: [String: Set<String>] = [:]
 
     /// Opens or creates a disk-backed SQLite JMAP cache at `databaseURL`.
     ///
@@ -324,6 +332,59 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         }
     }
 
+    /// Collects one value per row on the read connection. Decrypt and decode after it returns, so that no
+    /// other reader waits for that work.
+    private func readRows<Row>(
+        _ sql: String,
+        bindings: [Binding],
+        row: (OpaquePointer) throws -> Row
+    ) throws -> [Row] {
+        try withReadConnection { connection in
+            let statement = try prepare(sql, on: connection)
+            defer { sqlite3_finalize(statement) }
+            bindAll(bindings, to: statement)
+            var rows: [Row] = []
+            var step = sqlite3_step(statement)
+            while step == SQLITE_ROW {
+                try rows.append(row(statement))
+                step = sqlite3_step(statement)
+            }
+            guard step == SQLITE_DONE else {
+                throw JMAPAccountStoreError.executeFailed(String(cString: sqlite3_errmsg(connection)))
+            }
+            return rows
+        }
+    }
+
+    private func readBlobs(_ sql: String, bindings: [Binding]) throws -> [Data] {
+        try readRows(sql, bindings: bindings) { try requiredBlob($0) }
+    }
+
+    /// Reads stored headers by key in the given order, leaving out rows that no longer exist.
+    private func readHeaderBlobs(
+        accountID: String,
+        keys: some Sequence<(folderID: String, messageID: String)>
+    ) throws -> [Data] {
+        try withReadConnection { connection in
+            let statement = try prepare("""
+            SELECT header_json FROM jmap_headers
+            WHERE account_id = ? AND folder_id = ? AND message_id = ?;
+            """, on: connection)
+            defer { sqlite3_finalize(statement) }
+            var blobs: [Data] = []
+            for key in keys {
+                sqlite3_reset(statement)
+                bindAll([.text(accountID), .text(key.folderID), .text(key.messageID)], to: statement)
+                switch sqlite3_step(statement) {
+                case SQLITE_ROW: try blobs.append(requiredBlob(statement))
+                case SQLITE_DONE: continue
+                default: throw JMAPAccountStoreError.executeFailed(String(cString: sqlite3_errmsg(connection)))
+                }
+            }
+            return blobs
+        }
+    }
+
     /// Reports the active SQLite journal mode (for example `"wal"` on disk or `"memory"` in memory).
     public func currentJournalMode() -> String {
         lock.withLock {
@@ -339,11 +400,10 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         accountID: String
     ) -> (state: JMAPAccountSyncState?, mailboxes: [JMAPMailbox]) {
         guard Self.isValidIdentifier(accountID) else { return (nil, []) }
-        return lock.withLock {
-            let state = try? readAccountStateUnlocked(accountID: accountID)
-            let mailboxes = (try? readMailboxesUnlocked(accountID: accountID)) ?? []
-            return (state, mailboxes)
-        }
+        // The cursor goes first. Mailboxes that are newer than their cursor only get read once more.
+        let state = try? readAccountState(accountID: accountID)
+        let mailboxes = (try? readMailboxes(accountID: accountID)) ?? []
+        return (state, mailboxes)
     }
 
     // MARK: - Account Sync State
@@ -351,9 +411,7 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
     /// Returns persisted sync state tokens, capabilities, and identities for `accountID`.
     public func accountState(accountID: String) async throws -> JMAPAccountSyncState? {
         try validateIdentifier(accountID)
-        return try lock.withLock {
-            try readAccountStateUnlocked(accountID: accountID)
-        }
+        return try readAccountState(accountID: accountID)
     }
 
     /// Persists or updates sync state tokens, capabilities, and identities for `state.accountID`.
@@ -394,9 +452,7 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
     /// Lists cached mailboxes for `accountID` in ascending `sort_order`, `mailbox_id` order.
     public func mailboxes(accountID: String) async throws -> [JMAPMailbox] {
         try validateIdentifier(accountID)
-        return try lock.withLock {
-            try readMailboxesUnlocked(accountID: accountID)
-        }
+        return try readMailboxes(accountID: accountID)
     }
 
     /// Atomically replaces all cached mailboxes for `accountID`.
@@ -466,6 +522,9 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
                     )
                 }
             }
+            for destroyedID in destroyedIDs {
+                headerTexts.forget(accountID: accountID, folderID: destroyedID)
+            }
         }
     }
 
@@ -483,40 +542,18 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         if let limit, limit <= 0 {
             return []
         }
-        let blobs: [Data] = try withReadConnection { connection in
-            var sql = "SELECT header_json FROM jmap_headers WHERE account_id = ? AND folder_id = ?"
-            var bindings: [Binding] = [.text(accountID), .text(folderID)]
-            if let since {
-                sql += " AND received_at >= ?"
-                bindings.append(.double(since.timeIntervalSince1970))
-            }
-            sql += " ORDER BY received_at DESC, message_id ASC"
-            if let limit {
-                sql += " LIMIT ?"
-                bindings.append(.int64(Int64(limit)))
-            }
-            sql += ";"
-
-            let statement = try prepare(sql, on: connection)
-            defer { sqlite3_finalize(statement) }
-            bindAll(bindings, to: statement)
-
-            var rawBlobs: [Data] = []
-            var step = sqlite3_step(statement)
-            while step == SQLITE_ROW {
-                guard let data = blob(statement, column: 0) else {
-                    throw JMAPAccountStoreError.malformedStoredRecord
-                }
-                rawBlobs.append(data)
-                step = sqlite3_step(statement)
-            }
-            guard step == SQLITE_DONE else {
-                let message = String(cString: sqlite3_errmsg(connection))
-                throw JMAPAccountStoreError.executeFailed(message)
-            }
-            return rawBlobs
+        var sql = "SELECT header_json FROM jmap_headers WHERE account_id = ? AND folder_id = ?"
+        var bindings: [Binding] = [.text(accountID), .text(folderID)]
+        if let since {
+            sql += " AND received_at >= ?"
+            bindings.append(.double(since.timeIntervalSince1970))
         }
-        return try blobs.map { try decodeStoredHeader($0) }
+        sql += " ORDER BY received_at DESC, message_id ASC"
+        if let limit {
+            sql += " LIMIT ?"
+            bindings.append(.int64(Int64(limit)))
+        }
+        return try decodeStoredHeaders(readBlobs(sql + ";", bindings: bindings))
     }
 
     /// Returns one cached header in `folderID`, or `nil` when absent.
@@ -528,35 +565,16 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         try validateIdentifier(accountID)
         try validateIdentifier(folderID)
         try validateIdentifier(messageID)
-        return try lock.withLock {
-            let statement = try prepare("""
-            SELECT header_json FROM jmap_headers
-            WHERE account_id = ? AND folder_id = ? AND message_id = ?
-            LIMIT 1;
-            """)
-            defer { sqlite3_finalize(statement) }
-            bindAll([.text(accountID), .text(folderID), .text(messageID)], to: statement)
-            let step = sqlite3_step(statement)
-            if step == SQLITE_DONE { return nil }
-            guard step == SQLITE_ROW else {
-                throw JMAPAccountStoreError.executeFailed(lastErrorMessage())
-            }
-            guard let data = blob(statement, column: 0) else {
-                throw JMAPAccountStoreError.malformedStoredRecord
-            }
-            return try decodeStoredHeader(data)
-        }
+        return try readHeaderBlobs(accountID: accountID, keys: [(folderID, messageID)]).first.map(decodeStoredHeader)
     }
 
-    /// Bulk lookup for a delta touching headers outside the current in-memory page.
+    /// Bulk lookup for a delta or a list touching headers outside the current in-memory page.
     public func headers(accountID: String, folderID: String, ids: Set<String>) async throws -> [MessageHeader] {
         try validateIdentifier(accountID)
         try validateIdentifier(folderID)
-        return try lock.withLock {
-            try Self.chunked(Array(ids), maxSize: Self.sqlChunkSize).flatMap { chunk in
-                try readHeaderRowsUnlocked(accountID: accountID, messageIDs: chunk).map(\.header)
-                    .filter { $0.folderID == folderID }
-            }
+        let keys = ids.filter(Self.isValidIdentifier).map { (folderID: folderID, messageID: $0) }
+        return try Self.chunked(keys, maxSize: Self.sqlChunkSize).flatMap { chunk in
+            try decodeStoredHeaders(readHeaderBlobs(accountID: accountID, keys: chunk))
         }
     }
 
@@ -564,17 +582,11 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
     public func blobID(accountID: String, messageID: String) async throws -> String? {
         try validateIdentifier(accountID)
         try validateIdentifier(messageID)
-        return try lock.withLock {
-            let statement = try prepare("""
-            SELECT blob_id FROM jmap_headers
-            WHERE account_id = ? AND message_id = ? AND blob_id IS NOT NULL AND blob_id != ''
-            LIMIT 1;
-            """)
-            defer { sqlite3_finalize(statement) }
-            bindAll([.text(accountID), .text(messageID)], to: statement)
-            guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
-            return string(statement, column: 0)
-        }
+        return try readRows("""
+        SELECT blob_id FROM jmap_headers
+        WHERE account_id = ? AND message_id = ? AND blob_id IS NOT NULL AND blob_id != ''
+        LIMIT 1;
+        """, bindings: [.text(accountID), .text(messageID)]) { string($0, column: 0) }.first ?? nil
     }
 
     /// Returns all cached headers for `accountID` sharing `threadID`, ordered oldest-first.
@@ -584,34 +596,16 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
     ) async throws -> [MessageHeader] {
         try validateIdentifier(accountID)
         try validateIdentifier(threadID)
-        let blobs: [Data] = try withReadConnection { connection in
-            let statement = try prepare("""
-            SELECT header_json FROM jmap_headers
-            WHERE account_id = ? AND thread_id = ?
-            ORDER BY received_at ASC, message_id ASC;
-            """, on: connection)
-            defer { sqlite3_finalize(statement) }
-            bindAll([.text(accountID), .text(threadID)], to: statement)
-
-            var rawBlobs: [Data] = []
-            var step = sqlite3_step(statement)
-            while step == SQLITE_ROW {
-                guard let data = blob(statement, column: 0) else {
-                    throw JMAPAccountStoreError.malformedStoredRecord
-                }
-                rawBlobs.append(data)
-                step = sqlite3_step(statement)
-            }
-            guard step == SQLITE_DONE else {
-                let message = String(cString: sqlite3_errmsg(connection))
-                throw JMAPAccountStoreError.executeFailed(message)
-            }
-            return rawBlobs
-        }
-        return try blobs.map { try decodeStoredHeader($0) }
+        return try decodeStoredHeaders(readBlobs("""
+        SELECT header_json FROM jmap_headers
+        WHERE account_id = ? AND thread_id = ?
+        ORDER BY received_at ASC, message_id ASC;
+        """, bindings: [.text(accountID), .text(threadID)]))
     }
 
     /// Searches cached headers for `accountID` matching `query`, deduplicated by message ID and sorted newest-first.
+    ///
+    /// Throws `CancellationError` when the calling task is cancelled.
     public func searchCachedHeaders(
         accountID: String,
         query: SearchQuery
@@ -650,38 +644,45 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
             bindings.append(.double(dateRange.upperBound.timeIntervalSince1970))
         }
 
-        let sql = """
-        SELECT header_json FROM jmap_headers
+        // Only the keys are read at once. The rows follow in chunks, so that a long search holds little in memory,
+        // lets other reads in between, and stops soon after it is cancelled.
+        var keys = try readRows("""
+        SELECT folder_id, message_id FROM jmap_headers
         WHERE \(clauses.joined(separator: " AND "))
-        ORDER BY received_at DESC, message_id ASC;
-        """
-        let rawBlobs: [Data] = try withReadConnection { connection in
-            let statement = try prepare(sql, on: connection)
-            defer { sqlite3_finalize(statement) }
-            bindAll(bindings, to: statement)
-
-            var blobs: [Data] = []
-            var step = sqlite3_step(statement)
-            while step == SQLITE_ROW {
-                guard let data = blob(statement, column: 0) else {
-                    throw JMAPAccountStoreError.malformedStoredRecord
-                }
-                blobs.append(data)
-                step = sqlite3_step(statement)
-            }
-            guard step == SQLITE_DONE else {
-                throw JMAPAccountStoreError.executeFailed(String(cString: sqlite3_errmsg(connection)))
-            }
-            return blobs
+        ORDER BY received_at DESC, message_id ASC, folder_id ASC;
+        """, bindings: bindings) { row in
+            (folderID: string(row, column: 0) ?? "", messageID: string(row, column: 1) ?? "")
         }
 
         let prepared = query.prepared()
+        let needles = JMAPHeaderTextCache.needles(of: prepared)
+        let known = needles.isEmpty ? [:] : headerTexts.texts(accountID: accountID)
+        if !known.isEmpty {
+            keys.removeAll { key in
+                known[key.folderID]?[key.messageID].map { !JMAPHeaderTextCache.canMatch($0, needles: needles) } ?? false
+            }
+        }
         var results: [MessageHeader] = []
         var seenIDs: Set<String> = []
-        for data in rawBlobs {
-            let header = try decodeStoredHeader(data)
-            if prepared.matches(header), seenIDs.insert(header.id).inserted {
-                results.append(header)
+        for chunk in Self.chunked(keys, maxSize: Self.searchChunkSize) {
+            try Task.checkCancellation()
+            let revision = headerTexts.currentRevision
+            let blobs = try readHeaderBlobs(
+                accountID: accountID, keys: chunk.lazy.filter { !seenIDs.contains($0.messageID) }
+            )
+            let rows = try mapStoredHeaders(blobs) { header in
+                let isNew = !needles.isEmpty && known[header.folderID]?[header.id] == nil
+                return (
+                    header: header,
+                    text: isNew ? JMAPHeaderTextCache.text(for: header) : nil,
+                    isMatch: prepared.matches(header)
+                )
+            }
+            headerTexts.add(
+                rows.compactMap { row in row.text.map { (row.header, $0) } }, accountID: accountID, readAt: revision
+            )
+            for row in rows where row.isMatch && seenIDs.insert(row.header.id).inserted {
+                results.append(row.header)
             }
         }
         return results
@@ -721,6 +722,7 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
                     )
                 }
             }
+            headerTexts.forget(accountID: accountID, folderID: folderID)
         }
     }
 
@@ -779,6 +781,7 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         return try lock.withLock {
             try inTransaction {
                 var removedByFolder: [String: [String]] = [:]
+                changedMessageIDs[accountID, default: []].formUnion(messageIDs)
                 for chunk in Self.chunked(messageIDs, maxSize: Self.sqlChunkSize) {
                     let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ", ")
                     let bindings: [Binding] = [.text(accountID)] + chunk.map { .text($0) }
@@ -822,6 +825,7 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
                     bindings: [.text(accountID)]
                 )
             }
+            headerTexts.forget(accountID: accountID, folderID: nil)
         }
     }
 
@@ -957,6 +961,7 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
                         bindings: [.text(newEmailState), .text(accountID)]
                     )
                 }
+                changedMessageIDs[accountID, default: []].formUnion(destroyedIDs + upsertedEmails.map(\.messageID))
                 for chunk in Self.chunked(destroyedIDs, maxSize: Self.sqlChunkSize) {
                     let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ", ")
                     let bindings: [Binding] = [.text(accountID)] + chunk.map { .text($0) }
@@ -1013,28 +1018,12 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
     public func body(accountID: String, messageID: String) async throws -> MessageBody? {
         try validateIdentifier(accountID)
         try validateIdentifier(messageID)
-        return try lock.withLock {
-            let statement = try prepare("""
-            SELECT body_json FROM jmap_bodies
-            WHERE account_id = ? AND message_id = ?
-            LIMIT 1;
-            """)
-            defer { sqlite3_finalize(statement) }
-            bindAll([.text(accountID), .text(messageID)], to: statement)
-            let step = sqlite3_step(statement)
-            if step == SQLITE_DONE { return nil }
-            guard step == SQLITE_ROW else {
-                throw JMAPAccountStoreError.executeFailed(lastErrorMessage())
-            }
-            guard let data = blob(statement, column: 0) else {
-                throw JMAPAccountStoreError.malformedStoredRecord
-            }
-            let plaintext = try cipher.open(data)
-            guard let body = try? Self.decoder.decode(MessageBody.self, from: plaintext) else {
-                throw JMAPAccountStoreError.malformedStoredRecord
-            }
-            return body
-        }
+        let stored = try readBlobs("""
+        SELECT body_json FROM jmap_bodies
+        WHERE account_id = ? AND message_id = ?
+        LIMIT 1;
+        """, bindings: [.text(accountID), .text(messageID)])
+        return try stored.first.map { try decodeStored(MessageBody.self, from: $0) }
     }
 
     /// Persists a parsed message body for `accountID`.
@@ -1058,22 +1047,12 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
     public func rawSource(accountID: String, messageID: String) async throws -> Data? {
         try validateIdentifier(accountID)
         try validateIdentifier(messageID)
-        return try lock.withLock {
-            let statement = try prepare("""
-            SELECT raw_data FROM jmap_raw_sources
-            WHERE account_id = ? AND message_id = ?
-            LIMIT 1;
-            """)
-            defer { sqlite3_finalize(statement) }
-            bindAll([.text(accountID), .text(messageID)], to: statement)
-            let step = sqlite3_step(statement)
-            if step == SQLITE_DONE { return nil }
-            guard step == SQLITE_ROW else {
-                throw JMAPAccountStoreError.executeFailed(lastErrorMessage())
-            }
-            guard let stored = blob(statement, column: 0) else { return Data() }
-            return try cipher.open(stored)
-        }
+        let stored = try readRows("""
+        SELECT raw_data FROM jmap_raw_sources
+        WHERE account_id = ? AND message_id = ?
+        LIMIT 1;
+        """, bindings: [.text(accountID), .text(messageID)]) { blob($0, column: 0) ?? Data() }
+        return try stored.first.map(cipher.open)
     }
 
     /// Persists raw RFC 5322 bytes for `messageID` under `accountID`.
@@ -1106,39 +1085,28 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
                 try execute("DELETE FROM jmap_mailboxes WHERE account_id = ?;", bindings: [.text(accountID)])
                 try execute("DELETE FROM jmap_accounts WHERE account_id = ?;", bindings: [.text(accountID)])
             }
+            headerTexts.forget(accountID: accountID, folderID: nil)
         }
     }
 
     /// Returns the number of distinct cached messages for `accountID`.
     public func cachedMessageCount(accountID: String) async throws -> Int {
         try validateIdentifier(accountID)
-        return try lock.withLock {
-            let statement = try prepare("""
-            SELECT COUNT(DISTINCT message_id) FROM jmap_headers WHERE account_id = ?;
-            """)
-            defer { sqlite3_finalize(statement) }
-            bindAll([.text(accountID)], to: statement)
-            guard sqlite3_step(statement) == SQLITE_ROW else { return 0 }
-            return Int(sqlite3_column_int64(statement, 0))
-        }
+        return try readRows("""
+        SELECT COUNT(DISTINCT message_id) FROM jmap_headers WHERE account_id = ?;
+        """, bindings: [.text(accountID)]) { Int(sqlite3_column_int64($0, 0)) }.first ?? 0
     }
 
     /// Returns the approximate cached payload byte count for `accountID`.
     public func cacheSizeBytes(accountID: String) async throws -> Int {
         try validateIdentifier(accountID)
-        return try lock.withLock {
-            let statement = try prepare("""
-            SELECT
-                COALESCE((SELECT SUM(LENGTH(header_json)) FROM jmap_headers WHERE account_id = ?), 0) +
-                COALESCE((SELECT SUM(LENGTH(body_json)) FROM jmap_bodies WHERE account_id = ?), 0) +
-                COALESCE((SELECT SUM(LENGTH(raw_data)) FROM jmap_raw_sources WHERE account_id = ?), 0) +
-                COALESCE((SELECT SUM(LENGTH(folder_json)) FROM jmap_mailboxes WHERE account_id = ?), 0);
-            """)
-            defer { sqlite3_finalize(statement) }
-            bindAll([.text(accountID), .text(accountID), .text(accountID), .text(accountID)], to: statement)
-            guard sqlite3_step(statement) == SQLITE_ROW else { return 0 }
-            return Int(sqlite3_column_int64(statement, 0))
-        }
+        return try readRows("""
+        SELECT
+            COALESCE((SELECT SUM(LENGTH(header_json)) FROM jmap_headers WHERE account_id = ?), 0) +
+            COALESCE((SELECT SUM(LENGTH(body_json)) FROM jmap_bodies WHERE account_id = ?), 0) +
+            COALESCE((SELECT SUM(LENGTH(raw_data)) FROM jmap_raw_sources WHERE account_id = ?), 0) +
+            COALESCE((SELECT SUM(LENGTH(folder_json)) FROM jmap_mailboxes WHERE account_id = ?), 0);
+        """, bindings: Array(repeating: .text(accountID), count: 4)) { Int(sqlite3_column_int64($0, 0)) }.first ?? 0
     }
 
     // MARK: - Schema & Pragmas
@@ -1197,78 +1165,41 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
 
     // MARK: - Unlocked SQL Helpers
 
-    private func readAccountStateUnlocked(accountID: String) throws -> JMAPAccountSyncState? {
-        let statement = try prepare("""
+    private func readAccountState(accountID: String) throws -> JMAPAccountSyncState? {
+        let stored = try readRows("""
         SELECT primary_account_id, mailbox_state, email_state,
                identities_json, capabilities_json, last_successful_sync_at
         FROM jmap_accounts
         WHERE account_id = ?
         LIMIT 1;
-        """)
-        defer { sqlite3_finalize(statement) }
-        bindAll([.text(accountID)], to: statement)
-        let step = sqlite3_step(statement)
-        if step == SQLITE_DONE { return nil }
-        guard step == SQLITE_ROW else {
-            throw JMAPAccountStoreError.executeFailed(lastErrorMessage())
-        }
-        let identities: [JMAPIdentity]
-        if let data = blob(statement, column: 3) {
-            let plaintext = try cipher.open(data)
-            guard let decoded = try? Self.decoder.decode([JMAPIdentity].self, from: plaintext) else {
-                throw JMAPAccountStoreError.malformedStoredRecord
-            }
-            identities = decoded
-        } else {
-            identities = []
-        }
-        let capabilities: [String: JMAPJSONValue]
-        if let data = blob(statement, column: 4) {
-            let plaintext = try cipher.open(data)
-            guard let decoded = try? Self.decoder.decode([String: JMAPJSONValue].self, from: plaintext) else {
-                throw JMAPAccountStoreError.malformedStoredRecord
-            }
-            capabilities = decoded
-        } else {
-            capabilities = [:]
-        }
-        let lastSync = double(statement, column: 5).map { Date(timeIntervalSince1970: $0) }
-        return JMAPAccountSyncState(
+        """, bindings: [.text(accountID)]) { row in
+            (
+                primaryAccountID: string(row, column: 0),
+                mailboxState: string(row, column: 1),
+                emailState: string(row, column: 2),
+                identities: blob(row, column: 3),
+                capabilities: blob(row, column: 4),
+                lastSync: double(row, column: 5)
+            )
+        }.first
+        guard let stored else { return nil }
+        return try JMAPAccountSyncState(
             accountID: accountID,
-            primaryAccountID: string(statement, column: 0),
-            mailboxState: string(statement, column: 1),
-            emailState: string(statement, column: 2),
-            identities: identities,
-            capabilities: capabilities,
-            lastSuccessfulSyncAt: lastSync
+            primaryAccountID: stored.primaryAccountID,
+            mailboxState: stored.mailboxState,
+            emailState: stored.emailState,
+            identities: stored.identities.map { try decodeStored([JMAPIdentity].self, from: $0) } ?? [],
+            capabilities: stored.capabilities.map { try decodeStored([String: JMAPJSONValue].self, from: $0) } ?? [:],
+            lastSuccessfulSyncAt: stored.lastSync.map { Date(timeIntervalSince1970: $0) }
         )
     }
 
-    private func readMailboxesUnlocked(accountID: String) throws -> [JMAPMailbox] {
-        let statement = try prepare("""
+    private func readMailboxes(accountID: String) throws -> [JMAPMailbox] {
+        try readBlobs("""
         SELECT folder_json FROM jmap_mailboxes
         WHERE account_id = ?
         ORDER BY sort_order ASC, mailbox_id ASC;
-        """)
-        defer { sqlite3_finalize(statement) }
-        bindAll([.text(accountID)], to: statement)
-        var results: [JMAPMailbox] = []
-        var step = sqlite3_step(statement)
-        while step == SQLITE_ROW {
-            guard let data = blob(statement, column: 0) else {
-                throw JMAPAccountStoreError.malformedStoredRecord
-            }
-            let plaintext = try cipher.open(data)
-            guard let mailbox = try? Self.decoder.decode(JMAPMailbox.self, from: plaintext) else {
-                throw JMAPAccountStoreError.malformedStoredRecord
-            }
-            results.append(mailbox)
-            step = sqlite3_step(statement)
-        }
-        guard step == SQLITE_DONE else {
-            throw JMAPAccountStoreError.executeFailed(lastErrorMessage())
-        }
-        return results
+        """, bindings: [.text(accountID)]).map { try decodeStored(JMAPMailbox.self, from: $0) }
     }
 
     private func ensureAccountRowUnlocked(accountID: String) throws {
@@ -1306,6 +1237,7 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         serverReceivedAt: Date? = nil,
         accountID: String
     ) throws {
+        changedMessageIDs[accountID, default: []].insert(header.id)
         let data = try cipher.seal(Self.encoder.encode(header))
         let threadID = header.threadID.isEmpty ? header.id : header.threadID
         try execute("""
@@ -1415,8 +1347,13 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         do {
             let result = try body()
             try execRaw("COMMIT;")
+            for (accountID, messageIDs) in changedMessageIDs {
+                headerTexts.forget(accountID: accountID, messageIDs: messageIDs)
+            }
+            changedMessageIDs = [:]
             return result
         } catch {
+            changedMessageIDs = [:]
             try? execRaw("ROLLBACK;")
             throw error
         }
@@ -1522,12 +1459,54 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         return Data(bytes: pointer, count: byteCount)
     }
 
-    private func decodeStoredHeader(_ data: Data) throws -> MessageHeader {
+    private func requiredBlob(_ statement: OpaquePointer) throws -> Data {
+        guard let data = blob(statement, column: 0) else { throw JMAPAccountStoreError.malformedStoredRecord }
+        return data
+    }
+
+    private func decodeStored<Value: Decodable>(
+        _ type: Value.Type,
+        from data: Data,
+        using decoder: JSONDecoder = SQLiteJMAPAccountStore.decoder
+    ) throws -> Value {
         let plaintext = try cipher.open(data)
-        guard let header = try? Self.decoder.decode(MessageHeader.self, from: plaintext) else {
+        guard let value = try? decoder.decode(type, from: plaintext) else {
             throw JMAPAccountStoreError.malformedStoredRecord
         }
-        return header
+        return value
+    }
+
+    private func decodeStoredHeader(_ data: Data) throws -> MessageHeader {
+        try decodeStored(MessageHeader.self, from: data)
+    }
+
+    private func decodeStoredHeaders(_ blobs: [Data]) throws -> [MessageHeader] {
+        try mapStoredHeaders(blobs) { $0 }
+    }
+
+    /// Decrypts headers and returns the result of `transform` for each, in order. Large batches use several cores.
+    private func mapStoredHeaders<Output>(
+        _ blobs: [Data],
+        transform: @Sendable (MessageHeader) -> Output
+    ) throws -> [Output] {
+        guard blobs.count >= Self.parallelDecodeThreshold else {
+            return try blobs.map { try transform(decodeStoredHeader($0)) }
+        }
+        let workerCount = min(max(2, ProcessInfo.processInfo.activeProcessorCount), 8)
+        let chunks = Self.chunked(blobs, maxSize: (blobs.count + workerCount - 1) / workerCount)
+        var results = [Result<[Output], Error>?](repeating: nil, count: chunks.count)
+        results.withUnsafeMutableBufferPointer { buffer in
+            nonisolated(unsafe) let slots = buffer
+            DispatchQueue.concurrentPerform(iterations: chunks.count) { index in
+                let decoder = Self.makeDecoder()
+                slots[index] = Result {
+                    try chunks[index].map {
+                        try transform(self.decodeStored(MessageHeader.self, from: $0, using: decoder))
+                    }
+                }
+            }
+        }
+        return try results.flatMap { try $0?.get() ?? [] }
     }
 
     private func lastErrorMessage() -> String {
@@ -1672,12 +1651,10 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
 }
 
 public extension JMAPAccountStore {
-    /// Retrieves changed headers by individual ID when a store has no bulk query.
+    /// Picks the headers out of one read of the folder when a store has no bulk query.
     func headers(accountID: String, folderID: String, ids: Set<String>) async throws -> [MessageHeader] {
-        var result: [MessageHeader] = []
-        for id in ids {
-            if let prior = try await header(accountID: accountID, folderID: folderID, messageID: id) { result.append(prior) }
-        }
-        return result
+        guard !ids.isEmpty else { return [] }
+        return try await headers(accountID: accountID, folderID: folderID, limit: nil, since: nil)
+            .filter { ids.contains($0.id) }
     }
 }
