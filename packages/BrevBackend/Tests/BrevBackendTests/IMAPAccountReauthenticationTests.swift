@@ -213,6 +213,86 @@ struct IMAPAccountReauthenticationTests {
         try await fixture.expectLocalDataCleared()
     }
 
+    /// The app can be killed while the servers are checked, so whatever is
+    /// stored at that point is what the next launch finds.
+    @Test("a new account is stored only after both servers accept it", arguments: [false, true])
+    func newAccountIsStoredAfterTheCheck(usesOAuth: Bool) async throws {
+        let fixture = try ReauthenticationFixture()
+        defer { fixture.cleanUp() }
+        let stored = StoredSignInRecorder()
+
+        try await fixture.signIn(usesOAuth: usesOAuth, secret: "new-secret") {
+            await stored.record(fixture.storedSignIn())
+        }
+
+        #expect(await stored.records == [StoredSignIn(accountIDs: [], currentID: nil, host: nil, secret: nil)])
+        #expect(await fixture.storedSignIn() == StoredSignIn(
+            accountIDs: [ReauthenticationFixture.accountID],
+            currentID: ReauthenticationFixture.accountID,
+            host: "imap.example.org",
+            secret: "new-secret"
+        ))
+    }
+
+    @Test("signing in again keeps the working sign-in until the check has passed", arguments: [false, true])
+    func workingSignInIsKeptDuringTheCheck(usesOAuth: Bool) async throws {
+        let fixture = try ReauthenticationFixture()
+        defer { fixture.cleanUp() }
+        try await fixture.signIn(usesOAuth: usesOAuth, secret: "old-secret")
+        let other = BrevAccount(id: "other", displayName: "Other", emailAddress: "other@example.org")
+        await fixture.accountStore.add(other)
+        await fixture.accountStore.setCurrent(other.id)
+        let before = await fixture.storedSignIn()
+        let stored = StoredSignInRecorder()
+
+        try await fixture.signIn(usesOAuth: usesOAuth, secret: "new-secret") {
+            await stored.record(fixture.storedSignIn())
+        }
+
+        #expect(before.secret == "old-secret")
+        #expect(before.currentID == other.id)
+        #expect(await stored.records == [before])
+        #expect(await fixture.storedSignIn().secret == "new-secret")
+        #expect(await fixture.storedSignIn().currentID == ReauthenticationFixture.accountID)
+    }
+
+    @Test("a token refreshed during the check is stored with the account")
+    func tokenRefreshedDuringTheCheckIsStored() async throws {
+        let fixture = try ReauthenticationFixture()
+        defer { fixture.cleanUp() }
+        let refreshed = Token(accessToken: "refreshed-token", refreshToken: "refresh", expiresAt: .distantFuture)
+        let stored = StoredSignInRecorder()
+        let checkedSecrets = CheckedSecretRecorder()
+        let connector = IMAPAccountConnector(
+            accountStore: fixture.accountStore,
+            configurationStore: fixture.configurationStore,
+            credentialStore: fixture.credentialStore,
+            listFolders: { _, credential in
+                guard credential.secret == refreshed.accessToken else {
+                    throw MailBackendError.authenticationRequired
+                }
+                return []
+            },
+            validateOutgoingServer: { _, credential in
+                await checkedSecrets.record(credential.secret)
+                await stored.record(fixture.storedSignIn())
+            },
+            tokenStore: InMemoryTokenStore(),
+            refreshOAuthToken: { _, _, _ in refreshed }
+        )
+
+        _ = try await connector.provisionAndConnectOAuth(IMAPOAuthSetupRequest(
+            emailAddress: "person@example.org",
+            incoming: ReauthenticationFixture.oauthIncoming,
+            outgoing: ReauthenticationFixture.oauthOutgoing,
+            accessToken: "expired-token"
+        ))
+
+        #expect(await checkedSecrets.secrets == ["refreshed-token"])
+        #expect(await stored.records.map(\.secret) == [nil])
+        #expect(await fixture.storedSignIn().secret == "refreshed-token")
+    }
+
     @Test("removing the account deletes its local data")
     func removeAccountDeletesLocalData() async throws {
         let fixture = try ReauthenticationFixture()
@@ -229,6 +309,30 @@ struct IMAPAccountReauthenticationTests {
 
         #expect(await fixture.folderCache.snapshot(accountID: ReauthenticationFixture.accountID) == nil)
         try await fixture.expectLocalDataCleared()
+    }
+}
+
+/// The parts of a sign-in that are stored on the device.
+private struct StoredSignIn: Equatable, Sendable {
+    let accountIDs: [BrevAccount.ID]
+    let currentID: BrevAccount.ID?
+    let host: String?
+    let secret: String?
+}
+
+private actor StoredSignInRecorder {
+    private(set) var records: [StoredSignIn] = []
+
+    func record(_ signIn: StoredSignIn) {
+        records.append(signIn)
+    }
+}
+
+private actor CheckedSecretRecorder {
+    private(set) var secrets: [String] = []
+
+    func record(_ secret: String) {
+        secrets.append(secret)
     }
 }
 
@@ -291,7 +395,44 @@ private struct ReauthenticationFixture {
         )
     }
 
-    func connector() -> IMAPAccountConnector {
+    /// What the next launch would find if the app was killed now.
+    func storedSignIn() async -> StoredSignIn {
+        await StoredSignIn(
+            accountIDs: accountStore.accounts.map(\.id),
+            currentID: accountStore.current?.id,
+            host: configurationStore.configuration(for: Self.accountID)?.incoming.host,
+            secret: credentialStore.credential(for: Self.accountID)?.secret
+        )
+    }
+
+    func signIn(
+        usesOAuth: Bool,
+        secret: String,
+        duringCheck: @escaping @Sendable () async -> Void = {}
+    ) async throws {
+        let connector = connector(duringCheck: duringCheck)
+        if usesOAuth {
+            _ = try await connector.provisionAndConnectOAuth(IMAPOAuthSetupRequest(
+                emailAddress: "person@example.org",
+                incoming: Self.oauthIncoming,
+                outgoing: Self.oauthOutgoing,
+                accessToken: secret
+            ))
+        } else {
+            _ = try await connector.provisionAndConnect(IMAPAccountSetupRequest(
+                emailAddress: "person@example.org",
+                displayName: "Person",
+                password: secret,
+                discovery: Self.discovery
+            ))
+        }
+    }
+
+    /// `duringCheck` runs in the last step of the sign-in check, after the
+    /// incoming server has accepted it.
+    func connector(
+        duringCheck: @escaping @Sendable () async -> Void = {}
+    ) -> IMAPAccountConnector {
         let flagRecorder = flagRecorder
         let queue = queue
         let conflictStore = conflictStore
@@ -314,6 +455,7 @@ private struct ReauthenticationFixture {
             // to run before the connector decides whether to clear the queue.
             validateOutgoingServer: { _, _ in
                 try await Task.sleep(nanoseconds: 100_000_000)
+                await duringCheck()
             },
             setMessageFlag: { _, credential, folderID, uids, _, _ in
                 await flagRecorder.record(folderID: folderID, uids: uids, secret: credential.secret)
