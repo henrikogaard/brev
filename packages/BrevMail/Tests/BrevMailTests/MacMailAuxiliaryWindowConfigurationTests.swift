@@ -515,17 +515,21 @@ struct MacComposeWindowKeyboardTests {
         #expect(mounted.currentErrorMessage == nil)
         #expect(compose.sheet == .compose)
         let id = mounted.currentDraft().id
-        #expect(try await backend.draft(for: id) == nil)
 
         let fileMenu = NSMenu()
         fileMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w").target = window
+        // Typed in the same turn as Command-W, so only closing can save it. On a slow machine the autosave may
+        // already have saved the rest.
+        #expect(window.makeFirstResponder(editor))
+        editor.setSelectedRange(NSRange(location: 2, length: 0))
+        try window.sendEvent(Self.key("!", code: 18, in: window))
         #expect(try fileMenu.performKeyEquivalent(with: Self.key("w", code: 13, modifiers: .command, in: window)))
         await wait(in: window) { compose.sheet == nil }
 
         #expect(compose.sheet == nil)
         #expect(!window.isVisible)
         let draft = try #require(await backend.draft(for: id))
-        #expect(draft.htmlBody.contains("Hi"))
+        #expect(draft.htmlBody.contains("Hi!"))
         #expect(draft.subject == "Offer")
     }
 
