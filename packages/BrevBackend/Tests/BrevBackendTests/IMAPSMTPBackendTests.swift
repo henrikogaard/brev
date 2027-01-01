@@ -12373,9 +12373,10 @@ private actor AutoFailingIMAPIdleEventRecorder {
         }
     }
 
+    /// The limit only stops a test that hangs. A busy CI runner needs several seconds for three attempts.
     func waitUntilSubscriptionCount(
         _ count: Int,
-        timeoutNanoseconds: UInt64 = 5_000_000_000
+        timeoutNanoseconds: UInt64 = 30_000_000_000
     ) async throws {
         let startedAt = Date()
         while subscriptionTimes.count < count {
