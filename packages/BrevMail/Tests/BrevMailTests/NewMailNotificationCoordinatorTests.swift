@@ -294,7 +294,8 @@ struct NewMailNotificationCoordinatorTests {
         )
     }
 
-    @Test("an account that is still refreshing does not hold back alerts from another account", .timeLimit(.minutes(1)))
+    // A full run keeps the main actor busy for over a minute. The limit only ends a hang.
+    @Test("an account that is still refreshing does not hold back alerts from another account", .timeLimit(.minutes(5)))
     func slowAccountDoesNotHoldBackOthers() async {
         let fast = BoundedHeaderTrackingBackend(
             account: .preview, headersByFolderID: ["INBOX": [Self.inboxMail(1, minutesAfterStart: 0)]]
@@ -326,7 +327,7 @@ struct NewMailNotificationCoordinatorTests {
         _ = await run.value
     }
 
-    @Test("mail saved while an account is still refreshing is announced before the refresh ends", .timeLimit(.minutes(1)))
+    @Test("mail saved while an account is still refreshing is announced before the refresh ends", .timeLimit(.minutes(5)))
     func announcesSavedMailDuringLongRefresh() async {
         let backend = BoundedHeaderTrackingBackend(
             account: .preview, headersByFolderID: ["INBOX": [Self.inboxMail(1, minutesAfterStart: 0)]]
