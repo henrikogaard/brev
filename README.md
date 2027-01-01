@@ -84,7 +84,7 @@ All screenshots use fictional data.
   iPhone or iPad. Choose **Customize Folder**. Subfolders inherit the icon and
   color independently, so a child can keep the family color and use its own icon.
 - **Adjust the layout.** Choose from [45 themes](docs/screenshots/ios-picker.png). Brev starts
-  with Paper and Graphite. Preview an accent independently, then apply your
+  with Paper and Ash. Preview an accent independently, then apply your
   choices. On Mac, adjust window transparency and text density too.
 - **Choose a sound.** Go to **Settings → Notifications → Sound** and try
   [Chime](apps/Shared/Sounds/BrevChime.wav), [Ripple](apps/Shared/Sounds/BrevRipple.wav)

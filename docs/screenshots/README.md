@@ -5,7 +5,7 @@ start at the repository root, and each entry has the size in pixels and an alt
 text. The PNGs are whole windows and screens without device frames or titles.
 
 All pictures use **Ash**, a neutral dark grey theme, whatever the page around
-them looks like. Brev’s own default themes are Paper and Graphite.
+them looks like. Brev starts in Ash in dark mode and in Paper in light mode.
 
 <img src="macos-mail.png" alt="Brev on Mac with the inbox to the left and a conversation about a weekend in Hemsedal open to the right">
 
