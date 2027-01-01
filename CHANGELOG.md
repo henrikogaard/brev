@@ -81,6 +81,7 @@ All notable changes to Brev are documented here.
 ### Mail
 
 - Gmail accounts with much new mail get up to date again. Brev used to read all changes at once, run into Gmail's limit, throw everything away and start over, which also kept you from opening mail. It now stays below the limit, shows the newest mail first and goes on where it stopped.
+- Gmail messages in Trash or Spam no longer show under their labels or in the labels' counts. Before, a message you deleted from a label came back to that label's list.
 - When you move Gmail messages with Move To, they leave the list and the unread counts change at once. Before, they stayed until you opened the folder again.
 - When an account can't get mail, Brev says why and when it tries again: in the sidebar, in the message you are opening and on the account's page in Settings. A message that had to wait opens by itself.
 - Mail made for a wide window is made smaller to fit, instead of being cut off or getting scroll bars of its own. In dark themes, a sender's own black or white background no longer draws a box, table lines are no longer glaring white, and text stays readable.

@@ -340,8 +340,8 @@ struct GmailDeviceOnlyDraftTests {
         await backend.disconnect()
     }
 
-    @Test("a removal while Brev was closed is found when it connects")
-    func removalWhileClosed() async throws {
+    @Test("a removal while Brev was closed is found when it connects", arguments: [false, true])
+    func removalWhileClosed(staysDraftInTrash: Bool) async throws {
         let mailbox = try TestMailbox()
         defer { mailbox.remove() }
         var backend = try await mailbox.connect()
@@ -351,7 +351,9 @@ struct GmailDeviceOnlyDraftTests {
         _ = try? await backend.save(draft: draft)
         await backend.disconnect()
         await mailbox.server.setOffline(false)
-        try await mailbox.server.removeElsewhere(draftID: #require(draft.remoteID), sends: false)
+        let remoteID = try #require(draft.remoteID)
+        if staysDraftInTrash { await mailbox.server.trashElsewhere(draftID: remoteID, keepsDraft: true) }
+        else { await mailbox.server.removeElsewhere(draftID: remoteID, sends: false) }
 
         backend = try await mailbox.connect()
         let rows = try await backend.messages(in: TestMailbox.drafts, pageToken: nil).headers

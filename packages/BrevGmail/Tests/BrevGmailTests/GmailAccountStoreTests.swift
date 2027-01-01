@@ -501,7 +501,8 @@ struct GmailAccountStoreTests {
             since: cutoff,
             limit: 2
         )
-        #expect(boundedInbox.map(\.id) == ["trash-7", "inbox-4"])
+        // Mail in Trash is listed only there, also when it keeps another label.
+        #expect(boundedInbox.map(\.id) == ["inbox-4", "inbox-3"])
 
         let allRecentInbox = try await store.boundedMessages(
             accountID: "acct-1",
@@ -509,7 +510,9 @@ struct GmailAccountStoreTests {
             since: cutoff,
             limit: 10
         )
-        #expect(allRecentInbox.map(\.id) == ["trash-7", "inbox-4", "inbox-3"])
+        #expect(allRecentInbox.map(\.id) == ["inbox-4", "inbox-3"])
+        let boundedTrash = try await store.boundedMessages(accountID: "acct-1", labelID: "TRASH", since: cutoff, limit: 10)
+        #expect(boundedTrash.map(\.id) == ["trash-7"])
 
         let topAllMail = try await store.allMailMessages(accountID: "acct-1", since: nil, limit: 3)
         #expect(topAllMail.map(\.id) == ["sent-6", "archived-5", "inbox-4"])
@@ -652,7 +655,9 @@ struct GmailAccountStoreTests {
                 Self.message(id: "m2", labels: ["INBOX", "label-work"]),
                 Self.message(id: "m3", labels: ["UNREAD", "label-work"]),
                 Self.message(id: "m4", labels: ["TRASH", "UNREAD"]),
-                Self.message(id: "m5", labels: ["SPAM", "UNREAD"])
+                Self.message(id: "m5", labels: ["SPAM", "UNREAD"]),
+                Self.message(id: "m6", labels: ["TRASH", "UNREAD", "STARRED", "label-work"]),
+                Self.message(id: "m7", labels: ["SPAM", "label-work"])
             ]
         )
 
@@ -662,8 +667,17 @@ struct GmailAccountStoreTests {
             #expect(counts["INBOX"] == GmailLabelCount(unread: 1, total: 2))
             #expect(counts["STARRED"] == GmailLabelCount(unread: 1, total: 1))
             #expect(counts["label-work"] == GmailLabelCount(unread: 1, total: 2))
-            #expect(counts["TRASH"] == GmailLabelCount(unread: 1, total: 1))
-            #expect(counts["SPAM"] == GmailLabelCount(unread: 1, total: 1))
+            // Mail in Trash and Spam counts only there, whatever other labels it keeps.
+            #expect(counts["TRASH"] == GmailLabelCount(unread: 2, total: 2))
+            #expect(counts["SPAM"] == GmailLabelCount(unread: 1, total: 2))
+            for (labelID, ids) in ["label-work": ["m2", "m3"], "STARRED": ["m1"], "TRASH": ["m4", "m6"], "SPAM": ["m5", "m7"]] {
+                let page = try await store.messages(accountID: "acct-1", labelID: labelID, offset: 0, limit: 10)
+                #expect(page.map(\.id) == ids)
+                let bounded = try await store.boundedMessages(accountID: "acct-1", labelID: labelID, since: nil, limit: 10)
+                #expect(Set(bounded.map(\.id)) == Set(ids))
+            }
+            let second = try await store.messages(accountID: "acct-1", labelID: "label-work", offset: 1, limit: 1)
+            #expect(second.map(\.id) == ["m3"])
             // ALL_MAIL excludes TRASH and SPAM messages.
             #expect(counts["ALL_MAIL"] == GmailLabelCount(unread: 0, total: 3))
             #expect(try await store.labelCounts(accountID: "other").isEmpty)

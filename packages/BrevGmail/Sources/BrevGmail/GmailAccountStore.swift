@@ -189,7 +189,8 @@ public protocol GmailAccountStore: Sendable {
     /// Reads an ID-ordered page of one cached native thread, scoped to its account.
     func cachedConversationMessages(accountID: String, threadID: String, afterMessageID: String?, limit: Int) async throws
         -> [GmailMessage]
-    /// Reads a bounded label page, newest first by internal receive date, without decoding the whole account.
+    /// Reads a bounded label page, newest first by internal receive date, without decoding the whole account. Like in
+    /// Gmail, mail in `TRASH` or `SPAM` is listed only there. The same goes for `boundedMessages` and `labelCounts`.
     func messages(accountID: String, labelID: String, offset: Int, limit: Int) async throws -> [GmailMessage]
     /// Reads bounded label messages ordered by projected header date (RFC 2822 `Date` falling back to `internalDate`), optionally
     /// on or after `since`.
@@ -570,10 +571,10 @@ public actor InMemoryGmailAccountStore: GmailAccountStore, GmailStoreAccelerated
         for message in messages {
             let labelSet = Set(message.labelIDs)
             let isUnread = labelSet.contains("UNREAD")
-            if !labelSet.contains("TRASH"), !labelSet.contains("SPAM") {
+            if !GmailLabelVisibility.isHidden(labelSet) {
                 allMailTotal += 1
             }
-            for labelID in labelSet {
+            for labelID in GmailLabelVisibility.listedLabelIDs(labelSet) {
                 totals[labelID, default: 0] += 1
                 if isUnread {
                     unreads[labelID, default: 0] += 1
@@ -957,14 +958,8 @@ public extension GmailAccountStore {
     /// Default projection for in-memory/custom stores; SQLite overrides with an indexed query.
     func messages(accountID: String, labelID: String, offset: Int, limit: Int) async throws -> [GmailMessage] {
         guard limit > 0 else { return [] }
-        let isAllMail = labelID.uppercased() == "ALL_MAIL"
         return try await Array(messages(accountID: accountID)
-            .filter { message in
-                if isAllMail {
-                    return !message.labelIDs.contains("TRASH") && !message.labelIDs.contains("SPAM")
-                }
-                return message.labelIDs.contains(labelID)
-            }
+            .filter { GmailLabelVisibility.lists($0.labelIDs, under: labelID) }
             .sorted(by: GmailMessageDateOrdering.isOrderedBefore)
             .dropFirst(max(0, offset))
             .prefix(limit))
@@ -981,7 +976,7 @@ public extension GmailAccountStore {
         let cutoff = since?.timeIntervalSince1970
         return try await Array(messages(accountID: accountID)
             .filter { message in
-                guard message.labelIDs.contains(labelID) else { return false }
+                guard GmailLabelVisibility.lists(message.labelIDs, under: labelID) else { return false }
                 guard let cutoff else { return true }
                 return GmailMessageDateOrdering.projectedDate(of: message).timeIntervalSince1970 >= cutoff
             }
@@ -996,9 +991,7 @@ public extension GmailAccountStore {
         let cutoff = since?.timeIntervalSince1970
         return try await Array(messages(accountID: accountID)
             .filter { message in
-                guard !message.labelIDs.contains("TRASH"), !message.labelIDs.contains("SPAM") else {
-                    return false
-                }
+                guard !GmailLabelVisibility.isHidden(message.labelIDs) else { return false }
                 guard let cutoff else { return true }
                 return GmailMessageDateOrdering.projectedDate(of: message).timeIntervalSince1970 >= cutoff
             }

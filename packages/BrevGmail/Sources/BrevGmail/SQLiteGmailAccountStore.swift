@@ -370,15 +370,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
                 sqlite3_bind_int64(statement, 3, Int64(max(0, offset)))
                 return try collectBlobRows(from: statement)
             }
-            statement = try prepare("""
-            SELECT m.message_json
-            FROM gmail_message_labels AS l
-            JOIN gmail_messages AS m
-              ON m.account_id = l.account_id AND m.message_id = l.message_id
-            WHERE l.account_id = ? AND l.label_id = ?
-            ORDER BY l.internal_date DESC, l.message_id
-            LIMIT ? OFFSET ?;
-            """, on: connection)
+            statement = try prepare(Self.labelPageSQL(labelID: labelID), on: connection)
             defer { sqlite3_finalize(statement) }
             bind(accountID, to: statement, at: 1)
             bind(labelID, to: statement, at: 2)
@@ -389,19 +381,34 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         return try decodeMessageBlobs(blobs)
     }
 
+    private static func labelPageSQL(labelID: String) -> String {
+        """
+        SELECT m.message_json
+        FROM gmail_message_labels AS l
+        JOIN gmail_messages AS m
+          ON m.account_id = l.account_id AND m.message_id = l.message_id
+        WHERE l.account_id = ? AND l.label_id = ?\(hiddenMessagePredicate(labelID: labelID))
+        ORDER BY l.internal_date DESC, l.message_id
+        LIMIT ? OFFSET ?;
+        """
+    }
+
+    /// Leaves mail in Trash and Spam out of every label `l` except those two.
+    private static func hiddenMessagePredicate(labelID: String) -> String {
+        guard !GmailLabelVisibility.hidingLabelIDs.contains(labelID) else { return "" }
+        return """
+         AND NOT EXISTS (
+            SELECT 1 FROM gmail_message_labels AS ex
+            WHERE ex.account_id = l.account_id AND ex.message_id = l.message_id
+              AND ex.label_id IN \(GmailLabelVisibility.hidingLabelSQL)
+        )
+        """
+    }
+
     /// Returns SQLite `EXPLAIN QUERY PLAN` details for the per-label pagination query (verification hook).
     public func explainLabelMessagesQueryPlan() throws -> [String] {
         try withReadConnection { connection in
-            let statement = try prepare("""
-            EXPLAIN QUERY PLAN
-            SELECT m.message_json
-            FROM gmail_message_labels AS l
-            JOIN gmail_messages AS m
-              ON m.account_id = l.account_id AND m.message_id = l.message_id
-            WHERE l.account_id = ? AND l.label_id = ?
-            ORDER BY l.internal_date DESC, l.message_id
-            LIMIT ? OFFSET ?;
-            """, on: connection)
+            let statement = try prepare("EXPLAIN QUERY PLAN " + Self.labelPageSQL(labelID: "INBOX"), on: connection)
             defer { sqlite3_finalize(statement) }
             var details: [String] = []
             while sqlite3_step(statement) == SQLITE_ROW {
@@ -429,7 +436,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
             FROM gmail_message_labels AS l
             JOIN gmail_messages AS m
               ON m.account_id = l.account_id AND m.message_id = l.message_id
-            WHERE l.account_id = ? AND l.label_id = ?\(sincePredicate)
+            WHERE l.account_id = ? AND l.label_id = ?\(sincePredicate)\(Self.hiddenMessagePredicate(labelID: labelID))
             ORDER BY l.header_date DESC, l.message_id
             LIMIT ?;
             """, on: connection)
@@ -657,7 +664,10 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
           ON u.account_id = ml.account_id
          AND u.message_id = ml.message_id
          AND u.label_id = 'UNREAD'
-        WHERE ml.account_id = ?
+        WHERE ml.account_id = ? AND (ml.label_id IN \(GmailLabelVisibility.hidingLabelSQL) OR ml.message_id NOT IN (
+            SELECT message_id FROM gmail_message_labels
+            WHERE account_id = ? AND label_id IN \(GmailLabelVisibility.hidingLabelSQL)
+        ))
         GROUP BY ml.label_id
         UNION ALL
         SELECT 'ALL_MAIL', COUNT(*), 0 FROM gmail_messages m
@@ -669,6 +679,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         defer { sqlite3_finalize(statement) }
         bind(accountID, to: statement, at: 1)
         bind(accountID, to: statement, at: 2)
+        bind(accountID, to: statement, at: 3)
         var result: [String: GmailLabelCount] = [:]
         var status = sqlite3_step(statement)
         while status == SQLITE_ROW {
@@ -771,11 +782,11 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
             for labels in sets.values {
                 // The name of the synthetic count below. Gmail has no such label.
                 guard !labels.contains("ALL_MAIL") else { return nil }
-                for labelID in labels {
+                for labelID in GmailLabelVisibility.listedLabelIDs(labels) {
                     changes[labelID, default: (0, 0)].total += sign
                     if labels.contains("UNREAD") { changes[labelID, default: (0, 0)].unread += sign }
                 }
-                if labels.isDisjoint(with: ["TRASH", "SPAM"]) { changes["ALL_MAIL", default: (0, 0)].total += sign }
+                if !GmailLabelVisibility.isHidden(labels) { changes["ALL_MAIL", default: (0, 0)].total += sign }
             }
         }
         return changes

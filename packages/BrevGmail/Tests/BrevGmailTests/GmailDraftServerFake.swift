@@ -205,10 +205,11 @@ actor GmailDraftServer: GmailAPIClientProtocol, GmailAPITransporting {
 
     func isInTrash(_ messageID: String) -> Bool { messages[messageID]?.labelIDs.contains("TRASH") == true }
 
-    /// Another app moves the draft to Trash.
-    func trashElsewhere(draftID: String) {
-        guard let draft = drafts.removeValue(forKey: draftID), let message = messages[draft.messageID] else { return }
-        _ = change(message, add: ["TRASH"], remove: ["DRAFT"])
+    /// Another app moves the draft to Trash, where it can still be a draft.
+    func trashElsewhere(draftID: String, keepsDraft: Bool = false) {
+        guard let draft = drafts[draftID], let message = messages[draft.messageID] else { return }
+        if !keepsDraft { drafts[draftID] = nil }
+        _ = change(message, add: ["TRASH"], remove: keepsDraft ? [] : ["DRAFT"])
     }
 
     /// Another app writes a draft, given as a MIME message.
