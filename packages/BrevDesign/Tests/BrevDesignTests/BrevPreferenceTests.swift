@@ -84,6 +84,49 @@ struct BrevPreferenceTests {
         #expect(flag.wrappedValue)
     }
 
+    /// Holds the main thread, so that no refresh runs before every write is done.
+    private func writeInBackground(to defaults: UserDefaults) {
+        nonisolated(unsafe) let shared = defaults
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            for value in 3 ... 50 {
+                shared.set(value, forKey: "test.count")
+            }
+            done.signal()
+        }
+        done.wait()
+    }
+
+    @Test("A write reads only the settings of its own store, and many writes in a row are read once")
+    func readsOnlyTheWrittenStore() async throws {
+        final class Reads { var count = 0 }
+        let (written, other) = try (store(), store())
+        let (writtenReads, otherReads) = (Reads(), Reads())
+        func track(_ defaults: UserDefaults, _ reads: Reads) -> BrevPreferenceEntry<Int> {
+            BrevPreferenceCenter.shared.entry(for: "test.count", in: defaults, coding: .scalar {
+                reads.count += 1
+                return $0.integer(forKey: $1)
+            })
+        }
+        written.set(1, forKey: "test.count")
+        other.set(1, forKey: "test.count")
+        let entry = track(written, writtenReads)
+        _ = track(other, otherReads)
+        (writtenReads.count, otherReads.count) = (0, 0)
+
+        written.set(2, forKey: "test.count")
+        #expect(entry.value == 2)
+        #expect(writtenReads.count == 1)
+
+        writeInBackground(to: written)
+        for _ in 0 ..< 100 where entry.value != 50 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(entry.value == 50)
+        #expect(writtenReads.count == 2)
+        #expect(otherReads.count == 0)
+    }
+
     #if os(macOS)
     private final class Counter { var updates = 0 }
 

@@ -12,6 +12,7 @@
 
 import Foundation
 import Observation
+import os
 import SwiftUI
 
 /// A saved setting that updates a view only when that setting changes.
@@ -190,7 +191,9 @@ final class BrevPreferenceEntry<Value: Hashable & Sendable> {
     }
 }
 
-/// Keeps one ``BrevPreferenceEntry`` per setting and refreshes them when `UserDefaults` reports a write.
+/// Keeps one ``BrevPreferenceEntry`` per setting and refreshes those of a store when it reports a write.
+///
+/// A write through another `UserDefaults` object for the same file isn't seen. Brev uses one object per file.
 @MainActor
 final class BrevPreferenceCenter {
     static let shared = BrevPreferenceCenter()
@@ -208,17 +211,24 @@ final class BrevPreferenceCenter {
     }
 
     private var stores: [ObjectIdentifier: Store] = [:]
+    /// Stores written to on another thread whose refresh has not run yet.
+    private nonisolated let pending = OSAllocatedUnfairLock(initialState: Set<ObjectIdentifier>())
 
     private init() {
-        // Two stores can read the same file, so a write to one refreshes them all.
         NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: nil
-        ) { [weak self] _ in
+        ) { [weak self] notification in
+            guard let self, let defaults = notification.object as? UserDefaults else { return }
+            let storeID = ObjectIdentifier(defaults)
             // A write on the main thread shows at once and keeps its animation.
             if Thread.isMainThread {
-                MainActor.assumeIsolated { self?.refresh() }
-            } else {
-                DispatchQueue.main.async { self?.refresh() }
+                MainActor.assumeIsolated { self.refresh(storeID) }
+            } else if pending.withLock({ $0.insert(storeID).inserted }) {
+                // Many writes in a row need one refresh.
+                DispatchQueue.main.async {
+                    self.pending.withLock { _ = $0.remove(storeID) }
+                    self.refresh(storeID)
+                }
             }
         }
     }
@@ -235,11 +245,9 @@ final class BrevPreferenceCenter {
         return entry
     }
 
-    private func refresh() {
-        for store in stores.values {
-            for refresh in store.refreshes {
-                refresh()
-            }
+    private func refresh(_ storeID: ObjectIdentifier) {
+        for refresh in stores[storeID]?.refreshes ?? [] {
+            refresh()
         }
     }
 }
