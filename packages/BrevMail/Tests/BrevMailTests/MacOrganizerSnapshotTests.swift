@@ -170,6 +170,78 @@ struct MacOrganizerSnapshotTests {
         }
     }
 
+    @Test("Back and Escape return from an event to the week, and Escape clears a search first")
+    func backFromEvent() async throws {
+        let model = await OrganizerFixture().calendarModel()
+        let event = try #require(model.visibleOccurrences.first { $0.event.id == "e2" }?.id)
+        let window = organizerWindow(CalendarRootView(model: model))
+        defer { window.close() }
+
+        model.selectedOccurrenceID = event
+        #expect(try await back(in: window).press())
+        #expect(model.selectedOccurrenceID == nil)
+
+        model.selectedOccurrenceID = event
+        model.searchText = "review"
+        try await settle(window)
+        try pressEscape(in: window)
+        #expect(model.selectedOccurrenceID == event)
+
+        model.searchText = ""
+        try await settle(window)
+        try pressEscape(in: window)
+        #expect(model.selectedOccurrenceID == nil)
+    }
+
+    @Test("Back also leaves a contact and a task")
+    func backFromContactAndTask() async throws {
+        let contacts = await OrganizerFixture().contactsModel()
+        contacts.selectedContactID = "Ada Lovelace"
+        let people = organizerWindow(ContactsRootView(model: contacts))
+        defer { people.close() }
+        #expect(try await back(in: people).press())
+        #expect(contacts.selectedContactID == nil)
+
+        let tasks = await OrganizerFixture().tasksModel()
+        tasks.selectedTaskID = tasks.visibleTasks.first?.id
+        let list = organizerWindow(TasksRootView(model: tasks))
+        defer { list.close() }
+        #expect(try await back(in: list).press())
+        #expect(tasks.selectedTaskID == nil)
+    }
+
+    private func organizerWindow(_ view: some View) -> NSWindow {
+        let window = NSWindow(contentViewController: NSHostingController(rootView: view.brevTheme(.brevMonoLight)))
+        window.isReleasedWhenClosed = false
+        window.setContentSize(NSSize(width: 1300, height: 800))
+        window.setFrameOrigin(NSPoint(x: -4000, y: 0))
+        window.orderBack(nil)
+        return window
+    }
+
+    /// Long enough for the columns and the pane to follow the model.
+    private func settle(_ window: NSWindow) async throws {
+        for _ in 0 ..< 6 {
+            try await Task.sleep(for: .milliseconds(100))
+            window.layoutIfNeeded()
+        }
+    }
+
+    private func pressEscape(in window: NSWindow) throws {
+        let event = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+            isARepeat: false, keyCode: 53
+        ))
+        _ = window.performKeyEquivalent(with: event)
+    }
+
+    private func back(in window: NSWindow) async throws -> MailHostedControl {
+        try await MailHostedControl.element(
+            in: window, containing: String(localized: "Back", bundle: .module), role: .button
+        )
+    }
+
     private func snapshot(
         _ name: String,
         size: CGSize,

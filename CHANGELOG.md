@@ -159,6 +159,7 @@ All notable changes to Brev are documented here.
 
 ### Calendar, Contacts and Tasks
 
+- On Mac, an open event, contact or task has a **Back** button. It returns to what you had before, such as the week in Agenda. Escape does the same.
 - On iPhone, event dots in Month view stay visible when you select a day, even if the calendar color is close to the highlight.
 - Changes made offline wait in a queue and show **Pending sync**. If the item changed on the server, Brev asks what to keep. Changes to the same event are sent in the order you made them, and later ones wait while you decide about an earlier one. You can still delete the event meanwhile.
 - Moving or editing an event, contact or task removes the original only after the server confirms the new copy.

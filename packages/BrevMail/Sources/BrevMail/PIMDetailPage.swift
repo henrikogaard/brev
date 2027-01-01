@@ -36,6 +36,14 @@ struct PIMDeletion {
     let choices: [Choice]
 }
 
+#if os(macOS)
+/// Sizes that the page for one record shares with the Back button above it.
+enum PIMDetailLayout {
+    /// The widest the text gets, so long notes stay readable.
+    static let width: CGFloat = 680
+}
+#endif
+
 /// The page for one event, contact or task.
 ///
 /// Every page has the same order: what it is, the facts, and where it is saved. iOS shows the
@@ -138,7 +146,7 @@ struct PIMDetailPage<Header: View, Facts: View, MenuItems: View>: View {
                 }
                 facts
             }
-            .frame(maxWidth: 680, alignment: .leading)
+            .frame(maxWidth: PIMDetailLayout.width, alignment: .leading)
             .frame(maxWidth: .infinity)
             .padding(BrevSpacing.xl)
         }
