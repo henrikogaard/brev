@@ -32,6 +32,7 @@ public struct DetachedReaderWindowView: View {
     private let backends: [any MailBackend]
     private let canFileLocally: Bool
     private let contactActions: MailSenderContactActions?
+    private let driveFeature: GoogleDriveFeature?
 
     @State private var resolvedHeader: MessageHeader?
     @State private var resolvedBackend: (any MailBackend)?
@@ -45,16 +46,19 @@ public struct DetachedReaderWindowView: View {
     ///   - canFileLocally: Whether the owning workspace has a local-filing backend.
     ///   - contactActions: Optional session-owned cache-only contacts lookup for participant cards and trusted-sender remote
     /// images.
+    ///   - driveFeature: Google Drive, for attachments, when the app offers it.
     public init(
         payload: DetachedReaderWindowPayload,
         backends: [any MailBackend],
         canFileLocally: Bool = false,
-        contactActions: MailSenderContactActions? = nil
+        contactActions: MailSenderContactActions? = nil,
+        driveFeature: GoogleDriveFeature? = nil
     ) {
         self.payload = payload
         self.backends = backends
         self.canFileLocally = canFileLocally
         self.contactActions = contactActions
+        self.driveFeature = driveFeature
     }
 
     public var body: some View {
@@ -76,7 +80,8 @@ public struct DetachedReaderWindowView: View {
                         allFolders: resolvedFolders,
                         canFileLocally: canFileLocally,
                         closeWindow: { dismissWindow(value: payload) },
-                        contactActions: contactActions
+                        contactActions: contactActions,
+                        driveFeature: driveFeature
                     )
                     .modifier(SenderWarningHistoryModifier(
                         backend: backend,

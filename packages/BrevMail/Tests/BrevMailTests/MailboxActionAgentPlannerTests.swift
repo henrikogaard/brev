@@ -286,13 +286,9 @@ struct MailboxActionAgentPlannerTests {
         #expect(presentation.title == "Archive 2 messages from alerts@example.com?")
         #expect(presentation.message == nil)
         #expect(presentation.confirmButtonTitle == "Archive")
-        #if os(macOS)
         // One Undo covers the batch, so the button is enough.
         #expect(presentation.requiredPhrase == nil)
         #expect(MailboxActionAgentReviewInputPolicy.canConfirm("", presentation: presentation))
-        #else
-        #expect(presentation.requiredPhrase == "ARCHIVE 2")
-        #endif
         #expect(presentation.warningMessage == nil)
     }
 
