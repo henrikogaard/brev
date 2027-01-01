@@ -22,10 +22,7 @@ message in a long conversation, then check your week without leaving the window.
 Brev connects directly to your mail provider, keeps a local cache and collects
 no telemetry.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/macos-mail-dark.png">
-  <img src="docs/screenshots/macos-mail-light.png" alt="Brev on Mac with folders, a threaded inbox and a conversation about a weekend in Hemsedal">
-</picture>
+<img src="docs/screenshots/macos-mail.png" alt="Brev on Mac with the inbox to the left and a conversation about a weekend in Hemsedal open to the right">
 
 **Early release · 0.3.0** · macOS 14+ · iOS and iPadOS 17+
 
@@ -53,24 +50,15 @@ See [provider setup](docs/design/providers.md) and [Google configuration](docs/q
 
 Expand a thread in the list and pick the message you want to answer.
 Quick Reply follows that message. When you start a new conversation,
-[recipient suggestions](docs/screenshots/ios-compose-light.png) include synced
+[recipient suggestions](docs/screenshots/ios-compose.png) include synced
 contacts and recent correspondents. Open the full composer to format your reply,
 preview an attachment or insert a photo in the text. Switch to Calendar to
 check a date without leaving Brev.
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ios-inbox-dark.png">
-    <img src="docs/screenshots/ios-inbox-light.png" width="31%" alt="iPhone inbox with grouped conversations">
-  </picture>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ios-reader-dark.png">
-    <img src="docs/screenshots/ios-reader-light.png" width="31%" alt="A conversation and Quick Reply on iPhone">
-  </picture>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ios-calendar-dark.png">
-    <img src="docs/screenshots/ios-calendar-light.png" width="31%" alt="A day-by-day agenda with color-coded calendars on iPhone">
-  </picture>
+  <img src="docs/screenshots/ios-inbox.png" width="31%" alt="iPhone inbox with grouped conversations">
+  <img src="docs/screenshots/ios-reader.png" width="31%" alt="A conversation on iPhone with the buttons at the bottom">
+  <img src="docs/screenshots/ios-calendar.png" width="31%" alt="A day-by-day agenda with color-coded calendars on iPhone">
 </p>
 
 ### See the week on a bigger screen
@@ -79,15 +67,12 @@ Choose Agenda, Day, Week or Month. In Settings, search for **24h** to give
 Brev a 12-hour or 24-hour clock of its own. The time zone of each event stays
 the same.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/macos-calendar-dark.png">
-  <img src="docs/screenshots/macos-calendar-light.png" alt="A week on the Mac calendar with the Winter collection meeting selected and its notes open">
-</picture>
+<img src="docs/screenshots/macos-calendar.png" alt="A week in Calendar on Mac with a meeting open and its place, reminder and guests to the right">
 
-On an unfolded iPhone Duo, [open the inbox over the reader](docs/screenshots/duo-drawer-light.png)
-in portrait or [use two panes side by side](docs/screenshots/duo-mail-dark.png) in landscape.
-On iPad, [read a thread beside the inbox](docs/screenshots/ipad-mail-dark.png) or
-[see an event beside your agenda](docs/screenshots/ipad-calendar-light.png).
+On an unfolded iPhone Duo, [the buttons sit along the side](docs/screenshots/duo-reader.png)
+in portrait. Turn it to landscape for two panes side by side.
+On iPad, [search and read side by side](docs/screenshots/ipad-search.png) or
+[start with your day](docs/screenshots/ipad-home.png).
 [Browse the gallery and download original PNGs](docs/screenshots/README.md).
 All screenshots use fictional data.
 
@@ -98,8 +83,8 @@ All screenshots use fictional data.
 - **Style your folders.** Right-click a folder on Mac or touch and hold it on
   iPhone or iPad. Choose **Customize Folder**. Subfolders inherit the icon and
   color independently, so a child can keep the family color and use its own icon.
-- **Adjust the layout.** Choose from [45 themes](docs/screenshots/ios-picker-dark.png). Brev starts
-  with Paper and Graphite. Preview an accent independently, then apply your
+- **Adjust the layout.** Choose from [45 themes](docs/screenshots/ios-picker.png). Brev starts
+  with Paper and Ash. Preview an accent independently, then apply your
   choices. On Mac, adjust window transparency and text density too.
 - **Choose a sound.** Go to **Settings → Notifications → Sound** and try
   [Chime](apps/Shared/Sounds/BrevChime.wav), [Ripple](apps/Shared/Sounds/BrevRipple.wav)
