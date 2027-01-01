@@ -398,7 +398,7 @@ final class MailWalkthroughUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Appearance"].waitForExistence(timeout: 10), "Appearance does not open")
         try capture("dark-appearance")
 
-        row(containing: "Graphite").tap()
+        row(containing: "Ash").tap()
         let gallery = app.navigationBars["All Themes"]
         XCTAssertTrue(gallery.waitForExistence(timeout: 10), "The theme gallery does not open")
         XCTAssertFalse(gallery.buttons["Apply"].isEnabled, "Apply is on before a theme is chosen")

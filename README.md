@@ -248,8 +248,9 @@ All screenshots use fictional data.
   Synthwave Dusk, Cobalt Night, Amber Terminal, Basalt Shore, Carbon Night and others).
 - Light/dark pairing modes: follow system, always light, always
   dark — with independent light and dark theme choices.
-- New installations follow the system with Paper in light mode and Graphite
-  in dark mode. Carbon, Obsidian, Ash and Plum offer four more dark options.
+- New installations follow the system with Paper in light mode and Ash, a
+  neutral gray, in dark mode. Graphite, Carbon, Obsidian and Plum offer four
+  more dark options. A choice you have saved in Appearance stays when you update.
   Carbon Night and Brev Paper remain separate choices.
 - In Settings → Appearance, open either theme to search the collection,
   compare both panes and reset either slot. Apply saves both choices.

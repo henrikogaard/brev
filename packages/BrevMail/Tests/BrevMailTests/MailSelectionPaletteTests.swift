@@ -33,6 +33,17 @@ struct MailSelectionPaletteTests {
         }
     }
 
+    @Test("Ash, the dark default, still shows the selected row when another pane has the keyboard")
+    func graySelection() {
+        let theme = BrevTheme.ash
+        let inactive = MailSelectionPalette(theme: theme, isActive: false).background
+        #expect(inactive != theme.selection)
+        #expect(inactive.contrastRatio(against: theme.bgPrimary) >= 1.3)
+        for ink in [theme.textPrimary, theme.textSecondary, theme.textTertiary, theme.accent] {
+            #expect(ink.contrastRatio(against: inactive) >= 4.5)
+        }
+    }
+
     @Test("accent overrides and inactive windows preserve readable selected text",
           arguments: [BrevTheme.brevMonoLight, BrevTheme.brevMonoDark])
     func selectedRoles(theme: BrevTheme) {

@@ -176,7 +176,7 @@ public struct AppearanceThemeSettings: Equatable, Sendable, Codable {
     public static let defaults = AppearanceThemeSettings(
         mode: .followSystem,
         lightThemeID: BrevTheme.paper.id,
-        darkThemeID: BrevTheme.graphite.id,
+        darkThemeID: BrevTheme.ash.id,
         accentHex: nil,
         accentSource: .theme
     )
@@ -321,7 +321,7 @@ public struct AppearanceThemeSettings: Equatable, Sendable, Codable {
         let defaultID = mode == .dark ? Self.defaults.darkThemeID : Self.defaults.lightThemeID
         return Self.theme(withID: defaultID, expectedMode: mode, in: builtIns)
             ?? builtIns.first { $0.mode == mode }
-            ?? (mode == .dark ? .graphite : .paper)
+            ?? (mode == .dark ? .ash : .paper)
     }
 
     private static func theme(
