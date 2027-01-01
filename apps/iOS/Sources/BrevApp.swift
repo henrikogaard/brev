@@ -219,192 +219,10 @@ struct BrevApp: App {
 
     var body: some Scene {
         WindowGroup(for: ReaderCommandWindowPayload.self) { $readerCommandHandoff in
-            let linkPresenter = session.signInCodeNotificationPresenter
-            let pendingLink = linkPresenter.pendingLinkConfirmation
-            Group {
-                if AppSessionRestorePresentationPolicy.shouldShowMailboxRoot(
-                    visibleBackendCount: session.visibleBackends.count,
-                    isRestoringSession: session.isRestoringSession
-                ) {
-                    BrevMailRootView(
-                        backends: session.visibleBackends,
-                        currentBackendsProvider: { session.visibleBackends },
-                        aiBackends: session.aiBackends,
-                        aiBackendsGeneration: session.aiBackendsGeneration,
-                        onDeviceThreadTriageStore: session.onDeviceThreadTriageStore,
-                        onChangeTheme: { newTheme in
-                            session.theme = newTheme
-                        },
-                        onOpenSettings: {
-                            readerCommandHandoff = nil
-                            showSettings = true
-                        },
-                        onOpenAISettings: { openOrganizerSettings(.aiWriter) },
-                        onOpenSmartViewSettings: {
-                            readerCommandHandoff = nil
-                            openOrganizerSettings(.smartViews)
-                        },
-                        onRequestReauthentication: { account in
-                            guard session.reauthenticate(account: account) == .credentialsRequired else {
-                                return
-                            }
-                            accountSetupRequest = MailAccountSetupRequest(emailAddress: account.emailAddress)
-                        },
-                        onSettingsMailboxContextChange: { settingsMailboxContextStore.update($0) },
-                        signatureContextProvider: { account in
-                            AppSessionFactory.composeSignatureContext(for: account)
-                        },
-                        composeSecurityDefaultsProvider: { account in
-                            AppSessionFactory.composeSecurityDefaults(for: account)
-                        },
-                        trustedSigningIdentityCountProvider: { account in
-                            AppSessionFactory.trustedSigningIdentityCount(for: account)
-                        },
-                        trustedEncryptionIdentityCountProvider: { account in
-                            AppSessionFactory.trustedEncryptionIdentityCount(for: account)
-                        },
-                        pendingComposePrefill: $pendingComposePrefill,
-                        pendingNotificationRoute: $pendingNotificationRoute,
-                        readerCommandHandoff: readerCommandHandoff,
-                        initialMailboxSelectionAccountID: session.pendingInitialMailboxSelectionAccountID,
-                        onFinishInitialMailboxSelection: session.finishInitialMailboxSelection(for:),
-                        notificationActionExecutor: session.notificationActionExecutor,
-                        signInCodeArrivalController: session.signInCodeArrivalController,
-                        pimSyncScheduler: session.pimSyncScheduler,
-                        localBackend: session.localBackend,
-                        onLocalFoldersChanged: { session.refreshLocalFolders() },
-                        calendarEditing: calendarEditingModel,
-                        taskEditing: tasksEditingModel,
-                        senderContactActions: senderContactActions,
-                        inviteReconciler: inviteReconciler,
-                        driveFeature: session.googleDriveFeature,
-                        spotlightIndexer: session.spotlightIndexer,
-                        agentMemoryStore: session.agentMemoryStore,
-                        calendarSnapshotProvider: { await session.cachedCalendarSnapshot() },
-                        proactiveDailyBriefGenerator: session.proactiveDailyBriefGenerator,
-                        mailboxToolRuntime: session.mailboxToolRuntime,
-                        availableAssistants: session.availableAssistants,
-                        onSelectAssistant: { assistant, accountID in
-                            Task {
-                                await session.selectAssistant(assistant, forAccountID: accountID)
-                            }
-                        }
-                    )
-                    .brevWorkspace(
-                        session: session, calendar: calendarBrowsingModel, contacts: contactsBrowsingModel,
-                        tasks: tasksBrowsingModel,
-                        pendingLink: $pendingOrganizerLink, onOpenSettings: openOrganizerSettings
-                    )
-                    .environment(\.openURL, browserOpenURLAction)
-                    .networkMonitor(networkMonitor)
-                } else if AppSessionRestorePresentationPolicy.shouldShowRestoreProgress(
-                    visibleBackendCount: session.visibleBackends.count,
-                    isRestoringSession: session.isRestoringSession,
-                    sessionRestoreAttempted: sessionRestoreAttempted
-                ) {
-                    ProgressView()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    LoginView(session: session)
-                }
-            }
-            .brevRootAppearance(session: session)
-            // Presented above the mailbox-root decision so the restore-error
-            // alert's "Open Settings" action works even when every account
-            // failed to restore and the window shows the login screen. A
-            // detached command scene never presents the shared Settings
-            // surface, so it keeps its mailbox.
-            .sheet(isPresented: Binding(
-                get: {
-                    AppSessionRestorePresentationPolicy.shouldShowSettings(
-                        isRequested: showSettings,
-                        hasReaderCommandHandoff: readerCommandHandoff != nil
-                    )
-                },
-                set: { showSettings = $0 }
-            ), onDismiss: {
-                settingsInitialSection = .accounts
-                settingsPushesInitialSection = false
-            }) {
-                settingsSheet
-            }
-            .alert(
-                String(localized: "Couldn't connect all your accounts"),
-                isPresented: $showRestoreErrorAlert
-            ) {
-                Button(String(localized: "Open Settings")) {
-                    session.clearAccountRestoreErrors()
-                    readerCommandHandoff = nil
-                    showSettings = true
-                }
-                Button(String(localized: "Dismiss"), role: .cancel) {
-                    session.clearAccountRestoreErrors()
-                }
-            } message: {
-                Text(
-                    "Sign in to them again or remove them in Settings → Accounts."
-                )
-            }
-            .alert(
-                pendingLink?.alertTitle ?? "",
-                isPresented: Binding(
-                    get: { pendingLink != nil },
-                    set: { isPresented in
-                        guard !isPresented, let id = pendingLink?.id else { return }
-                        // SwiftUI can reset the binding before dispatching the button action.
-                        Task { @MainActor in linkPresenter.clearPendingLinkConfirmation(id: id) }
-                    }
-                ),
-                presenting: pendingLink
-            ) { confirmation in
-                Button(confirmation.openButtonTitle) {
-                    linkPresenter.openConfirmedLink(confirmation) { url in
-                        _ = browserLinkOpener.open(url)
-                    }
-                }
-                Button(confirmation.cancelButtonTitle, role: .cancel) {
-                    linkPresenter.clearPendingLinkConfirmation(id: confirmation.id)
-                }
-            } message: { confirmation in
-                Text(verbatim: confirmation.alertMessage)
-            }
-            // While Settings is open it presents the add-account sheet itself.
-            .sheet(item: Binding(
-                get: { showSettings ? nil : accountSetupRequest },
-                set: { accountSetupRequest = $0 }
-            )) { request in
-                accountSetupSheet(for: request)
-            }
-            .accountSourceOnboarding(
-                session: session, isAvailable: !isShowingAddAccountSheet && !showSettings && readerCommandHandoff == nil
+            presentations(
+                on: mainWindowContent($readerCommandHandoff: $readerCommandHandoff).brevRootAppearance(session: session),
+                $readerCommandHandoff: $readerCommandHandoff
             )
-            .sheet(
-                isPresented: Binding(
-                    get: {
-                        isShowingPrivacyOnboardingSheet
-                            && !showSettings
-                            && !isShowingAddAccountSheet
-                            && readerCommandHandoff == nil
-                    },
-                    set: { isShowingPrivacyOnboardingSheet = $0 }
-                ),
-                onDismiss: {
-                    if !PrivacyOnboardingSettings.load().hasCompletedOnboarding {
-                        PrivacyOnboardingChoices.keepPrivacyDefaults()
-                    }
-                }
-            ) {
-                PrivacyOnboardingSheet(
-                    mode: .firstRun,
-                    onAIProviderConfigurationChanged: {
-                        await session.reloadConfiguredAIBackends()
-                    },
-                    onDismiss: {
-                        isShowingPrivacyOnboardingSheet = false
-                    }
-                )
-                .brevRootAppearance(session: session)
-            }
             .task {
                 await session.ensureAccountsRestored()
                 sessionRestoreAttempted = true
@@ -567,6 +385,207 @@ struct BrevApp: App {
                 .brevRootAppearance(session: session)
             }
         }
+    }
+
+    // The scene is built in parts. As one expression it takes some supported
+    // compilers too long to type-check.
+
+    /// The mailbox, the progress view while accounts are restored, or the login screen.
+    @ViewBuilder
+    private func mainWindowContent(
+        @Binding readerCommandHandoff: ReaderCommandWindowPayload?
+    ) -> some View {
+        if AppSessionRestorePresentationPolicy.shouldShowMailboxRoot(
+            visibleBackendCount: session.visibleBackends.count,
+            isRestoringSession: session.isRestoringSession
+        ) {
+            BrevMailRootView(
+                backends: session.visibleBackends,
+                currentBackendsProvider: { session.visibleBackends },
+                aiBackends: session.aiBackends,
+                aiBackendsGeneration: session.aiBackendsGeneration,
+                onDeviceThreadTriageStore: session.onDeviceThreadTriageStore,
+                onChangeTheme: { newTheme in
+                    session.theme = newTheme
+                },
+                onOpenSettings: {
+                    readerCommandHandoff = nil
+                    showSettings = true
+                },
+                onOpenAISettings: { openOrganizerSettings(.aiWriter) },
+                onOpenSmartViewSettings: {
+                    readerCommandHandoff = nil
+                    openOrganizerSettings(.smartViews)
+                },
+                onRequestReauthentication: { account in
+                    guard session.reauthenticate(account: account) == .credentialsRequired else {
+                        return
+                    }
+                    accountSetupRequest = MailAccountSetupRequest(emailAddress: account.emailAddress)
+                },
+                onSettingsMailboxContextChange: { settingsMailboxContextStore.update($0) },
+                signatureContextProvider: { account in
+                    AppSessionFactory.composeSignatureContext(for: account)
+                },
+                composeSecurityDefaultsProvider: { account in
+                    AppSessionFactory.composeSecurityDefaults(for: account)
+                },
+                trustedSigningIdentityCountProvider: { account in
+                    AppSessionFactory.trustedSigningIdentityCount(for: account)
+                },
+                trustedEncryptionIdentityCountProvider: { account in
+                    AppSessionFactory.trustedEncryptionIdentityCount(for: account)
+                },
+                pendingComposePrefill: $pendingComposePrefill,
+                pendingNotificationRoute: $pendingNotificationRoute,
+                readerCommandHandoff: readerCommandHandoff,
+                initialMailboxSelectionAccountID: session.pendingInitialMailboxSelectionAccountID,
+                onFinishInitialMailboxSelection: session.finishInitialMailboxSelection(for:),
+                notificationActionExecutor: session.notificationActionExecutor,
+                signInCodeArrivalController: session.signInCodeArrivalController,
+                pimSyncScheduler: session.pimSyncScheduler,
+                localBackend: session.localBackend,
+                onLocalFoldersChanged: { session.refreshLocalFolders() },
+                calendarEditing: calendarEditingModel,
+                taskEditing: tasksEditingModel,
+                senderContactActions: senderContactActions,
+                inviteReconciler: inviteReconciler,
+                driveFeature: session.googleDriveFeature,
+                spotlightIndexer: session.spotlightIndexer,
+                agentMemoryStore: session.agentMemoryStore,
+                calendarSnapshotProvider: { await session.cachedCalendarSnapshot() },
+                proactiveDailyBriefGenerator: session.proactiveDailyBriefGenerator,
+                mailboxToolRuntime: session.mailboxToolRuntime,
+                availableAssistants: session.availableAssistants,
+                onSelectAssistant: { assistant, accountID in
+                    Task {
+                        await session.selectAssistant(assistant, forAccountID: accountID)
+                    }
+                }
+            )
+            .brevWorkspace(
+                session: session, calendar: calendarBrowsingModel, contacts: contactsBrowsingModel,
+                tasks: tasksBrowsingModel,
+                pendingLink: $pendingOrganizerLink, onOpenSettings: openOrganizerSettings
+            )
+            .environment(\.openURL, browserOpenURLAction)
+            .networkMonitor(networkMonitor)
+        } else if AppSessionRestorePresentationPolicy.shouldShowRestoreProgress(
+            visibleBackendCount: session.visibleBackends.count,
+            isRestoringSession: session.isRestoringSession,
+            sessionRestoreAttempted: sessionRestoreAttempted
+        ) {
+            ProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            LoginView(session: session)
+        }
+    }
+
+    /// The sheets and alerts of the main window.
+    private func presentations(
+        on content: some View,
+        @Binding readerCommandHandoff: ReaderCommandWindowPayload?
+    ) -> some View {
+        let linkPresenter = session.signInCodeNotificationPresenter
+        let pendingLink = linkPresenter.pendingLinkConfirmation
+        return content
+            // Presented above the mailbox-root decision so the restore-error
+            // alert's "Open Settings" action works even when every account
+            // failed to restore and the window shows the login screen. A
+            // detached command scene never presents the shared Settings
+            // surface, so it keeps its mailbox.
+            .sheet(isPresented: Binding(
+                get: {
+                    AppSessionRestorePresentationPolicy.shouldShowSettings(
+                        isRequested: showSettings,
+                        hasReaderCommandHandoff: readerCommandHandoff != nil
+                    )
+                },
+                set: { showSettings = $0 }
+            ), onDismiss: {
+                settingsInitialSection = .accounts
+                settingsPushesInitialSection = false
+            }) {
+                settingsSheet
+            }
+            .alert(
+                String(localized: "Couldn't connect all your accounts"),
+                isPresented: $showRestoreErrorAlert
+            ) {
+                Button(String(localized: "Open Settings")) {
+                    session.clearAccountRestoreErrors()
+                    readerCommandHandoff = nil
+                    showSettings = true
+                }
+                Button(String(localized: "Dismiss"), role: .cancel) {
+                    session.clearAccountRestoreErrors()
+                }
+            } message: {
+                Text(
+                    "Sign in to them again or remove them in Settings → Accounts."
+                )
+            }
+            .alert(
+                pendingLink?.alertTitle ?? "",
+                isPresented: Binding(
+                    get: { pendingLink != nil },
+                    set: { isPresented in
+                        guard !isPresented, let id = pendingLink?.id else { return }
+                        // SwiftUI can reset the binding before dispatching the button action.
+                        Task { @MainActor in linkPresenter.clearPendingLinkConfirmation(id: id) }
+                    }
+                ),
+                presenting: pendingLink
+            ) { confirmation in
+                Button(confirmation.openButtonTitle) {
+                    linkPresenter.openConfirmedLink(confirmation) { url in
+                        _ = browserLinkOpener.open(url)
+                    }
+                }
+                Button(confirmation.cancelButtonTitle, role: .cancel) {
+                    linkPresenter.clearPendingLinkConfirmation(id: confirmation.id)
+                }
+            } message: { confirmation in
+                Text(verbatim: confirmation.alertMessage)
+            }
+            // While Settings is open it presents the add-account sheet itself.
+            .sheet(item: Binding(
+                get: { showSettings ? nil : accountSetupRequest },
+                set: { accountSetupRequest = $0 }
+            )) { request in
+                accountSetupSheet(for: request)
+            }
+            .accountSourceOnboarding(
+                session: session, isAvailable: !isShowingAddAccountSheet && !showSettings && readerCommandHandoff == nil
+            )
+            .sheet(
+                isPresented: Binding(
+                    get: {
+                        isShowingPrivacyOnboardingSheet
+                            && !showSettings
+                            && !isShowingAddAccountSheet
+                            && readerCommandHandoff == nil
+                    },
+                    set: { isShowingPrivacyOnboardingSheet = $0 }
+                ),
+                onDismiss: {
+                    if !PrivacyOnboardingSettings.load().hasCompletedOnboarding {
+                        PrivacyOnboardingChoices.keepPrivacyDefaults()
+                    }
+                }
+            ) {
+                PrivacyOnboardingSheet(
+                    mode: .firstRun,
+                    onAIProviderConfigurationChanged: {
+                        await session.reloadConfiguredAIBackends()
+                    },
+                    onDismiss: {
+                        isShowingPrivacyOnboardingSheet = false
+                    }
+                )
+                .brevRootAppearance(session: session)
+            }
     }
 
     private var browserOpenURLAction: OpenURLAction {
