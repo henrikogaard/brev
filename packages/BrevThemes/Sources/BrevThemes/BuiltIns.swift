@@ -13,7 +13,7 @@
 import Foundation
 
 // Brev-owned themes. Each is a single ColorScheme pinned palette; the
-// system "follow appearance" pair defaults to Paper + Graphite.
+// system "follow appearance" pair defaults to Paper + Ash.
 //
 // All hex values are sRGB. Lint rule `no_literal_colors_in_views`
 // applies to *view* code, not to theme palettes — palettes are the
