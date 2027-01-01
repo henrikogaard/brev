@@ -39,6 +39,8 @@ required=(
   "$snapshot_root/PhoneMessageListSnapshotTests/smallestRows-dark.small-compact-dark.png"
   "$snapshot_root/PhoneMessageListSnapshotTests/smallestRows-dark.small-compact-light.png"
   "$snapshot_root/PhoneMailboxSnapshotTests/askBrev.graphite.png"
+  "$snapshot_root/PhoneMailboxSnapshotTests/assistantSheetUndo-name-height.half-sheet.png"
+  "$snapshot_root/PhoneMailboxSnapshotTests/assistantSheetUndo-name-height.above-keyboard.png"
   "$snapshot_root/PhoneMailboxSnapshotTests/home-dark.graphite.png"
   "$snapshot_root/PhoneMailboxSnapshotTests/home-dark.paper.png"
   "$snapshot_root/PhoneMailboxSnapshotTests/liveSearchResults-dark.graphite.png"

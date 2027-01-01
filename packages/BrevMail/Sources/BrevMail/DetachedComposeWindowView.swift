@@ -46,6 +46,8 @@ public struct DetachedComposeWindowView: View {
     private let composeSecurityDefaultsProvider: ((BrevAccount) -> ComposeSecurityDefaultState)?
     private let trustedSigningIdentityCountProvider: ((BrevAccount) -> Int)?
     private let trustedEncryptionIdentityCountProvider: ((BrevAccount) -> Int)?
+    private let agentMemoryStore: AgentMemoryStore?
+    private let driveFeature: GoogleDriveFeature?
 
     @AppStorage(MailboxSourcePreferencesStorage.storageKey) private var mailboxSourcePreferencesData = Data()
 
@@ -62,7 +64,9 @@ public struct DetachedComposeWindowView: View {
         signatureContextProvider: ((BrevAccount) -> ComposeSignatureContext)? = nil,
         composeSecurityDefaultsProvider: ((BrevAccount) -> ComposeSecurityDefaultState)? = nil,
         trustedSigningIdentityCountProvider: ((BrevAccount) -> Int)? = nil,
-        trustedEncryptionIdentityCountProvider: ((BrevAccount) -> Int)? = nil
+        trustedEncryptionIdentityCountProvider: ((BrevAccount) -> Int)? = nil,
+        agentMemoryStore: AgentMemoryStore? = nil,
+        driveFeature: GoogleDriveFeature? = nil
     ) {
         self.payload = payload
         self.backends = backends
@@ -72,6 +76,8 @@ public struct DetachedComposeWindowView: View {
         self.composeSecurityDefaultsProvider = composeSecurityDefaultsProvider
         self.trustedSigningIdentityCountProvider = trustedSigningIdentityCountProvider
         self.trustedEncryptionIdentityCountProvider = trustedEncryptionIdentityCountProvider
+        self.agentMemoryStore = agentMemoryStore
+        self.driveFeature = driveFeature
     }
 
     public var body: some View {
@@ -147,10 +153,12 @@ public struct DetachedComposeWindowView: View {
             prefill: payload.prefillBodyText.map { ComposePrefill(bodyText: $0) },
             recoveredDraft: recoveredDraft,
             aiBackend: aiBackend(for: account),
+            memoryStore: agentMemoryStore,
             signatureContext: signatureContextProvider?(account),
             composeSecurityDefaults: composeSecurityDefaultsProvider?(account) ?? .disabled,
             hasTrustedSigningIdentity: (trustedSigningIdentityCountProvider?(account) ?? 0) > 0,
             hasTrustedEncryptionIdentity: (trustedEncryptionIdentityCountProvider?(account) ?? 0) > 0,
+            driveFeature: driveFeature,
             onClose: onClose,
             onAcceptedSend: { draft, result, sentSourceID, sendBackend in
                 guard let sentSourceID,

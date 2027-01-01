@@ -777,11 +777,9 @@ struct MailboxActionAgentPlan: Equatable, Identifiable, Sendable {
     }
 
     /// Whether the review asks the user to type the phrase instead of only pressing the
-    /// button. Archiving on the Mac doesn't: it registers one Undo for the whole batch.
+    /// button. Archiving doesn't: it registers one Undo for the whole batch.
     var asksForTypedPhrase: Bool {
-        #if os(macOS)
         if case .archive = operation { return false }
-        #endif
         return true
     }
 

@@ -113,7 +113,12 @@ let project = Project(
             deploymentTargets: BrevConstants.iOSDeploymentTarget,
             infoPlist: .file(path: "BrevShareExtension/Info.plist"),
             sources: ["BrevShareExtension/**"],
-            resources: ["BrevShareExtension/Resources/Localizable.xcstrings"],
+            resources: [
+                "BrevShareExtension/Resources/Localizable.xcstrings",
+                // Apple wants a manifest in every bundle whose executable uses
+                // a required-reason API, so the app's own does not cover this one.
+                "BrevShareExtension/Resources/PrivacyInfo.xcprivacy"
+            ],
             entitlements: .file(path: "BrevShareExtension/BrevShareExtension.entitlements"),
             dependencies: [],
             settings: .settings(

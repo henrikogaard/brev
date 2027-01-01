@@ -486,6 +486,14 @@ struct MailRootToastOverlay: View {
     }
 }
 
+extension View {
+    /// Shows the workspace toast below the content of a sheet, which covers the
+    /// workspace's own. It takes its own space, so it never lies over the message field.
+    func mailSheetToast(@ViewBuilder _ toast: () -> some View) -> some View {
+        safeAreaInset(edge: .bottom, spacing: 0, content: toast)
+    }
+}
+
 /// Folder-export progress inset isolated in its own child `View` so per-message
 /// export progress updates never re-evaluate `BrevMailRootView`.
 struct MailRootFolderExportInset: View {
